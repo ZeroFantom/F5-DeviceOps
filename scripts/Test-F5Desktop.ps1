@@ -62,7 +62,7 @@ function Read-Controls {
                 $toggle = $node.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)
                 $label = $c.Name
                 if (!$label -and $c.LabeledBy) { $label = $c.LabeledBy.Current.Name }
-                if ($label -notmatch 'Mystic Light|Game Sync|G HUB settings|Settings|General|Features|RGB|lighting|illumination|Persistent profile|настройк|общие|подсветк|постоянный профиль|синхронизация игр|функции|свернуть MSI|system tray') {
+                if ($label -notmatch 'Mystic Light|Game Sync|G HUB settings|Settings|General|Features|RGB|lighting|illumination|Persistent profile|настройк|общие|подсветк|постоянный профиль|синхронизация игр|функции|свернуть MSI|system tray|^((последнее обновление доступно для загрузки!|доступна новая версия G HUB\.|загрузить|позже|установить\s+(сейчас|позже)|download|later|install\s+(now|later)))$') {
                     if (!$toggle) { continue }
                     $label = '<unrecognized>'
                 }

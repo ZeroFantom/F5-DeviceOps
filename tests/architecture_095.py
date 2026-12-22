@@ -99,7 +99,8 @@ assert not {'toast','center'}.intersection(main_ids)
 # Process close always uses a dedicated station-bound, live process list and confirmation.
 assert 'process-close' in main_ids and '<ProcessesPanel' in react and 'process-close' not in legacy_ids
 assert {'network-stop-zapret','network-stop-warp','network-stop-both'} <= set(main_ids)
-expected_fallback=(set(main_ids)-{'preparation-recheck','browser-overrides','process-close'})|scopes|{'fix-browser-privacy'}
+assert 'fix-faceit-ac' in main_ids and 'fix-faceit-ac' not in legacy_ids and "single=processClose||kind==='fix-faceit-ac'" in react
+expected_fallback=(set(main_ids)-{'preparation-recheck','browser-overrides','process-close','fix-faceit-ac'})|scopes|{'fix-browser-privacy'}
 assert set(legacy_ids)==expected_fallback, f'Batch catalog mismatch: {set(legacy_ids)^expected_fallback}'
 assert 'update-steam' not in legacy_ids and {'device-test','inventory'} <= set(legacy_ids)
 

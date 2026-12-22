@@ -21,6 +21,32 @@ internal static partial class GHubSettings
     static readonly string[] UpToDate=["Установлена последняя версия G HUB","Вы используете последнюю версию G HUB",
         "G HUB is up to date","G HUB is up to date.","You have the latest version of G HUB"];
 
+    static readonly string[] DownloadOffers=["Последнее обновление доступно для загрузки!",
+        "Latest update is available for download!","The latest update is available for download!"];
+    static readonly string[] InstallOffers=["Доступна новая версия G HUB.","A new version of G HUB is available.",
+        "New version of G HUB available."];
+    static string BannerText(string? value)=>value is {Length:>0 and <=128}
+        ?string.Join(" ",value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)):"";
+
+    static UpdateStep BannerAction(string? name)=>BannerText(name).ToUpperInvariant() switch {
+        "ЗАГРУЗИТЬ" or "DOWNLOAD"=>UpdateStep.Download,
+        "УСТАНОВИТЬ СЕЙЧАС" or "INSTALL NOW"=>UpdateStep.Install,
+        _=>UpdateStep.Wait
+    };
+
+    // Generic buttons are meaningful only in the same row as the offer and its defer option.
+    static UpdateStep BannerStep(string offer,string later,string action,bool downloaded)
+    {
+        var step=BannerAction(action);
+        if(step==UpdateStep.Download&&!downloaded&&Named(offer,DownloadOffers)&&Named(BannerText(later),["Позже","Later"]))return step;
+        if(step==UpdateStep.Install&&Named(offer,InstallOffers)&&Named(BannerText(later),["Установить позже","Install later"]))return step;
+        return UpdateStep.Wait;
+    }
+
+    static bool BannerRow(System.Drawing.Rectangle offer,System.Drawing.Rectangle later,System.Drawing.Rectangle action)=>
+        offer.Width>0&&later.Width>0&&action.Width>0&&offer.Right<=later.Left&&later.Right<=action.Left&&
+        Math.Max(offer.Top,Math.Max(later.Top,action.Top))<Math.Min(offer.Bottom,Math.Min(later.Bottom,action.Bottom));
+
     static bool SoftwareVersion(string? label)
     {
         if(label is not {Length:>0 and <=96})return false;
@@ -103,9 +129,10 @@ internal static partial class GHubSettings
             .Or(cf.ByControlType(ControlType.ListItem)).Or(cf.ByControlType(ControlType.CheckBox))
             .Or(cf.ByControlType(ControlType.RadioButton))
             .Or(cf.ByControlType(ControlType.Text).Or(cf.ByControlType(ControlType.Header))
-                .And(Labels(cf,[..Settings,..GeneralTitles,..UpToDate]).Or(VersionLabels(cf)))));
+                .And(Labels(cf,[..Settings,..GeneralTitles,..UpToDate,..DownloadOffers,..InstallOffers]).Or(VersionLabels(cf)))));
         if(controls.Length>256)return (UpdateStep.Ambiguous,null);
         var matches=new List<(UpdateStep Step,AutomationElement Target)>();
+        List<AutomationElement> offers=[],defer=[],buttons=[];
         bool appScope=false; // Re-establish from the current view, never from a previous click.
         foreach(var e in controls){
             if(e.IsOffscreen)continue;
@@ -116,14 +143,30 @@ internal static partial class GHubSettings
             var name=e.Name;
             if(Automation.InstallerConsent.Required(name,Automation.UiaSupport.OptionalId(e)))return (UpdateStep.Ambiguous,null);
             if(type is ControlType.Text or ControlType.Header){
+                if(Named(name,DownloadOffers)||Named(name,InstallOffers))offers.Add(e);
                 appScope|=SoftwareVersion(name)||Named(name,UpToDate);
                 settings|=Named(name,Settings)||Named(name,GeneralTitles);
             }
             if(!e.IsEnabled)continue;
+            if(type==ControlType.Button&&!e.Patterns.Toggle.IsSupported){
+                if(BannerAction(name)!=UpdateStep.Wait)buttons.Add(e);
+                if(Named(BannerText(name),["Позже","Later","Установить позже","Install later"]))defer.Add(e);
+            }
             var step=UpdateControl(type,name,e.Patterns.Toggle.IsSupported);
             if(step==UpdateStep.Updates&&e.Patterns.SelectionItem.IsSupported&&e.Patterns.SelectionItem.Pattern.IsSelected.Value)
                 appScope=true;
             if(step!=UpdateStep.Wait)matches.Add((step,e));
+        }
+        if(offers.Count>0){
+            if(offers.Count!=1||defer.Count>1||buttons.Count>1||
+                matches.Any(m=>m.Step is UpdateStep.Download or UpdateStep.Install or UpdateStep.Current))
+                return (UpdateStep.Ambiguous,null);
+            if(defer.Count!=1||buttons.Count!=1)return (UpdateStep.Wait,null);
+            var (offer,later,button)=(offers[0],defer[0],buttons[0]);
+            if(!BannerRow(offer.BoundingRectangle,later.BoundingRectangle,button.BoundingRectangle))
+                return (UpdateStep.Ambiguous,null);
+            var action=BannerStep(offer.Name,later.Name,button.Name,downloaded);
+            return (action,action==UpdateStep.Wait?null:button);
         }
         var next=NextUpdate(matches.Select(m=>m.Step).ToArray(),settings,updates,downloaded,appScope);
         return (next,matches.FirstOrDefault(m=>m.Step==next).Target);
@@ -139,12 +182,12 @@ internal static partial class GHubSettings
 
     // Invoked only by the isolated installer worker. Never start the G HUB client from
     // this elevated process. Hold a verified file through each action, not the download.
-    internal static async Task<string> StartUpdateAsync(string sha256,CancellationToken ct,Action beforeStep)
+    internal static async Task<string> StartUpdateAsync(string sha256,CancellationToken ct,Action beforeStep,Action<string> progress)
     {
         if(!OperatingSystem.IsWindows())return "unsupported";
         if(!CentralAssets.HashValid(sha256))return "unverified";
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(75));
+        limit.CancelAfter(TimeSpan.FromMinutes(5));
         var token=limit.Token;
         string? sent=null;
         string failure="unverified";
@@ -200,7 +243,11 @@ internal static partial class GHubSettings
                         if(fresh.Step!=step||fresh.Target==null||!Ready()||!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))
                             return sent??"blocked";
                         target=fresh.Target;
-                        if(!Available(target,pid)||UpdateControl(target.ControlType,target.Name,target.Patterns.Toggle.IsSupported)!=step||
+                        var type=target.ControlType;
+                        var name=target.Name;
+                        var toggle=target.Patterns.Toggle.IsSupported;
+                        if(!Available(target,pid)||(UpdateControl(type,name,toggle)!=step&&
+                           (type!=ControlType.Button||toggle||BannerAction(name)!=step))||
                            Automation.InstallerConsent.Required(target.Name,Automation.UiaSupport.OptionalId(target)))return sent??"blocked";
                         failure="uncertain";
                         if(target.ControlType==ControlType.Button&&target.Patterns.Invoke.IsSupported){
@@ -218,6 +265,7 @@ internal static partial class GHubSettings
                             sent="download";
                             file.Dispose(); // Allow the vendor updater to replace lghub.exe immediately.
                         }
+                        if(step==UpdateStep.Download)progress("G HUB · загрузка запрошена. Ждём кнопку установки.");
                         settings|=step==UpdateStep.Settings;
                         updates|=step==UpdateStep.Updates;
                         failure="unsupported";
@@ -239,7 +287,18 @@ internal static partial class GHubSettings
     static void UpdateSelfTest()
     {
         static UpdateStep Button(string label)=>UpdateControl(ControlType.Button,label,false);
-        if(Button("ЗАГРУЗИТЬ ОБНОВЛЕНИЕ")!=UpdateStep.Download||Button("Download update")!=UpdateStep.Download||
+        const string download="Последнее обновление доступно для загрузки!",install="Доступна новая версия G HUB.";
+        if(BannerStep(download,"ПОЗЖЕ","ЗАГРУЗИТЬ",false)!=UpdateStep.Download||
+           BannerStep(download,"ПОЗЖЕ","ЗАГРУЗИТЬ",true)!=UpdateStep.Wait||
+           BannerStep(install,"УСТАНОВИТЬ ПОЗЖЕ","УСТАНОВИТЬ\r\nСЕЙЧАС",true)!=UpdateStep.Install||
+           BannerStep(install,"Установить позже","Установить сейчас",false)!=UpdateStep.Install||
+           BannerStep(install,"Установить позже","Установить позже",false)!=UpdateStep.Wait||
+           BannerStep("Обновление прошивки","Позже","Загрузить",false)!=UpdateStep.Wait||
+           BannerStep(download,"Позже","Установить сейчас",false)!=UpdateStep.Wait||
+           !BannerRow(new(20,40,100,10),new(150,35,60,20),new(215,35,60,20))||
+           BannerRow(new(20,40,100,10),new(150,35,60,20),new(215,90,60,20))||
+           Button("Загрузить")!=UpdateStep.Wait||Button("Установить сейчас")!=UpdateStep.Wait||
+           Button("ЗАГРУЗИТЬ ОБНОВЛЕНИЕ")!=UpdateStep.Download||Button("Download update")!=UpdateStep.Download||
            Button("Установить обновление")!=UpdateStep.Install||Button("INSTALL UPDATE")!=UpdateStep.Install||
            Button("Настройки")!=UpdateStep.Settings||Button("G HUB Settings")!=UpdateStep.Settings||
            !Named("Общие настройки",GeneralTitles)||Named("Общие настройки устройства",GeneralTitles)||
