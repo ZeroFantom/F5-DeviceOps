@@ -46,7 +46,7 @@ compat=(p/'src/F5.Shared/Contracts.cs').read_text()
 match=re.search(r'StableV1\(string\? v\)=>v is ([^;]+);',compat)
 assert match, 'Missing release compatibility table'
 stable=re.findall(r'"([^"]+)"',match.group(1))
-assert stable==['1.0.0','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11','1.1.12','1.1.13','1.1.14','1.1.15','1.1.16','1.1.17','1.1.18','1.1.19','1.1.20','1.1.21','1.1.22','1.1.23','1.1.24','1.1.25','1.1.26','1.1.27','1.1.28','1.1.29','1.1.30']
+assert stable==['1.0.0','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11','1.1.12','1.1.13','1.1.14','1.1.15','1.1.16','1.1.17','1.1.18','1.1.19','1.1.20','1.1.21','1.1.22','1.1.23','1.1.24','1.1.25','1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31']
 assert v in stable, 'Review runtime API compatibility before changing release'
 assert 'Package protocol 1 is independent of the runtime API capability whitelist.' in compat
 legacy=(p/'src/F5.Server/wwwroot/app.js').read_text()
@@ -59,7 +59,7 @@ assert "Retired Telegram Web App assets in publish output" in (p/'scripts/Build.
 assert 'TelegramInitData' not in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['components']['securitySchemes']
 assert not any(x.startswith('/api/v1/telegram') for x in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['paths'])
 updater=(p/'scripts/Test-WindowsUpdater.ps1').read_text()
-assert "$previous='1.1.29';$target=$version" in updater and f"$version -ne '{v}'" in updater
+assert "$previous='1.1.30';$target=$version" in updater and f"$version -ne '{v}'" in updater
 
 # CI extracts silently. Interactive runs must wait for enrollment and only upgrade on a handoff.
 bootstrap=(p/'installer/F5.Bootstrap.iss').read_text(encoding='utf-8-sig')
