@@ -551,13 +551,14 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
   supported={/^1\.1\.\d+$/.test(pc.serviceVersion||'')&&Number(pc.serviceVersion?.split('.')[2])>=16}
   install={()=>void send('update-rgb-sdk','Загрузить SDK Logitech и MSI и при необходимости установить Microsoft Visual C++ 2013 x64 без перезагрузки')}/>
  {running('fury-ctrl')&&present.includes('msi')&&<p>{legacyFury?'Обновите Agent для работы Mystic Light вместе с FURY CTRL.':'Память остаётся под управлением FURY CTRL.'}</p>}
- {present.includes('msi')&&<small>MSI Center · Mystic Light. Для вентиляторов включите синхронизацию с платой на контроллере.</small>}
+ {!present.includes('msi')&&<small>{live?'MSI Center не обнаружен. Можно отправить цвет напрямую через SDK. Если команда не сработает, откройте Mystic Light в MSI Center и нажмите «Проверить ПО».':'Для управления Mystic Light дождитесь свежих данных агента.'}</small>}
+ {present.includes('msi')&&<small>Для вентиляторов включите синхронизацию с платой на контроллере.</small>}
  {!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed&&<p>Для автоматической подсветки обновите Agent.</p>}
- {conflict&&present.some(key=>key==='ghub'||key==='msi')&&<p>Для управления через родной SDK закройте сторонний контроллер на ПК.</p>}
- {present.some(key=>['ghub','msi','openrgb'].includes(key))&&<CommandColorPicker label="Цвет подсветки" value={color} onChange={setColor} disabled={locked}/>}
+ {conflict&&<p>Для управления через родной SDK закройте сторонний контроллер на ПК.</p>}
+ <CommandColorPicker label="Цвет подсветки" value={color} onChange={setColor} disabled={locked}/>
  <div className="toolbar">
+ <button disabled={locked||conflict||legacyFury} onClick={()=>void send('rgb-pc','Цвет ПК Mystic Light '+color)}>ПК · MSI Center · Mystic Light</button>
  {present.includes('ghub')&&<button disabled={locked||conflict} onClick={()=>void send('rgb-mouse','Цвет мыши G HUB '+color)}>Мышь · G HUB</button>}
- {present.includes('msi')&&<button disabled={locked||conflict||legacyFury} onClick={()=>void send('rgb-pc','Цвет ПК Mystic Light '+color)}>ПК · Mystic Light</button>}
  {running('signalrgb')&&['on','off'].map(mode=><button key={mode} disabled={locked||present.some(k=>k!=='signalrgb'&&running(k))} onClick={()=>void send('signal-rgb','Изменить SignalRGB',{mode})}>SignalRGB · {mode==='on'?'Включить':'Выключить'}</button>)}
  {running('openrgb')&&watch?.openRgb?.filter(x=>x.direct&&x.target).map(x=><button key={x.target} disabled={locked||present.some(k=>k!=='openrgb'&&running(k))} onClick={()=>void send('open-rgb','Установить цвет '+x.name,{target:x.target,color})}>OpenRGB · {x.name}</button>)}
  {running('openrgb')&&!watch?.openRgb?.some(x=>x.direct&&x.target)&&<p>Нет доступных устройств режима Direct. Проверьте SDK Server в OpenRGB.</p>}

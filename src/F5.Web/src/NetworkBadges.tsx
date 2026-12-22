@@ -10,7 +10,7 @@ const flags={
  foreign:{label:'Вне России',icon:Flag,hint:'Внешний IP за пределами России'},
  vpn:{label:'VPN',icon:Shield,hint:'Подключён VPN-адаптер'},
  zapret:{label:'Zapret',icon:Wind,hint:'Процесс Zapret запущен'},
- warp:{label:'WARP',icon:Cloud,hint:'Процесс WARP запущен. Подключение не подтверждено.'},
+ warp:{label:'WARP',icon:Cloud,hint:'Подключён адаптер Cloudflare WARP'},
  fixnet:{label:'Fixnet',icon:Network,hint:'Процесс Fixnet запущен'}
 };
 export type NetworkFilter=keyof typeof flags;

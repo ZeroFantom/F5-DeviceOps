@@ -44,7 +44,7 @@ sealed class NetworkMonitor {
             check.ShouldQuery(["lan","tunnel"],t.AddMinutes(20),out _))
             throw new Exception("Public IP refresh timing");
     }
-    static NetworkTools? RunningTools(){
+    static NetworkTools? RunningTools(NetworkInterface[] interfaces){
         if(!OperatingSystem.IsWindows())return null;
         try{
             bool zapret=false,warp=false,fixnet=false;
@@ -58,7 +58,9 @@ sealed class NetworkMonitor {
                     }catch(Exception e) when(e is InvalidOperationException or System.ComponentModel.Win32Exception){ }
                 }
             }
-            return new(zapret,warp,fixnet);
+            // Use this sample's interfaces so a disconnect clears the badge before the inventory cache expires.
+            var tunnel=warp&&interfaces.Any(n=>n.OperationalStatus==OperationalStatus.Up&&NetworkRouting.WarpAdapter(n.Name,n.Description));
+            return new(zapret,tunnel,fixnet);
         }catch(Exception e) when(e is InvalidOperationException or System.ComponentModel.Win32Exception){return null;}
     }
     public static bool Routing(string name)=>NetworkRouting.IsTool(name);
@@ -153,7 +155,7 @@ sealed class NetworkMonitor {
                 }
             }catch(Exception) when(!ct.IsCancellationRequested){}
         }
-        return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,applicationMeasured?"estimated":"unavailable",publicIp,valid?rx:null,valid?tx:null,valid?seconds:null,TraceState:traceState,Tools:RunningTools());
+        return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,applicationMeasured?"estimated":"unavailable",publicIp,valid?rx:null,valid?tx:null,valid?seconds:null,TraceState:traceState,Tools:RunningTools(interfaces));
     }
     sealed record PublicResult(string ip);
     internal static void SelfTest(){if(Rate(125000,1)!=1||!Routing("warp-svc")||!Routing("winws")||!Routing("Fixnet.Client.exe")||!Routing("Cloudflare WARP")||Routing("steam"))throw new InvalidOperationException("Network rates");}

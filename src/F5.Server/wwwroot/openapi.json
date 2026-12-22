@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.24",
-    "description": "REST API 1.1.24: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.25",
+    "description": "REST API 1.1.25: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -6598,6 +6598,118 @@
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/langame/access": {
+      "post": {
+        "summary": "Проверить права учётной записи LANGAME",
+        "description": "Разовый вход на cc.f5center.com и чтение доступных методов. Роли из JWT приводятся для справки. Токены не сохраняются.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "login",
+                  "password"
+                ],
+                "properties": {
+                  "login": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Список методов и условий",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "roles",
+                    "routes"
+                  ],
+                  "properties": {
+                    "roles": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "routes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "method",
+                          "path",
+                          "name",
+                          "context",
+                          "conditions"
+                        ],
+                        "properties": {
+                          "method": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "context": {
+                            "type": "boolean"
+                          },
+                          "conditions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Проверьте поля"
+          },
+          "401": {
+            "description": "Нужна авторизация F5"
+          },
+          "403": {
+            "description": "LANGAME отклонил запрос"
+          },
+          "500": {
+            "description": "Ошибка сервера"
+          },
+          "502": {
+            "description": "Не удалось получить ответ LANGAME"
+          },
+          "504": {
+            "description": "Время ожидания истекло"
           }
         }
       }
@@ -27704,7 +27816,7 @@
             ]
           },
           "tools": {
-            "description": "Запущенные сетевые приложения по данным службы. Процесс WARP может работать при отключённом туннеле. Отсутствие сведений означает неизвестное состояние.",
+            "description": "Запущенные процессы Zapret и Fixnet. Для WARP сервер дополнительно проверяет подключение адаптера Cloudflare WARP. Отсутствие сведений означает неизвестное состояние.",
             "anyOf": [
               {
                 "type": "object",
@@ -27867,7 +27979,7 @@
                 "type": "null"
               }
             ],
-            "description": "Обнаружен процесс WARP. Туннель может быть отключён."
+            "description": "Обнаружены процесс WARP и подключённый адаптер Cloudflare WARP."
           },
           "fixnet": {
             "anyOf": [

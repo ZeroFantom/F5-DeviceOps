@@ -175,6 +175,14 @@ sealed partial class SetupForm {
             "Служба обновлена. Задача автозапуска Agent отсутствует. Повторите подключение с комплектом клуба для пользовательского сеанса.");
         if(!agentEnabled.Value)return InstallationLog.Fail(InstallationStatus.AgentSetup,
             "Служба обновлена. Включите задачу F5DeviceOpsAgent в планировщике Windows.");
+        // A failed task registration in 1.1.24 could leave this marker on an
+        // otherwise functioning station. Clear it only after successful repair.
+        var settings=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+        if(settings!=null&&ManagedInstallChannel.Pending(Root,settings.Id)&&File.Exists(UpdaterVersion)&&
+           !File.Exists(Path.Combine(AgentEnrollmentRoot,"enrollment.json"))&&VerifiedUpdaterTask(true)){
+            File.Delete(Path.Combine(Root,ManagedInstallChannel.PendingFile));
+            File.Delete(Path.Combine(Root,"first-install.previous"));
+        }
         return 0;
     }
 
@@ -253,6 +261,7 @@ sealed partial class SetupForm {
             Step(4,"5/6. Запуск службы и проверка связи…");await StartService();await WaitVersion(p.Target);
             Step(5,"6/6. Завершение перехода…");
             if(!p.LegacyAutomation)SetTask(WorkerTask,workerEnabled);
+            if(hasUpdater&&updaterEnabled!=null)NormalizeUpdaterTask();
             SetTask(UpdaterTask,updaterEnabled);SetTask(AgentTask,p.AgentEnabled);File.Delete(MigrationMarker);
             if(ui!=null)ui.progress.Value=6;
             ComponentEventSpool.Add(Root,"updater","migration-completed");
@@ -389,6 +398,7 @@ sealed partial class SetupForm {
                 File.ReadAllText(registration)!="synthetic-registration"||
                 File.ReadAllText(Path.Combine(oldParts,"failed-service","version.fixture"))!="new")
                 throw new Exception("Partial migration rollback");
+            CheckUpdaterDefinition();
             ClientReplacement.SelfTest(root);
             UpdaterRepairMetadataSelfTest(root);
             Console.WriteLine("PASS: migration metadata bounds, marker failure, all-component recovery preflight, partial rollback and incomplete Updater recovery");

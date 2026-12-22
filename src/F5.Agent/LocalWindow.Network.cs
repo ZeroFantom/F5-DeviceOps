@@ -48,7 +48,7 @@ internal sealed partial class LocalWindow {
         string Details(bool? status)=>status switch{true=>"да",false=>"нет",_=>"нет данных"};
         var hint="Внешний "+address+"\n"+place;
         if(state!=null)hint+=$"\nАдаптер VPN подключён · {Details(state.Vpn)}"+
-            $"\nПроцессы   Zapret · {Details(state.Zapret)}   WARP · {Details(state.Warp)}   Fixnet · {Details(state.Fixnet)}";
+            $"\nПроцессы   Zapret · {Details(state.Zapret)}   Fixnet · {Details(state.Fixnet)}\nТуннель WARP подключён · {Details(state.Warp)}";
         ToolTip.SetTip(summary,hint);
         Avalonia.Automation.AutomationProperties.SetName(summary,hint);
         networkStrip.Children.Add(summary);
@@ -62,7 +62,7 @@ internal sealed partial class LocalWindow {
         }
         if(state?.Vpn==true)Signal("VPN","#CAB4FF","Подключён VPN-адаптер");
         if(state?.Zapret==true)Signal("Zapret","#74D4FF","Запущен процесс Zapret");
-        if(state?.Warp==true)Signal("WARP","#FFC482","Запущен процесс WARP. Статус туннеля неизвестен.");
+        if(state?.Warp==true)Signal("WARP","#FFC482","Подключён адаптер Cloudflare WARP.");
         if(state?.Fixnet==true)Signal("Fixnet","#86E6BF","Запущен процесс Fixnet");
         Grid.SetColumn(badges,1);networkStrip.Children.Add(badges);
     }

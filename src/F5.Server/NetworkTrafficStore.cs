@@ -60,10 +60,17 @@ sealed partial class NetworkTrafficStore(ClubAnalytics analytics) {
     static bool Label(string? s)=>s==null||s.Length<=100&&!s.Any(char.IsControl);
     static bool BytesValid(NetworkSample s)=>s.DownloadBytes==null&&s.UploadBytes==null&&s.IntervalSeconds==null||s.DownloadBytes is >=0 and <=15000000000000&&s.UploadBytes is >=0 and <=15000000000000&&s.IntervalSeconds is {} seconds&&double.IsFinite(seconds)&&seconds>=1&&seconds<=120&&s.DownloadMbps is {} rx&&s.UploadMbps is {} tx&&Math.Abs(rx-s.DownloadBytes.Value*8d/seconds/1000000)<.01&&Math.Abs(tx-s.UploadBytes.Value*8d/seconds/1000000)<.01;
     public static bool Valid(NetworkSample s)=>(s.StationNetwork?.Valid()??true)&&s.TraceState is (null or "starting" or "denied" or "busy" or "failed" or "active")&&BytesValid(s)&&s.LocalIps is {Length:<=16}&&s.LocalIps.All(Ip)&&s.Applications is {Length:<=30}&&s.Applications.All(a=>a!=null&&a.Name is {Length:>0 and <=80}&&!a.Name.Any(char.IsControl)&&Speed(a.DownloadMbps)&&Speed(a.UploadMbps))&&Speed(s.DownloadMbps)&&Speed(s.UploadMbps)&&s.ApplicationState is "estimated" or "unavailable"&&(s.PublicIp==null||Public(s.PublicIp));
+    // Older services report a running process even with WARP disconnected.
+    static NetworkSample ConfirmWarp(NetworkSample sample){
+        if(sample.Tools is not {Warp:true} tools)return sample;
+        var active=sample.StationNetwork?.Adapters.Any(a=>a.Enabled&&a.Connected&&NetworkRouting.WarpAdapter(a.Name,a.Description))==true;
+        return active?sample:sample with{Tools=tools with{Warp=false}};
+    }
     public bool Append(string id,IPAddress? source,NetworkSample sample){
         var now=DateTimeOffset.UtcNow;
         lock(gate){
             if(latest.TryGetValue(id,out var before)&&now-before.At<TimeSpan.FromSeconds(5))return false;
+            sample=ConfirmWarp(sample);
             analytics.Network(id,sample,new(now,sample.DownloadMbps,sample.UploadMbps));
             latest[id]=new(now,source is {IsIPv4MappedToIPv6:true}?source.MapToIPv4().ToString():source?.ToString(),sample with{Applications=sample.Applications.Select(a=>a with{Routing=NetworkRouting.IsTool(a.Name)}).ToArray()});
             if(sample.PublicIp is {} ip&&!string.Equals(Environment.GetEnvironmentVariable("F5_NETWORK_GEO"),"false",StringComparison.OrdinalIgnoreCase)&&(!geo.TryGetValue(ip,out var g)||!g.Fresh(now))&&resolving.Count<8&&resolving.Add(ip))_ = Resolve(ip);

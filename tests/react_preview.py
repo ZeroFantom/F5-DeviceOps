@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.24','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.25','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.24','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.25','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -172,6 +172,9 @@ with tempfile.TemporaryDirectory() as temp:
                             result={'id':'job-'+pc['id'],'success':True,'message':'Лимит установлен'}
                             pc['latest']['sample']['stationNetwork'].update(result=result,uploadLimitMbps=120)
                             return route.fulfill(json={'id':result['id'],'expires':expires})
+                if path=='admin/langame/access' and method=='POST':
+                    assert route.request.post_data_json=={'login':'fixture','password':'example'}
+                    return route.fulfill(json={'roles':['ROLE_OPERATOR'],'routes':[dict(method='GET',path='/clients/monitoring',name='monitor',conditions=['club'],context=True)]})
                 if path in ['admin/agents/'+pcid+'/recording','admin/recordings'] and method=='POST':
                     req=route.request.post_data_json
                     frame={'id':'e'*32,'phase':'stopped','application':'Несколько окон','steps':[
@@ -578,7 +581,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(hub).to_contain_text('Применено')
             page.get_by_text('Нужен Visual C++ 2013 x64.',exact=False).wait_for()
             page.get_by_text('Память остаётся под управлением FURY CTRL.',exact=False).wait_for()
-            assert page.get_by_role('button',name='ПК · Mystic Light',exact=True).is_enabled()
+            assert page.get_by_role('button',name='ПК · MSI Center · Mystic Light',exact=True).is_enabled()
             page.get_by_text('Ожидает загрузки',exact=True).wait_for()
             page.get_by_role('button',name='Загрузить SDK',exact=True).click()
             page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
@@ -586,6 +589,16 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Нет сигнала Worker',exact=True).wait_for()
             assert page.get_by_role('button',name='Обновить G HUB',exact=True).is_disabled()
             assert page.get_by_role('button',name='Мышь · G HUB',exact=True).is_enabled()
+            # MSI Store installations may be absent from inventory with no process visible.
+            msi_process=next(x for x in station['snapshot']['rgb']['processes'] if x['key']=='msi')
+            msi_process['state']='not-observed'
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.get_by_text('MSI Center не обнаружен.',exact=False)).to_be_visible(timeout=10000)
+            page.get_by_role('button',name='Цвет #38D6FF',exact=True).click()
+            page.get_by_role('button',name='ПК · MSI Center · Mystic Light',exact=True).click()
+            page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
+            assert commands.pop()['kind']=='rgb-pc'
+            msi_process['state']='observed'
             page.get_by_role('tab',name='Сеть',exact=True).click()
             timeline=page.get_by_role('slider',name=re.compile('История трафика'))
             timeline.wait_for()
@@ -642,7 +655,7 @@ with tempfile.TemporaryDirectory() as temp:
                 expect(marked_pc.locator('.network-tag')).to_have_text(['DE','VPN','WARP'])
                 expect(marked_pc.locator('.station-server-badge')).to_have_text('Сервер')
                 expect(page.locator('.fleet-tile .station-server-badge')).to_have_count(1)
-                expect(marked_pc.locator('[data-network=warp]')).to_have_attribute('title',re.compile('Процесс WARP'))
+                expect(marked_pc.locator('[data-network=warp]')).to_have_attribute('title',re.compile('Подключён адаптер Cloudflare WARP'))
                 expect(page.locator('.network-tag[data-network=foreign]')).to_have_count(1)
             for tag in ('Вне России','VPN','WARP'):
                 network_filters.get_by_role('button',name=tag,exact=True).click()
@@ -803,7 +816,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.24'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.25'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1663,7 +1676,7 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures['admin/lan']['hosts']=[
                 dict(ip='192.168.9.2',hostname=None,nameSource='none',deviceModel='MikroTik SwOS',deviceType='switch',
                      typeSource='http-fingerprint',reachable=True,ports=['HTTP'],checkedAt=now,lastSeen=now),
-                dict(ip='192.168.9.51',hostname=None,nameSource='none',deviceModel='Tiandy',deviceType='unknown',
+                dict(ip='192.168.9.51',hostname=None,nameSource='none',deviceModel='Tiandy',deviceType='video-device',
                      typeSource='neighbor',reachable=True,ports=['HTTP'],checkedAt=now,lastSeen=now)]
             for link in ['Мониторинг','Сеть','Аналитика','Развёртывание F5','Сценарии','Гости','Telegram','Администраторы','Документация API']:
                 if link=='Администраторы':
@@ -1675,6 +1688,17 @@ with tempfile.TemporaryDirectory() as temp:
                     for obsolete in ['Пакеты и сценарии','Гостевые сценарии','Линейный редактор']:
                         expect(page.get_by_role('tab',name=obsolete,exact=True)).to_have_count(0)
                 if link=='Администраторы':
+                    page.get_by_role('tab',name='LANGAME',exact=True).click()
+                    page.get_by_label('Логин LANGAME',exact=True).fill('fixture')
+                    page.get_by_label('Пароль LANGAME',exact=True).fill('example')
+                    page.get_by_role('button',name='Войти и проверить права').click()
+                    expect(page.locator('.lg-access')).to_contain_text('ROLE_OPERATOR')
+                    expect(page.locator('.lg-methods')).to_contain_text('/clients/monitoring')
+                    expect(page.locator('.lg-methods')).to_contain_text('Проверка контекста')
+                    page.get_by_role('searchbox',name='Поиск методов LANGAME').fill('delete')
+                    expect(page.locator('.lg-methods')).to_contain_text('Методы не найдены')
+                    page.get_by_role('button',name='Сменить аккаунт',exact=True).click()
+                    expect(page.get_by_label('Пароль LANGAME',exact=True)).to_have_value('')
                     for child in ['Локальный аккаунт','Приглашения Telegram','Мой профиль','Сотрудники']:
                         item=page.get_by_role('tab',name=child,exact=True)
                         item.click()
@@ -1700,6 +1724,7 @@ with tempfile.TemporaryDirectory() as temp:
                     expect(lan).not_to_contain_text('unknown')
                     search=lan.get_by_role('searchbox',name='Поиск устройств')
                     search.fill('tian')
+                    expect(lan).to_contain_text('Видеонаблюдение · вероятно')
                     expect(lan.locator('tbody tr')).to_have_count(1)
                     search.fill('')
                     lan.get_by_role('button',name='Карточки',exact=True).click()
@@ -1714,7 +1739,7 @@ with tempfile.TemporaryDirectory() as temp:
                     expect(lan.get_by_text('Стойка 1',exact=True)).to_have_count(0)
                     lan.get_by_role('button',name='Список',exact=True).click()
                     page.get_by_role('tab',name='Трафик',exact=True).click()
-                    expect(page.locator('.tool-state')).to_have_text(['Запущен','Выключен','Нет данных']*2)
+                    expect(page.locator('.tool-state')).to_have_text(['Запущен','Не подтверждён','Нет данных']*2)
                     traffic_pc=page.get_by_role('button',name='Открыть трафик LAB-01')
                     expect(traffic_pc.locator('.network-tag')).to_have_text(['DE','VPN'])
                     expect(traffic_pc).to_have_attribute('title',re.compile('203.0.113.72'))

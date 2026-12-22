@@ -280,11 +280,65 @@ sealed partial class SetupForm : F5Dialog {
         }finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
         await RegisterUpdaterTask();
     }
-    static async Task RegisterUpdaterTask(){
-        if(ExistingTask(UpdaterTask)!=null)throw new IOException("Задача Updater уже зарегистрирована.");
-        var task="\""+Path.Combine(UpdaterRoot,"bin","F5.Updater.exe")+"\"";
-        await Run("schtasks.exe","/Create","/TN","F5DeviceOpsUpdater","/TR",task,"/SC","MINUTE","/MO","5","/RU","SYSTEM","/RL","HIGHEST");
-        if(!VerifiedUpdaterTask())throw new IOException("Задача Updater отключена.");
+    static Task RegisterUpdaterTask(){
+        if(ExistingTask(UpdaterTask)!=null)throw new InstallationFailure("Задача Updater уже зарегистрирована.");
+        dynamic scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")!)!;
+        scheduler.Connect();
+        dynamic definition=UpdaterDefinition(scheduler);
+        scheduler.GetFolder("\\").RegisterTaskDefinition(UpdaterTask,definition,2,"S-1-5-18",null,5,null);
+        if(!VerifiedUpdaterTask(true))throw new InstallationFailure("Задача Updater отключена.");
+        return Task.CompletedTask;
+    }
+    static dynamic UpdaterDefinition(dynamic scheduler){
+        // Structured action fields avoid schtasks splitting a Program Files path.
+        dynamic definition=scheduler.NewTask(0);
+        definition.Principal.UserId="S-1-5-18";
+        definition.Principal.LogonType=5;
+        definition.Principal.RunLevel=1;
+        definition.Settings.Enabled=true;
+        definition.Settings.MultipleInstances=2;
+        definition.Settings.DisallowStartIfOnBatteries=false;
+        definition.Settings.StopIfGoingOnBatteries=false;
+        dynamic daily=definition.Triggers.Create(2);
+        daily.Enabled=true;
+        daily.DaysInterval=1;
+        daily.StartBoundary=DateTime.Now.AddMinutes(5).ToString("yyyy-MM-dd'T'HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture);
+        daily.Repetition.Interval="PT5M";
+        daily.Repetition.Duration="P1D";
+        dynamic action=definition.Actions.Create(0);
+        var bin=Path.Combine(UpdaterRoot,"bin");
+        action.Path=Path.Combine(bin,"F5.Updater.exe");
+        action.WorkingDirectory=bin;
+        return definition;
+    }
+    static void CheckUpdaterDefinition(){
+        if(!OperatingSystem.IsWindows())return;
+        dynamic scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")!)!;
+        scheduler.Connect();
+        // Exercise real Windows COM serialization without registering or running a task.
+        dynamic task=scheduler.NewTask(0);
+        task.XmlText=UpdaterDefinition(scheduler).XmlText;
+        dynamic action=task.Actions.Item(1);
+        var bin=Path.Combine(UpdaterRoot,"bin");
+        if(!IsSystemTaskPrincipal((string)task.Principal.UserId)||(int)task.Principal.LogonType!=5||
+           (int)task.Principal.RunLevel!=1||(int)task.Actions.Count!=1||(int)action.Type!=0||
+           (string)action.Path!=Path.Combine(bin,"F5.Updater.exe")||(string)action.WorkingDirectory!=bin||
+           !string.IsNullOrWhiteSpace((string?)action.Arguments)||(string)task.Triggers.Item(1).Repetition.Interval!="PT5M")
+            throw new Exception("Invalid Updater schedule");
+        Console.WriteLine("PASS: Windows Updater task SID, structured executable, directory and five-minute trigger");
+    }
+    static void NormalizeUpdaterTask(){
+        _=VerifiedUpdaterTask(); // Never modify an unrecognized task.
+        dynamic registered=ExistingTask(UpdaterTask)??throw new InstallationFailure("Задача Updater не найдена.");
+        dynamic definition=registered.Definition;
+        dynamic action=definition.Actions.Item(1);
+        var bin=Path.Combine(UpdaterRoot,"bin");var exe=Path.Combine(bin,"F5.Updater.exe");
+        if((string)action.Path==exe&&(string)action.WorkingDirectory==bin)return;
+        action.Path=exe;
+        action.WorkingDirectory=bin;
+        dynamic folder=TaskFolder();
+        folder.RegisterTaskDefinition(UpdaterTask,definition,4,"S-1-5-18",null,5,null);
+        _=VerifiedUpdaterTask(true);
     }
     static bool Healthy(){try{using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"service-health.json")));var age=DateTimeOffset.UtcNow-d.RootElement.GetProperty("utc").GetDateTimeOffset();return d.RootElement.GetProperty("version").GetString()==ReleaseVersion.Current&&age>=TimeSpan.FromSeconds(-5)&&age<TimeSpan.FromSeconds(45);}catch{return false;}}
     async Task ManageInstallerTrust(){
