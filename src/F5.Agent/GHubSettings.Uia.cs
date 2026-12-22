@@ -34,8 +34,12 @@ internal static partial class GHubSettings
         return OptionLabel(e.Name,labels);
     }
     // G HUB may expose the option title and description as a single multiline name.
-    static bool OptionLabel(string? text,string[] labels)=>text is {Length:>0 and <=96}&&Named(text.ReplaceLineEndings(" "),labels);
+    static bool OptionLabel(string? text,string[] labels)=>text is {Length:>0 and <=96}&&Named(text.ReplaceLineEndings(" ").TrimEnd('.'),labels);
 
+    static bool ProfileButton(string? name,string? css)=>name?.StartsWith("menu selected ",StringComparison.OrdinalIgnoreCase)==true&&
+        css?.Split(' ').Contains("settings-select")==true;
+    static bool ProfileButton(AutomationElement e)=>e.ControlType==ControlType.Button&&e.Patterns.ExpandCollapse.IsSupported&&
+        ProfileButton(e.Name,e.Properties.ClassName.ValueOrDefault);
     sealed record Controls(AutomationElement Lighting,AutomationElement Profile);
     static Controls? Locate(AutomationElement window,int pid)
     {
@@ -44,6 +48,8 @@ internal static partial class GHubSettings
         if(elements.Length>192)return null;
         var lighting=elements.Where(e=>(e.ControlType==ControlType.ComboBox||e.Patterns.Toggle.IsSupported)&&Labelled(e,pid,Lighting)).ToArray();
         var profile=elements.Where(e=>e.ControlType==ControlType.ComboBox&&Labelled(e,pid,Profile)).ToArray();
+        if(profile.Length==0&&window.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(ControlType.Text)).And(Labels(cf,Profile))).Count(e=>!e.IsOffscreen)==1)
+            profile=elements.Where(e=>Available(e,pid)&&ProfileButton(e)).ToArray();
         return lighting.Length==1&&profile.Length==1 ? new(lighting[0],profile[0]) : null;
     }
 
@@ -95,14 +101,27 @@ internal static partial class GHubSettings
         var expand=box.Patterns.ExpandCollapse.Pattern;
         if(expand.ExpandCollapseState.Value!=ExpandCollapseState.Collapsed)throw new Automation.UiaSupport.UnsupportedOperation();
         guard();
-        if(!Labelled(box,pid,labels))throw new Automation.UiaSupport.UnsupportedOperation();
+        bool modern=labels==Profile&&ProfileButton(box);
+        if(modern&&Named(box.Name,["menu selected Нет","menu selected None"]))return true;
+        if(modern&&!apply)return false;
+        if(!modern&&!Labelled(box,pid,labels))throw new Automation.UiaSupport.UnsupportedOperation();
         expand.Expand();
         try{
             for(int i=0;i<6;i++){
-                Thread.Sleep(65);
+                Thread.Sleep(350);
                 var items=box.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(ControlType.ListItem)).And(Labels(cf,target)));
                 if(items.Length==0)continue;
-                if(items.Length!=1||!Available(items[0],pid)||!Named(items[0].Name,target)||!items[0].Patterns.SelectionItem.IsSupported)break;
+                if(items.Length!=1||!Available(items[0],pid)||!Named(items[0].Name,target))break;
+                if(modern){
+                    guard();
+                    if(!ProfileButton(box))break;
+                    if(items[0].Patterns.SelectionItem.IsSupported)items[0].Patterns.SelectionItem.Pattern.Select();
+                    else if(items[0].Patterns.Invoke.IsSupported)items[0].Patterns.Invoke.Pattern.Invoke();
+                    else break;
+                    Thread.Sleep(2000);
+                    return true;
+                }
+                if(!items[0].Patterns.SelectionItem.IsSupported)break;
                 var selection=items[0].Patterns.SelectionItem.Pattern;
                 if(selection.IsSelected.Value)return true;
                 if(!apply)return false;
@@ -110,7 +129,7 @@ internal static partial class GHubSettings
                 if(!Labelled(box,pid,labels)||!Available(items[0],pid)||!Named(items[0].Name,target))break;
                 selection.Select();
                 for(int wait=0;wait<6;wait++){
-                    Thread.Sleep(65);
+                    Thread.Sleep(350);
                     // Some providers destroy the option immediately after selection.
                     // A fresh control is always read again before reporting "applied".
                     if(expand.ExpandCollapseState.Value==ExpandCollapseState.Collapsed||selection.IsSelected.Value)return true;
@@ -121,7 +140,7 @@ internal static partial class GHubSettings
         }finally{
             if(expand.ExpandCollapseState.Value==ExpandCollapseState.Expanded){
                 guard();
-                if(Labelled(box,pid,labels))expand.Collapse();
+                if(modern||Labelled(box,pid,labels))expand.Collapse();
             }
         }
     }
@@ -138,7 +157,7 @@ internal static partial class GHubSettings
         if(!Labelled(control,pid,Lighting)||toggle.ToggleState.Value!=ToggleState.Off)throw new Automation.UiaSupport.UnsupportedOperation();
         toggle.Toggle();
         for(int i=0;i<6;i++){
-            Thread.Sleep(65);
+            Thread.Sleep(350);
             if(toggle.ToggleState.Value==ToggleState.On)return true;
         }
         return false;
@@ -202,7 +221,8 @@ internal static partial class GHubSettings
     internal static void SelfTest()
     {
         UpdateSelfTest();
-        if(!Title("Logitech\u00a0G\u00a0HUB")||!SettingsIcon(ControlType.ListItem,"Общие настройки","settings")||
+        if(!OptionLabel("Управление игровой подсветкой.",Lighting)||!ProfileButton("menu selected Нет","dls-select settings-select")||
+           ProfileButton("menu selected Нет","ProfilesSelect")||!Title("Logitech\u00a0G\u00a0HUB")||!SettingsIcon(ControlType.ListItem,"Общие настройки","settings")||
            SettingsIcon(ControlType.Text,"Общие настройки","settings")||SettingsIcon(ControlType.ListItem,"Общие настройки","home")||
            !Title("Logitech G HUB")||Title("Logitech G HUB Installer")||Title("G HUB Settings - Web")||
            !Named("УПРАВЛЕНИЕ ИГРОВОЙ ПОДСВЕТКОЙ",Lighting)||!Named("Allow games & applications to control illumination",Lighting)||

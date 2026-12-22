@@ -3,7 +3,7 @@ param([switch]$InspectSettings,[switch]$Settings,[switch]$Apply,[switch]$Dram,[s
 if (($Settings -or $InspectSettings) -and ($Apply -or $Dram -or $Board) -or ($Settings -and $InspectSettings)) {throw 'Use one mode at a time.'}
 if ($Dram -and $Board) {throw 'Use no target switch for both.'}
 $ErrorActionPreference='Stop'
-'F5 MSI v5 | verified click | 50 s'
+'F5 MSI v6 | verified click | 50 s'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $root=[Windows.Automation.AutomationElement]::RootElement
 $any=[Windows.Automation.Condition]::TrueCondition
@@ -182,14 +182,17 @@ function Get-MsiChannel([string]$channel) {
     return $pattern
 }
 Add-Type -AssemblyName WindowsBase
-if (!('F5MsiClick' -as [type])) {
+if (!('F5MsiClickV6' -as [type])) {
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-public static class F5MsiClick {
+public static class F5MsiClickV6 {
     [StructLayout(LayoutKind.Sequential)] public struct Point {public int X,Y;}
     [StructLayout(LayoutKind.Sequential)] struct Input {
         public uint type;
+        public MouseInput mouse;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct MouseInput {
         public int x,y;
         public uint data,flags,time;
         public UIntPtr extra;
@@ -198,29 +201,35 @@ public static class F5MsiClick {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool GetPhysicalCursorPos(out Point p);
     [DllImport("user32.dll")] public static extern bool SetPhysicalCursorPos(int x,int y);
-    [DllImport("user32.dll")] static extern uint SendInput(uint count,Input[] input,int size);
-    public static bool Click(IntPtr handle,int x,int y) {
+    [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,Input[] input,int size);
+    public static int Size() {return Marshal.SizeOf(typeof(Input));}
+    public static string Click(IntPtr handle,int x,int y) {
         Point p;
-        if(!GetPhysicalCursorPos(out p)||p.X!=x||p.Y!=y||GetForegroundWindow()!=handle)return false;
-        return SendInput(2,new[]{new Input{flags=2},new Input{flags=4}},Marshal.SizeOf(typeof(Input)))==2;
+        if(Size()!=(IntPtr.Size==8?40:28))return "Unexpected INPUT size: "+Size();
+        if(!GetPhysicalCursorPos(out p))return "Cannot read cursor";
+        if(p.X!=x||p.Y!=y)return "Cursor moved: expected "+x+","+y+" actual "+p.X+","+p.Y;
+        if(GetForegroundWindow()!=handle)return "MSI Center lost focus";
+        uint sent=SendInput(2,new[]{new Input{mouse=new MouseInput{flags=2}},new Input{mouse=new MouseInput{flags=4}}},Size());
+        int error=Marshal.GetLastWin32Error();
+        return sent==2?"OK":"SendInput sent="+sent+" size="+Size()+" Win32="+error;
     }
 }
 '@
 }
 function Invoke-MsiSelector($element,[string]$name) {
     $handle=[IntPtr]$w.Current.NativeWindowHandle
-    if ([F5MsiClick]::GetForegroundWindow() -ne $handle) {
-        [void][F5MsiClick]::SetForegroundWindow($handle)
-        for ($i=0;$i -lt 20 -and [F5MsiClick]::GetForegroundWindow() -ne $handle;$i++) {Start-Sleep -Milliseconds 250}
+    if ([F5MsiClickV6]::GetForegroundWindow() -ne $handle) {
+        [void][F5MsiClickV6]::SetForegroundWindow($handle)
+        for ($i=0;$i -lt 20 -and [F5MsiClickV6]::GetForegroundWindow() -ne $handle;$i++) {Start-Sleep -Milliseconds 250}
     }
-    if ([F5MsiClick]::GetForegroundWindow() -ne $handle) {throw 'Bring MSI Center to foreground and retry.'}
+    if ([F5MsiClickV6]::GetForegroundWindow() -ne $handle) {throw 'Bring MSI Center to foreground and retry.'}
     $r=$element.Current.BoundingRectangle
     if ($r.IsEmpty -or $r.Width -lt 6 -or $r.Height -lt 6 -or !$element.Current.IsEnabled) {throw 'Selector not clickable'}
     $x=[int]($r.Left+$r.Width/2)
     $y=[int]($r.Top+$r.Height/2)
-    $old=New-Object 'F5MsiClick+Point'
-    if (![F5MsiClick]::GetPhysicalCursorPos([ref]$old)) {throw 'No cursor'}
-    if (![F5MsiClick]::SetPhysicalCursorPos($x,$y)) {throw 'Cannot move cursor'}
+    $old=New-Object 'F5MsiClickV6+Point'
+    if (![F5MsiClickV6]::GetPhysicalCursorPos([ref]$old)) {throw 'No cursor'}
+    if (![F5MsiClickV6]::SetPhysicalCursorPos($x,$y)) {throw 'Cannot move cursor'}
     try {
         Start-Sleep -Milliseconds 220
         $hit=[Windows.Automation.AutomationElement]::FromPoint([Windows.Point]::new($x,$y))
@@ -232,10 +241,12 @@ function Invoke-MsiSelector($element,[string]$name) {
         }
         if (!$hit -or $d -ge 6 -or $hit.Current.Name -ne $name -or !$hit.Current.IsEnabled) {throw 'Pointer is outside the verified MSI selector'}
         Write-Host "Click: $name"
-        if (![F5MsiClick]::Click($handle,$x,$y)) {throw 'Window or mouse position changed'}
+        $status=[F5MsiClickV6]::Click($handle,$x,$y)
+        if ($status -ne 'OK') {throw $status}
+        Write-Host "Click sent, INPUT=$([F5MsiClickV6]::Size())"
     } finally {
-        $pos=New-Object 'F5MsiClick+Point'
-        if ([F5MsiClick]::GetPhysicalCursorPos([ref]$pos) -and $pos.X -eq $x -and $pos.Y -eq $y) {[void][F5MsiClick]::SetPhysicalCursorPos($old.X,$old.Y)}
+        $pos=New-Object 'F5MsiClickV6+Point'
+        if ([F5MsiClickV6]::GetPhysicalCursorPos([ref]$pos) -and $pos.X -eq $x -and $pos.Y -eq $y) {[void][F5MsiClickV6]::SetPhysicalCursorPos($old.X,$old.Y)}
     }
 }
 function Test-MsiPage([bool]$memory) {

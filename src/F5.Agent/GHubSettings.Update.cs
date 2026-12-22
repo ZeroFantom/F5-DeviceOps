@@ -11,7 +11,7 @@ namespace F5.AgentInternal;
 
 internal static partial class GHubSettings
 {
-    enum UpdateStep { Wait, Settings, Updates, Download, Install, Current, Ambiguous }
+    enum UpdateStep { Wait, Settings, Updates, Check, Download, Install, Current, Ambiguous }
     static readonly string[] UpdatePages=["Обновления","Обновления G HUB","Обновления приложения","Обновления ПО",
         "Updates","Application updates","G HUB updates","Software updates"];
     static readonly string[] SoftwareLabels=["Текущая версия программного обеспечения","Текущая версия ПО","Версия G HUB",
@@ -61,6 +61,8 @@ internal static partial class GHubSettings
         return false;
     }
 
+    static bool CheckButton(string? label,string? id)=>id=="settings-updates-check"&&
+        Named(label,["ПРОВЕРИТЬ, ЕСТЬ ЛИ ОБНОВЛЕНИЯ","Check for updates"]);
     static UpdateStep UpdateControl(ControlType type,string? label,bool toggle)
     {
         if(type==ControlType.Text)return Named(label,UpToDate)?UpdateStep.Current:UpdateStep.Wait;
@@ -116,7 +118,7 @@ internal static partial class GHubSettings
     static bool UpdateDialog(AutomationElement e)=>e.Properties.IsDialog.ValueOrDefault||
         Same(e.Properties.AriaRole.ValueOrDefault,"dialog")||Same(e.Properties.AriaRole.ValueOrDefault,"alertdialog");
 
-    static (UpdateStep Step,AutomationElement? Target) UpdateTarget(AutomationElement root,int pid,bool settings,bool updates,bool downloaded)
+    static (UpdateStep Step,AutomationElement? Target) UpdateTarget(AutomationElement root,int pid,bool settings,bool updates,bool downloaded,bool checkedOnce)
     {
         if(!Available(root,pid)||!Title(root.Name)||UpdateDialog(root)||!Automation.FreeWindowPolicy.SafeRoot(root,pid))
             return (UpdateStep.Ambiguous,null);
@@ -149,6 +151,7 @@ internal static partial class GHubSettings
             }
             if(!e.IsEnabled)continue;
             if(type==ControlType.Button&&!e.Patterns.Toggle.IsSupported){
+                if(!checkedOnce&&!downloaded&&CheckButton(name,e.Properties.AutomationId.ValueOrDefault))matches.Add((UpdateStep.Check,e));
                 if(BannerAction(name)!=UpdateStep.Wait)buttons.Add(e);
                 if(Named(BannerText(name),["Позже","Later","Установить позже","Install later"]))defer.Add(e);
             }
@@ -170,6 +173,7 @@ internal static partial class GHubSettings
             return (action,action==UpdateStep.Wait?null:button);
         }
         var next=NextUpdate(matches.Select(m=>m.Step).ToArray(),settings,updates,downloaded,appScope);
+        if(next==UpdateStep.Wait&&appScope&&matches.Count(m=>m.Step==UpdateStep.Check)==1)next=UpdateStep.Check;
         return (next,matches.FirstOrDefault(m=>m.Step==next).Target);
     }
 
@@ -230,12 +234,12 @@ internal static partial class GHubSettings
                     if(!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))return "hidden";
                     failure="unsupported";
                     using var automation=new UIA3Automation();
-                    bool settings=false,updates=false;
+                    bool settings=false,updates=false,checkedOnce=false;
                     var watch=Stopwatch.StartNew();
                     while(Ready()&&IsWindowVisible(hwnd)&&MainWindow(hwnd,pid)){
                         beforeStep();
                         var root=automation.FromHandle(hwnd);
-                        var (step,target)=UpdateTarget(root,pid,settings,updates,sent!=null);
+                        var (step,target)=UpdateTarget(root,pid,settings,updates,sent!=null,checkedOnce);
                         if(step==UpdateStep.Ambiguous)return sent??"blocked";
                         if(step==UpdateStep.Current)return "current";
                         if(step==UpdateStep.Wait){
@@ -249,7 +253,7 @@ internal static partial class GHubSettings
                         if(sent!=null)LauncherWorkflow.RequireOrdinaryFile(App);
                         using var installFile=sent!=null?File.OpenRead(App):null;
                         if(installFile!=null&&!await VerifiedClient(installFile,sha256,token).ConfigureAwait(false))return "download";
-                        var fresh=UpdateTarget(automation.FromHandle(hwnd),pid,settings,updates,sent!=null);
+                        var fresh=UpdateTarget(automation.FromHandle(hwnd),pid,settings,updates,sent!=null,checkedOnce);
                         if(fresh.Step!=step||fresh.Target==null||!Ready()||!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))
                             return sent??"blocked";
                         target=fresh.Target;
@@ -257,6 +261,7 @@ internal static partial class GHubSettings
                         var name=target.Name;
                         var toggle=target.Patterns.Toggle.IsSupported;
                         if(!Available(target,pid)||(UpdateControl(type,name,toggle)!=step&&
+                           !(step==UpdateStep.Check&&type==ControlType.Button&&!toggle&&CheckButton(name,target.Properties.AutomationId.ValueOrDefault))&&
                            !(step==UpdateStep.Settings&&!toggle&&SettingsIcon(target))&&
                            (type!=ControlType.Button||toggle||BannerAction(name)!=step))||
                            Automation.InstallerConsent.Required(target.Name,Automation.UiaSupport.OptionalId(target)))return sent??"blocked";
@@ -277,6 +282,7 @@ internal static partial class GHubSettings
                             file.Dispose(); // Allow the vendor updater to replace lghub.exe immediately.
                         }
                         if(step==UpdateStep.Download)progress("G HUB · загрузка запрошена. Ждём кнопку установки.");
+                        checkedOnce|=step==UpdateStep.Check;
                         settings|=step==UpdateStep.Settings;
                         updates|=step==UpdateStep.Updates;
                         failure="unsupported";
@@ -297,6 +303,7 @@ internal static partial class GHubSettings
 
     static void UpdateSelfTest()
     {
+        if(!CheckButton("ПРОВЕРИТЬ, ЕСТЬ ЛИ ОБНОВЛЕНИЯ","settings-updates-check")||CheckButton("Check for updates","device"))throw new InvalidOperationException();
         static UpdateStep Button(string label)=>UpdateControl(ControlType.Button,label,false);
         const string download="Последнее обновление доступно для загрузки!",install="Доступна новая версия G HUB.";
         if(BannerStep(download,"ПОЗЖЕ","ЗАГРУЗИТЬ",false)!=UpdateStep.Download||
