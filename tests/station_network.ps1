@@ -37,6 +37,15 @@ $env:F5_ADAPTER=$nic.InterfaceGuid
 $env:F5_PREVIOUS=$null
 $inventory=(Run-TestAction read | ConvertFrom-Json).adapters
 if($inventory.Count -ne 2 -or $inventory[0].linkMbps -ne 0 -or ($inventory[0].linkOptions -join ',') -ne '0,10,100,1000' -or $inventory[1].linkOptions) { throw 'Unexpected inventory' }
+# Windows PowerShell on I226-V reports InterfaceType and no ifType alias.
+$nic.PSObject.Properties.Remove('ifType')
+Add-Member -InputObject $nic -MemberType NoteProperty -Name InterfaceType -Value 6
+$property.ValidRegistryValues += '2500'
+$inventory=(Run-TestAction read | ConvertFrom-Json).adapters
+if(($inventory[0].linkOptions -join ',') -ne '0,10,100,1000') {throw 'Missing Ethernet modes on Windows'}
+$nic.InterfaceType=71
+if((Run-TestAction read | ConvertFrom-Json).adapters[0].linkOptions){throw 'Wi-Fi offered Ethernet modes'}
+$nic.InterfaceType=6
 Run-TestAction link 100
 if($property.RegistryValue[0] -ne '4'){throw 'Wrong link speed'}
 try {Run-TestAction link 400;throw 'Accepted invalid rate'} catch {if($_.Exception.Message -ne 'Unsupported link mode'){throw}}
