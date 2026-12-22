@@ -9,6 +9,15 @@ record ReleaseReport(string Version,string State,string Detail,string? RepairId=
 record ReleaseRepairRequest(string Version,bool Confirm,bool AcceptOriginalRollback,bool AllowOffline=false);
 record ReleaseTarget(string Id,string Version,string State,string Detail,DateTimeOffset Updated,string? RepairId=null,DateTimeOffset? RepairExpires=null);
 sealed class Releases {
+    // Read once at startup, before the first station can poll. Invalid configuration holds distribution.
+    internal static string? ReadPilot(){
+        var path=Path.Combine(AppContext.BaseDirectory,"update-pilot.txt");
+        try{return File.ReadAllText(path).Trim();}
+        catch(FileNotFoundException){return Environment.GetEnvironmentVariable("F5_UPDATE_PILOT_STATION_ID");}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException){return "";}
+    }
+    internal static bool Allowed(string? pilot,string id)=>pilot==null ||
+        (Guid.TryParseExact(pilot,"N",out var parsed)&&parsed!=Guid.Empty&&string.Equals(pilot,id,StringComparison.OrdinalIgnoreCase));
     readonly string root, statePath; readonly object gate=new(); List<ReleaseTarget> targets;
     static readonly JsonSerializerOptions json=new(JsonSerializerDefaults.Web);
     internal static bool ValidVersion(string? v)=>v!=null&&Regex.IsMatch(v,@"\A[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\z")&&Version.TryParse(v,out _);
@@ -141,6 +150,10 @@ sealed class Releases {
 
     /// <summary>Проверяет устойчивость назначений к ошибке записи и повторное чтение с диска.</summary>
     internal static void SelfTest(){
+        var pilot=Guid.NewGuid().ToString("N");
+        if(!Allowed(null,pilot)||!Allowed(pilot.ToUpperInvariant(),pilot)||Allowed("",pilot)||
+           Allowed("bad",pilot)||Allowed(pilot,Guid.NewGuid().ToString("N")))
+            throw new InvalidOperationException("Single-station rollout scope");
         var data=Path.Combine(Path.GetTempPath(),"f5-rollout-test-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(data);
         try{

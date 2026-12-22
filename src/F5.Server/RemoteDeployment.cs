@@ -14,6 +14,7 @@ sealed record RemoteDeployRequest(string Hostname,string? Username,string? Passw
 sealed record DirectRemoteDeployment(string Ip,string Club,string Channel,RemoteDeployRequest Request);
 sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,OperationTracker operations,EventStore events,BootstrapEnrollment bootstrap,SemaphoreSlim single,Database database,Releases releases,BundledStationRelease stationRelease) {
     static readonly string[] Parts=["agent","service","updater"];
+    internal string? UpdatePilot {get;init;}
     // Standalone Server ships a passive client payload; the full kit uses sibling directories.
     internal static string Kit=>LinuxServerPackage.Kit??(Directory.Exists(Path.Combine(AppContext.BaseDirectory,"deployment-kit"))?Path.Combine(AppContext.BaseDirectory,"deployment-kit"):Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..")));
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
@@ -168,6 +169,7 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
         if(proposed.Channel is not ("WinRM HTTPS" or "SSH")||!SshManagement.OnLink(proposed.Ip)||await discovery.RefreshHost(proposed.Ip,proposed.Channel,ctx.RequestAborted) is not {} observed||!string.Equals(observed.Hostname,req.Hostname,StringComparison.OrdinalIgnoreCase))return Results.Conflict(new{error="Автоматическая проверка не подтвердила доступность ПК или имя для выбранного канала."});
         bool overSsh=proposed.Channel=="SSH";
         var update=req.UpdateStationId;
+        if(update!=null&&!Releases.Allowed(UpdatePilot,update))return Results.Conflict(new{error="Включён пилот обновления одной станции."});
         if(update!=null&&(!Guid.TryParseExact(update,"N",out _)||req.UpdaterFingerprint==null||!req.UseClubPolicy||
             !string.IsNullOrEmpty(req.Username)||!string.IsNullOrEmpty(req.Password)||req.AgentUser!=null))
             return Results.BadRequest(new{error="Для подписанного обновления укажите станцию и отпечаток ключа без реквизитов Windows."});
