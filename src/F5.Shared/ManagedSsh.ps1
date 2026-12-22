@@ -43,6 +43,16 @@ function ProtectFile($p){
     foreach($sid in @('S-1-5-18','S-1-5-32-544')){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($sid),'FullControl','Allow'))}
     Set-Acl -LiteralPath $p -AclObject $acl
 }
+function ProtectHostKeys($dir){
+    # ssh-keygen -A can grant the interactive installer account access.
+    # LocalSystem sshd rejects these keys even when the installer's -t succeeds.
+    NoLink $dir
+    foreach($key in (Get-ChildItem -LiteralPath $dir -Force -File -Filter 'ssh_host_*_key')){
+        if($key.Name -cnotmatch '\Assh_host_[a-z0-9_]+_key\z'){continue}
+        NoLink $key.FullName
+        ProtectFile $key.FullName
+    }
+}
 function ProtectDirectory($path){
     $acl=[Security.AccessControl.DirectorySecurity]::new()
     $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)')
@@ -138,6 +148,7 @@ function WriteConfig($p,$ip,$bin){
     [IO.File]::WriteAllText($keys,('from="'+$ip+'" '+$p.publicKey+[Environment]::NewLine),[Text.UTF8Encoding]::new($false));ProtectFile $keys
     & (Join-Path $bin 'ssh-keygen.exe') -A
     if($LASTEXITCODE -ne 0){throw 'Host key generation failed'}
+    ProtectHostKeys $ssh
     & (Join-Path $bin 'sshd.exe') -t -f $cfg
     if($LASTEXITCODE -ne 0){throw 'SSHD configuration invalid'}
 }
