@@ -7,6 +7,11 @@ public sealed class SshSetupException(int stage):IOException(InstallationStatus.
 }
 public enum SshResult {Managed,External,Stopped}
 public static class ManagedSsh {
+    // A parent pwsh may export incompatible Security and Management modules to Windows PowerShell.
+    internal static void UseSystemModules(ProcessStartInfo start){
+        var home=Path.GetDirectoryName(start.FileName)??throw new InvalidDataException("Windows PowerShell path");
+        start.Environment["PSModulePath"]=Path.Combine(home,"Modules");
+    }
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     public static async Task<SshResult> Run(string root,string mode,string? ip,SshProfile? profile,CancellationToken ct){
         if(!OperatingSystem.IsWindows()||mode is not ("install" or "refresh" or "disable")||(mode!="disable"&&!SshManagement.PrivateIp(ip)))throw new InvalidDataException("Invalid SSH operation");
@@ -19,6 +24,7 @@ public static class ManagedSsh {
             :Environment.SystemDirectory;
         var exe=Path.Combine(system,"WindowsPowerShell","v1.0","powershell.exe");
         var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        UseSystemModules(start);
         // Only the fixed embedded resource is code. Keep the profile and all values
         // on stdin. UTF-16 Base64 would exceed CreateProcess's command-line limit.
         foreach(var a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-Command",script})start.ArgumentList.Add(a);
