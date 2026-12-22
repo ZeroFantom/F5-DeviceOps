@@ -10,26 +10,15 @@ internal static class LightingSetup {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
-    static readonly string[] MsiNames=["MSI Center","MSICenter","DCv2"];
-    internal static bool Running(string key){
-        using var owner=Process.GetCurrentProcess();
-        foreach(var name in key=="ghub"?new[]{"lghub"}:MsiNames){
-            var all=Process.GetProcessesByName(name);
-            try{if(all.Any(p=>p.SessionId==owner.SessionId&&!p.HasExited))return true;}
-            finally{foreach(var p in all)p.Dispose();}
-        }
-        return false;
-    }
-
     // Only the vendor's exact Store family in this user's Start menu is eligible.
     static async Task<string?> MsiAppId(CancellationToken ct){
         var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,WorkingDirectory=Environment.SystemDirectory
         };
-        foreach(var arg in new[]{"-NoProfile","-NonInteractive","-Command","Get-StartApps | Where-Object Name -eq 'MSI Center' | Select-Object -ExpandProperty AppID"})info.ArgumentList.Add(arg);
+        foreach(var arg in new[]{"-NoProfile","-NonInteractive","-Command","$a=@(Get-StartApps | Where-Object { $_.AppID -like '9426MICRO-STARINTERNATION.MSICenter_kzh8wxbdkxb8p!*' } | Select-Object -ExpandProperty AppID -Unique); if($a.Count -eq 1){$a[0]}elseif(!$a.Count -and (Get-AppxPackage -Name '9426MICRO-STARINTERNATION.MSICenter' | Where-Object PackageFamilyName -eq '9426MICRO-STARINTERNATION.MSICenter_kzh8wxbdkxb8p')){'9426MICRO-STARINTERNATION.MSICenter_kzh8wxbdkxb8p!App'}"})info.ArgumentList.Add(arg);
         using var p=Process.Start(info)??throw new IOException();
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
         try{
             var output=await p.StandardOutput.ReadToEndAsync(timeout.Token);
             await p.WaitForExitAsync(timeout.Token);
@@ -45,7 +34,7 @@ internal static class LightingSetup {
     internal static void Activate(IntPtr hwnd,Func<bool> verified){
         if(GetForegroundWindow()!=hwnd&&Interactive()&&verified())SetForegroundWindow(hwnd);
     }
-    static async Task<bool> Launch(string key,Func<bool> allowed,CancellationToken ct){
+    internal static async Task<bool> Launch(string key,Func<bool> allowed,CancellationToken ct){
         var hub=key=="ghub";
         var file=new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86}
             .Select(root=>Path.Combine(Environment.GetFolderPath(root),hub?@"LGHUB\lghub.exe":@"MSI\MSI Center\MSI Center.exe"))
@@ -57,7 +46,6 @@ internal static class LightingSetup {
         if(file!=null&&!GuestAppPilot.Signed(file,key))return false;
         ct.ThrowIfCancellationRequested();
         if(!allowed()||!Interactive())return false;
-        RgbLocal.CheckControllers(key);
         if(!GuestUiAutomation.GuestDesktop())
             return DesktopShell.OpenAsDesktopUser(file??(@"shell:AppsFolder\"+appId),allowed);
         var start=new ProcessStartInfo(file??(@"shell:AppsFolder\"+appId)){
@@ -72,27 +60,22 @@ internal static class LightingSetup {
     // A vendor UI belongs to the interactive user, never to the elevated installer.
     internal static async Task StartHubForUpdate(Func<bool> allowed,CancellationToken ct){
         bool Ready()=>allowed()&&Automation.Program.DesktopReady()&&!GuestResources.GameRunning();
-        if(!Ready()||GHubSettings.HasMainWindow())return;
-        if(!await Launch("ghub",Ready,ct))return;
-        for(int i=0;i<40&&Ready()&&!Running("ghub");i++)await Task.Delay(250,ct);
+        if(!Ready())return;
+        using var owner=Process.GetCurrentProcess();
+        var window=GHubSettings.LocateWindow(owner.SessionId);
+        if(!window.Ready&&!window.Blocked)await Launch("ghub",Ready,ct);
     }
 
     static async Task<string> MsiSession(Func<bool> allowed,CancellationToken ct,string? color=null,string? targetKind=null){
         if(!allowed())return "blocked";
-        var hwnd=GuestAppPilot.FindMsi(out var pid);
-        bool opened=hwnd==IntPtr.Zero;
-        if(opened){
-            if(!await Launch("msi",allowed,ct))return "missing";
-            for(int i=0;i<90&&allowed();i++){
-                await Task.Delay(500,ct);
-                hwnd=GuestAppPilot.FindMsi(out pid);
-                if(hwnd==IntPtr.Zero)continue;
-                // DCv2 may replace its splash with a different top-level window.
-                await Task.Delay(10000,ct);
-                if(GuestAppPilot.FindMsi(out var current)==hwnd&&pid==current)break;
-                hwnd=IntPtr.Zero;
-            }
+        bool opened=false;
+        async Task<bool> Start(){
+            opened=true;
+            return await Launch("msi",allowed,ct);
         }
+        var window=await VendorWindow.Wait(GuestAppPilot.FindMsi,Start,allowed,ct);
+        if(window.Blocked)return "windows";
+        var (pid,hwnd,_)=window;
         if(hwnd==IntPtr.Zero||!allowed())return "missing";
         using var app=Process.GetProcessById(pid);
         if(!GuestAppPilot.Trusted(app,"msi",true))return "missing";
@@ -102,7 +85,7 @@ internal static class LightingSetup {
         bool Same()=>!app.HasExited&&GuestAppPilot.MsiWindow(hwnd,pid);
         try{
             if(hidden||minimized){
-                if(!Same()||!allowed()||!ShowWindowAsync(hwnd,4))return "hidden";
+                if(!Same()||!allowed()||!ShowWindowAsync(hwnd,9))return "hidden";
                 for(int i=0;i<40&&(!IsWindowVisible(hwnd)||IsIconic(hwnd));i++)await Task.Delay(150,ct);
                 if(!IsWindowVisible(hwnd)||IsIconic(hwnd))return "hidden";
             }
@@ -142,7 +125,8 @@ internal static class LightingSetup {
         };
         if(navigation!=null)throw new InvalidOperationException(navigation);
         throw new InvalidOperationException(reason+(result switch{
-            "missing" or "hidden"=>" Не удалось открыть окно MSI Center.",
+            "missing" or "hidden"=>" После запроса запуска MSI Center главное окно не появилось. Проверьте установку приложения в текущем профиле Windows.",
+            "windows"=>" Обнаружено несколько активных окон MSI Center. Закройте лишнее окно или диалог.",
             "board-locked"=>" Плата исключена настройками.",
             "memory-locked"=>" Память исключена настройками или занята FURY CTRL.",
             "absent"=>" Вкладка DRAM отсутствует.",
@@ -165,15 +149,7 @@ internal static class LightingSetup {
                 return new("declined","Нужен свободный рабочий стол Windows без запущенной игры.");
             var key=kind=="rgb-setup-ghub"?"ghub":"msi";
             RgbLocal.CheckControllers(key);
-            var running=Running(key);
             if(key=="ghub"){
-                if(!running){
-                    if(!await Launch(key,Allowed,ct))return new("failed","Не найден подписанный G HUB.");
-                    for(int i=0;i<40&&!Running(key);i++)await Task.Delay(250,ct);
-                    if(!Running(key))return new("failed","Запуск G HUB не подтверждён.");
-                    await Task.Delay(10000,ct);
-                    if(!Allowed()||!Interactive()||!Running(key))return new("failed","G HUB недоступен после запуска.");
-                }
                 var result=await GHubSettings.ApplyAsync(Allowed,ct,true);
                 if(result.Ok)Lighting.ReleaseMouse();
                 return new(result.Ok?"completed":"failed",result.Message);

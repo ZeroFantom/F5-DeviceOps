@@ -211,121 +211,115 @@ internal static partial class GHubSettings
             if(!Automation.Program.DesktopReady())return "locked";
             if(GuestResources.GameRunning())return "game";
             using var self=Process.GetCurrentProcess();
-            // Allow time for the unelevated Agent to activate the client.
-            for(int i=0;i<30&&!LightingSetup.Running("ghub");i++){
-                if(!Automation.Program.DesktopReady())return "locked";
-                if(GuestResources.GameRunning())return "game";
-                await Task.Delay(500,token).ConfigureAwait(false);
+            LauncherWorkflow.RequireOrdinaryFile(App);
+            using var file=File.OpenRead(App);
+            if(!await VerifiedClient(file,sha256,token).ConfigureAwait(false))return "unverified";
+            bool Allowed()=>!token.IsCancellationRequested&&LightingSetup.Interactive();
+            bool Check(){beforeStep();return Allowed();}
+            Task<bool> ActivateClient(){
+                progress("G HUB · запуск приложения через Проводник пользователя. Ожидаем главное окно.");
+                return Task.FromResult(DesktopShell.OpenAsDesktopUser(App,Check));
             }
-            var processes=Process.GetProcessesByName("lghub");
+            // The desktop Agent gets first chance. If UAC interrupted it, request
+            // the verified client via Explorer, never as the elevated installer.
+            var window=await VendorWindow.Wait(()=>LocateWindow(self.SessionId),ActivateClient,Check,token,grace:20);
+            if(window.Blocked)return "windows";
+            if(!window.Ready)return "hidden";
+            using var app=Process.GetProcessById(window.Pid);
+            var hwnd=window.Handle;
+            var pid=app.Id;
+            bool SameClient()=>ProcessMatches(app,self.SessionId)&&LocateWindow(self.SessionId)==window;
+            bool Ready()=>!token.IsCancellationRequested&&Automation.Program.DesktopReady()&&SameClient();
+            // This fixed update flow is bound to the exact Logitech client, signed and
+            // digest-checked above. Free recordings still require a non-elevated target.
+            if(!Ready())return Automation.Program.DesktopReady()?"changed":"locked";
+            if(GuestResources.GameRunning())return "game";
+            const int Restore=9,MinimizeNoActivate=7,Hide=0;
+            bool hidden=!IsWindowVisible(hwnd),minimized=IsIconic(hwnd);
+            beforeStep();
+            if((hidden||minimized)&&!ShowWindowAsync(hwnd,Restore))return "hidden";
             try{
-                var clients=processes.Where(p=>!p.HasExited&&p.SessionId==self.SessionId).ToDictionary(p=>p.Id);
-                if(clients.Count==0)return "not-running";
-                if(clients.Values.Any(p=>!ProcessMatches(p,self.SessionId)))return "unverified";
-                LauncherWorkflow.RequireOrdinaryFile(App);
-                using var file=File.OpenRead(App);
-                if(!await VerifiedClient(file,sha256,token).ConfigureAwait(false))return "unverified";
-
-                var (app,hwnd,blocked)=UpdateWindow(clients);
-                for(int i=0;i<40&&(app==null||blocked);i++){
-                    await Task.Delay(500,token).ConfigureAwait(false);
-                    (app,hwnd,blocked)=UpdateWindow(clients);
-                }
-                if(blocked)return "windows";
-                if(app==null)return "hidden";
-                var pid=app.Id;
-                bool SameClient()=>ProcessMatches(app,self.SessionId)&&UpdateWindow(clients)==(app,hwnd,false);
-                bool Ready()=>!token.IsCancellationRequested&&Automation.Program.DesktopReady()&&SameClient();
-                // This fixed update flow is bound to the exact Logitech client, signed and
-                // digest-checked above. Free recordings still require a non-elevated target.
-                if(!Ready())return Automation.Program.DesktopReady()?"changed":"locked";
-                if(GuestResources.GameRunning())return "game";
-                const int ShowNoActivate=4,MinimizeNoActivate=7,Hide=0;
-                bool hidden=!IsWindowVisible(hwnd),minimized=IsIconic(hwnd);
-                beforeStep();
-                if((hidden||minimized)&&!ShowWindowAsync(hwnd,ShowNoActivate))return "hidden";
-                try{
-                    for(int i=0;i<20&&(!IsWindowVisible(hwnd)||IsIconic(hwnd));i++)
-                        await Task.Delay(100,token).ConfigureAwait(false);
-                    if(!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))return "hidden";
-                    LightingSetup.Activate(hwnd,Ready);
-                    failure="unsupported";
-                    using var automation=new UIA3Automation();
-                    bool settings=false,updates=false,checkedOnce=false;
-                    var watch=Stopwatch.StartNew();
-                    while(Ready()&&IsWindowVisible(hwnd)&&MainWindow(hwnd,pid)){
-                        beforeStep();
-                        var root=automation.FromHandle(hwnd);
-                        var (step,target)=UpdateTarget(root,pid,settings,updates,sent!=null,checkedOnce);
-                        if(step==UpdateStep.Ambiguous){
-                            // Chromium briefly exposes both pages during navigation.
-                            if(watch.Elapsed>=TimeSpan.FromSeconds(10))return sent??"ambiguous";
-                            await Task.Delay(400,token).ConfigureAwait(false);
-                            continue;
-                        }
-                        if(step==UpdateStep.Current)return "current";
-                        if(step==UpdateStep.Wait||step==UpdateStep.Settings&&watch.Elapsed<TimeSpan.FromSeconds(4)){
-                            if(sent==null&&watch.Elapsed>TimeSpan.FromSeconds(settings||updates?15:45))return "unsupported";
-                            await Task.Delay(sent==null?250:800,token).ConfigureAwait(false);
-                            continue;
-                        }
-                        if(target==null)return sent??"ambiguous";
-                        if(GuestResources.GameRunning())return sent??"game";
-                        // A downloaded update may already have replaced the client. Never retarget
-                        // a restarted process, even if its window looks identical.
-                        if(sent!=null)LauncherWorkflow.RequireOrdinaryFile(App);
-                        using var installFile=sent!=null?File.OpenRead(App):null;
-                        if(installFile!=null&&!await VerifiedClient(installFile,sha256,token).ConfigureAwait(false))return "download";
-                        var fresh=UpdateTarget(automation.FromHandle(hwnd),pid,settings,updates,sent!=null,checkedOnce);
-                        if(fresh.Step!=step||fresh.Target==null||!Ready()||!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))
-                            return sent??(Automation.Program.DesktopReady()?"changed":"locked");
-                        target=fresh.Target;
-                        var type=target.ControlType;
-                        var name=target.Name;
-                        var toggle=target.Patterns.Toggle.IsSupported;
-                        if(!Available(target,pid)||(UpdateControl(type,name,toggle)!=step&&
-                           !(step==UpdateStep.Check&&type==ControlType.Button&&!toggle&&CheckButton(name,target.Properties.AutomationId.ValueOrDefault))&&
-                           !(step==UpdateStep.Settings&&!toggle&&SettingsIcon(target))&&
-                           (type!=ControlType.Button||toggle||BannerAction(name)!=step))||
-                           Automation.InstallerConsent.Required(target.Name,Automation.UiaSupport.OptionalId(target)))return sent??"ambiguous";
-                        failure="uncertain";
-                        if((target.ControlType==ControlType.Button||target.ControlType==ControlType.ListItem&&step is UpdateStep.Settings or UpdateStep.Updates)&&target.Patterns.Invoke.IsSupported){
-                            var invoke=target.Patterns.Invoke.Pattern;
-                            token.ThrowIfCancellationRequested();beforeStep();
-                            try{invoke.Invoke();}
-                            catch when(step==UpdateStep.Download&&app.HasExited){sent="download";return sent;}
-                        }else if((step is UpdateStep.Settings or UpdateStep.Updates)&&target.Patterns.SelectionItem.IsSupported){
-                            var selection=target.Patterns.SelectionItem.Pattern;
-                            token.ThrowIfCancellationRequested();beforeStep();
-                            selection.Select();
-                        }else return sent??"unsupported";
-                        if(step==UpdateStep.Install){sent="install";return sent;}
-                        if(step==UpdateStep.Download){
-                            sent="download";
-                            file.Dispose(); // Allow the vendor updater to replace lghub.exe immediately.
-                        }
-                        if(step==UpdateStep.Download)progress("G HUB · загрузка запрошена. Ждём кнопку установки.");
-                        checkedOnce|=step==UpdateStep.Check;
-                        settings|=step==UpdateStep.Settings;
-                        updates|=step==UpdateStep.Updates;
-                        failure="unsupported";
-                        watch.Restart();
-                        await Task.Delay(2000,token).ConfigureAwait(false);
+                for(int i=0;i<20&&(!IsWindowVisible(hwnd)||IsIconic(hwnd));i++)
+                    await Task.Delay(100,token).ConfigureAwait(false);
+                if(!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))return "hidden";
+                LightingSetup.Activate(hwnd,Ready);
+                failure="unsupported";
+                using var automation=new UIA3Automation();
+                bool settings=false,updates=false,checkedOnce=false;
+                var watch=Stopwatch.StartNew();
+                while(Ready()&&IsWindowVisible(hwnd)&&MainWindow(hwnd,pid)){
+                    beforeStep();
+                    var root=automation.FromHandle(hwnd);
+                    var (step,target)=UpdateTarget(root,pid,settings,updates,sent!=null,checkedOnce);
+                    if(step==UpdateStep.Ambiguous){
+                        // Chromium briefly exposes both pages during navigation.
+                        if(watch.Elapsed>=TimeSpan.FromSeconds(10))return sent??"ambiguous";
+                        await Task.Delay(400,token).ConfigureAwait(false);
+                        continue;
                     }
-                    return sent??(Automation.Program.DesktopReady()?"changed":"locked");
-                }finally{
-                    // Avoid hiding a dialog or a window that the user has since activated.
-                    if((hidden||minimized)&&SameClient()&&IsWindowVisible(hwnd)&&MainWindow(hwnd,pid)&&
-                       GuestUiAutomation.ForegroundPid()!=pid)ShowWindowAsync(hwnd,hidden?Hide:MinimizeNoActivate);
+                    if(step==UpdateStep.Current)return "current";
+                    if(step==UpdateStep.Wait||step==UpdateStep.Settings&&watch.Elapsed<TimeSpan.FromSeconds(4)){
+                        if(sent==null&&watch.Elapsed>TimeSpan.FromSeconds(settings||updates?15:45))return "unsupported";
+                        await Task.Delay(sent==null?250:800,token).ConfigureAwait(false);
+                        continue;
+                    }
+                    if(target==null)return sent??"ambiguous";
+                    if(GuestResources.GameRunning())return sent??"game";
+                    // A downloaded update may already have replaced the client. Never retarget
+                    // a restarted process, even if its window looks identical.
+                    if(sent!=null)LauncherWorkflow.RequireOrdinaryFile(App);
+                    using var installFile=sent!=null?File.OpenRead(App):null;
+                    if(installFile!=null&&!await VerifiedClient(installFile,sha256,token).ConfigureAwait(false))return "download";
+                    var fresh=UpdateTarget(automation.FromHandle(hwnd),pid,settings,updates,sent!=null,checkedOnce);
+                    if(fresh.Step!=step||fresh.Target==null||!Ready()||!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))
+                        return sent??(Automation.Program.DesktopReady()?"changed":"locked");
+                    target=fresh.Target;
+                    var type=target.ControlType;
+                    var name=target.Name;
+                    var toggle=target.Patterns.Toggle.IsSupported;
+                    if(!Available(target,pid)||(UpdateControl(type,name,toggle)!=step&&
+                       !(step==UpdateStep.Check&&type==ControlType.Button&&!toggle&&CheckButton(name,target.Properties.AutomationId.ValueOrDefault))&&
+                       !(step==UpdateStep.Settings&&!toggle&&SettingsIcon(target))&&
+                       (type!=ControlType.Button||toggle||BannerAction(name)!=step))||
+                       Automation.InstallerConsent.Required(target.Name,Automation.UiaSupport.OptionalId(target)))return sent??"ambiguous";
+                    failure="uncertain";
+                    if((target.ControlType==ControlType.Button||target.ControlType==ControlType.ListItem&&step is UpdateStep.Settings or UpdateStep.Updates)&&target.Patterns.Invoke.IsSupported){
+                        var invoke=target.Patterns.Invoke.Pattern;
+                        token.ThrowIfCancellationRequested();beforeStep();
+                        try{invoke.Invoke();}
+                        catch when(step==UpdateStep.Download&&app.HasExited){sent="download";return sent;}
+                    }else if((step is UpdateStep.Settings or UpdateStep.Updates)&&target.Patterns.SelectionItem.IsSupported){
+                        var selection=target.Patterns.SelectionItem.Pattern;
+                        token.ThrowIfCancellationRequested();beforeStep();
+                        selection.Select();
+                    }else return sent??"unsupported";
+                    if(step==UpdateStep.Install){sent="install";return sent;}
+                    if(step==UpdateStep.Download){
+                        sent="download";
+                        file.Dispose(); // Allow the vendor updater to replace lghub.exe immediately.
+                    }
+                    if(step==UpdateStep.Download)progress("G HUB · загрузка запрошена. Ждём кнопку установки.");
+                    checkedOnce|=step==UpdateStep.Check;
+                    settings|=step==UpdateStep.Settings;
+                    updates|=step==UpdateStep.Updates;
+                    failure="unsupported";
+                    watch.Restart();
+                    await Task.Delay(2000,token).ConfigureAwait(false);
                 }
-            }finally{foreach(var p in processes)p.Dispose();}
+                return sent??(Automation.Program.DesktopReady()?"changed":"locked");
+            }finally{
+                // Avoid hiding a dialog or a window that the user has since activated.
+                if((hidden||minimized)&&SameClient()&&IsWindowVisible(hwnd)&&MainWindow(hwnd,pid)&&
+                   GuestUiAutomation.ForegroundPid()!=pid)ShowWindowAsync(hwnd,hidden?Hide:MinimizeNoActivate);
+            }
         }catch(Automation.InstallerCancellation.ReviewRequired){throw;}
-        catch(OperationCanceledException){return sent??"timeout";}
+        catch(OperationCanceledException){return sent??(!Automation.Program.DesktopReady()?"locked":GuestResources.GameRunning()?"game":"timeout");}
         catch{return sent??failure;}
     }
 
     static void UpdateSelfTest()
     {
+        VendorWindow.SelfTest();
         if(ObstructsClient(false,true,true,64,64)||ObstructsClient(false,true,false,0,0)||
            !ObstructsClient(true,true,true,20,20)||!ObstructsClient(false,true,false,600,400)||
            !ObstructsClient(false,false,false,0,0))throw new Exception("G HUB helper window classification");

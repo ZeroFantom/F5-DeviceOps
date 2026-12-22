@@ -48,7 +48,7 @@ static partial class VendorUpdates {
             return $"Logitech G HUB {before}. Приложение сообщает, что обновлений нет.";
         }
         if(code is not ("download" or "install" or "uncertain"))throw new IOException(code switch{
-            "not-running" or "hidden"=>"Откройте G HUB на станции и повторите обновление. Окно приложения недоступно.",
+            "not-running" or "hidden"=>"После запроса запуска главное окно G HUB не появилось. Проверьте Проводник и установку клиента в профиле Windows.",
             "unverified"=>"Не удалось подтвердить подпись, путь или версию файла Logitech G HUB. Обновление не запущено.",
             "locked"=>"Разблокируйте рабочий стол Windows на станции.",
             "game"=>"На станции обнаружена игра. Завершите её перед обновлением G HUB.",
