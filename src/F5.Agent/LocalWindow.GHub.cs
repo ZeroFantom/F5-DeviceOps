@@ -16,24 +16,6 @@ internal sealed partial class LocalWindow {
         if(rgbWatch!=null){rgbWatch=rgbWatch with{GhubSettings=hubStatus};rgbSent=default;}
     }
 
-    DateTimeOffset checkVendorsAfter;
-    DateTimeOffset retryMsiAfter;
-    async Task CheckLightingApps(PollResponse? data){
-        bool Allowed()=>RemoteReady&&!exiting&&active==null&&serviceJob==null&&!guest.HasGuestSession&&!guest.ActionRunning&&
-            !testing&&!desktopJobPending&&!remoteJobPending&&transfers?.Working!=true&&work==null&&replay is not {IsCompleted:false};
-        if(data is not {Job:null,Inspection:null,Recording:null,ServiceJob:null}||localBusy||!Allowed()||
-           DateTimeOffset.UtcNow<checkVendorsAfter||rgbRecovery.Armed)return;
-        checkVendorsAfter=DateTimeOffset.UtcNow.AddSeconds(45);
-        if(DateTimeOffset.UtcNow<retryMsiAfter||!DesktopShell.Idle()||!GuestUiAutomation.GuestDesktop())return;
-        localBusy=true;
-        try{
-            if(LightingSetup.Running("msi"))return;
-            retryMsiAfter=DateTimeOffset.UtcNow.AddMinutes(10);
-            await Task.Run(()=>LightingSetup.StartMissing("msi",Allowed,lifetime.Token));
-        }catch(Exception e) when(e is not OutOfMemoryException){if(!exiting)WriteLog("RGB · msi · "+e.GetType().Name);}
-        finally{localBusy=false;}
-    }
-
     async Task ApplyGHubDefaults(PollResponse? data){
         if(data is not {Job:null,Inspection:null,Recording:null,ServiceJob:null}||!RemoteReady||
            localBusy||replay is {IsCompleted:false}||active!=null||work!=null||testing||desktopJobPending||transfers?.Working==true||

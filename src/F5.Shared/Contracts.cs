@@ -77,10 +77,7 @@ public static class MaintenanceJobs {
     public static bool Fix(string? kind)=>kind==BrowserRollback||GameNetwork(kind)||BootHealth(kind)||StorageHealth(kind)||Servicing(kind)||WindowsHealth(kind)||NetworkFix(kind)||PackageStage(kind)||kind is "fix-browser-privacy" or "fix-apex-diagnose";
     public static bool Privileged(string kind) => kind==Faceit || NetworkStop(kind) || DesktopApps.Valid(kind) || kind==PreparationRecheck || Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
     public const string MsiBoard="rgb-msi-board",MsiRam="rgb-msi-dram",MsiBoth="rgb-msi-both";
-    public const string MsiBoardBg=MsiBoard+"-bg",MsiRamBg=MsiRam+"-bg",MsiBothBg=MsiBoth+"-bg";
-    public static bool MsiBackground(string? kind)=>kind is MsiBoardBg or MsiRamBg or MsiBothBg;
-    public static bool MsiColor(string? kind)=>kind is MsiBoard or MsiRam or MsiBoth||MsiBackground(kind);
-    public static string? MsiZone(string? kind)=>MsiBackground(kind)?kind![..^3]:kind;
+    public static bool MsiColor(string? kind)=>kind is MsiBoard or MsiRam or MsiBoth;
     public static bool LightingSetup(string? kind)=>kind is "rgb-setup-ghub" or "rgb-setup-msi";
     public static bool SignalRgb(string? kind)=>kind is "rgb-signal-on" or "rgb-signal-off" or "rgb-signal-brightness";
     public static bool Valid(string? kind, string? color) => MaintenanceCommandCatalog.Valid(kind,color);
@@ -144,7 +141,7 @@ public record RgbWatch(DateTimeOffset At,RgbProcess[] Processes,OpenRgbDevice[]?
     GHubLightingStatus? GhubSettings=null,bool SetupAvailable=false);
 public static class RgbControllers {
     public static readonly string[] Keys=["ghub","msi","signalrgb","fury-ctrl","openrgb"];
-    static bool ValidSdks(RgbSdkReport[]? rows)=>rows==null||rows.Length==2&&
+    static bool ValidSdks(RgbSdkReport[]? rows)=>rows==null||rows.Length is 1 or 2&&rows.Any(r=>r?.Key=="ghub")&&
         rows.All(r=>r!=null&&(!r.RuntimeMissing||r.Key=="ghub")&&r.Key is "ghub" or "msi"&&r.Version is {Length:>0 and <=24}&&Version.TryParse(r.Version,out _)&&
             r.State is "installed" or "manual" or "cached" or "missing" or "damaged" or "setup-required" or "unavailable")&&
         rows.Select(x=>x.Key).Distinct().Count()==rows.Length;

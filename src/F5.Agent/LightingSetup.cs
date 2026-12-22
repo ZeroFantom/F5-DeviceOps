@@ -8,7 +8,6 @@ namespace F5.AgentInternal;
 internal static class LightingSetup {
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd,int command);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     static readonly string[] MsiNames=["MSI Center","MSICenter","DCv2"];
@@ -41,9 +40,8 @@ internal static class LightingSetup {
     internal static bool ValidAppId(string id)=>Regex.IsMatch(id,@"\A9426MICRO-STARINTERNATION\.MSICenter_kzh8wxbdkxb8p![A-Za-z0-9.\-]{1,64}\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
 
     static bool Idle()=>GuestUiAutomation.GuestDesktop()&&DesktopShell.Idle();
-    static async Task<bool> Launch(string key,bool background,Func<bool> allowed,CancellationToken ct,bool explicitRequest=false){
+    static async Task<bool> Launch(string key,Func<bool> allowed,CancellationToken ct,bool explicitRequest=false){
         var hub=key=="ghub";
-        if(hub&&background)return false;
         var file=new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86}
             .Select(root=>Path.Combine(Environment.GetFolderPath(root),hub?@"LGHUB\lghub.exe":@"MSI\MSI Center\MSI Center.exe"))
             .FirstOrDefault(path=>Path.IsPathFullyQualified(path)&&File.Exists(path));
@@ -55,10 +53,9 @@ internal static class LightingSetup {
         ct.ThrowIfCancellationRequested();
         if(!allowed()||(!explicitRequest&&!Idle()))return false;
         RgbLocal.CheckControllers(key);
-        if(background&&Running(key))return true;
         var start=new ProcessStartInfo(file??(@"shell:AppsFolder\"+appId)){
             UseShellExecute=file==null,WorkingDirectory=file==null?Environment.SystemDirectory:Path.GetDirectoryName(file)!,
-            WindowStyle=background?ProcessWindowStyle.Minimized:ProcessWindowStyle.Normal
+            WindowStyle=ProcessWindowStyle.Normal
         };
 
         using var child=Process.Start(start);
@@ -69,49 +66,16 @@ internal static class LightingSetup {
     internal static async Task StartHubForUpdate(Func<bool> allowed,CancellationToken ct){
         bool Ready()=>allowed()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
         if(!Ready()||Running("ghub"))return;
-        if(!await Launch("ghub",false,Ready,ct,true))return;
+        if(!await Launch("ghub",Ready,ct,true))return;
         for(int i=0;i<40&&Ready()&&!Running("ghub");i++)await Task.Delay(250,ct);
-    }
-
-    // Only use Close for our own new window after reading back the vendor's tray option.
-    static async Task ParkMsi(Process app,IntPtr hwnd,Func<bool> allowed,CancellationToken ct){
-        var pid=app.Id;
-        if(!allowed()||!Idle())return;
-        var tray=false;
-        try{
-            tray=await GuestUiaIsolation.ConfigureLighting(app,hwnd,()=>allowed()&&Idle(),ct,true,true)=="ready";
-        }catch(Exception e) when(e is not OutOfMemoryException){ /* Minimize when UIA is unavailable. */ }
-        if(!allowed()||app.HasExited)return;
-        if(!Idle()||GuestAppPilot.Active("msi",out var current)!=hwnd||current!=pid)return;
-        var frame=GetForegroundWindow();
-        if(frame!=IntPtr.Zero&&GuestAppPilot.Active("msi",out current)==hwnd&&current==pid)
-        {
-            const uint Close=0x0010;
-            if(!tray||!PostMessageW(frame,Close,IntPtr.Zero,IntPtr.Zero))ShowWindowAsync(frame,7);
-        }
-    }
-
-    internal static async Task StartMissing(string key,Func<bool> allowed,CancellationToken ct){
-        if(key!="msi"||!allowed()||Running(key)||!Idle())return;
-        if(!await Launch(key,true,allowed,ct))return;
-        for(var i=0;i<32&&allowed();i++){
-            await Task.Delay(250,ct);
-            var hwnd=GuestAppPilot.Active("msi",out var pid);
-            if(hwnd==IntPtr.Zero)continue;
-            using var app=Process.GetProcessById(pid);
-            if(GuestAppPilot.Trusted(app,"msi",true))await ParkMsi(app,hwnd,allowed,ct);
-            return;
-        }
     }
 
     static async Task<string> MsiSession(Func<bool> allowed,CancellationToken ct,string? color=null,string? targetKind=null){
         if(!allowed())return "blocked";
         var hwnd=GuestAppPilot.FindMsi(out var pid);
         bool opened=hwnd==IntPtr.Zero;
-        bool background=MaintenanceJobs.MsiBackground(targetKind);
-        if(opened&&background)return "background-missing";
         if(opened){
-            if(!await Launch("msi",false,allowed,ct,targetKind!=null))return "missing";
+            if(!await Launch("msi",allowed,ct,true))return "missing";
             for(int i=0;i<90&&allowed();i++){
                 await Task.Delay(500,ct);
                 hwnd=GuestAppPilot.FindMsi(out pid);
@@ -126,11 +90,6 @@ internal static class LightingSetup {
         using var app=Process.GetProcessById(pid);
         if(!GuestAppPilot.Trusted(app,"msi",true))return "missing";
         bool hidden=!IsWindowVisible(hwnd),minimized=IsIconic(hwnd);
-        if(background){
-            if(!MsiSettings.BackgroundWindow(hwnd,pid))return "background-visible";
-            return await GuestUiaIsolation.ConfigureLighting(app,hwnd,()=>allowed()&&!app.HasExited&&MsiSettings.BackgroundWindow(hwnd,pid),
-                ct,msi:true,color:color,targetKind:targetKind);
-        }
         var previous=GetForegroundWindow();
         var cursor=FlaUI.Core.Input.Mouse.Position;
         bool Same()=>!app.HasExited&&GuestAppPilot.MsiWindow(hwnd,pid);
@@ -146,8 +105,7 @@ internal static class LightingSetup {
             if((hidden||minimized)&&Same()&&(GetForegroundWindow()!=hwnd||
                 previous!=hwnd&&color!=null&&FlaUI.Core.Input.Mouse.Position==cursor))ShowWindowAsync(hwnd,hidden?0:7);
             else if(opened&&allowed()&&Same()){
-                if(Idle()&&GuestAppPilot.Active("msi",out var current)==hwnd&&current==pid)await ParkMsi(app,hwnd,allowed,ct);
-                else ShowWindowAsync(hwnd,7);
+                ShowWindowAsync(hwnd,7);
             }
         }
     }
@@ -156,32 +114,25 @@ internal static class LightingSetup {
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var ct=limit.Token;
         // The verified device click updates Windows' last-input clock itself.
-        // Check the idle threshold at admission and retain the live session/game guards.
+        // Retain the live session/game guards.
         bool Allowed()=>!ct.IsCancellationRequested&&permitted()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
-        if(!Allowed()||targetKind==null&&!DesktopShell.Idle())throw new InvalidOperationException(reason+" Нужен свободный сеанс без гостя и игры."+(targetKind==null?" Для автоматического режима нужны две минуты без ввода.":""));
+        if(!Allowed())throw new InvalidOperationException(reason+" Нужен свободный сеанс без запущенной игры.");
         RgbLocal.CheckControllers("msi");
         var result=await MsiSession(Allowed,ct,color,targetKind);
         if(result=="board")return $"MSI Center · MB · {color}. Поля проверены.";
         if(result=="memory")return $"MSI Center · DRAM · {color}. Поля проверены.";
-        if(MaintenanceJobs.MsiZone(targetKind)==MaintenanceJobs.MsiBoth&&result is "board-only" or "board-absent")result="board-incomplete";
+        if(targetKind==MaintenanceJobs.MsiBoth&&result is "board-only" or "board-absent")result="board-incomplete";
         if(result=="board-memory")return $"MSI Center · MB и DRAM · {color}. Поля проверены после применения.";
         if(result=="board-only")return $"MSI Center · MB · {color}. Память исключена настройками или зарезервирована для FURY CTRL.";
         if(result=="board-absent")return $"MSI Center · MB · {color}. Вкладка DRAM отсутствует.";
         if(result=="board-incomplete")throw new InvalidOperationException($"MSI Center · MB · {color} применён. Память DRAM не подтверждена.");
         string? navigation=result switch{
-            "empty-tree" when MaintenanceJobs.MsiBackground(targetKind)=>"MSI Center работает, но в трее нет доступных элементов Mystic Light. Фоновая команда не выполнена.",
             "empty-tree" or "navigation"=>"В окне MSI Center не найдены элементы навигации.",
             "features" or "module"=>"Не удалось открыть «Функции → Mystic Light». Проверьте установку модуля.",
             "tabs"=>"В Mystic Light после выбора профиля не появились кнопки устройств.",
             _=>null
         };
         if(navigation!=null)throw new InvalidOperationException(navigation);
-        if(MaintenanceJobs.MsiBackground(targetKind)&&result is not ("board-locked" or "memory-locked" or "absent"))
-            throw new InvalidOperationException(result switch{
-                "background-missing"=>"Окно MSI Center недоступно. Фоновая команда не открывает интерфейс.",
-                "background-visible"=>"Сверните MSI Center или отправьте его в трей перед фоновой командой.",
-                _=>$"MSI Center не подтвердил фоновую операцию ({result}). Проверьте профиль и попробуйте видимый режим."
-            });
         throw new InvalidOperationException(reason+(result switch{
             "missing" or "hidden"=>" Не удалось открыть окно MSI Center.",
             "board-locked"=>" Плата исключена настройками.",
@@ -203,22 +154,17 @@ internal static class LightingSetup {
         bool Allowed()=>!ct.IsCancellationRequested&&permitted();
         try{
             if(!MaintenanceJobs.LightingSetup(kind)||!Allowed()||!Idle())
-                return new("declined","Нужен свободный рабочий стол Windows без гостя и игры после двух минут бездействия.");
+                return new("declined","Нужен свободный рабочий стол Windows без запущенной игры после двух минут бездействия.");
             var key=kind=="rgb-setup-ghub"?"ghub":"msi";
             RgbLocal.CheckControllers(key);
             var running=Running(key);
             if(key=="ghub"){
-                var state=GHubPreferences.Check(()=>Allowed()&&Idle());
                 if(!running){
-                    if(!await Launch(key,false,Allowed,ct))return new("failed","Не найден подписанный G HUB.");
+                    if(!await Launch(key,Allowed,ct))return new("failed","Не найден подписанный G HUB.");
                     for(int i=0;i<40&&!Running(key);i++)await Task.Delay(250,ct);
                     if(!Running(key))return new("failed","Запуск G HUB не подтверждён.");
                     await Task.Delay(10000,ct);
                     if(!Allowed()||!Idle()||!Running(key))return new("failed","G HUB недоступен после запуска.");
-                }
-                if(state is GHubPreferences.State.Applied or GHubPreferences.State.Matches){
-                    Lighting.ReleaseMouse();
-                    return new("completed","G HUB работает. Управление подсветкой включено, постоянный профиль отключён.");
                 }
                 var result=await GHubSettings.ApplyAsync(Allowed,ct,true);
                 if(result.Ok)Lighting.ReleaseMouse();

@@ -14,22 +14,20 @@ internal static partial class MsiSettings {
         "Mystic Light will overwrite third party RGB software after system restart"];
     static readonly string[] Tab=["Tab Mystic Light Setting","Настройка Mystic Light","Настройки Mystic Light","Mystic Light Setting","Mystic Light Settings"];
     static bool Named(string? label,string[] names)=>label!=null&&names.Contains(label.ReplaceLineEndings(" ").Trim().TrimEnd('.'),StringComparer.OrdinalIgnoreCase);
-    internal static string Configure(int pid,long started,IntPtr hwnd,Func<bool> allowed,CancellationToken ct,bool tray,string? color=null,string? targetKind=null){
+    internal static string Configure(int pid,long started,IntPtr hwnd,Func<bool> allowed,CancellationToken ct,string? color=null,string? targetKind=null){
         try{
             using var app=Process.GetProcessById(pid);
             if(!GuestAppPilot.Trusted(app,"msi",true))return "unsupported";
-            bool background=MaintenanceJobs.MsiBackground(targetKind);
-            targetKind=MaintenanceJobs.MsiZone(targetKind);
             void Guard(){
                 ct.ThrowIfCancellationRequested();
-                if(!allowed()||background&&!BackgroundWindow(hwnd,pid)||app.HasExited||app.StartTime.ToUniversalTime().Ticks!=started||
+                if(!allowed()||app.HasExited||app.StartTime.ToUniversalTime().Ticks!=started||
                     (GuestAppPilot.Active("msi",out var owner)!=hwnd||owner!=pid)&&!GuestAppPilot.MsiWindow(hwnd,pid))throw new OperationCanceledException();
             }
             Guard();
             using var automation=new UIA3Automation();
             var root=automation.FromHandle(hwnd);
             bool Matches(AutomationElement e,string[] labels,bool toggle){
-                if(e.Properties.ProcessId.ValueOrDefault!=pid||!e.IsEnabled||!background&&e.IsOffscreen||e.Properties.IsPassword.ValueOrDefault||
+                if(e.Properties.ProcessId.ValueOrDefault!=pid||!e.IsEnabled||e.IsOffscreen||e.Properties.IsPassword.ValueOrDefault||
                    toggle!=e.Patterns.Toggle.IsSupported)return false;
                 if(!toggle&&!e.Patterns.SelectionItem.IsSupported&&!e.Patterns.Invoke.IsSupported)return false;
                 if(labels==Master&&e.Properties.AutomationId.ValueOrDefault=="cb_MysticLight_OnOff"&&Named(e.Name,["Global switch"]))return true;
@@ -69,15 +67,6 @@ internal static partial class MsiSettings {
                 }
                 return false;
             }
-            if(tray){
-                string[] minimize=["Кнопка «Закрыть» должна свернуть MSI Center на панель задач",
-                    "Кнопка «Закрыть» должна свернуть MSI Center на панель задач.",
-                    "Minimize MSI Center to system tray when closing","Minimize MSI Center to tray when closing"];
-                if(Find(minimize,true)==null)Navigate(["Настройки","Settings"]);
-                if(!Set(minimize,ToggleState.On))return "unsupported";
-                Guard();
-                return "ready";
-            }
             bool Wait(Func<bool> ready){
                 for(int i=0;i<24;i++){Guard();root=automation.FromHandle(hwnd);if(ready())return true;Thread.Sleep(500);}
                 return false;
@@ -96,16 +85,16 @@ internal static partial class MsiSettings {
                 if(!TabsReady()&&(!Navigate(["Profile 1","Профиль 1"])||!Wait(TabsReady)))return "tabs";
                 if(targetKind==MaintenanceJobs.MsiRam){
                     if(!Lighting.MsiMemoryAllowed())return "memory-locked";
-                    var ram=ApplyColor(root,pid,color,Guard,background,true);
+                    var ram=ApplyColor(root,pid,color,Guard,true);
                     return ram=="applied"?"memory":ram;
                 }
                 if(!Lighting.MsiBoardAllowed())return "board-locked";
-                var result=ApplyColor(root,pid,color,Guard,background);
+                var result=ApplyColor(root,pid,color,Guard);
                 if(result!="applied")return result;
                 if(targetKind==MaintenanceJobs.MsiBoard)return "board";
                 if(!Lighting.MsiMemoryAllowed())return "board-only";
                 try{
-                    return ApplyColor(root,pid,color,Guard,background,true) switch{
+                    return ApplyColor(root,pid,color,Guard,true) switch{
                         "applied"=>"board-memory","absent"=>"board-absent",_=>"board-incomplete"
                     };
                 }catch{return "board-incomplete";}

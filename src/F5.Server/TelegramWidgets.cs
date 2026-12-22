@@ -4,7 +4,10 @@ using System.Text.Json;
 
 internal static class TelegramWidgets {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    internal sealed record Station(string Name,bool Agent,bool Service);
+    internal sealed record Station(string Name,bool Agent,bool Service,string? Id=null);
+    internal static bool LightingAction(string kind,string hex)=>
+        (F5.Shared.MaintenanceJobs.MsiColor(kind)||kind is "rgb-mouse" or "rgb-setup-ghub" or "update-ghub")&&
+        F5.Shared.MaintenanceJobs.Valid(kind,hex==""?null:hex);
     internal sealed record NotificationSummary(int Health,int Equipment,int Guest);
     internal static int NotificationCode(bool enabled,bool recipient)=>!enabled?0:recipient?2:1;
     internal static string Error(string text)=>JsonSerializer.Serialize(new{error=text},Json);
@@ -43,7 +46,7 @@ internal static class TelegramWidgets {
         if(matched==null)return Error("Неизвестный запрос");
         const int size=4;
         var pages=Math.Max(1,(matched.Length+size-1)/size);page=Math.Min(page,pages-1);
-        var rows=matched.Skip(page*size).Take(size).Select(x=>new{name=x.Name.Length>20?x.Name[..20]:x.Name,agent=x.Agent,service=x.Service}).ToArray();
+        var rows=matched.Skip(page*size).Take(size).Select(x=>new{id=x.Id,name=x.Name.Length>20?x.Name[..20]:x.Name,agent=x.Agent,service=x.Service}).ToArray();
         var result=JsonSerializer.Serialize(new{total=stations.Length,online=stations.Count(x=>x.Agent),services=stations.Count(x=>x.Service),matched=matched.Length,filtered=matched.Length,page,pages,rows,notices},Json);
         return Encoding.UTF8.GetByteCount(result)<=1024?result:Error("Слишком большой ответ");
     }
@@ -60,6 +63,7 @@ internal static class TelegramWidgets {
     internal const string Html="""
 <style>
 body{font-family:system-ui;color:var(--tg-theme-text-color,currentColor);margin:8px}h3{margin:0 0 6px;font-size:17px}p{margin:5px 0;font-size:12px}button{border:0;border-radius:10px;background:light-dark(#e5e7eb,#344153);color:currentColor;padding:9px 12px;font-weight:600}.stats{display:flex;gap:8px}.stat{flex:1;background:light-dark(#edf2f7,#263341);padding:10px;border-radius:12px}b{font-size:20px;display:block}.row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #87909b55}.nav{display:flex;justify-content:space-between;align-items:center;margin-top:8px}small{font-size:11px}.notice{margin-top:10px;padding:8px 10px;border:1px solid #87909b55;border-radius:12px}.notice p{display:flex;justify-content:space-between;gap:8px}.notice span{text-align:right}.filter{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:8px}.filter select{max-width:70%;color:currentColor;background:light-dark(#edf2f7,#263341);padding:5px;border:1px solid #87909b55;border-radius:8px}button:disabled,select:disabled{opacity:.55}
+button.row,#pc select{width:100%;min-width:0}#pc input{height:36px}
 </style>
 <h3>F5 · Pocket Control</h3><p id="state">Подключение…</p>
 <div class="nav"><button id="mode">Релизы</button><button id="ticketMode">Обращения</button></div><section id="fleet"><div class="stats"><div class="stat"><b id="total">—</b><small>ПК</small></div><div class="stat"><b id="online">—</b><small>Agent</small></div><div class="stat"><b id="services">—</b><small>Service</small></div></div>
@@ -73,19 +77,46 @@ function clear(){for(const id of ['total','online','services','page','matched','
 function noticeLabel(v){return v===0?'Выкл.':v===1?'Не назначены':v===2?'Вкл. для вас':'—'}
 function showTicket(d){if(!d||d.error){clear();$('state').textContent=d&&d.error||'Нет данных';return}for(const k of ['fresh','accepted','attention','high'])$(k).textContent=String(d[k]??'—');$('state').textContent='Данные обновлены'}
 function showRelease(d){if(!d||d.error){clear();$('state').textContent=d&&d.error||'Нет данных';return}for(const k of ['current','active','completed','failed','unknown'])$(k).textContent=String(d[k]??'—');$('versions').textContent=Array.isArray(d.versions)?d.versions.join(', ')||'Нет пакетов':'—';$('state').textContent='Данные обновлены'}
-function show(d){if(!d||d.error){clear();$('state').textContent=d&&d.error||'Нет данных';return}page=d.page;pages=d.pages;for(const k of ['health','equipment','guest'])$(k).textContent=noticeLabel(d.notices?.[k]);$('matched').textContent=String(d.matched);$('total').textContent=String(d.total);$('online').textContent=String(d.online);$('services').textContent=String(d.services);$('page').textContent=(page+1)+' / '+pages;$('rows').textContent='';for(const r of d.rows){const line=document.createElement('div'),name=document.createElement('span'),status=document.createElement('small');line.className='row';name.textContent=r.name;status.textContent=(r.agent?'Agent ●':'Agent ○')+' / '+(r.service?'Service ●':'Service ○');line.appendChild(name);line.appendChild(status);$('rows').appendChild(line)}if(!d.rows.length)$('rows').textContent='Нет станций по фильтру';$('state').textContent='Данные обновлены'}
+function card(r,line){
+ if(busy)return;
+ const old=$('pc');if(old){const same=old.previousElementSibling===line;old.remove();if(same)return}
+ const box=document.createElement('section');box.id='pc';box.className='notice';line.after(box);
+ box.textContent='Загрузка…';
+ const query=q=>TelegramWidget.request(q).then(a=>JSON.parse(a.result));
+ query('pc:'+r.id).then(d=>{
+ if(!d.nonce)throw Error();
+ box.innerHTML='<strong></strong><p></p><select aria-label="Действие"><option value="rgb-msi-both">MSI · плата и память</option><option value="rgb-msi-board">MSI · плата</option><option value="rgb-msi-dram">MSI · память</option><option value="rgb-mouse">G HUB · цвет мыши</option><option value="rgb-setup-ghub">G HUB · настройки по умолчанию</option><option value="update-ghub">G HUB · обновить</option></select><div class="nav"><input type="color" aria-label="Цвет" value="#00a0ff"><button>Далее</button></div><p></p>';
+ const [title,info,op,c,b,n]=box.querySelectorAll('strong,p,select,input,button');
+ title.textContent=r.name;
+ info.textContent='Последний отчёт · SSH '+(d.ssh||'—')+' · AI '+(d.ai||'—');
+ let request;
+ op.onchange=c.oninput=()=>{request=null;c.hidden=['rgb-setup-ghub','update-ghub'].includes(op.value);b.textContent='Далее';n.textContent=''};
+ b.onclick=async()=>{
+ if(!request){
+ request='run:'+d.nonce+':'+op.value+':'+(c.hidden?'':c.value);
+ n.textContent=op.selectedOptions[0].text+(c.hidden?'':' '+c.value)+(op.value==='rgb-mouse'?'':' · Откроется окно на ПК');
+ b.textContent='Подтвердить';return}
+ b.disabled=op.disabled=c.disabled=true;
+ try{const a=await query(request);n.textContent=a.error||({queued:'В очереди',busy:'ПК занят',offline:'Нет связи','old-agent':'Обновите Agent','service-offline':'Служба недоступна'})[a.status]||'Команда недоступна'}
+ catch{n.textContent='Нет ответа. Проверьте историю команд.'}
+ };
+ }).catch(()=>box.textContent='Нет данных');
+}
+function show(d){if(!d||d.error){clear();$('state').textContent=d&&d.error||'Нет данных';return}page=d.page;pages=d.pages;for(const k of ['health','equipment','guest'])$(k).textContent=noticeLabel(d.notices?.[k]);$('matched').textContent=String(d.matched);$('total').textContent=String(d.total);$('online').textContent=String(d.online);$('services').textContent=String(d.services);$('page').textContent=(page+1)+' / '+pages;$('rows').textContent='';for(const r of d.rows){const line=document.createElement(r.id?'button':'div'),name=document.createElement('span'),status=document.createElement('small');line.className='row';if(r.id)line.onclick=()=>card(r,line);name.textContent=r.name;status.textContent=(r.agent?'Agent ●':'Agent ○')+' / '+(r.service?'Service ●':'Service ○');line.appendChild(name);line.appendChild(status);$('rows').appendChild(line)}if(!d.rows.length)$('rows').textContent='Нет станций по фильтру';$('state').textContent='Данные обновлены'}
 function ask(p){if(busy)return;busy=true;for(const id of ['filter','prev','next','refresh','mode','releaseRefresh','ticketMode','ticketRefresh'])$(id).disabled=true;$('state').textContent='Запрос…';TelegramWidget.request(ticketMode?'tickets':releaseMode?'releases':'fleet:'+$('filter').value+':'+p).then(a=>(ticketMode?showTicket:releaseMode?showRelease:show)(JSON.parse(a.result||'null'))).catch(()=>{clear();$('state').textContent='Нет ответа. Обновите или отправьте /panel.'}).finally(()=>{busy=false;for(const id of ['filter','prev','next','refresh','mode','releaseRefresh','ticketMode','ticketRefresh'])$(id).disabled=false})}
 function navigate(mode){if(busy)return;releaseMode=mode==='releases';ticketMode=mode==='tickets';clear();$('fleet').hidden=releaseMode||ticketMode;$('releases').hidden=!releaseMode;$('tickets').hidden=!ticketMode;$('mode').textContent=releaseMode?'Парк ПК':'Релизы';$('ticketMode').textContent=ticketMode?'Парк ПК':'Обращения';ask(page)}
-$('mode').addEventListener('click',()=>navigate(releaseMode?'fleet':'releases'));$('ticketMode').addEventListener('click',()=>navigate(ticketMode?'fleet':'tickets'));$('ticketRefresh').addEventListener('click',()=>ask(page));$('releaseRefresh').addEventListener('click',()=>ask(page));$('filter').addEventListener('change',()=>ask(0));$('prev').addEventListener('click',()=>ask(Math.max(0,page-1)));$('next').addEventListener('click',()=>ask(Math.min(pages-1,page+1)));$('refresh').addEventListener('click',()=>ask(page));ask(0);setInterval(()=>{if(!document.hidden)ask(page)},10000);TelegramWidget.ready();
+$('mode').addEventListener('click',()=>navigate(releaseMode?'fleet':'releases'));$('ticketMode').addEventListener('click',()=>navigate(ticketMode?'fleet':'tickets'));$('ticketRefresh').addEventListener('click',()=>ask(page));$('releaseRefresh').addEventListener('click',()=>ask(page));$('filter').addEventListener('change',()=>ask(0));$('prev').addEventListener('click',()=>ask(Math.max(0,page-1)));$('next').addEventListener('click',()=>ask(Math.min(pages-1,page+1)));$('refresh').addEventListener('click',()=>ask(page));ask(0);setInterval(()=>{if(!document.hidden&&!$('pc'))ask(page)},10000);TelegramWidget.ready();
 </script>
 """;
     internal static void SelfTest(){
+        if(!LightingAction("rgb-msi-both","#00A0FF")||!LightingAction("rgb-setup-ghub","")||!LightingAction("update-ghub","")||
+           LightingAction("restart-pc","")||LightingAction("rgb-mouse","")||LightingAction("update-ghub","#00A0FF"))throw new Exception("Widget lighting contract");
         var bytes=Encoding.UTF8.GetBytes(Html);using var compressed=new MemoryStream();using(var z=new ZLibStream(compressed,CompressionLevel.SmallestSize,true))z.Write(bytes);
         if(bytes.Length>32768||compressed.Length>4096||Html.Contains("fetch(")||Html.Contains("https://"))throw new InvalidOperationException("Widget HTML transport contract");
         using var sample=JsonDocument.Parse("""{"from":{"id":123},"chat":{"id":123,"type":"private"},"message_id":42,"type":{"type":"data"},"data":"fleet:0"}""");
         if(!TryQuery(sample.RootElement,out var user,out var message,out var data)||user!=123||message!=42||data!="fleet:0")throw new InvalidOperationException("Widget query validation");
         foreach(var bad in new[]{"""{"from":{"id":123},"chat":{"id":124,"type":"private"},"message_id":42,"data":"status"}""","""{"from":{"id":123},"chat":{"id":123,"type":"group"},"message_id":42,"data":"status"}""","""{"from":{"id":123},"chat":{"id":123,"type":"private"},"message_id":42,"widget_id":"1","data":"status"}"""}){using var doc=JsonDocument.Parse(bad);if(TryQuery(doc.RootElement,out _,out _,out _))throw new InvalidOperationException("Unsafe widget query");}
-        var rows=Enumerable.Range(0,30).Select(i=>new Station(new string('Я',20),i%2==0,true)).ToArray();
+        var rows=Enumerable.Range(0,30).Select(i=>new Station(new string('Я',20),i%2==0,true,Guid.NewGuid().ToString("N"))).ToArray();
         using var reply=JsonDocument.Parse(Reply("fleet:99",rows));if(reply.RootElement.GetProperty("page").GetInt32()!=7||reply.RootElement.GetProperty("rows").GetArrayLength()!=2||Encoding.UTF8.GetByteCount(Reply("fleet:0",rows))>1024||!Reply("restart",rows).Contains("error"))throw new InvalidOperationException("Widget bounded read-only paging");
         using(var legacy=JsonDocument.Parse(Reply("problems:99",rows))){
             if(legacy.RootElement.GetProperty("filtered").GetInt32()!=15||legacy.RootElement.GetProperty("page").GetInt32()!=3||

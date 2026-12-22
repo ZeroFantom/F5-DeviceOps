@@ -10,7 +10,6 @@ public static class MaintenanceCommandCatalog {
     static readonly Descriptor[] Entries=[
         Agent("inventory",legacy:true),Agent("device-test",legacy:true),Agent("device-test-local",targets:1),
         Agent("agent-fullscreen",minutes:2),Agent("rgb-pc","rgb"),Agent("rgb-mouse","rgb"),
-        Agent(MaintenanceJobs.MsiBoardBg,"rgb"),Agent(MaintenanceJobs.MsiRamBg,"rgb"),Agent(MaintenanceJobs.MsiBothBg,"rgb"),
         Agent(MaintenanceJobs.MsiBoard,"rgb"),Agent(MaintenanceJobs.MsiRam,"rgb"),Agent(MaintenanceJobs.MsiBoth,"rgb"),
         Agent("rgb-setup-ghub",targets:1,minutes:3),Agent("rgb-setup-msi",targets:1,minutes:3),
         Agent("rgb-signal-on",targets:1,route:"signal-rgb"),Agent("rgb-signal-off",targets:1,route:"signal-rgb"),

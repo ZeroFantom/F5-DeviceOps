@@ -242,7 +242,7 @@ internal static partial class GHubSettings
                         var (step,target)=UpdateTarget(root,pid,settings,updates,sent!=null,checkedOnce);
                         if(step==UpdateStep.Ambiguous)return sent??"blocked";
                         if(step==UpdateStep.Current)return "current";
-                        if(step==UpdateStep.Wait){
+                        if(step==UpdateStep.Wait||step==UpdateStep.Settings&&watch.Elapsed<TimeSpan.FromSeconds(4)){
                             if(sent==null&&watch.Elapsed>TimeSpan.FromSeconds(settings||updates?15:45))return "unsupported";
                             await Task.Delay(sent==null?250:800,token).ConfigureAwait(false);
                             continue;

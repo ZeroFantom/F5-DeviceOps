@@ -56,7 +56,6 @@ sealed partial class SetupForm : F5Dialog {
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
         Add("Проверить и загрузить SDK подсветки",PrepareLighting);
         Add("Импорт Logitech LED SDK (x64)",()=>ImportRgbSdk("LogitechLedEnginesWrapper.dll"));
-        Add("Импорт Mystic Light SDK (x64)",()=>ImportRgbSdk("MysticLight_SDK_x64.dll"));
         Add("Открыть агент",()=>{NormalOnly();Start(Path.Combine(Agent,"F5.Agent.exe"));return Task.CompletedTask;});
         Add("Диагностика",Diagnose);
         Add("Проверить SSH и обновления",CheckReadiness);
@@ -101,7 +100,7 @@ sealed partial class SetupForm : F5Dialog {
     static void CopyTree(string source,string dest){NoLink(source);Directory.CreateDirectory(dest);foreach(var f in Directory.EnumerateFiles(source)){NoLink(f);File.Copy(f,Path.Combine(dest,Path.GetFileName(f)));}foreach(var d in Directory.EnumerateDirectories(source)){NoLink(d);CopyTree(d,Path.Combine(dest,Path.GetFileName(d)));}}
     async Task ImportRgbSdk(string name){
         RequireAdmin();
-        if(name is not ("LogitechLedEnginesWrapper.dll" or "MysticLight_SDK_x64.dll"))throw new IOException("Недопустимый SDK");
+        if(name!="LogitechLedEnginesWrapper.dll")throw new IOException("Недопустимый SDK");
         var source=await Pick("DLL производителя (*.dll)|*.dll");if(source==null)return;
         NoLink(source);
         if(!string.Equals(Path.GetFileName(source),name,StringComparison.OrdinalIgnoreCase))throw new IOException("Выберите официальный файл "+name);

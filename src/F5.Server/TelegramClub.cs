@@ -93,7 +93,7 @@ sealed class TelegramClub
     }
     public record EmployeeUpdate(Employee[] Employees);
     public record LocalBinding(long TelegramId,bool Confirm);
-    static readonly string[] AllPermissions=["software","hardware","events","network-traffic","network-limit","process-view","process-close","job-notifications","guest-tickets","wake-pc","device-test","inventory","agent-fullscreen","restart-pc","restart-firmware","rgb-pc","rgb-mouse","browser-normal","browser-private","browser-no-private","fix-browser-privacy","fix-apex-diagnose","fix-windows-diagnose","fix-boot-diagnose","fix-storage-health","fix-windows-chkdsk-read","fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair","fix-apex-network","fix-apex-network-restart","fix-apex-warp","fix-network-stage-zapret","update-software-scan","update-nvidia-check","update-nvidia-driver","update-nvidia-app","update-ghub","update-steam","launcher-review-steam","launcher-review-epic","launcher-review-riot","launcher-review-battlenet","launcher-review-tlauncher","software-review-msi","software-review-warp","software-review-fixnet"];
+    static readonly string[] AllPermissions=["software","hardware","events","network-traffic","network-limit","process-view","process-close","job-notifications","guest-tickets","wake-pc","device-test","inventory","agent-fullscreen","restart-pc","restart-firmware","rgb-pc","rgb-mouse","rgb-msi-board","rgb-msi-dram","rgb-msi-both","rgb-setup-ghub","browser-normal","browser-private","browser-no-private","fix-browser-privacy","fix-apex-diagnose","fix-windows-diagnose","fix-boot-diagnose","fix-storage-health","fix-windows-chkdsk-read","fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair","fix-apex-network","fix-apex-network-restart","fix-apex-warp","fix-network-stage-zapret","update-software-scan","update-nvidia-check","update-nvidia-driver","update-nvidia-app","update-ghub","update-steam","launcher-review-steam","launcher-review-epic","launcher-review-riot","launcher-review-battlenet","launcher-review-tlauncher","software-review-msi","software-review-warp","software-review-fixnet"];
     static Employee Administrator(long id,string name="")=>new(id,name,"admin",AllPermissions);
     static Employee[] Employees(Saved s)=>(s.Employees??s.UserIds.Select(id=>Administrator(id)).ToArray()).Select(e=>Administrator(e.UserId,e.Name)).ToArray();
     static bool Allowed(Employee e,string permission)=>e.Role=="admin"&&AllPermissions.Contains(permission,StringComparer.Ordinal);
@@ -557,9 +557,10 @@ sealed class TelegramClub
         }finally{writes.Release();}
     }
     // Private chat only. Commands always require a linked, active employee account.
-    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null,Releases? releases=null,GuestTickets? tickets=null){
+    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null,Releases? releases=null,GuestTickets? tickets=null,HardwareStore? hardware=null){
         long bot=0,offset=0,menuBot=0;var nextPower=DateTimeOffset.MinValue;
         var menuRetry=DateTimeOffset.MinValue;
+        var lightingCards=new Dictionary<long,(string Token,string Station,string Account,int Message,DateTimeOffset Until)>();
         var panels=new Dictionary<long,int>();var ticketGrants=new TelegramTicketConfirmation();var wakeGrants=new TelegramWakeConfirmation();
         while(!ct.IsCancellationRequested){
             if(blocked?.Invoke()==true){await Task.Delay(Timeout.Infinite,ct);return;}
@@ -607,7 +608,35 @@ sealed class TelegramClub
                             ReferenceEquals(Find(club.Id),club)&&Employees(club).Any(e=>e.UserId==viewer)&&accounts.FindTelegram(viewer)!=null&&
                             panels.TryGetValue(viewer,out var activeMessage)&&activeMessage==messageId){
                             var stations=store.Views().Where(x=>string.Equals(x.Club,club.Club,StringComparison.OrdinalIgnoreCase)).ToArray();
-                            if(request=="tickets"){
+                            if(request.StartsWith("pc:",StringComparison.Ordinal)){
+                                var pc=stations.SingleOrDefault(x=>x.Id==request[3..]);
+                                if(pc!=null&&accounts.FindTelegram(viewer) is {} owner){
+                                    var nonce=Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
+                                    lightingCards[viewer]=(nonce,pc.Id,owner.Id,messageId,DateTimeOffset.UtcNow.AddMinutes(2));
+                                    var sample=hardware?.ReadLatest(pc.Id)?.Sample;
+                                    var prep=sample?.PreparationRecheck??sample?.Preparation;
+                                    var ai=pc.Snapshot?.Ai;
+                                    response=JsonSerializer.Serialize(new{nonce,ssh=prep?.SshSetupIssue??prep?.SshPolicy,ai=ai?.Preparation?.State??ai?.State});
+                                }
+                            }else if(request.StartsWith("run:",StringComparison.Ordinal)){
+                                response=TelegramWidgets.Error("Выберите ПК заново");
+                                if(request.Split(':') is ["run",var nonce,var kind,var hex]&&
+                                   lightingCards.TryGetValue(viewer,out var card)&&card.Token==nonce&&card.Message==messageId&&
+                                   card.Until>DateTimeOffset.UtcNow&&TelegramWidgets.LightingAction(kind,hex)){
+                                    lightingCards.Remove(viewer);
+                                    await writes.WaitAsync(ct);
+                                    try{
+                                        if(ReferenceEquals(Find(club.Id),club)&&operational?.Invoke()!=false&&blocked?.Invoke()!=true&&
+                                           accounts.FindTelegram(viewer)?.Id==card.Account&&Employees(club).Any(e=>e.UserId==viewer&&Allowed(e,kind))&&
+                                           store.Views().Any(x=>x.Id==card.Station&&x.Club.Equals(club.Club,StringComparison.OrdinalIgnoreCase))&&
+                                           releases?.Target(card.Station)?.State!="applying"){
+                                            var batch=new BatchJob([card.Station],kind,hex==""?null:hex,ConfirmInstallation:kind=="update-ghub");
+                                            var status=JsonSerializer.SerializeToElement(store.Batch(batch,"telegram",card.Account).Single()).GetProperty("status").GetString();
+                                            response=JsonSerializer.Serialize(new{status});
+                                        }
+                                    }finally{writes.Release();}
+                                }
+                            }else if(request=="tickets"){
                                 if(!Employees(club).Any(e=>e.UserId==viewer&&Allowed(e,"guest-tickets")))response=TelegramWidgets.Error("Нет доступа");
                                 else if(tickets==null)response=TelegramWidgets.Error("Данные обращений недоступны");
                                 else try{response=tickets.WidgetSummary(stations.Select(x=>x.Id),DateTimeOffset.UtcNow);}catch(Exception) when(!ct.IsCancellationRequested){response=TelegramWidgets.Error("Данные обращений недоступны");}
@@ -615,7 +644,7 @@ sealed class TelegramClub
                                 if(releases==null)response=TelegramWidgets.Error("Данные релизов недоступны");
                                 else try{response=releases.WidgetSummary(stations.Select(x=>x.Id));}catch(Exception) when(!ct.IsCancellationRequested){response=TelegramWidgets.Error("Данные релизов недоступны");}
                             }else{
-                                var rows=stations.OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Select(x=>new TelegramWidgets.Station(x.Name,x.Online,x.ServiceOnline)).ToArray();
+                                var rows=stations.OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Select(x=>new TelegramWidgets.Station(x.Name,x.Online,x.ServiceOnline,x.Id)).ToArray();
                                 response=TelegramWidgets.Reply(request,rows,PersonalNotices(club,viewer));
                             }
                         }

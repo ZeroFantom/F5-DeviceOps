@@ -278,7 +278,7 @@ try{
  const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.1.26',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
  await lampReport(false);
  assert.equal((await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'rgb-setup-msi'}))[0].status,'old-agent');
- for(const kind of ['rgb-msi-board','rgb-msi-dram','rgb-msi-both','rgb-msi-board-bg','rgb-msi-dram-bg','rgb-msi-both-bg']){
+ for(const kind of ['rgb-msi-board','rgb-msi-dram','rgb-msi-both']){
    const payload={agentIds:[a.id],kind,color:'#00A0FF'};
    await call('admin/jobs/batch','POST',key,{...payload,color:'blue'},400);
    assert.equal((await call('admin/jobs/batch','POST',key,payload))[0].status,'old-agent');

@@ -486,7 +486,7 @@ RegisterOperational("telegram-health", ct => telegram.DeliverHealthAlerts(store,
 RegisterOperational("telegram-guest", ct => telegram.DeliverGuestAlerts(store,database,events,ct));
 RegisterOperational("telegram-equipment", ct => telegram.DeliverEquipmentAlerts(store,database,events,ct));
 RegisterOperational("telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
-workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged,staffInvitations,powerControl,releases,guestTickets));
+workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged,staffInvitations,powerControl,releases,guestTickets,hardware));
 admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(operations.List(status,limit??100));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 admin.MapGet("/operations/history",(string? status,string? kind,string? query,int? limit,int? offset)=>{
     try{return Results.Ok(operations.History(status,kind,query,limit??50,offset??0));}

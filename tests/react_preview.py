@@ -382,8 +382,8 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-msi-board-bg','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
-                    if payload['kind'] in ('rgb-pc','rgb-msi-board','rgb-msi-board-bg'): assert payload['color']=='#38d6ff'
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    if payload['kind'] in ('rgb-pc','rgb-msi-board'): assert payload['color']=='#38d6ff'
                     if payload['kind'] in ('update-rgb-sdk','fix-faceit-ac'): assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
                     if payload['kind']=='browser-overrides':
@@ -592,6 +592,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Память остаётся под управлением FURY CTRL.',exact=False).wait_for()
             assert page.get_by_role('button',name='ПК · MSI Center · Mystic Light',exact=True).is_enabled()
             page.get_by_text('Ожидает загрузки',exact=True).wait_for()
+            page.get_by_role('button',name='G HUB · настройки по умолчанию',exact=True).click()
+            page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
+            defaults=commands.pop()
+            assert defaults['kind']=='rgb-setup-ghub' and defaults['color'] is None
             page.get_by_role('button',name='Загрузить SDK',exact=True).click()
             page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
             assert commands.pop()['kind']=='update-rgb-sdk'
@@ -612,12 +616,6 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='MSI Center · Материнская плата · MB',exact=True).click()
             expect(page.get_by_role('button',name='MSI Center · Материнская плата · MB',exact=True)).to_be_enabled()
             assert commands.pop()['kind']=='rgb-msi-board'
-            page.get_by_role('combobox',name=re.compile('Режим FlaUI')).click()
-            page.get_by_role('option',name='В фоне · без мыши').click()
-            bg=page.get_by_role('button',name='MSI Center · Материнская плата · MB · в фоне',exact=True)
-            bg.click()
-            expect(bg).to_be_enabled()
-            assert commands.pop()['kind']=='rgb-msi-board-bg'
             msi_process['state']='observed'
             page.get_by_role('tab',name='Сеть',exact=True).click()
             timeline=page.get_by_role('slider',name=re.compile('История трафика'))
@@ -826,7 +824,7 @@ with tempfile.TemporaryDirectory() as temp:
             fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
-            assert picker.locator('.command-card').count()==33
+            assert picker.locator('.command-card').count()==34
             def command_bounds():
                 assert picker.locator('.command-card').evaluate_all("""nodes=>nodes.every(n=>{const box=n.getBoundingClientRect();return [...n.querySelectorAll('.command-text strong,.command-text small')].every(e=>{const r=e.getBoundingClientRect();return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1})})""")
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
@@ -1259,6 +1257,9 @@ with tempfile.TemporaryDirectory() as temp:
             inventory.get_by_role('button',name='Карточки',exact=True).click()
             inventory.get_by_text(r'D:\Steam\steam.exe',exact=True).wait_for()
             expect(inventory.get_by_role('button',name='Обновить у издателя · Steam',exact=True)).to_be_enabled()
+            inventory.get_by_role('button',name='Открыть Steam',exact=True).click()
+            page.get_by_text('команда поставлена в очередь. Результат появится в заданиях ПК.',exact=False).wait_for()
+            assert commands.pop()['kind']=='app-open-steam'
             inventory.get_by_role('button',name='Список',exact=True).click()
             software_tabs.get_by_role('button',name='Программы',exact=True).click()
             page.get_by_role('heading',name='Logitech G HUB',exact=True).wait_for()

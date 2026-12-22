@@ -154,12 +154,12 @@ try {
   await result(a,'service',pc,'completed',404);
   assert.equal((await agent(a)).desiredRgb,null);
   await result(a,'agent',pc);
-  assert.deepEqual((await view(a)).desiredRgb,{pc:pc.color,mouse:null});
+  assert.deepEqual((await view(a)).desiredRgb,null);
   const chrome=await deliver(a,'service','browser-chrome-normal');
   await result(a,'service',chrome,'failed');
   const mouse=await deliver(a,'agent','rgb-mouse','#ABCDEF');
   await result(a,'agent',mouse);
-  assert.deepEqual((await agent(a)).desiredRgb,{pc:pc.color,mouse:mouse.color});
+  assert.deepEqual((await agent(a)).desiredRgb,{pc:null,mouse:mouse.color});
   assert.equal((await service(a)).job,null);
   const final=await plan(a);
   assert.deepEqual(Object.fromEntries(final.steps.map(s=>[s.kind,s.state])),{
@@ -197,7 +197,7 @@ try {
   assert.equal(rejected.actor,'server-key');
   await result(a,'agent',rejected,'failed');
   await result(a,'agent',rejected,'completed',404);
-  assert.deepEqual((await agent(a)).desiredRgb,{pc:pc.color,mouse:mouse.color});
+  assert.deepEqual((await agent(a)).desiredRgb,{pc:null,mouse:mouse.color});
 
   const forceAll={browsers:modes.map(({key})=>({key,state:'forced'}))};
   await service(unknown,{browserModes:modes.map(m=>m.key==='firefox'?{...m,state:'unknown'}:m)});

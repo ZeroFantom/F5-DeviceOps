@@ -555,13 +555,13 @@ sealed partial class Store {
     /// <returns>Новое задание, отказ с пустым ID либо null для неизвестной станции.</returns>
     public Job? Queue(string id,string kind,string? color=null,string? origin=null,string? actor=null,bool urgentRestart=false,string? restartReason=null,bool silentRestart=false,BrowserChange[]? browserChanges=null) { lock(gate) { var a=records.Find(a=>a.Id==id); if(a==null)return null; a=ExpiredCopy(a); if(PendingConflict(a,kind)||RecordingActive?.Invoke(id)==true)return new("",kind,DateTimeOffset.UtcNow,"busy"); if(kind==BrowserModes.OverrideCommand&&(origin!="admin-api"||!ServiceOnline(a)||!BrowserModes.CanOverride(a.BrowserModes,browserChanges)))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
         if(MaintenanceJobs.MsiColor(kind)){
-            if(origin!="admin-api"||LinuxStation(a)||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
+            if(origin is not ("admin-api" or "telegram")||LinuxStation(a)||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
                 return new("",kind,DateTimeOffset.UtcNow,"not-ready");
             if(a.Snapshot?.AgentVersion!=ReleaseVersion.Current||a.Snapshot.Rgb?.SetupAvailable!=true)
                 return new("",kind,DateTimeOffset.UtcNow,"old-agent");
         }
         if(MaintenanceJobs.LightingSetup(kind)){
-            if(origin!="admin-api"||color!=null||LinuxStation(a)||!PolicyRgbReady(a))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
+            if(origin is not ("admin-api" or "telegram")||color!=null||LinuxStation(a)||!PolicyRgbReady(a))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
             if(a.Snapshot?.Rgb?.SetupAvailable!=true)return new("",kind,DateTimeOffset.UtcNow,"old-agent");
             if(a.LastSeen is not {} last||DateTimeOffset.UtcNow-last>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");
         }
@@ -577,7 +577,7 @@ sealed partial class Store {
             if(a.ServiceVersion!=ReleaseVersion.Current)return new("",kind,DateTimeOffset.UtcNow,"old-service");
         }
         if(kind==MaintenanceJobs.Faceit){
-            if(origin!="admin-api"||color!=null||LinuxStation(a)||!ServiceOnline(a))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
+            if(origin is not ("admin-api" or "telegram")||color!=null||LinuxStation(a)||!ServiceOnline(a))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
             if(a.ServiceVersion!=ReleaseVersion.Current)return new("",kind,DateTimeOffset.UtcNow,"old-service");
         }
         if(kind==RgbSdkProvisioning.Command){
@@ -746,9 +746,10 @@ sealed partial class Store {
             CancelRequested=r.State=="cancelled",Progress=null,Updated=DateTimeOffset.UtcNow};
         var done=a.Jobs[i];
         // Never overwrite separate board and memory colours with a prior SDK target.
-        if(done.State=="completed"&&MaintenanceJobs.MsiColor(done.Kind)&&a.DesiredRgb is {} previous)
+        bool uiColor=MaintenanceJobs.MsiColor(done.Kind)||done is {Kind:"rgb-pc",Origin:"admin-api" or "telegram"}&&a.Snapshot?.AgentVersion==ReleaseVersion.Current&&!LinuxStation(a);
+        if(done.State=="completed"&&uiColor&&a.DesiredRgb is {} previous)
             a=a with{DesiredRgb=previous.Mouse==null?null:previous with{Pc=null}};
-        if(!LinuxStation(a)&&done is {State:"completed",Origin:"admin-api" or "telegram",Kind:"rgb-pc" or "rgb-mouse"}&&MaintenanceJobs.Valid(done.Kind,done.Color)){
+        if(!uiColor&&!LinuxStation(a)&&done is {State:"completed",Origin:"admin-api" or "telegram",Kind:"rgb-pc" or "rgb-mouse"}&&MaintenanceJobs.Valid(done.Kind,done.Color)){
             var targets=a.DesiredRgb??new RgbTargets();
             a=a with{DesiredRgb=done.Kind=="rgb-pc"?targets with{Pc=done.Color}:targets with{Mouse=done.Color}};
         }

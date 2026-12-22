@@ -117,7 +117,6 @@ internal sealed partial class LocalWindow {
             var after=rgbRecovery.Report;if(after!=before){rgbRecoveryLabel.Text=after==null?"Автовосстановление выключено":"Watchdog: "+after.Controller+" · "+after.State+" · попытки "+after.Attempts+"/2";rgbWatch=null;}
         }
         if(exiting)return;
-        await CheckLightingApps(data);
         if(exiting)return;
         await ApplyGHubDefaults(data);
         if(exiting)return;
@@ -127,7 +126,7 @@ internal sealed partial class LocalWindow {
             bool Permit()=>RemoteReady&&active==null&&serviceJob==null&&!guest.ActionRunning;
             localBusy=true;
             try{
-                foreach(var (kind,color) in new[]{("rgb-pc",colors.Pc),("rgb-mouse",colors.Mouse)}){
+                foreach(var (kind,color) in new[]{("rgb-mouse",colors.Mouse)}){
                     if(color==null||!Permit())continue;
                     try{await Task.Run(()=>Maintenance.Restore(kind,color,Permit));}
                     catch(Exception error){WriteLog("RGB "+kind+" · "+error.Message);checkColorsAfter=DateTimeOffset.UtcNow.AddMinutes(5);}

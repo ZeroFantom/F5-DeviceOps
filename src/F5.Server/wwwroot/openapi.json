@@ -533,7 +533,7 @@
                   },
                   "kind": {
                     "type": "string",
-                    "description": "Для MSI Center через FlaUI используйте rgb-msi-board, rgb-msi-dram или rgb-msi-both (добавьте -bg для фонового режима со свёрнутым окном) с color в формате #RRGGBB. Для fix-faceit-ac нужен один ПК с текущей службой Windows и confirmInstallation=true. Для rgb-setup-ghub и rgb-setup-msi нужен один ПК с агентом Windows и флагом setupAvailable. Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
+                    "description": "Для MSI Center через FlaUI используйте rgb-msi-board, rgb-msi-dram или rgb-msi-both с color в формате #RRGGBB. Для fix-faceit-ac нужен один ПК с текущей службой Windows и confirmInstallation=true. Для rgb-setup-ghub и rgb-setup-msi нужен один ПК с агентом Windows и флагом setupAvailable. Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
                   },
                   "color": {
                     "type": [

@@ -13,7 +13,6 @@ public static class RgbSdkProvisioning {
     sealed record Package(string Key,string Version,string Name,string Url,string Entry,string ArchiveHash,string DllHash,string Host);
     static readonly Package[] Packages=[
         new("ghub","9.00","LogitechLedEnginesWrapper.dll","https://www.logitechg.com/sdk/LED_SDK_9.00.zip","LED/Lib/LogitechLedEnginesWrapper/x64/LogitechLedEnginesWrapper.dll","72bff162eea84915699d4e902153b60bd85755c68f8a2a845c6ae6e81c98204d","46a0773e5ae6ef5b24557f3051e18a62527c7b2c133360dfb21522cbfe9cbdd1","logitechg.com"),
-        new("msi","1.0.0.08","MysticLight_SDK_x64.dll","https://download.msi.com/uti_exe/Mystic_light_SDK.zip","Mystic_light_SDK_1.0.0.08/MysticLight_SDK_x64.dll","799f06c8cbaba8854d6b30883c3e15c2d992c0a86130427fdc7df5f5f2dc7307","ad1bd5a464c120f086839631cf9cb7a56e8e7373209158e66c628a89be06d166","msi.com")
     ];
     static readonly SemaphoreSlim Gate=new(1,1);
     static readonly HttpClient Http=new(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(45)};
@@ -57,7 +56,7 @@ public static class RgbSdkProvisioning {
         if(Unmanaged(MachineFile(p)))return MachineFile(p);
         var app=Path.GetFullPath(AppContext.BaseDirectory);
         if(!app.StartsWith(ProgramFiles+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))return null;
-        foreach(var dll in p.Key=="msi"?new[]{p.Name,"MysticLight_SDK.dll"}:new[]{p.Name}){
+        foreach(var dll in new[]{p.Name}){
             var path=Path.Combine(app,"x64",dll);
             CheckPath(path);
             if(File.Exists(path))return path;
@@ -147,7 +146,7 @@ public static class RgbSdkProvisioning {
         bool failed=false;
         foreach(var p in Packages){
             ct.ThrowIfCancellationRequested();
-            string title=p.Key=="ghub"?"Logitech LED":"MSI Mystic Light";
+            string title="Logitech LED";
             progress?.Invoke("Проверка SDK · "+title);
             try{
                 var state=await install(p);
@@ -263,7 +262,7 @@ public static class RgbSdkProvisioning {
             if(!Unmanaged(path)||File.ReadAllBytes(path) is not [9]||Directory.GetFiles(root,"*.tmp",SearchOption.AllDirectories).Length!=0)
                 throw new Exception("Manual SDK overwritten or temp leaked");
             var partial=await Prepare(CancellationToken.None,null,p=>p.Key=="ghub"?throw new HttpRequestException():Task.FromResult("installed"));
-            if(partial.State!="failed"||!partial.Summary.Contains("MSI Mystic Light: "+Packages[1].Version))throw new Exception("Partial SDK failure");
+            if(partial.State!="failed"||!partial.Summary.Contains("Logitech LED: ")||Packages.Length!=1)throw new Exception("Logitech SDK download failure");
         }finally{Directory.Delete(root,true);}
     }
     public static void SelfTest(){

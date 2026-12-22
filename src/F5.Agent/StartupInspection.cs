@@ -23,15 +23,6 @@ internal static class StartupInspection {
         return bytes;
     }
     internal static void SelfTest(){
-        if(MsiSettings.Inside(new(172,312),new(160,28))||!MsiSettings.Inside(new(172,312),new(1264,768))||
-            MsiSettings.Inside(new(-1,20),new(1264,768))||MsiSettings.Inside(new(1264,20),new(1264,768)))
-            throw new InvalidDataException("Mystic Light client coordinates");
-        foreach(var zone in new[]{MaintenanceJobs.MsiBoard,MaintenanceJobs.MsiRam,MaintenanceJobs.MsiBoth}){
-            var background=zone+"-bg";
-            if(MaintenanceJobs.MsiBackground(zone)||!MaintenanceJobs.MsiBackground(background)||
-                MaintenanceJobs.MsiZone(background)!=zone||!MaintenanceJobs.Valid(background,"#112233")||
-                MaintenanceJobs.MsiColor(background+"-bg"))throw new InvalidDataException("MSI mode routing");
-        }
         const string app="9426MICRO-STARINTERNATION.MSICenter_kzh8wxbdkxb8p!App";
         if(Enabled(State(true))!=true||Enabled(State(false))!=false||Enabled(null)!=true||
            Enabled(new byte[12])!=null||Enabled(new byte[]{3})!=null||Enabled("2")!=null||

@@ -34,7 +34,7 @@ internal static partial class GuestAppPilot
     internal static string Label(string kind)=>kind switch{"ghub"=>"G HUB","msi"=>"MSI Center","steam"=>"Steam",_=>""};
     static bool Same(string? a,string b)=>string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
     static bool Title(string kind,string title)=>Supports(kind)&&(Same(title,Label(kind))||
-        kind=="ghub"&&Same(title.Replace('\u00a0',' '),"Logitech G HUB")||kind=="steam"&&(Same(title,"Steam Settings")||Same(title,"Настройки Steam")));
+        kind=="msi"&&Same(title,"DCv2")||kind=="ghub"&&Same(title.Replace('\u00a0',' '),"Logitech G HUB")||kind=="steam"&&(Same(title,"Steam Settings")||Same(title,"Настройки Steam")));
 
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr handle,out int pid);
@@ -89,17 +89,13 @@ internal static partial class GuestAppPilot
         if(active!=IntPtr.Zero)return active;
         var found=IntPtr.Zero;
         var seen=new HashSet<IntPtr>();
-        for(var h=FindWindowEx(IntPtr.Zero,IntPtr.Zero,null,"MSI Center");h!=IntPtr.Zero;h=FindWindowEx(IntPtr.Zero,h,null,"MSI Center")){
+        foreach(var title in new[]{"MSI Center","DCv2"})
+        for(var h=FindWindowEx(IntPtr.Zero,IntPtr.Zero,null,title);h!=IntPtr.Zero;h=FindWindowEx(IntPtr.Zero,h,null,title)){
             if(!seen.Add(h)||seen.Count>32)throw new InvalidOperationException("Список окон MSI Center изменился.");
-            if(GetWindowThreadProcessId(h,out var id)==0||!MsiWindow(h,id))continue;
+            if(!IsWindowVisible(h)||GetWindowThreadProcessId(h,out var id)==0||!MsiWindow(h,id))continue;
             using var p=Process.GetProcessById(id);
             if(!Trusted(p,"msi",true))continue;
-            // DCv2 may also own an empty tool window with the same title.
-            if(found!=IntPtr.Zero){
-                static bool MainSize(IntPtr handle)=>MsiSettings.WorkingSize(handle) is {Width:>=600,Height:>=360};
-                if(MainSize(found)&&MainSize(h))throw new InvalidOperationException("Открыто несколько окон MSI Center.");
-                if(!MainSize(h))continue;
-            }
+            if(found!=IntPtr.Zero)throw new InvalidOperationException("Открыто несколько окон MSI Center.");
             found=h;pid=id;
         }
         return found;

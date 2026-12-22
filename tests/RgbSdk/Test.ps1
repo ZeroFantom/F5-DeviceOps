@@ -8,10 +8,9 @@ try {
     $developer=Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
     Push-Location $native.FullName
     try {
-        $build='call "'+$developer+'" -arch=x64 -no_logo && cl /nologo /LD /EHsc "'+(Join-Path $PSScriptRoot 'vendor-fixture.cpp')+'" oleaut32.lib /link /out:MysticLight_SDK_x64.dll'
+        $build='call "'+$developer+'" -arch=x64 -no_logo && cl /nologo /LD /EHsc "'+(Join-Path $PSScriptRoot 'vendor-fixture.cpp')+'" oleaut32.lib /link /out:LogitechLedEnginesWrapper.dll'
         & cmd.exe /d /c $build
         if($LASTEXITCODE){throw 'Native SDK fixture compilation failed'}
-        Copy-Item MysticLight_SDK_x64.dll LogitechLedEnginesWrapper.dll
     } finally {Pop-Location}
     & dotnet build (Join-Path $PSScriptRoot 'RgbSdk.csproj') -c Release -o $fixture
     if($LASTEXITCODE){throw 'Managed SDK fixture build failed'}

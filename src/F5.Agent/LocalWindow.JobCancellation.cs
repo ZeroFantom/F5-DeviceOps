@@ -44,8 +44,8 @@ internal sealed partial class LocalWindow {
             if(job.Kind=="inventory")return await RemoteInventory(control.Token);
             if(!RemoteJob(job))return new("declined","Рабочий стол Windows недоступен или станция занята.");
             if(MaintenanceJobs.LightingSetup(job.Kind)){
-                if(job.Origin!="admin-api"||job.Color!=null)return new("declined","Настройка доступна только из студии администратора.");
-                bool Allowed()=>RemoteJob(job)&&!guest.HasGuestSession&&!localBusy&&!testing&&!desktopJobPending&&
+                if(job.Origin is not ("admin-api" or "telegram")||job.Color!=null)return new("declined","Настройка доступна только администратору.");
+                bool Allowed()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&
                     DateTimeOffset.UtcNow<job.Created.AddMinutes(3);
                 var outcome=await Task.Run(()=>LightingSetup.Run(job.Kind,Allowed,control.Token));
                 if(outcome.State=="completed"){checkHubAfter=default;checkColorsAfter=default;}
@@ -63,7 +63,7 @@ internal sealed partial class LocalWindow {
                 Open(url);return new("completed","Открыт официальный источник. Установка не выполнялась.");
             }
             return await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
-                ()=>job.Origin=="admin-api"&&!guest.HasGuestSession&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen));
+                ()=>job.Origin is ("admin-api" or "telegram")&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen));
         }
         catch(OperationCanceledException e) when(control.Requested&&e.CancellationToken==control.Token&&
             job.Kind is "device-test" or "device-test-local" or "inventory"){

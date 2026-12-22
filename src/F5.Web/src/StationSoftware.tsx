@@ -256,7 +256,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  <Sections label="Установленное ПО" value={section} onChange={setSection} items={['Лаунчеры','Программы','Игры','Античиты','Восстановление']}/>
  {section==='Программы'&&inventory(components)}
  {section==='Лаунчеры'&&<>
-   <p role="status">{!pc.serviceOnline?'Нет связи со службой F5.':!pc.online?'Агент не в сети.':pc.desktopAppsReady?'Открытие приложений доступно.':pc.launcherOpenReady?'Можно открыть лаунчер или сайт. Для обновления завершите гостевой сеанс.':pc.automationStatus==='occupied'?'Станция занята. Завершите игру или активное действие агента.':'Запустите установленный агент без повышения прав в разблокированном локальном сеансе Windows.'}</p>
+   <p role="status">{!pc.serviceOnline?'Нет связи со службой F5.':!pc.online?'Агент не в сети.':pc.desktopAppsReady?'Открытие приложений доступно.':pc.launcherOpenReady?'Можно открыть лаунчер или сайт. Для обновления дождитесь готовности Worker.':pc.automationStatus==='occupied'?'Станция занята. Завершите игру или активное действие агента.':'Запустите установленный агент без повышения прав в разблокированном локальном сеансе Windows.'}</p>
   {launchers.length?inventory(launchers,true):<p>Служба ещё не передала список лаунчеров.</p>}
   <details><summary>Условия обслуживания</summary>
    <WorkerStatus pc={pc}/>
