@@ -17,7 +17,7 @@ foreach($fnName in 'NoLink','ProtectFile','ProtectDirectory','TrustedPath','Serv
     $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $fnName},$false)
     if(-not $fn){throw "Missing function $fnName"}
     # Only the temporary service name and display name change. Preserve exe names and paths.
-    $body=$fn.Extent.Text.Replace('OpenSSH SSH Server',$name) -creplace '\bsshd\b(?!\.)',$name
+    $body=$fn.Extent.Text.Replace('OpenSSH SSH Server',$name) -creplace '\bsshd\b(?![-.])',$name
     . ([ScriptBlock]::Create($body))
 }
 $null=New-Item -ItemType Directory -Path $r.root
