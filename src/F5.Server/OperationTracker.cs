@@ -8,7 +8,8 @@ sealed class OperationTracker {
     static readonly Dictionary<string,string> Kinds=new(StringComparer.Ordinal){
         ["remote-deployment"]="Удалённое развёртывание",["storage-init"]="Настройка NAS",
         ["storage-browse"]="Чтение каталога",["storage-mkdir"]="Создание папки",
-        ["storage-upload"]="Загрузка файла",["storage-download"]="Скачивание файла"
+        ["storage-upload"]="Загрузка файла",["storage-download"]="Скачивание файла",
+        ["storage-file-action"]="Изменение файла",["storage-trash-action"]="Изменение корзины"
     };
     static readonly HashSet<string> Statuses=new(StringComparer.Ordinal){"running","completed","failed","unknown"};
     internal OperationTracker(Database database,EventStore events){
@@ -138,6 +139,12 @@ sealed class OperationTracker {
             Assert(restored.History("unknown",null,"ПРОВЕРЬТЕ",1,0).Rows.Single().Id==b);
             using(var conn=db.Open())using(var t=conn.BeginTransaction()){Database.Execute(conn,t,"UPDATE operations SET updated=0 WHERE id=$id",("$id",a));Prune(conn,t,DateTimeOffset.UtcNow);t.Commit();}
             Assert(restored.Get(a)==null&&restored.Get(b)!=null);
+            foreach(var kind in new[]{"storage-file-action","storage-trash-action"}){
+                var action=Guid.NewGuid().ToString("N");
+                Assert(restored.Start(action,kind));
+                restored.End(action,true);
+                Assert(restored.History("completed",kind,null,10,0).Rows.Single().Id==action);
+            }
             Console.WriteLine("PASS: durable operation ledger, restart uncertainty, no replay, terminal states, filters and retention");
         }finally{SqliteConnection.ClearAllPools();if(Directory.Exists(dir))Directory.Delete(dir,true);}
     }
