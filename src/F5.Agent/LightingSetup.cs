@@ -107,6 +107,8 @@ internal static class LightingSetup {
         if(!allowed())return "blocked";
         var hwnd=GuestAppPilot.FindMsi(out var pid);
         bool opened=hwnd==IntPtr.Zero;
+        bool background=MaintenanceJobs.MsiBackground(targetKind);
+        if(opened&&background)return "background-missing";
         if(opened){
             if(!await Launch("msi",false,allowed,ct,targetKind!=null))return "missing";
             for(int i=0;i<90&&allowed();i++){
@@ -123,6 +125,11 @@ internal static class LightingSetup {
         using var app=Process.GetProcessById(pid);
         if(!GuestAppPilot.Trusted(app,"msi",true))return "missing";
         bool hidden=!IsWindowVisible(hwnd),minimized=IsIconic(hwnd);
+        if(background){
+            if(!MsiSettings.BackgroundWindow(hwnd,pid))return "background-visible";
+            return await GuestUiaIsolation.ConfigureLighting(app,hwnd,()=>allowed()&&!app.HasExited&&MsiSettings.BackgroundWindow(hwnd,pid),
+                ct,msi:true,color:color,targetKind:targetKind);
+        }
         var previous=GetForegroundWindow();
         var cursor=FlaUI.Core.Input.Mouse.Position;
         bool Same()=>!app.HasExited&&GuestAppPilot.MsiWindow(hwnd,pid);
@@ -155,11 +162,17 @@ internal static class LightingSetup {
         var result=await MsiSession(Allowed,ct,color,targetKind);
         if(result=="board")return $"MSI Center · MB · {color}. Поля проверены.";
         if(result=="memory")return $"MSI Center · DRAM · {color}. Поля проверены.";
-        if(targetKind==MaintenanceJobs.MsiBoth&&result is "board-only" or "board-absent")result="board-incomplete";
+        if(MaintenanceJobs.MsiZone(targetKind)==MaintenanceJobs.MsiBoth&&result is "board-only" or "board-absent")result="board-incomplete";
         if(result=="board-memory")return $"MSI Center · MB и DRAM · {color}. Поля проверены после применения.";
         if(result=="board-only")return $"MSI Center · MB · {color}. Память исключена настройками или зарезервирована для FURY CTRL.";
         if(result=="board-absent")return $"MSI Center · MB · {color}. Вкладка DRAM отсутствует.";
         if(result=="board-incomplete")throw new InvalidOperationException($"MSI Center · MB · {color} применён. Память DRAM не подтверждена.");
+        if(MaintenanceJobs.MsiBackground(targetKind)&&result is not ("board-locked" or "memory-locked" or "absent"))
+            throw new InvalidOperationException(result switch{
+                "background-missing"=>"Фоновый режим требует запущенный MSI Center. Запустите и сверните приложение.",
+                "background-visible"=>"Сверните MSI Center или отправьте его в трей перед фоновой командой.",
+                _=>$"MSI Center не подтвердил фоновую операцию ({result}). Проверьте профиль и попробуйте видимый режим."
+            });
         throw new InvalidOperationException(reason+(result switch{
             "missing" or "hidden"=>" Не удалось открыть окно MSI Center.",
             "board-locked"=>" Плата исключена настройками.",

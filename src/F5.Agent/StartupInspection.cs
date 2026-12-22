@@ -23,6 +23,12 @@ internal static class StartupInspection {
         return bytes;
     }
     internal static void SelfTest(){
+        foreach(var zone in new[]{MaintenanceJobs.MsiBoard,MaintenanceJobs.MsiRam,MaintenanceJobs.MsiBoth}){
+            var background=zone+"-bg";
+            if(MaintenanceJobs.MsiBackground(zone)||!MaintenanceJobs.MsiBackground(background)||
+                MaintenanceJobs.MsiZone(background)!=zone||!MaintenanceJobs.Valid(background,"#112233")||
+                MaintenanceJobs.MsiColor(background+"-bg"))throw new InvalidDataException("MSI mode routing");
+        }
         const string app="9426MICRO-STARINTERNATION.MSICenter_kzh8wxbdkxb8p!App";
         if(Enabled(State(true))!=true||Enabled(State(false))!=false||Enabled(null)!=true||
            Enabled(new byte[12])!=null||Enabled(new byte[]{3})!=null||Enabled("2")!=null||

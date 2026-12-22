@@ -11,6 +11,34 @@ internal static partial class MsiSettings {
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
 
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr hwnd,ref Point point);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd,out ClientBounds bounds);
+    [StructLayout(LayoutKind.Sequential)] struct ClientBounds {public int Left,Top,Right,Bottom;}
+    [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr hwnd,uint msg,IntPtr keys,IntPtr position);
+    internal static bool BackgroundWindow(IntPtr hwnd,int pid)=>GuestAppPilot.MsiWindow(hwnd,pid)&&
+        GetForegroundWindow()!=hwnd&&(!IsWindowVisible(hwnd)||IsIconic(hwnd));
+
+    // Only the two device buttons in the verified DCv2 client area. Never inject global input here.
+    static bool SelectInBackground(AutomationElement root,AutomationElement button,int pid,Action guard){
+        var hwnd=new IntPtr(root.Properties.NativeWindowHandle.ValueOrDefault);
+        if(!BackgroundWindow(hwnd,pid)||button.Properties.ProcessId.ValueOrDefault!=pid||
+            button.ControlType!=ControlType.Button||button.Name is not ("Switch motherboard setting" or "Switch DRAM setting")||
+            !button.IsEnabled||!Automation.FreeWindowPolicy.SafeRoot(root,pid))return false;
+        var rect=button.BoundingRectangle;
+        if(rect.Width is <6 or >400||rect.Height is <6 or >400)return false;
+        var point=new Point(rect.Left+rect.Width/2,rect.Top+rect.Height/2);
+        if(!ScreenToClient(hwnd,ref point)||!GetClientRect(hwnd,out var area)||
+            point.X<0||point.Y<0||point.X>=area.Right||point.Y>=area.Bottom||point.X>32767||point.Y>32767)return false;
+        var position=new IntPtr(point.X|(point.Y<<16));
+        guard();
+        if(button.BoundingRectangle!=rect||!BackgroundWindow(hwnd,pid))return false;
+        const uint Move=0x200,Down=0x201,Up=0x202;
+        return PostMessageW(hwnd,Move,IntPtr.Zero,position)&&PostMessageW(hwnd,Down,new IntPtr(1),position)&&
+            PostMessageW(hwnd,Up,IntPtr.Zero,position);
+    }
+
     // DCv2 TogglePattern changes the highlight without routing the page-selection click.
     // Bind one mouse event to the live UIA button, never a stored screen coordinate.
     static bool SelectDevice(AutomationElement root,AutomationElement button,int pid,Action guard){

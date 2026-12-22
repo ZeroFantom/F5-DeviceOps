@@ -8,14 +8,14 @@ namespace F5.AgentInternal;
 internal static partial class MsiSettings {
     static readonly string[] Steady=["Постоянное свечение","Steady","No animation","NoAnimation","Static","Steady On"];
 
-    static string ApplyColor(AutomationElement root,int pid,string hex,Action guard,bool memory=false){
+    static string ApplyColor(AutomationElement root,int pid,string hex,Action guard,bool background,bool memory=false){
         var target=memory?"Switch DRAM setting":"Switch motherboard setting";
         void Check(){
             guard();
             if(memory?!Lighting.MsiMemoryAllowed():!Lighting.MsiBoardAllowed())throw new OperationCanceledException();
         }
         if(!MaintenanceJobs.Valid("rgb-pc",hex)||!Automation.FreeWindowPolicy.SafeRoot(root,pid))return "unsupported";
-        bool Visible(AutomationElement e)=>e.Properties.ProcessId.ValueOrDefault==pid&&!e.IsOffscreen&&!e.Properties.IsPassword.ValueOrDefault;
+        bool Visible(AutomationElement e)=>e.Properties.ProcessId.ValueOrDefault==pid&&(background||!e.IsOffscreen)&&!e.Properties.IsPassword.ValueOrDefault;
         AutomationElement[] All(ControlType type)=>root.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(type)))
             .Where(Visible).ToArray();
         AutomationElement? One(ControlType type,string id)=>All(type).SingleOrDefault(e=>e.Properties.AutomationId.ValueOrDefault==id);
@@ -33,7 +33,7 @@ internal static partial class MsiSettings {
         bool Ready()=>OnDevice()&&One(ControlType.ComboBox,"ComboBox_Style")!=null&&
             (One(ControlType.ComboBox,"ComboBox_Device")==null)==memory&&One(ControlType.Edit,"Text_ColorR")!=null;
         if(!Ready()){
-            if(!SelectDevice(root,board,pid,Check))return "selector";
+            if(!(background?SelectInBackground(root,board,pid,Check):SelectDevice(root,board,pid,Check)))return "selector";
             Thread.Sleep(2000);
         }
         for(int i=0;i<20&&!Ready();i++){Check();Thread.Sleep(500);}
@@ -46,7 +46,18 @@ internal static partial class MsiSettings {
                 return selected.Length==1&&selected[0].Properties.ProcessId.ValueOrDefault==pid&&Named(selected[0].Name,labels);
             }
             if(Selected())return true;
-            if(!change||!box.Patterns.ExpandCollapse.IsSupported)return false;
+            if(!change)return false;
+            if(background){
+                // Expanding a WPF combo may create a visible popup even for a hidden parent.
+                var option=box.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(ControlType.ListItem)))
+                    .SingleOrDefault(e=>Named(e.Name,labels));
+                if(option==null||!option.IsEnabled||!option.Patterns.SelectionItem.IsSupported||!OnDevice())return false;
+                Check();
+                option.Patterns.SelectionItem.Pattern.Select();
+                Thread.Sleep(500);
+                return Selected();
+            }
+            if(!box.Patterns.ExpandCollapse.IsSupported)return false;
             var popup=box.Patterns.ExpandCollapse.Pattern;
             if(popup.ExpandCollapseState.Value!=ExpandCollapseState.Collapsed)return false;
             Check();

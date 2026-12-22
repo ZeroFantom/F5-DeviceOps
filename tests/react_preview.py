@@ -382,8 +382,8 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
-                    if payload['kind'] in ('rgb-pc','rgb-msi-board'): assert payload['color']=='#38d6ff'
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-msi-board-bg','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    if payload['kind'] in ('rgb-pc','rgb-msi-board','rgb-msi-board-bg'): assert payload['color']=='#38d6ff'
                     if payload['kind'] in ('update-rgb-sdk','fix-faceit-ac'): assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
                     if payload['kind']=='browser-overrides':
@@ -612,6 +612,12 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='MSI Center · Материнская плата · MB',exact=True).click()
             expect(page.get_by_role('button',name='MSI Center · Материнская плата · MB',exact=True)).to_be_enabled()
             assert commands.pop()['kind']=='rgb-msi-board'
+            page.get_by_role('combobox',name=re.compile('Режим FlaUI')).click()
+            page.get_by_role('option',name='В фоне · без мыши').click()
+            bg=page.get_by_role('button',name='MSI Center · Материнская плата · MB · в фоне',exact=True)
+            bg.click()
+            expect(bg).to_be_enabled()
+            assert commands.pop()['kind']=='rgb-msi-board-bg'
             msi_process['state']='observed'
             page.get_by_role('tab',name='Сеть',exact=True).click()
             timeline=page.get_by_role('slider',name=re.compile('История трафика'))

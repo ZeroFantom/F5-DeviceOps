@@ -95,16 +95,56 @@ internal static partial class GHubSettings
         return true;
     }
 
-    // Query only the named target beneath this ComboBox. Never enumerate account contents or profile names.
+    // Chromium can put the popup beside the settings button in the document.
+    // Only accept a unique actionable None that appeared after opening this menu.
+    static AutomationElement[] NoneOptions(AutomationElement root,int pid){
+        var matches=new List<AutomationElement>();
+        foreach(var label in root.FindAllDescendants(cf=>cf.ByProcessId(pid).And(Labels(cf,None)))){
+            var node=label;
+            for(int depth=0;depth<4&&node!=null&&Available(node,pid)&&Named(node.Name,None);depth++,node=node.Parent){
+                if(!node.Patterns.SelectionItem.IsSupported&&!node.Patterns.Invoke.IsSupported)continue;
+                if(!matches.Any(item=>item.Equals(node)))matches.Add(node);
+                break;
+            }
+        }
+        return matches.ToArray();
+    }
+    static bool PersistentProfile(AutomationElement root,AutomationElement box,int pid,bool apply,Action guard){
+        if(!ProfileButton(box))return Choice(box,pid,Profile,None,apply,guard);
+        if(Named(box.Name,["menu selected Нет","menu selected None"]))return true;
+        if(!apply)return false;
+        var popup=box.Patterns.ExpandCollapse.Pattern;
+        if(popup.ExpandCollapseState.Value!=ExpandCollapseState.Collapsed||NoneOptions(root,pid).Length!=0)return false;
+        guard();
+        popup.Expand();
+        try{
+            Thread.Sleep(2000);
+            for(int attempt=0;attempt<20;attempt++){
+                guard();
+                var options=NoneOptions(root,pid);
+                if(options.Length==0){Thread.Sleep(500);continue;}
+                if(options.Length!=1||popup.ExpandCollapseState.Value!=ExpandCollapseState.Expanded||
+                    !ProfileButton(box)||!Automation.FreeWindowPolicy.SafeRoot(root,pid))return false;
+                var option=options[0];
+                guard();
+                if(!Available(option,pid)||!Named(option.Name,None))return false;
+                if(option.Patterns.SelectionItem.IsSupported)option.Patterns.SelectionItem.Pattern.Select();
+                else option.Patterns.Invoke.Pattern.Invoke();
+                Thread.Sleep(2000);
+                return true; // Caller re-reads the new settings button.
+            }
+            return false;
+        }finally{
+            if(popup.ExpandCollapseState.Value==ExpandCollapseState.Expanded){guard();popup.Collapse();}
+        }
+    }
+
     static bool Choice(AutomationElement box,int pid,string[] labels,string[] target,bool apply,Action guard)
     {
         var expand=box.Patterns.ExpandCollapse.Pattern;
         if(expand.ExpandCollapseState.Value!=ExpandCollapseState.Collapsed)throw new Automation.UiaSupport.UnsupportedOperation();
         guard();
-        bool modern=labels==Profile&&ProfileButton(box);
-        if(modern&&Named(box.Name,["menu selected Нет","menu selected None"]))return true;
-        if(modern&&!apply)return false;
-        if(!modern&&!Labelled(box,pid,labels))throw new Automation.UiaSupport.UnsupportedOperation();
+        if(!Labelled(box,pid,labels))throw new Automation.UiaSupport.UnsupportedOperation();
         expand.Expand();
         try{
             for(int i=0;i<6;i++){
@@ -112,15 +152,6 @@ internal static partial class GHubSettings
                 var items=box.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(ControlType.ListItem)).And(Labels(cf,target)));
                 if(items.Length==0)continue;
                 if(items.Length!=1||!Available(items[0],pid)||!Named(items[0].Name,target))break;
-                if(modern){
-                    guard();
-                    if(!ProfileButton(box))break;
-                    if(items[0].Patterns.SelectionItem.IsSupported)items[0].Patterns.SelectionItem.Pattern.Select();
-                    else if(items[0].Patterns.Invoke.IsSupported)items[0].Patterns.Invoke.Pattern.Invoke();
-                    else break;
-                    Thread.Sleep(2000);
-                    return true;
-                }
                 if(!items[0].Patterns.SelectionItem.IsSupported)break;
                 var selection=items[0].Patterns.SelectionItem.Pattern;
                 if(selection.IsSelected.Value)return true;
@@ -140,7 +171,7 @@ internal static partial class GHubSettings
         }finally{
             if(expand.ExpandCollapseState.Value==ExpandCollapseState.Expanded){
                 guard();
-                if(modern||Labelled(box,pid,labels))expand.Collapse();
+                if(Labelled(box,pid,labels))expand.Collapse();
             }
         }
     }
@@ -199,18 +230,18 @@ internal static partial class GHubSettings
                 return Locate(root,pid)??throw new Automation.UiaSupport.UnsupportedOperation();
             }
             bool light=Enabled(pair.Lighting,pid,false,Guard);
-            bool none=Choice(Current().Profile,pid,Profile,None,false,Guard);
+            bool none=PersistentProfile(root,Current().Profile,pid,false,Guard);
             Guard();
             if(light&&none)return "ready";
             if(!none){
                 changed=true;
-                if(!Choice(Current().Profile,pid,Profile,None,true,Guard))return "uncertain";
+                if(!PersistentProfile(root,Current().Profile,pid,true,Guard))return "uncertain";
             }
             if(!light){
                 changed=true;
                 if(!Enabled(Current().Lighting,pid,true,Guard))return "uncertain";
             }
-            if(!Enabled(Current().Lighting,pid,false,Guard)||!Choice(Current().Profile,pid,Profile,None,false,Guard))return "uncertain";
+            if(!Enabled(Current().Lighting,pid,false,Guard)||!PersistentProfile(root,Current().Profile,pid,false,Guard))return "uncertain";
             Guard();
             return "applied";
         }

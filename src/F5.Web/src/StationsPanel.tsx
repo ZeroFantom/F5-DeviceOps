@@ -43,11 +43,17 @@ const msiOptions=[
  {value:'rgb-msi-dram',label:'Оперативная память · DRAM'},
  {value:'rgb-msi-both',label:'Плата и память'}
 ];
-const msiHelp='FlaUI откроет MSI Center, если нужно. После применения общий цвет ПК больше не восстанавливается автоматически.';
+const msiZone=(key:string)=>key.replace(/-bg$/,'');
+function MsiMode({value,change,busy}:{value:string;change:(v:string)=>void;busy:boolean}){
+ if(!value.startsWith('rgb-msi-'))return null;
+ const zone=msiZone(value);
+ return <SelectField label="Режим FlaUI" options={[{value:zone,label:'Видимый · с мышью'},{value:zone+'-bg',label:'В фоне · без мыши'}]} value={value} onChange={change} disabled={busy}/>;
+}
+const msiHelp=(key:string)=>key.endsWith('-bg')?'Сверните MSI Center или оставьте его в трее. Если элементы недоступны, команда остановится. Общий цвет ПК после успеха не восстанавливается.': 'FlaUI откроет MSI Center, если нужно. После применения общий цвет ПК больше не восстанавливается автоматически.';
 function msiIssue(p:Pc,key:string){
  if(!key.startsWith('rgb-msi-'))return '';
  if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||p.snapshot?.agentVersion!==document.documentElement.dataset.release)return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
- if(key!=='rgb-msi-board'&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
+ if(msiZone(key)!=='rgb-msi-board'&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
  return '';
 }
 const commands=[
@@ -69,7 +75,10 @@ const commandCards=commands.filter(([,key])=>key!=='fix-network-stage-zapret'&&r
 const groupSearch=Object.fromEntries(Object.keys(groupTitles).map(k=>[k,commands.filter(([,key])=>representative(key)===k).flat().join(' ')]));
 const names=new Map<string,string>(commands.map(([label,kind])=>[kind,label]));
 groupSearch['rgb-pc']='MSI Center Mystic Light DRAM MB материнская плата оперативная память FlaUI';
-for(const option of msiOptions.slice(1))names.set(option.value,'MSI Center · '+option.label);
+for(const option of msiOptions.slice(1)){
+ names.set(option.value,'MSI Center · '+option.label);
+ names.set(option.value+'-bg','MSI Center · '+option.label+' · в фоне');
+}
 names.set('update-rgb-sdk','Библиотеки подсветки');
 const browsers=[['all','Все браузеры'],['edge','Microsoft Edge'],['yandex','Яндекс Браузер'],['firefox','Firefox'],['chrome','Google Chrome']] as const;
 for(const [key,label] of browsers){names.set('browser-'+key+'-force',label+' · принудительное инкогнито');names.set('browser-'+key+'-normal',label+' · обычный режим');}
@@ -398,8 +407,9 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  })}
  <p>«Обычный» разрешает приватные окна. «Без инкогнито» запрещает их. После изменения перезапустите браузер.</p>
 </div>}
-{group==='rgb-pc'&&(!targets.some(p=>linuxMode(p))||kind!=='rgb-pc')&&<SelectField label="Подсветка MSI Center" options={msiOptions} value={kind} onChange={chooseKind} disabled={m.busy}/>}
-{kind.startsWith('rgb-')&&<p className="command-help">{kind.startsWith('rgb-msi-')?msiHelp:targets.some(p=>linuxMode(p))?openRgbSetup:'Agent применит цвет через SDK.'} Результат смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
+{group==='rgb-pc'&&(!targets.some(p=>linuxMode(p))||kind!=='rgb-pc')&&<SelectField label="Подсветка MSI Center" options={msiOptions} value={msiZone(kind)} onChange={v=>chooseKind(v!=='rgb-pc'&&kind.endsWith('-bg')?v+'-bg':v)} disabled={m.busy}/>}
+<MsiMode value={kind} change={chooseKind} busy={m.busy}/>
+{kind.startsWith('rgb-')&&<p className="command-help">{kind.startsWith('rgb-msi-')?msiHelp(kind):targets.some(p=>linuxMode(p))?openRgbSetup:'Agent применит цвет через SDK.'} Результат смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
 {processClose&&selected.length!==1?<p className="command-help" role="status">В разделе «Выбор ПК» отметьте один компьютер.</p>:
  processClose&&fresh&&allReady&&targets.length===1?
   <ProcessesPanel key={targets[0].id} {...props} pcId={targets[0].id} pcName={targets[0].name} online={targets[0].online}/>:
@@ -576,8 +586,9 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  {!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed&&<p>Для автоматической подсветки обновите Agent.</p>}
  {conflict&&<p>Для управления через родной SDK закройте сторонний контроллер на ПК.</p>}
  <CommandColorPicker label="Цвет подсветки" value={color} onChange={setColor} disabled={locked}/>
- <SelectField label="Подсветка MSI Center" options={msiOptions} value={pcLight} onChange={setPcLight} disabled={busy}/>
- {pcLight!=='rgb-pc'&&<small>{msiIssue(pc,pcLight)||msiHelp}</small>}
+ <SelectField label="Подсветка MSI Center" options={msiOptions} value={msiZone(pcLight)} onChange={v=>setPcLight(v!=='rgb-pc'&&pcLight.endsWith('-bg')?v+'-bg':v)} disabled={busy}/>
+ <MsiMode value={pcLight} change={setPcLight} busy={busy}/>
+ {pcLight!=='rgb-pc'&&<small>{msiIssue(pc,pcLight)||msiHelp(pcLight)}</small>}
  <div className="toolbar">
  <button disabled={locked||conflict||legacyFury||!!msiIssue(pc,pcLight)} onClick={()=>void send(pcLight,(names.get(pcLight)||'Цвет ПК Mystic Light')+' '+color)}>{pcLight==='rgb-pc'?'ПК · MSI Center · Mystic Light':names.get(pcLight)}</button>
  {present.includes('ghub')&&<button disabled={locked||conflict} onClick={()=>void send('rgb-mouse','Цвет мыши G HUB '+color)}>Мышь · G HUB</button>}
