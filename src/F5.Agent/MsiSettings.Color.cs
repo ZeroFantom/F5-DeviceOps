@@ -12,7 +12,7 @@ internal static partial class MsiSettings {
         var target=memory?"Switch DRAM setting":"Switch motherboard setting";
         void Check(){
             guard();
-            if(memory&&!Lighting.MsiMemoryAllowed())throw new OperationCanceledException();
+            if(memory?!Lighting.MsiMemoryAllowed():!Lighting.MsiBoardAllowed())throw new OperationCanceledException();
         }
         if(!MaintenanceJobs.Valid("rgb-pc",hex)||!Automation.FreeWindowPolicy.SafeRoot(root,pid))return "unsupported";
         bool Visible(AutomationElement e)=>e.Properties.ProcessId.ValueOrDefault==pid&&!e.IsOffscreen&&!e.Properties.IsPassword.ValueOrDefault;
@@ -33,9 +33,12 @@ internal static partial class MsiSettings {
         if(board.Patterns.Toggle.Pattern.ToggleState.Value==ToggleState.Off){
             Check();
             board.Patterns.Toggle.Pattern.Toggle();
-            Thread.Sleep(400);
+            Thread.Sleep(2000);
         }
-        if(!OnDevice())return "profile";
+        bool Ready()=>OnDevice()&&One(ControlType.ComboBox,"ComboBox_Style")!=null&&
+            (One(ControlType.ComboBox,"ComboBox_Device")==null)==memory;
+        for(int i=0;i<20&&!Ready();i++){Check();Thread.Sleep(500);}
+        if(!Ready())return "profile";
         bool Choose(string id,string[] labels,bool change){
             var box=One(ControlType.ComboBox,id);
             if(box==null||!box.IsEnabled||!box.Patterns.Selection.IsSupported)return false;
@@ -89,7 +92,7 @@ internal static partial class MsiSettings {
         if(apply==null||!apply.IsEnabled||!apply.Patterns.Invoke.IsSupported||!Matches())return "fields";
         Check();
         apply.Patterns.Invoke.Pattern.Invoke();
-        Thread.Sleep(800);
+        Thread.Sleep(2000);
         Check();
         return Matches()?"applied":"uncertain";
     }

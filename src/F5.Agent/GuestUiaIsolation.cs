@@ -16,7 +16,7 @@ internal static class GuestUiaIsolation
         internal GuestWindowExplorer.Snapshot ToSnapshot() => new(new IntPtr(Handle), Pid, Kind, Items, Visited, Complete);
     }
     private sealed record Request(string Operation, int Pid, long Started, string Kind,
-        SnapshotWire? Snapshot = null, GuestWindowExplorer.Candidate? Candidate = null,string? Color=null);
+        SnapshotWire? Snapshot = null, GuestWindowExplorer.Candidate? Candidate = null,string? Color=null,string? MsiTarget=null);
     private sealed record Message(string Kind, SnapshotWire? Snapshot = null, GuestActionResult? Result = null);
     private sealed record Permit(bool Allowed);
     internal enum Mode { Guest, Recorder, Recovery }
@@ -117,11 +117,11 @@ internal static class GuestUiaIsolation
         try { if (!process.HasExited) process.Kill(); } catch { }
     }
 
-    internal static async Task<string> ConfigureLighting(Process target,IntPtr window,Func<bool> allowed,CancellationToken ct,bool msi=false,bool tray=false,string? color=null)
+    internal static async Task<string> ConfigureLighting(Process target,IntPtr window,Func<bool> allowed,CancellationToken ct,bool msi=false,bool tray=false,string? color=null,string? targetKind=null)
     {
         try{
             var response=await Exchange(new(color!=null?"msi-color":tray?"msi-tray":msi?"msi-settings":"ghub-settings",target.Id,target.StartTime.ToUniversalTime().Ticks,
-                window.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture),Color:color),allowed,ct,TimeSpan.FromSeconds(12),Mode.Recovery);
+                window.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture),Color:color,MsiTarget:targetKind),allowed,ct,TimeSpan.FromSeconds(60),Mode.Recovery);
             return response.Result?.Message??"uncertain";
         }catch(UncertainException e){return e.Unsupported?"unsupported":"uncertain";}
     }
@@ -141,7 +141,7 @@ internal static class GuestUiaIsolation
         info.ArgumentList.Add(owner.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
         info.ArgumentList.Add(owner.StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
         // Independent child deadline also protects against a parent that freezes or dies.
-        var milliseconds = (int)Math.Clamp(budget.TotalMilliseconds, 1, 12000);
+        var milliseconds = (int)Math.Clamp(budget.TotalMilliseconds, 1, request.Operation is "ghub-settings" or "msi-color" or "msi-settings" ? 60000 : 12000);
         info.ArgumentList.Add(milliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(milliseconds);
@@ -209,14 +209,14 @@ internal static class GuestUiaIsolation
     /// <summary>Вход дочернего процесса. Только закрытый протокол родителя, одна операция за запуск.</summary>
     /// <param name="ownerId">PID родителя.</param>
     /// <param name="ownerStarted">Время запуска родителя UTC в ticks.</param>
-    /// <param name="budget">Дедлайн в миллисекундах, не более 12000.</param>
+    /// <param name="budget">Дедлайн в миллисекундах, до 60000 для настройки подсветки, иначе до 12000.</param>
     /// <param name="recorder">Режим административного Recorder.</param>
     /// <param name="recovery">Режим проверки файлов игры в обычном сеансе.</param>
     /// <returns>Ноль при корректном ответе, ненулевой код при отказе или ошибке.</returns>
     internal static int Worker(string ownerId, string ownerStarted, string budget, bool recorder = false, bool recovery = false)
     {
         if (!int.TryParse(ownerId, out var parentId) || !long.TryParse(ownerStarted, out var parentTicks) ||
-            !int.TryParse(budget, out var ms) || ms is <1 or >12000 || (recorder && recovery)) return 2;
+            !int.TryParse(budget, out var ms) || ms<1 || ms>(recovery?60000:12000) || (recorder && recovery)) return 2;
         try
         {
             using var parent = Process.GetProcessById(parentId);
@@ -277,15 +277,16 @@ internal static class GuestUiaIsolation
                 var mode = recovery ? Mode.Recovery : recorder ? Mode.Recorder : Mode.Guest;
                 if (!OperationAllowed(mode, request.Operation) ||
                     !ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop()) || !Guard()) return 4;
+                if(ms>12000&&request.Operation is not ("ghub-settings" or "msi-color" or "msi-settings"))return 4;
                 if(mode==Mode.Recovery)
                 {
                     if(request.Operation is "ghub-settings" or "msi-settings" or "msi-tray" or "msi-color"){
                         if(request.Snapshot!=null||request.Candidate!=null||request.Pid<=0||request.Started<=0||
                             !long.TryParse(request.Kind,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out long handle)||handle<=0||
                             !Automation.ProcessTree.Update(new(){[parent.Id]=parent.StartTime.ToUniversalTime()}).Contains(self.Id))return 4;
-                        if(request.Operation=="msi-color"?!MaintenanceJobs.Valid("rgb-pc",request.Color):request.Color!=null)return 4;
+                        if(request.Operation=="msi-color"?!MaintenanceJobs.Valid("rgb-pc",request.Color)||!MaintenanceJobs.MsiColor(request.MsiTarget):request.Color!=null||request.MsiTarget!=null)return 4;
                         var code=request.Operation is "msi-settings" or "msi-tray" or "msi-color"
-                            ?MsiSettings.Configure(request.Pid,request.Started,new IntPtr(handle),Guard,ct,request.Operation=="msi-tray",request.Color)
+                            ?MsiSettings.Configure(request.Pid,request.Started,new IntPtr(handle),Guard,ct,request.Operation=="msi-tray",request.Color,request.MsiTarget)
                             :GHubSettings.Configure(request.Pid,request.Started,new IntPtr(handle),Guard,ct);
                         LocalTransport.Write(output,new Message("result",Result:new(code is "ready" or "applied",code)),ct).GetAwaiter().GetResult();
                         return 0;

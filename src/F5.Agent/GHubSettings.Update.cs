@@ -194,6 +194,11 @@ internal static partial class GHubSettings
         try{
             if(token.IsCancellationRequested||!Automation.Program.DesktopReady()||GuestResources.GameRunning())return "blocked";
             using var self=Process.GetCurrentProcess();
+            // Allow time for the unelevated Agent to activate the client.
+            for(int i=0;i<30&&!LightingSetup.Running("ghub");i++){
+                if(!Automation.Program.DesktopReady()||GuestResources.GameRunning())return "blocked";
+                await Task.Delay(500,token).ConfigureAwait(false);
+            }
             var processes=Process.GetProcessesByName("lghub");
             try{
                 var clients=processes.Where(p=>!p.HasExited&&p.SessionId==self.SessionId).ToDictionary(p=>p.Id);
@@ -204,6 +209,10 @@ internal static partial class GHubSettings
                 if(!await VerifiedClient(file,sha256,token).ConfigureAwait(false))return "unverified";
 
                 var (app,hwnd,blocked)=UpdateWindow(clients);
+                for(int i=0;i<30&&!blocked&&app==null;i++){
+                    await Task.Delay(500,token).ConfigureAwait(false);
+                    (app,hwnd,blocked)=UpdateWindow(clients);
+                }
                 if(blocked)return "blocked";
                 if(app==null)return "hidden";
                 var pid=app.Id;
@@ -229,7 +238,7 @@ internal static partial class GHubSettings
                         if(step==UpdateStep.Ambiguous)return sent??"blocked";
                         if(step==UpdateStep.Current)return "current";
                         if(step==UpdateStep.Wait){
-                            if(sent==null&&watch.Elapsed>TimeSpan.FromSeconds(5))return "unsupported";
+                            if(sent==null&&watch.Elapsed>TimeSpan.FromSeconds(settings||updates?15:45))return "unsupported";
                             await Task.Delay(sent==null?250:800,token).ConfigureAwait(false);
                             continue;
                         }
@@ -270,7 +279,7 @@ internal static partial class GHubSettings
                         updates|=step==UpdateStep.Updates;
                         failure="unsupported";
                         watch.Restart();
-                        await Task.Delay(400,token).ConfigureAwait(false);
+                        await Task.Delay(2000,token).ConfigureAwait(false);
                     }
                     return sent??"blocked";
                 }finally{

@@ -278,6 +278,17 @@ try{
  const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.1.26',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
  await lampReport(false);
  assert.equal((await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'rgb-setup-msi'}))[0].status,'old-agent');
+ for(const kind of ['rgb-msi-board','rgb-msi-dram','rgb-msi-both']){
+   const payload={agentIds:[a.id],kind,color:'#00A0FF'};
+   await call('admin/jobs/batch','POST',key,{...payload,color:'blue'},400);
+   assert.equal((await call('admin/jobs/batch','POST',key,payload))[0].status,'old-agent');
+   await lampReport(true);
+   assert.equal((await call('admin/jobs/batch','POST',key,payload))[0].status,'queued');
+   const {job}=await lampReport(true);
+   assert.deepEqual([job.origin,job.kind,job.color],['admin-api',kind,payload.color]);
+   await call('agent/'+a.id+'/jobs/'+job.id+'/result','POST',a.token,{state:'completed',summary:'Fixture only'});
+   await lampReport(false);
+ }
  await lampReport(true);
  for(const kind of ['rgb-setup-msi','rgb-setup-ghub']){
    await call('admin/jobs/batch','POST',key,{agentIds:[a.id,b.id],kind},400);

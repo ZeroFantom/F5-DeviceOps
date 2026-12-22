@@ -35,8 +35,21 @@ import {useResource,date,number,StationSelect,stationAvailable} from './Telemetr
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,StationPicker,Pagination} from './AdminUi';
 interface Job {cancelRequested?:boolean;cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
-interface Pc extends Station {serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
+interface Pc extends Station {serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;setupAvailable?:boolean;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
 interface BatchResult {id:string;status:string;jobId:string|null}
+const msiOptions=[
+ {value:'rgb-pc',label:'Авто · SDK и MSI Center'},
+ {value:'rgb-msi-board',label:'Материнская плата · MB'},
+ {value:'rgb-msi-dram',label:'Оперативная память · DRAM'},
+ {value:'rgb-msi-both',label:'Плата и память'}
+];
+const msiHelp='FlaUI откроет MSI Center, если нужно. После применения общий цвет ПК больше не восстанавливается автоматически.';
+function msiIssue(p:Pc,key:string){
+ if(!key.startsWith('rgb-msi-'))return '';
+ if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||p.snapshot?.agentVersion!==document.documentElement.dataset.release)return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+ if(key!=='rgb-msi-board'&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
+ return '';
+}
 const commands=[
  ...appCommands,
  ['Проверить SSH, BIOS и WoL','preparation-recheck'],
@@ -50,11 +63,13 @@ const commands=[
 const servicing=new Set(['fix-windows-chkdsk-read','fix-windows-sfc-verify','fix-windows-dism-check','fix-windows-dism-scan','fix-windows-dism-restore','fix-windows-sfc-repair']);
 const networkFix=new Set(['fix-apex-network','fix-apex-network-restart','fix-apex-warp']);
 const vendorUpdates=new Set(['update-ghub','update-nvidia-app','update-nvidia-driver']);
-const representative=(key:string)=>key.startsWith('network-stop-')?'network-stop-zapret':key.startsWith('app-')?appGroup(key):networkFix.has(key)?'fix-apex-network':key.startsWith('update-launcher-')?'app-refresh-steam':vendorUpdates.has(key)?'update-ghub':key==='restart-firmware'?'restart-pc':key;
+const representative=(key:string)=>key.startsWith('rgb-msi-')?'rgb-pc':key.startsWith('network-stop-')?'network-stop-zapret':key.startsWith('app-')?appGroup(key):networkFix.has(key)?'fix-apex-network':key.startsWith('update-launcher-')?'app-refresh-steam':vendorUpdates.has(key)?'update-ghub':key==='restart-firmware'?'restart-pc':key;
 const groupTitles:Record<string,string>={...appGroups,'network-stop-zapret':'Отключение Zapret и WARP','fix-apex-network':'Zapret и WARP','update-ghub':'G HUB и NVIDIA'};
 const commandCards=commands.filter(([,key])=>key!=='fix-network-stage-zapret'&&representative(key)===key).map(([label,key])=>[groupTitles[key]||label,key] as const);
 const groupSearch=Object.fromEntries(Object.keys(groupTitles).map(k=>[k,commands.filter(([,key])=>representative(key)===k).flat().join(' ')]));
 const names=new Map<string,string>(commands.map(([label,kind])=>[kind,label]));
+groupSearch['rgb-pc']='MSI Center Mystic Light DRAM MB материнская плата оперативная память FlaUI';
+for(const option of msiOptions.slice(1))names.set(option.value,'MSI Center · '+option.label);
 names.set('update-rgb-sdk','Библиотеки подсветки');
 const browsers=[['all','Все браузеры'],['edge','Microsoft Edge'],['yandex','Яндекс Браузер'],['firefox','Firefox'],['chrome','Google Chrome']] as const;
 for(const [key,label] of browsers){names.set('browser-'+key+'-force',label+' · принудительное инкогнито');names.set('browser-'+key+'-normal',label+' · обычный режим');}
@@ -215,6 +230,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  }
  const [restartMode,setRestartMode]=useState('ask');
  function channelIssue(p:Pc){
+  const issue=msiIssue(p,kind);if(issue)return issue;
   if(!stationAvailable(p))return 'Нет связи';
   const unsupported=linuxIssue(p,kind);
   if(unsupported)return unsupported;
@@ -382,7 +398,8 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  })}
  <p>«Обычный» разрешает приватные окна. «Без инкогнито» запрещает их. После изменения перезапустите браузер.</p>
 </div>}
-{kind.startsWith('rgb-')&&<p className="command-help">{targets.some(p=>linuxMode(p))?openRgbSetup:'Agent применит цвет в фоне.'} Результат SDK смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
+{group==='rgb-pc'&&(!targets.some(p=>linuxMode(p))||kind!=='rgb-pc')&&<SelectField label="Подсветка MSI Center" options={msiOptions} value={kind} onChange={chooseKind} disabled={m.busy}/>}
+{kind.startsWith('rgb-')&&<p className="command-help">{kind.startsWith('rgb-msi-')?msiHelp:targets.some(p=>linuxMode(p))?openRgbSetup:'Agent применит цвет через SDK.'} Результат смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
 {processClose&&selected.length!==1?<p className="command-help" role="status">В разделе «Выбор ПК» отметьте один компьютер.</p>:
  processClose&&fresh&&allReady&&targets.length===1?
   <ProcessesPanel key={targets[0].id} {...props} pcId={targets[0].id} pcName={targets[0].name} online={targets[0].online}/>:
@@ -506,7 +523,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
 const providers:Record<string,string>={ghub:'Logitech G HUB',msi:'MSI Center',openrgb:'OpenRGB',signalrgb:'SignalRGB','fury-ctrl':'Kingston FURY CTRL'};
 function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:boolean;refresh:()=>void}){
  const software=useResource<{sample?:{at:string;components:{key:string;state:string;version?:string}[]}}>(linuxMode(pc)?null:'/agents/'+pc.id+'/software',props,15000);
- const [color,setColor]=useState('#FF7867');
+ const [color,setColor]=useState('#FF7867'),[pcLight,setPcLight]=useState('rgb-pc');
  const m=useMutation(props),watch=pc.snapshot?.rgb,inventory=software.data?.sample;
  const age=Date.now()-Date.parse(watch?.at||'');
  const live=pc.online&&age>=-5000&&age<=90000;
@@ -559,8 +576,10 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  {!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed&&<p>Для автоматической подсветки обновите Agent.</p>}
  {conflict&&<p>Для управления через родной SDK закройте сторонний контроллер на ПК.</p>}
  <CommandColorPicker label="Цвет подсветки" value={color} onChange={setColor} disabled={locked}/>
+ <SelectField label="Подсветка MSI Center" options={msiOptions} value={pcLight} onChange={setPcLight} disabled={busy}/>
+ {pcLight!=='rgb-pc'&&<small>{msiIssue(pc,pcLight)||msiHelp}</small>}
  <div className="toolbar">
- <button disabled={locked||conflict||legacyFury} onClick={()=>void send('rgb-pc','Цвет ПК Mystic Light '+color)}>ПК · MSI Center · Mystic Light</button>
+ <button disabled={locked||conflict||legacyFury||!!msiIssue(pc,pcLight)} onClick={()=>void send(pcLight,(names.get(pcLight)||'Цвет ПК Mystic Light')+' '+color)}>{pcLight==='rgb-pc'?'ПК · MSI Center · Mystic Light':names.get(pcLight)}</button>
  {present.includes('ghub')&&<button disabled={locked||conflict} onClick={()=>void send('rgb-mouse','Цвет мыши G HUB '+color)}>Мышь · G HUB</button>}
  {running('signalrgb')&&['on','off'].map(mode=><button key={mode} disabled={locked||present.some(k=>k!=='signalrgb'&&running(k))} onClick={()=>void send('signal-rgb','Изменить SignalRGB',{mode})}>SignalRGB · {mode==='on'?'Включить':'Выключить'}</button>)}
  {running('openrgb')&&watch?.openRgb?.filter(x=>x.direct&&x.target).map(x=><button key={x.target} disabled={locked||present.some(k=>k!=='openrgb'&&running(k))} onClick={()=>void send('open-rgb','Установить цвет '+x.name,{target:x.target,color})}>OpenRGB · {x.name}</button>)}

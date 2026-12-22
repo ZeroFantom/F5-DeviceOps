@@ -137,7 +137,7 @@ internal static partial class GHubSettings
         return false;
     }
 
-    // Always invoked inside the isolated 12-second worker. At most one mutation per option.
+    // Always invoked inside the isolated lighting worker. At most one mutation per option.
     internal static string Configure(int pid,long started,IntPtr hwnd,Func<bool> allowed,CancellationToken ct)
     {
         bool changed=false;
@@ -154,14 +154,18 @@ internal static partial class GHubSettings
             var root=automation.FromHandle(hwnd);
             if(!Available(root,pid)||!Title(root.Name)||UpdateDialog(root)||!Automation.FreeWindowPolicy.SafeRoot(root,pid))return "unsupported";
             var pair=Locate(root,pid);
-            for(int step=0;step<2&&pair==null;step++){
-                if(!NavigateSettings(root,pid,step>0,Guard,out bool general))return "unsupported";
-                for(int i=0;i<8&&pair==null;i++){
-                    Thread.Sleep(170);
-                    Guard();
-                    pair=Locate(root,pid);
-                }
-                if(general)break;
+            // The splash and the final page can share the same HWND.
+            var wait=Stopwatch.StartNew();
+            int moves=0;
+            while(pair==null&&wait.Elapsed<TimeSpan.FromSeconds(moves==0?40:15)){
+                Guard();
+                if(moves<2&&NavigateSettings(root,pid,moves>0,Guard,out bool general)){
+                    moves=general?2:moves+1;
+                    wait.Restart();
+                    Thread.Sleep(2000);
+                }else Thread.Sleep(500);
+                Guard();
+                pair=Locate(root,pid);
             }
             if(pair==null)return "unsupported";
             Controls Current(){

@@ -27,7 +27,7 @@ static class Maintenance {
     static readonly string Journal=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","maintenance-jobs");
     /// <summary>Выполняет разрешённую RGB-операцию после сохранения маркера и возвращает прежний результат при повторной доставке.</summary>
     public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null,Func<bool>? cancelRequested=null,Func<bool>? allowMsiUi=null) {
-        if((j.Kind is not ("rgb-pc" or "rgb-mouse")&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
+        if((j.Kind is not ("rgb-pc" or "rgb-mouse")&&!MaintenanceJobs.MsiColor(j.Kind)&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
         return await DurableJobJournal.Run(Journal,j.Id,async () =>
         {
             if(cancelRequested?.Invoke()==true)return F5.AgentInternal.AgentJobControl.Cancelled();
@@ -35,6 +35,8 @@ static class Maintenance {
             try {
                 if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; команда не выполнена.");
                 string summary=j.Kind switch {
+                    var target when MaintenanceJobs.MsiColor(target)&&j.Origin=="admin-api"&&allowMsiUi!=null=>
+                        await F5.AgentInternal.LightingSetup.BoardColor(j.Color!,()=>permitted?.Invoke()==true&&allowMsiUi(),"MSI Center.",target),
                     "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>ApplyBoard(j.Color!,permitted,allowMsiUi),"MysticLight_SDK_x64.dll",permitted),
                     "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",()=>Lighting.Mouse(j.Color!,permitted),"LogitechLedEnginesWrapper.dll",permitted),
                     "rgb-signal-on"=>await F5.AgentInternal.RgbLocal.Signal("on",0,permitted),

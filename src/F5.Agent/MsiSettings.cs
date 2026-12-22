@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using F5.Shared;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
@@ -13,14 +14,14 @@ internal static partial class MsiSettings {
         "Mystic Light will overwrite third party RGB software after system restart"];
     static readonly string[] Tab=["Tab Mystic Light Setting","Настройка Mystic Light","Настройки Mystic Light","Mystic Light Setting","Mystic Light Settings"];
     static bool Named(string? label,string[] names)=>label!=null&&names.Contains(label.ReplaceLineEndings(" ").Trim().TrimEnd('.'),StringComparer.OrdinalIgnoreCase);
-    internal static string Configure(int pid,long started,IntPtr hwnd,Func<bool> allowed,CancellationToken ct,bool tray,string? color=null){
+    internal static string Configure(int pid,long started,IntPtr hwnd,Func<bool> allowed,CancellationToken ct,bool tray,string? color=null,string? targetKind=null){
         try{
             using var app=Process.GetProcessById(pid);
             if(!GuestAppPilot.Trusted(app,"msi",true))return "unsupported";
             void Guard(){
                 ct.ThrowIfCancellationRequested();
                 if(!allowed()||app.HasExited||app.StartTime.ToUniversalTime().Ticks!=started||
-                    GuestAppPilot.Active("msi",out var owner)!=hwnd||owner!=pid)throw new OperationCanceledException();
+                    (GuestAppPilot.Active("msi",out var owner)!=hwnd||owner!=pid)&&!GuestAppPilot.MsiWindow(hwnd,pid))throw new OperationCanceledException();
             }
             Guard();
             using var automation=new UIA3Automation();
@@ -44,7 +45,7 @@ internal static partial class MsiSettings {
                 if(!Matches(e,names,false))return false;
                 if(e.Patterns.SelectionItem.IsSupported)e.Patterns.SelectionItem.Pattern.Select();
                 else e.Patterns.Invoke.Pattern.Invoke();
-                Thread.Sleep(400);
+                Thread.Sleep(2000);
                 return true;
             }
             bool changed=false;
@@ -75,16 +76,31 @@ internal static partial class MsiSettings {
                 Guard();
                 return "ready";
             }
+            bool Wait(Func<bool> ready){
+                for(int i=0;i<24;i++){Guard();if(ready())return true;Thread.Sleep(500);}
+                return false;
+            }
+            string[] features=["Функции","Features"];
+            if(!Wait(()=>Find(Master,true)!=null||Find(features,false)!=null))return "main";
             if(Find(Master,true)==null){
-                Navigate(["Функции","Features"]);
-                Navigate(["Mystic Light"]);
+                Navigate(features);
+                Wait(()=>Find(Master,true)!=null||Find(["Mystic Light"],false)!=null);
+                if(Find(Master,true)==null)Navigate(["Mystic Light"]);
+                if(!Wait(()=>Find(Master,true)!=null))return "main";
             }
             if(color!=null){
                 if(Find(Master,true)?.Patterns.Toggle.Pattern.ToggleState.Value!=ToggleState.On)return "main";
-                if(Find(["Switch motherboard setting"],true)==null&&Find(Tab,false)?.Patterns.SelectionItem.Pattern.IsSelected.Value==true)
+                if(Find(["Switch motherboard setting"],true)==null&&Find(["Switch DRAM setting"],true)==null)
                     Navigate(["Profile 1","Профиль 1"]);
+                if(targetKind==MaintenanceJobs.MsiRam){
+                    if(!Lighting.MsiMemoryAllowed())return "memory-locked";
+                    var ram=ApplyColor(root,pid,color,Guard,true);
+                    return ram=="applied"?"memory":ram;
+                }
+                if(!Lighting.MsiBoardAllowed())return "board-locked";
                 var result=ApplyColor(root,pid,color,Guard);
                 if(result!="applied")return result;
+                if(targetKind==MaintenanceJobs.MsiBoard)return "board";
                 if(!Lighting.MsiMemoryAllowed())return "board-only";
                 try{
                     return ApplyColor(root,pid,color,Guard,true) switch{
@@ -93,7 +109,7 @@ internal static partial class MsiSettings {
                 }catch{return "board-incomplete";}
             }
             if(!Set(Master,ToggleState.On))return "main";
-            if(Find(Overwrite,true)==null)Navigate(Tab);
+            if(Find(Overwrite,true)==null&&Navigate(Tab))Wait(()=>Find(Overwrite,true)!=null);
             if(!Set(Overwrite,ToggleState.Off))return "overwrite";
             Guard();
             if(Find(Master,true)?.Patterns.Toggle.Pattern.ToggleState.Value!=ToggleState.On)return "main";

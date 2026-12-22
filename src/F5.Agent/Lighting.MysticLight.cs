@@ -48,6 +48,7 @@ static partial class Lighting {
             ?File.ReadAllLines(config).Select(MsiCategory).Where(x=>x.Length>0&&!x.StartsWith('#')).ToHashSet()
             :new HashSet<string>(BoardOnly){"DRAM"};
     }
+    internal static bool MsiBoardAllowed()=>MsiTargets().Contains("MB");
     internal static bool MsiMemoryAllowed()=>MsiTargets().Contains("DRAM")&&
         !F5.AgentInternal.RgbLocal.ReserveMemory(F5.AgentInternal.RgbLocal.Observe());
     static int ZoneCount(string text,bool hasAreaMap=false){

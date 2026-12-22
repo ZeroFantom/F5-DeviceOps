@@ -44,7 +44,7 @@ internal static partial class GuestAppPilot
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr handle);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr handle,StringBuilder text,int count);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr handle,StringBuilder text,int count);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string className,string? title);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string? className,string? title);
     [DllImport("kernel32.dll")] static extern SafeProcessHandle OpenProcess(uint access,bool inherit,int id);
     [DllImport("advapi32.dll")] static extern bool OpenProcessToken(SafeProcessHandle process,uint access,out SafeAccessTokenHandle token);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
@@ -77,6 +77,27 @@ internal static partial class GuestAppPilot
         var view=kind=="msi"?MsiContent(frame):IntPtr.Zero;
         var handle=view==IntPtr.Zero?frame:view;
         return GetWindowThreadProcessId(handle,out pid)!=0&&pid>0&&IsWindowEnabled(handle)&&GetForegroundWindow()==frame?handle:IntPtr.Zero;
+    }
+
+    internal static bool MsiWindow(IntPtr hwnd,int pid){
+        var title=new StringBuilder(100);
+        return hwnd!=IntPtr.Zero&&GetWindowThreadProcessId(hwnd,out var owner)!=0&&owner==pid&&
+            IsWindowEnabled(hwnd)&&GetWindow(hwnd,4)==IntPtr.Zero&&GetWindowText(hwnd,title,title.Capacity)>0&&Title("msi",title.ToString());
+    }
+    internal static IntPtr FindMsi(out int pid){
+        var active=Active("msi",out pid);
+        if(active!=IntPtr.Zero)return active;
+        var found=IntPtr.Zero;
+        var seen=new HashSet<IntPtr>();
+        for(var h=FindWindowEx(IntPtr.Zero,IntPtr.Zero,null,"MSI Center");h!=IntPtr.Zero;h=FindWindowEx(IntPtr.Zero,h,null,"MSI Center")){
+            if(!seen.Add(h)||seen.Count>32)throw new InvalidOperationException("Список окон MSI Center изменился.");
+            if(GetWindowThreadProcessId(h,out var id)==0||!MsiWindow(h,id))continue;
+            using var p=Process.GetProcessById(id);
+            if(!Trusted(p,"msi",true))continue;
+            if(found!=IntPtr.Zero)throw new InvalidOperationException("Открыто несколько окон MSI Center.");
+            found=h;pid=id;
+        }
+        return found;
     }
 
     static bool Standard(string kind,string path,string root)=>root.Length!=0&&kind switch{
