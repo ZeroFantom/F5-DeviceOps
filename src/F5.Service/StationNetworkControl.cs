@@ -39,7 +39,9 @@ internal sealed class StationNetworkControl {
         # NDIS *SpeedDuplex. Only auto and the explicitly advertised full duplex modes.
         $speeds=@{'0'=0;'2'=10;'4'=100;'6'=1000}
         function Read-F5Link($nic) {
-            if (!$nic.HardwareInterface -or $nic.ifType -ne 6) { return }
+            $kind=$nic.InterfaceType
+            if ($null -eq $kind) { $kind=$nic.ifType }
+            if (!$nic.HardwareInterface -or $kind -ne 6) { return }
             $prop=Get-NetAdapterAdvancedProperty -Name ([WildcardPattern]::Escape($nic.Name)) -RegistryKeyword '*SpeedDuplex' -AllProperties | Where-Object RegistryKeyword -eq '*SpeedDuplex'
             if (@($prop).Count -ne 1 -or $null -eq $prop.RegistryValue) { return }
             $current=$speeds[[string]@($prop.RegistryValue)[0]]
