@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.25",
-    "description": "REST API 1.1.25: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.26",
+    "description": "REST API 1.1.26: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -533,7 +533,7 @@
                   },
                   "kind": {
                     "type": "string",
-                    "description": "Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
+                    "description": "Для MSI Center через FlaUI используйте rgb-msi-board, rgb-msi-dram или rgb-msi-both с color в формате #RRGGBB. Для fix-faceit-ac нужен один ПК с текущей службой Windows и confirmInstallation=true. Для rgb-setup-ghub и rgb-setup-msi нужен один ПК с агентом Windows и флагом setupAvailable. Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
                   },
                   "color": {
                     "type": [
@@ -2057,6 +2057,49 @@
         ]
       }
     },
+    "/api/v1/admin/agents/{id}/process-view/startup": {
+      "post": {
+        "summary": "Изменить состояние существующей записи автозагрузки текущего пользователя",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["leaseId", "id", "enabled"],
+                "properties": {
+                  "leaseId": {"type": "string"},
+                  "id": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
+                  "enabled": {"type": "boolean"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Конфликт"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/admin/agents/{id}/process-view/close": {
       "post": {
         "summary": "Запросить штатное закрытие окна",
@@ -3304,9 +3347,6 @@
           "403": {
             "description": "PIN не задан или неверен"
           },
-          "429": {
-            "description": "Временная блокировка попыток"
-          },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
@@ -3835,7 +3875,7 @@
         ]
       },
       "post": {
-        "summary": "Вход администратора, сессия 30 минут",
+        "summary": "Вход администратора без таймера выхода, cookie до конца сеанса браузера",
         "security": [
           {
             "bearerAuth": []
@@ -7233,6 +7273,10 @@
           }
         ],
         "parameters": [
+          {
+            "name": "sshRepair", "in": "query", "schema": {"type": "boolean"},
+            "description": "Для локальной настройки по HTTPS дополнительно запросить публичный профиль SSH клуба."
+          },
           {
             "name": "id",
             "in": "path",
@@ -30536,6 +30580,17 @@
                       }
                     ]
                   },
+                  "dram": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "mouse": {
                     "anyOf": [
                       {
@@ -30620,6 +30675,15 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "startup": {"type": "boolean"},
+          "change": {
+            "type": ["object", "null"],
+            "properties": {
+              "requestId": {"type": "string"},
+              "id": {"type": "string"},
+              "enabled": {"type": "boolean"}
+            }
           },
           "close": {
             "anyOf": [
@@ -30709,6 +30773,10 @@
                 "type": "null"
               }
             ]
+          },
+          "setupAvailable": {
+            "type": "boolean",
+            "description": "Windows Agent поддерживает сценарии rgb-setup-ghub и rgb-setup-msi через jobs/batch для одного ПК."
           },
           "ghubSettings": {
             "type": [
@@ -30861,6 +30929,10 @@
               "busy",
               "unknown"
             ]
+          },
+          "probeIssue": {
+            "type": ["string", "null"],
+            "enum": ["cli-missing", "profile-unknown", "timeout", "invalid-response", "probe-failed", null]
           },
           "profile": {
             "anyOf": [
@@ -31260,6 +31332,17 @@
                       }
                     ]
                   },
+                  "dram": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "mouse": {
                     "anyOf": [
                       {
@@ -31395,6 +31478,11 @@
               "local-source-opened",
               "local-rgb-applied",
               "local-rgb-failed",
+              "rgb-restore-board-failed",
+              "rgb-restore-dram-failed",
+              "rgb-restore-mouse-failed",
+              "rgb-storage-failed",
+
               "ipc-timeout",
               "ipc-invalid-frame",
               "ipc-truncated-frame",
@@ -31552,6 +31640,15 @@
       "ManagementAddress": {
         "type": "object",
         "properties": {
+          "ssh": {
+            "type": ["object", "null"],
+            "properties": {
+              "adminUser": {"type": "string"},
+              "publicKey": {"type": "string"},
+              "allowPreviewMsi": {"type": "boolean"}
+            },
+            "required": ["adminUser", "publicKey", "allowPreviewMsi"]
+          },
           "address": {
             "anyOf": [
               {
@@ -34450,6 +34547,18 @@
             "minimum": 0,
             "maximum": 4294967295,
             "description": "Kernel-Power 41 BugcheckCode; 0 не доказывает отсутствие BSOD."
+          },
+          "eventProcessId": {
+            "type": ["integer", "null"], "minimum": 1, "maximum": 2147483647,
+            "description": "PID из System/Execution события User32 1074."
+          },
+          "wmiClientPid": {
+            "type": ["integer", "null"], "minimum": 1, "maximum": 2147483647,
+            "description": "PID предполагаемого локального клиента WMI при единственном совпадении по времени."
+          },
+          "wmiClientProcess": {
+            "type": ["string", "null"], "maxLength": 132,
+            "description": "Имя файла клиента WMI без пути. Требуется wmiClientPid."
           },
           "reasonCode": {
             "anyOf": [

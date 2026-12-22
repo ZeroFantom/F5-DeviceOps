@@ -22,7 +22,10 @@ internal static partial class GHubSettings
 
     static string App => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LGHUB","lghub.exe");
     static bool Same(string? a,string b) => string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
-    static bool Title(string? name) => Same(name,"Logitech G HUB") || Same(name,"G HUB");
+    static bool Title(string? name) {
+        var normalized=name?.Replace('\u00a0',' ').Replace('\u202f',' ');
+        return Same(normalized,"Logitech G HUB")||Same(normalized,"G HUB");
+    }
     static bool Idle() => GuestUiAutomation.GuestDesktop() && DesktopShell.Idle();
 
     [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback,IntPtr parameter);
@@ -88,7 +91,7 @@ internal static partial class GHubSettings
         if(!EnumWindows((h,_)=>{
             if(GetWindowThreadProcessId(h,out var pid)!=0 && verified.TryGetValue((int)pid,out var p)){
                 if(IsWindowVisible(h)&&GetWindow(h,4)==IntPtr.Zero)active=true;
-                if(MainWindow(h,(int)pid))windows.Add((p,h));
+                if(MainWindow(h,(int)pid)||MinimizedMain(h))windows.Add((p,h));
             }
             return true;
         },IntPtr.Zero))throw new IOException("Cannot inspect G HUB window");
@@ -124,7 +127,7 @@ internal static partial class GHubSettings
                         });
                         if(request==null)return Report("hidden");
                         requested=true;
-                        for(int i=0;i<20&&windows.Count==0;i++){
+                        for(int i=0;i<80&&windows.Count==0;i++){
                             await Task.Delay(180,ct).ConfigureAwait(false);
                             windows=Windows(verified,out _);
                         }
@@ -139,16 +142,16 @@ internal static partial class GHubSettings
                     // Keep the visibility lease outside the worker. A stalled provider can
                     // time out without leaving a tray window open or hiding a user's window.
                     const int ShowNoActivate=4,Hide=0;
-                    bool reveal=!IsWindowVisible(hwnd);
+                    bool minimized=IsIconic(hwnd),reveal=!IsWindowVisible(hwnd)||minimized;
                     if(reveal&&(!allowOpen||!ShowWindowAsync(hwnd,ShowNoActivate)))return Report("hidden");
                     try{
-                        for(int i=0;i<10&&!IsWindowVisible(hwnd);i++)await Task.Delay(80,ct).ConfigureAwait(false);
+                        for(int i=0;i<50&&(!IsWindowVisible(hwnd)||IsIconic(hwnd));i++)await Task.Delay(200,ct).ConfigureAwait(false);
                         if(!IsWindowVisible(hwnd))return Report("hidden");
                         if(!Guard())return Report("blocked");
-                        var code=await GuestUiaIsolation.ConfigureGHub(app,hwnd,Guard,ct).ConfigureAwait(false);
+                        var code=await GuestUiaIsolation.ConfigureLighting(app,hwnd,Guard,ct).ConfigureAwait(false);
                         return Report(code);
                     }finally{
-                        if((reveal||requested)&&SameWindow()&&IsWindowVisible(hwnd)&&Idle())ShowWindowAsync(hwnd,Hide);
+                        if((reveal||requested)&&SameWindow()&&IsWindowVisible(hwnd)&&Idle()&&GuestUiAutomation.ForegroundPid()!=app.Id)ShowWindowAsync(hwnd,minimized?7:Hide);
                     }
                 }finally{foreach(var p in processes)p.Dispose();}
             }catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}

@@ -6,8 +6,9 @@ import type {PageProps} from './TelemetryUi';
 import './processes.css';
 
 interface Process {pid:number;name:string;startedUtcTicks:string;memoryBytes:number;canClose:boolean}
-interface Snapshot {at:string|null;processes:Process[];result:string|null;pending:boolean}
-interface Props extends PageProps {pcId:string;pcName:string;online:boolean}
+interface StartupItem {id:string;name:string;source:'run'|'folder';enabled:boolean|null}
+interface Snapshot {startup?:StartupItem[]|null;at:string|null;processes:Process[];result:string|null;pending:boolean}
+interface Props extends PageProps {pcId:string;pcName:string;online:boolean;startup?:boolean}
 interface Lease {id:string;pending:Promise<void>|null;latest:Snapshot|null;closing:boolean}
 const lifetime=12_000;
 function fresh(data:Snapshot|null){
@@ -19,7 +20,7 @@ function closable(p:Process){
  return p.canClose===true&&Number.isSafeInteger(p.pid)&&p.pid>0&&typeof p.startedUtcTicks==='string'&&/^[1-9]\d{0,18}$/.test(p.startedUtcTicks);
 }
 
-export function ProcessesPanel({pcId,pcName,online,session,onExpire}:Props){
+export function ProcessesPanel({pcId,pcName,online,session,onExpire,startup=false}:Props){
  const lease=useRef<Lease|null>(null);
  const [running,setRunning]=useState(false),[busy,setBusy]=useState(false),[data,setData]=useState<Snapshot|null>(null);
  const [error,setError]=useState(''),[query,setQuery]=useState(''),[allowedOnly,setAllowedOnly]=useState(false);
@@ -36,11 +37,11 @@ export function ProcessesPanel({pcId,pcName,online,session,onExpire}:Props){
   release();setRunning(false);setData(null);setBusy(false);setQuery('');setAllowedOnly(false);
  }
  useEffect(()=>{
-  const hidden=()=>{if(document.hidden)stop();};
+  const hidden=()=>{if(document.hidden)stop();else if(startup)start();};
   document.addEventListener('visibilitychange',hidden);
   return()=>{document.removeEventListener('visibilitychange',hidden);release();};
- },[pcId,session]);
- useEffect(()=>{if(!online)stop();},[online]);
+ },[pcId,session,online,startup]);
+ useEffect(()=>{if(!online)stop();else if(startup)start();},[online,startup,pcId,session]);
  useEffect(()=>{
   if(!data?.at||!fresh(data))return;
   // A hung refresh must not keep old process rows actionable.
@@ -54,7 +55,7 @@ export function ProcessesPanel({pcId,pcName,online,session,onExpire}:Props){
    if(lease.current!==current||current.pending||current.closing||document.hidden)return;
    current.pending=(async()=>{
     try{
-     const next=await writeAdmin<Snapshot>(path,session,{leaseId:current.id});
+     const next=await writeAdmin<Snapshot>(path,session,{leaseId:current.id,startup:startup||undefined});
      if(lease.current!==current)return;
      current.latest=next;setData(next);setError('');
     }catch(e){
@@ -106,6 +107,44 @@ export function ProcessesPanel({pcId,pcName,online,session,onExpire}:Props){
  }
  const live=online&&running&&fresh(data),all=live&&data?data.processes:[];
  const text=query.trim().toLowerCase();
+ async function toggle(item:StartupItem){
+  const current=lease.current;
+  if(!current||current.closing||!live||data?.pending||item.enabled==null||document.hidden)return;
+  current.closing=true;setBusy(true);setError('');
+  try{
+   if(current.pending)await current.pending;
+   if(lease.current!==current||document.hidden)return;
+   const last=current.latest;
+   if(!fresh(last)||last?.pending!==false||!last.startup?.some(x=>x.id===item.id&&x.enabled===item.enabled)){
+    setError('Список изменился. Дождитесь обновления.');return;
+   }
+   current.pending=writeAdmin<void>(path+'/startup',session,{leaseId:current.id,id:item.id,enabled:!item.enabled});
+   await current.pending;
+   if(lease.current===current){current.latest={...last,pending:true,result:null};setData(current.latest);}
+  }catch(e){
+   if(lease.current===current){setError(messageOf(e));if(e instanceof ApiError&&e.status===401){stop();onExpire();}}
+  }finally{current.pending=null;current.closing=false;if(lease.current===current)setBusy(false);}
+ }
+ if(startup){
+  const entries=live?data?.startup:null;
+  const filtered=entries?.filter(x=>x.name.toLowerCase().includes(text));
+  return <section className="settings-card process-list">
+   <header className="process-controls"><div><h3>Автозагрузка · {pcName}</h3>
+    <small>Текущий пользователь Windows · изменения при следующем входе</small></div>
+    <input type="search" aria-label="Поиск в автозагрузке" placeholder="Название приложения" value={query} onChange={e=>setQuery(e.target.value)}/>
+   </header>
+   {error&&<p role="alert">{error}</p>}
+   <small role="status">{!online?'Агент не в сети':!running?'Просмотр остановлен':!live?'Ожидаем ответ ПК':
+    data?.pending?'Ожидаем подтверждение ПК':data?.result||(!entries?'Нет данных. Проверьте версию агента Windows.':'Обновлено · '+date(data?.at))}</small>
+   {!running&&online&&<button onClick={start}>Повторить подключение</button>}
+   {filtered?.length===0&&<p>Нет записей по фильтру.</p>}
+   {filtered?.map(item=><div className="startup-item" key={item.id}>
+    <div><strong>{item.name}</strong><small>{item.source==='run'?'Реестр · Run':'Папка автозагрузки'}</small></div>
+    {item.enabled==null?<small>Только чтение</small>:<button className="secondary" role="switch" aria-label={'Автозагрузка · '+item.name}
+     aria-checked={item.enabled} disabled={busy||!!data?.pending} onClick={()=>void toggle(item)}>{item.enabled?'Включено':'Выключено'}</button>}
+   </div>)}
+  </section>;
+ }
  const rows=all.filter(p=>(!allowedOnly||closable(p))&&(p.name.toLowerCase().includes(text)||String(p.pid).includes(text)))
   .sort((a,b)=>Number(closable(b))-Number(closable(a))||b.memoryBytes-a.memoryBytes);
  return <section className="settings-card process-list" aria-label={'Активные процессы · '+pcName}>

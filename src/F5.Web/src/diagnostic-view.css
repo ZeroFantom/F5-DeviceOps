@@ -1,0 +1,15 @@
+.diagnostic-view,.issue-card{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.diagnostic-view :is(h2,h3,p){margin:0}
+.diagnostic-view small,.issue-card time,.issue-card details{color:var(--muted);font-size:13px}
+.diagnostic-counts,.issue-card header{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;font-size:13px}
+.diagnostic-counts{padding-block:10px;border-block:1px solid var(--line);color:var(--muted)}
+.issue-card{--signal:#ffca91;gap:8px;padding:16px 20px;border:1px solid var(--line);border-left:3px solid var(--signal);border-radius:12px;background:var(--inset);overflow-wrap:anywhere}
+.issue-card[data-level=error]{--signal:#ff99a7}
+.issue-card[data-level=ok]{--signal:#65deb6}
+.issue-card b{color:var(--signal);font-weight:550}
+.issue-card time{margin-left:auto}
+.issue-card h3{font-size:16px}
+.issue-card p{color:var(--muted);line-height:1.55}
+.issue-card summary{cursor:pointer;color:var(--accent)}
+.issue-card details[open]{line-height:1.8}
+.worker-cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}

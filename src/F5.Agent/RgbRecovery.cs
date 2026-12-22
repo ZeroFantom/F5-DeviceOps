@@ -38,7 +38,7 @@ internal sealed class RgbRecovery {
         "ghub"=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LGHUB","lghub.exe"),
         "openrgb"=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"OpenRGB","OpenRGB.exe"),
         _=>throw new InvalidDataException("RGB: неподдерживаемый контроллер")};
-    static string[] Names(string key)=>key switch{"ghub"=>["lghub","lghub_agent"],"openrgb"=>["OpenRGB"],"msi"=>["MSI Center","MSI.CentralServer","Mystic_Light_Service"],"signalrgb"=>["SignalRgb","SignalRgbLauncher"],"fury-ctrl"=>["FURY CTRL","Kingston FURY CTRL","FURYCTRL"],_=>[]};
+    static string[] Names(string key)=>key switch{"ghub"=>["lghub","lghub_agent","lghub_system_tray"],"openrgb"=>["OpenRGB"],"msi"=>["MSI Center","MSICenter","DCv2","MSI.CentralServer","Mystic_Light_Service"],"signalrgb"=>["SignalRgb","SignalRgbLauncher"],"fury-ctrl"=>["FURY CTRL","Kingston FURY CTRL","FURYCTRL"],_=>[]};
     static bool Normal(){using var self=Process.GetCurrentProcess();using var identity=WindowsIdentity.GetCurrent();return self.SessionId!=0&&!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);}
     static void CheckPath(string file){if(!Path.IsPathFullyQualified(file)||!File.Exists(file))throw new IOException("RGB: стандартный EXE не найден");for(string? p=file;p!=null;p=Path.GetDirectoryName(p)){if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("RGB: перенаправленный путь");}}
     static string Hash(string file){CheckPath(file);using var f=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);if(f.Length<=0||f.Length>512L*1024*1024)throw new IOException("RGB: размер EXE");return Convert.ToHexString(SHA256.HashData(f));}

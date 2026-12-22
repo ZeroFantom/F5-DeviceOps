@@ -6,7 +6,7 @@ $text=[IO.File]::ReadAllText($source)
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($text,[ref]$tokens,[ref]$errors)
 if($errors.Count -or $text.Length+($text.Split('"').Length)+1024 -gt 32767){throw 'Invalid or oversized embedded command'}
-foreach($name in 'ConfigLines','ValidProfile','CanResume','LocalAdmin','ActiveFirewall','AutomaticStopped'){
+foreach($name in 'StageEmptySsh','EmptySshFolder','FinishEmptySsh','ConfigLines','ValidProfile','CanResume','LocalAdmin','ActiveFirewall','AutomaticStopped'){
     $fn=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$false)
     if(-not $fn){throw "Missing function $name"}
     . ([ScriptBlock]::Create($fn.Extent.Text))
@@ -25,6 +25,21 @@ function Get-NetFirewallAddressFilter {process{[pscustomobject]@{RemoteAddress=$
 $ssh=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 $null=[IO.Directory]::CreateDirectory($ssh)
 try{
+    $backup=$ssh+'.empty'
+    StageEmptySsh $ssh $backup
+    if(Test-Path -LiteralPath $ssh){throw 'Empty folder not staged'}
+    FinishEmptySsh $ssh $backup
+    if(-not (EmptySshFolder $ssh)){throw 'Empty folder not restored'}
+    StageEmptySsh $ssh $backup
+    $null=[IO.Directory]::CreateDirectory($ssh)
+    $keep=Join-Path $ssh '.keep'
+    [IO.File]::WriteAllText($keep,'owned')
+    FinishEmptySsh $ssh $backup
+    $rejected=$false
+    try{StageEmptySsh $ssh $backup}catch{$rejected=$true}
+    if(-not $rejected -or (Test-Path -LiteralPath $backup) -or [IO.File]::ReadAllText($keep) -ne 'owned'){throw 'Existing SSH data changed'}
+    [IO.File]::Delete($keep)
+    'PASS: empty SSH directory rollback and non-empty folder refusal'
     foreach($type in 'Disabled','Manual','Automatic'){
         foreach($status in 'Stopped','Running','Paused','StartPending'){
             $ok=AutomaticStopped @{StartType=$type;Status=$status}

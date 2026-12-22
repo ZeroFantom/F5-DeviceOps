@@ -10,7 +10,6 @@ internal static class EntryPoint {
     internal static Func<Avalonia.Controls.Window>? WindowFactory;
     internal static int RunWindow(Func<Avalonia.Controls.Window> factory){WindowFactory=()=>ProtectedAutomation.Observe(factory());return AppBuilder.Configure<AgentApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime([], Avalonia.Controls.ShutdownMode.OnMainWindowClose);}
     [STAThread] public static int Main(string[] args){
-        if(args is ["--msi-rgb-worker"])return Lighting.MsiWorker();
         if(args is ["--agent-mode",var guardedMode,var guardChannel])return ProtectedAutomation.Run(guardedMode,guardChannel,Main);
         if(args is ["--studio-uia-worker",var studioParent,var studioStarted])return Automation.Program.StudioUiaWorker(studioParent,studioStarted);
         if(args is ["--studio-uia-self-test"]){Automation.Program.StudioWatchdogSelfTest().GetAwaiter().GetResult();return Automation.Program.RecordingSelfTest();}
@@ -54,8 +53,8 @@ internal static class EntryPoint {
             }catch(Exception e){Console.Error.WriteLine(e);return 1;}
         }
         if(args is ["--migration-self-test"]){LocalWindow.RequestLifetimeSelfTest();F5.Shared.DirectorySwap.SelfTest();F5.Shared.UpdaterTransitionKit.SelfTest();F5.Shared.ConnectionRetry.SelfTest();Setup.SetupForm.MigrationMetadataSelfTest();ManagedEnrollment.SelfTest();F5.Shared.LocalTransport.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.EventJournal.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.DurableJobJournal.SelfTestAsync().GetAwaiter().GetResult();return 0;}
-        if(args is ["--rgb-sdk-self-test"]){GHubPreferences.SelfTest();GHubSettings.SelfTest();F5.Shared.RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();return 0;}
-        if(args is ["--scenario-self-test"]){GHubPreferences.SelfTest();GHubSettings.SelfTest();Automation.Program.AppSelfTest();Cs2GsiCollector.SelfTest();DotaGsiCollector.SelfTest();FrameCollector.SelfTest();SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();F5.Shared.BrowserModes.SelfTest();F5.Shared.RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
+        if(args is ["--rgb-sdk-self-test"]){StartupInspection.SelfTest();GHubPreferences.SelfTest();GHubSettings.SelfTest();F5.Shared.RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();return 0;}
+        if(args is ["--scenario-self-test"]){StartupInspection.SelfTest();GHubPreferences.SelfTest();GHubSettings.SelfTest();Automation.Program.AppSelfTest();Cs2GsiCollector.SelfTest();DotaGsiCollector.SelfTest();FrameCollector.SelfTest();SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();F5.Shared.BrowserModes.SelfTest();F5.Shared.RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
         if(args is ["--guest-scenario-recorder"])return GuestWindowExplorer.RecorderDesktop()?RunWindow(GuestScenarioRecorder.CreateWindow):3;
         if(args is ["--worker-job" or "--record-window",var demand]&&Guid.TryParseExact(demand,"N",out _))return Automation.Program.RunMode(args);
         if(args is ["--worker"])return Automation.Program.RunMode([]);

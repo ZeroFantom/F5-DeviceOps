@@ -14,11 +14,13 @@ internal static class RestartEventCollector {
     static readonly Regex JobComment=new(@"\AF5 DeviceOps job:([a-f0-9]{32})\z",RegexOptions.CultureInvariant);
     static (string,int,long,DateTimeOffset) Key(RestartEvidence e)=>(e.Provider,e.EventId,e.RecordId,e.At);
     internal static RestartEvidence Decode(long id,DateTimeOffset at,string provider,int eventId,string xml){
-        string? process=null,job=null;uint? bug=null,reason=null;
+        int? eventPid=null;string? process=null,job=null;uint? bug=null,reason=null;
         if(xml.Length<=128*1024&&(eventId==1074||eventId==41)){
             var root=XDocument.Parse(xml);XNamespace ns="http://schemas.microsoft.com/win/2004/08/events/event";
             string? Field(string name)=>root.Root?.Element(ns+"EventData")?.Elements(ns+"Data").FirstOrDefault(e=>(string?)e.Attribute("Name")==name)?.Value;
             if(eventId==1074){
+                var execution=root.Root?.Element(ns+"System")?.Element(ns+"Execution");
+                if(int.TryParse((string?)execution?.Attribute("ProcessID"),NumberStyles.None,CultureInfo.InvariantCulture,out var pid)&&pid>0)eventPid=pid;
                 var match=Exe.Match(Field("param1")??"");
                 if(match.Success)process=match.Groups[1].Value.ToLowerInvariant();
                 var raw=Field("param4");
@@ -29,7 +31,7 @@ internal static class RestartEventCollector {
             }
             if(eventId==41&&uint.TryParse(Field("BugcheckCode"),NumberStyles.None,CultureInfo.InvariantCulture,out var code))bug=code;
         }
-        return new(id,at,provider,eventId,process,job,bug,reason);
+        return new(id,at,provider,eventId,process,job,bug,reason,EventProcessId:eventPid);
     }
     // Read newest first. A Kernel-General 12 boundary describes the boot in which an
     // event was logged, not the cause or time of a preceding shutdown. Do not send it
@@ -74,8 +76,11 @@ internal static class RestartEventCollector {
     internal static async Task Run(string station,string folder,Func<string,object,Task<HttpResponseMessage>> post,ILogger log,CancellationToken ct){
         if(!Guid.TryParseExact(station,"N",out _))return;
         await Task.Yield(); // Do not block heartbeat startup on Windows Event Log I/O.
+        var clients=new ShutdownClients(Path.Combine(folder,"restart-clients-"+station+".json"));
+        using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var monitoring=Task.Run(()=>clients.Watch(log,lifetime.Token));
         var path=Path.Combine(folder,"restart-events-"+station+".json");
-        RestartEvidence[] pending=[];var sent=new HashSet<(string,int,long,DateTimeOffset)>();
+        RestartEvidence[] pending=[];var sent=new Dictionary<(string,int,long,DateTimeOffset),bool>();
         try{pending=Merge([],Load(path),DateTimeOffset.UtcNow);}catch(Exception e){log.LogWarning("Restart evidence spool read: {Type}",e.GetType().Name);}
         using var wake=new SemaphoreSlim(0,1);
         EventLogWatcher? watcher=null;
@@ -89,7 +94,7 @@ internal static class RestartEventCollector {
             while(!ct.IsCancellationRequested){
                 var now=DateTimeOffset.UtcNow;
                 try{
-                    var recent=Read(ct);var next=Merge(pending,recent.Where(e=>!sent.Contains(Key(e))),now);
+                    var recent=clients.Match(Read(ct));var next=Merge(pending,recent.Where(e=>!sent.TryGetValue(Key(e),out var hadClient)||!hadClient&&e.WmiClientPid!=null),now);
                     if(!pending.SequenceEqual(next)){pending=next;try{Save(path,pending);}catch(Exception e){log.LogWarning("Restart evidence spool write: {Type}",e.GetType().Name);}}
                 }catch(Exception e) when(!ct.IsCancellationRequested){log.LogWarning("Restart event read: {Type}",e.GetType().Name);}
                 try{
@@ -99,7 +104,7 @@ internal static class RestartEventCollector {
                         var batch=pending.Take(100).ToArray();
                         using var reply=await post("restart-evidence",new RestartEvidenceBatch(DateTimeOffset.UtcNow,batch));
                         if(reply.IsSuccessStatusCode){
-                            foreach(var e in batch)sent.Add(Key(e));
+                            foreach(var e in batch)sent[Key(e)]=e.WmiClientPid!=null;
                             if(sent.Count>2000)sent.Clear();
                             pending=pending.Skip(batch.Length).ToArray();
                             try{Save(path,pending);}catch(Exception e){log.LogWarning("Restart evidence acknowledgement spool: {Type}",e.GetType().Name);}
@@ -113,14 +118,18 @@ internal static class RestartEventCollector {
                     await wake.WaitAsync(TimeSpan.FromSeconds(18),ct);
                 }catch(OperationCanceledException){break;}
             }
-        }finally{if(watcher!=null){try{watcher.Enabled=false;}catch{}watcher.Dispose();}}
+        }finally{
+            lifetime.Cancel();
+            if(watcher!=null){try{watcher.Enabled=false;}catch{}watcher.Dispose();}
+            await monitoring;
+        }
     }
     internal static void SelfTest(){
         var now=DateTimeOffset.UtcNow;
-        var xml="""<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><EventData><Data Name="param1">C:\Windows\System32\shutdown.exe (TEST)</Data><Data Name="param6">F5 DeviceOps job:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</Data></EventData></Event>""";
+        var xml="""<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Execution ProcessID="3504"/></System><EventData><Data Name="param1">C:\Windows\System32\shutdown.exe (TEST)</Data><Data Name="param6">F5 DeviceOps job:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</Data></EventData></Event>""";
         var e=Decode(1,now,"User32",1074,xml);
         var k=Decode(2,now,"Microsoft-Windows-Kernel-Power",41,"""<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><EventData><Data Name="BugcheckCode">278</Data></EventData></Event>""");
-        if(e.Process!="shutdown.exe"||e.JobId!=new string('a',32)||k.BugCheckCode!=278||Merge([k with{BugCheckCode=null}],[k],now).Single().BugCheckCode!=278||Merge([e],[e],now).Length!=1)throw new Exception("Restart collector decoding or deduplication");
+        if(e.EventProcessId!=3504||e.Process!="shutdown.exe"||e.JobId!=new string('a',32)||k.BugCheckCode!=278||Merge([k with{BugCheckCode=null}],[k],now).Single().BugCheckCode!=278||Merge([e],[e],now).Length!=1)throw new Exception("Restart collector decoding or deduplication");
         var wmi=Decode(14,now,"User32",1074,xml.Replace("shutdown.exe",@"wbem\WmiPrvSE.exe").Replace("</EventData>","<Data Name=\"param4\">0x50001</Data></EventData>"));
         var unknown=Decode(13,now,"User32",1074,xml.Replace("</EventData>","<Data Name=\"param4\">0xFFFF12345</Data></EventData>"));
         if(wmi.Process!="wmiprvse.exe"||wmi.JobId!=null||wmi.ReasonCode!=0x50001||unknown.ReasonCode!=null)throw new Exception("User32 reason code or attribution");
@@ -131,7 +140,7 @@ internal static class RestartEventCollector {
         if(rows[0].BootAt!=now.AddMinutes(-10)||rows[1].BootAt!=null||rows[2].BootAt!=now.AddMinutes(-25)||
             Merge([rows[0] with{ReasonCode=null}],[wmi],now).Single()!=rows[0])throw new Exception("Windows boot boundaries");
         var dir=Path.Combine(Path.GetTempPath(),"f5-restart-spool-"+Guid.NewGuid().ToString("N"));
-        try{var path=Path.Combine(dir,"events.json");Save(path,[e,k]);if(!Load(path).SequenceEqual(new[]{e,k}))throw new Exception("Restart spool roundtrip");}
+        try{ShutdownClients.SelfTest(dir,wmi);var path=Path.Combine(dir,"events.json");Save(path,[e,k]);if(!Load(path).SequenceEqual(new[]{e,k}))throw new Exception("Restart spool roundtrip");}
         finally{if(Directory.Exists(dir))Directory.Delete(dir,true);}
     }
 }

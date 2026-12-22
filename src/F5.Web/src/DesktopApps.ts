@@ -7,6 +7,9 @@ export const appCommands=[
 export const appGroups:Record<string,string>={'app-open-steam':'Открыть лаунчер','app-refresh-steam':'Обновить лаунчер','app-site-steam':'Сайт лаунчера'};
 export const appGroup=(key:string)=>key.replace(/^(app-(open|refresh|site)-).+$/,'$1steam');
 export const mediaCommand=(key:string)=>['app-youtube','app-discord','app-stop-media'].includes(key);
+export function appReady(pc:{desktopAppsReady?:boolean;launcherOpenReady?:boolean},kind:string){
+ return !!pc.desktopAppsReady||!!pc.launcherOpenReady&&/^app-(open|site)-/.test(kind);
+}
 export function appHelp(kind:string){
  if(kind==='app-stop-media')return 'Завершить только профиль Zapret, запущенный F5 на этом ПК.';
  if(kind==='app-youtube'||kind==='app-discord')return 'Zapret · проверка сохранённого ALT и подбор по доступности сайта. '+(kind==='app-youtube'?'Проверка через Selenium при наличии ChromeDriver, затем открытие в браузере ПК.':'Запуск подписанного Discord или переход к загрузке, если клиент отсутствует.');

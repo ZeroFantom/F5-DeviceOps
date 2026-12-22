@@ -39,14 +39,14 @@ with tempfile.TemporaryDirectory() as temp:
             token = 'f5-session:fixture'
             now = datetime.now(timezone.utc).isoformat()
             expires = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
-            session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
+            session = {'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.25','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.26','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.25','maintenanceAllowed':True,'devices':[],
-                                 'rgb':{'at':now,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.26','maintenanceAllowed':True,'devices':[],
+                                 'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
             from copy import deepcopy
@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/game-rooms/control':{'stations':[station,{**station,'id':'b'*32,'name':'LAB-02'}],'rooms':[],'preparations':[]},
                 'admin/peripheral-incidents':{'rows':[{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'pnp-repeated-error','device':'Fixture mouse','errorCode':10,'jobId':None}},{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'operator-issue','device':None,'errorCode':None,'jobId':'c'*32,'findings':[{'key':'audio-right','state':'attention'}]}}],'total':2,'limit':50,'offset':0,'from':now},
                 'admin/incidents':{'rows':[
-                    {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':3,'at':now,'provider':'User32','eventId':1074,'process':'wmiprvse.exe','reasonCode':0x50001,'bootAt':(datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()}}},
+                    {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':3,'at':now,'provider':'User32','eventId':1074,'process':'wmiprvse.exe','eventProcessId':3504,'wmiClientPid':4212,'wmiClientProcess':'fixture.exe','reasonCode':0x50001,'bootAt':(datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()}}},
                     {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':1,'at':now,'provider':'User32','eventId':1074,'process':'shutdown.exe','jobId':'b'*32},'origin':'telegram','actor':'fixture','jobState':'completed'}},
                     {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':2,'at':now,'provider':'Microsoft-Windows-Kernel-Power','eventId':41,'bugCheckCode':278}}}],
                     'coverage':{'stations':1,'missing':0,'stale':0,'limited':1},'affectedStations':1,'linkedJobs':1,'wmiRequests':1,
@@ -214,6 +214,15 @@ with tempfile.TemporaryDirectory() as temp:
                                startedUtcTicks=ticks,canClose=True),
                           dict(pid=4,name='System',memoryBytes=1248576,startedUtcTicks='1234',canClose=False)]
                     return route.fulfill(json={'at':at.isoformat(),'processes':rows,'result':None,'pending':bool(process_closes)})
+                if path == 'admin/agents/'+pcid+'/process-view/startup' and method=='POST':
+                    payload=route.request.post_data_json
+                    assert payload=={'id':'a'*64,'enabled':False,'leaseId':state['startup_lease']}
+                    state['startup_off']=True
+                    return route.fulfill(status=204)
+                if path == 'admin/agents/'+pcid+'/process-view' and method=='POST' and route.request.post_data_json.get('startup'):
+                    state['startup_lease']=route.request.post_data_json['leaseId']
+                    return route.fulfill(json={'at':datetime.now(timezone.utc).isoformat(),'processes':[],'pending':False,
+                        'startup':[{'id':'a'*64,'name':'Fixture Tool','source':'run','enabled':not state.get('startup_off')}]})
                 if path == 'admin/agents/'+pcid+'/process-view' and method=='POST':
                     assert route.request.post_data_json['studioDialog']=='application'
                     if fixtures.get('studio-error'):
@@ -373,9 +382,9 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('agent-fullscreen','restart-firmware','rgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
-                    if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
-                    if payload['kind']=='update-rgb-sdk': assert payload['confirmInstallation'] is True and payload['color'] is None
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    if payload['kind'] in ('rgb-pc','rgb-msi-board'): assert payload['color']=='#38d6ff'
+                    if payload['kind'] in ('update-rgb-sdk','fix-faceit-ac'): assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
                     if payload['kind']=='browser-overrides':
                         assert payload['browserChanges']==[{'key':'edge','state':'disabled'},{'key':'chrome','state':'forced'}]
@@ -583,6 +592,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Память остаётся под управлением FURY CTRL.',exact=False).wait_for()
             assert page.get_by_role('button',name='ПК · MSI Center · Mystic Light',exact=True).is_enabled()
             page.get_by_text('Ожидает загрузки',exact=True).wait_for()
+            page.get_by_role('button',name='G HUB · настройки по умолчанию',exact=True).click()
+            page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
+            defaults=commands.pop()
+            assert defaults['kind']=='rgb-setup-ghub' and defaults['color'] is None
             page.get_by_role('button',name='Загрузить SDK',exact=True).click()
             page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
             assert commands.pop()['kind']=='update-rgb-sdk'
@@ -598,6 +611,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='ПК · MSI Center · Mystic Light',exact=True).click()
             page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
             assert commands.pop()['kind']=='rgb-pc'
+            page.get_by_role('combobox',name=re.compile('Подсветка MSI Center')).click()
+            page.get_by_role('option',name='Материнская плата · MB').click()
+            page.get_by_role('button',name='MSI Center · Материнская плата · MB',exact=True).click()
+            expect(page.get_by_role('button',name='MSI Center · Материнская плата · MB',exact=True)).to_be_enabled()
+            assert commands.pop()['kind']=='rgb-msi-board'
             msi_process['state']='observed'
             page.get_by_role('tab',name='Сеть',exact=True).click()
             timeline=page.get_by_role('slider',name=re.compile('История трафика'))
@@ -806,7 +824,7 @@ with tempfile.TemporaryDirectory() as temp:
             fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
-            assert picker.locator('.command-card').count()==32
+            assert picker.locator('.command-card').count()==34
             def command_bounds():
                 assert picker.locator('.command-card').evaluate_all("""nodes=>nodes.every(n=>{const box=n.getBoundingClientRect();return [...n.querySelectorAll('.command-text strong,.command-text small')].every(e=>{const r=e.getBoundingClientRect();return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1})})""")
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
@@ -816,7 +834,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.25'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.26'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1049,6 +1067,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('Проверка подготовки назначена.',exact=False).wait_for()
             assert len(commands)==2
+            search.fill('FACEIT')
+            search.press('Enter')
+            expect(picker.get_by_role('button',name='Восстановить FACEIT AC',exact=True)).to_have_attribute('aria-pressed','true')
+            with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                page.get_by_role('button',name='Выполнить · 1 ПК').click()
+            assert commands[-1]['kind']=='fix-faceit-ac'
+            page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
             fleet_tabs.get_by_role('tab',name='Браузеры',exact=True).click()
             assert page.locator('.command-picker').count()==0
             heading=page.locator('.browser-heading').first
@@ -1068,7 +1093,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('switch',name='Включить · Microsoft Edge',exact=True).click()
             page.get_by_role('switch',name='Выключить · Все браузеры',exact=True).click()
             page.get_by_role('switch',name='Включить · Все браузеры',exact=True).wait_for()
-            assert [c['kind'] for c in commands[2:]]==['browser-all-force','browser-edge-normal','browser-edge-force','browser-all-normal']
+            assert [c['kind'] for c in commands[2:]]==['fix-faceit-ac','browser-all-force','browser-edge-normal','browser-edge-force','browser-all-normal']
             station['browserModes']=[{**b,'clubState':b['state']} for b in station['browserModes']]
             fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
             picker.get_by_role('searchbox').fill('приватность')
@@ -1099,13 +1124,16 @@ with tempfile.TemporaryDirectory() as temp:
             all_pcs.click()
             policy.get_by_role('button',name='Зона карты · Основной зал',exact=True).click()
             policy.get_by_role('button',name='Все браузеры · Инкогнито',exact=True).click()
-            for device,label,color in [('ПК','ПК','#38D6FF'),('Мышь','мыши','#FF405F')]:
+            expect(policy.get_by_role('switch',name='Изменить цвет платы')).to_have_count(0)
+            policy.get_by_role('button',name='Подсветка',exact=True).click()
+            for device,label,color in [('Плата','платы','#38D6FF'),('Мышь','мыши','#FF405F')]:
                 toggle=policy.get_by_role('switch',name='Изменить цвет '+label,exact=True)
                 toggle.click()
                 expect(toggle).to_have_attribute('aria-checked','true')
                 field=policy.get_by_role('textbox',name='HEX · '+device,exact=True)
                 field.fill(color)
                 field.press('Tab')
+            policy.get_by_role('button',name='Рабочий стол',exact=True).click()
             # Preview a grid, then remove it so the source itself can receive wallpaper alone.
             template=policy.get_by_role('combobox',name='Эталон рабочего стола',exact=True)
             template.click()
@@ -1229,6 +1257,9 @@ with tempfile.TemporaryDirectory() as temp:
             inventory.get_by_role('button',name='Карточки',exact=True).click()
             inventory.get_by_text(r'D:\Steam\steam.exe',exact=True).wait_for()
             expect(inventory.get_by_role('button',name='Обновить у издателя · Steam',exact=True)).to_be_enabled()
+            inventory.get_by_role('button',name='Открыть Steam',exact=True).click()
+            page.get_by_text('команда поставлена в очередь. Результат появится в заданиях ПК.',exact=False).wait_for()
+            assert commands.pop()['kind']=='app-open-steam'
             inventory.get_by_role('button',name='Список',exact=True).click()
             software_tabs.get_by_role('button',name='Программы',exact=True).click()
             page.get_by_role('heading',name='Logitech G HUB',exact=True).wait_for()
@@ -1259,6 +1290,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Проверить ПО',exact=True).click()
             page.get_by_text(re.compile('Проверка поставлена в очередь')).wait_for()
             assert commands[-1]['kind']=='update-software-scan'
+            page.get_by_role('tab',name='Автозагрузка',exact=True).click()
+            startup=page.get_by_role('switch',name='Автозагрузка · Fixture Tool')
+            expect(startup).to_be_checked()
+            startup.click()
+            expect(startup).not_to_be_checked(timeout=7000)
             page.get_by_role('tab',name='Гостевой AI',exact=True).click()
             ai_switch=page.get_by_role('switch',name='Гостевой AI',exact=True)
             ai_switch.wait_for()
@@ -1277,7 +1313,9 @@ with tempfile.TemporaryDirectory() as temp:
                 control=page.get_by_role('switch',name=title,exact=True)
                 control.click()
                 expect(control).to_be_checked()
+            fixtures['admin/guest-support/'+pcid+'/ai-profile']['runtime']={'at':now,'state':'unknown','probeIssue':'cli-missing'}
             page.get_by_role('tab',name='Модель и ресурсы').click()
+            page.get_by_text('Не найден lms.exe',exact=False).wait_for()
             expect(page.get_by_role('switch',name='Автоподбор профиля')).to_be_checked()
             station['jobs']=[]
             nav.get_by_role('link',name='AI',exact=True).click()
@@ -1326,10 +1364,19 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('tab',name='Журнал событий').click()
             page.get_by_text('Fixture event',exact=True).wait_for()
             assert page.get_by_role('heading',name='Централизованная диагностика').count()==0
+            events=fixtures['admin/diagnostics/stations']
+            events.append(dict(events[0],id='repeat',jobId='fixture-job'))
             page.get_by_role('tab',name='Журнал событий').press('ArrowRight')
             page.get_by_role('heading',name='Централизованная диагностика').wait_for()
+            page.get_by_text('История · 2',exact=True).click()
+            expect(page.locator('.issue-card')).to_have_count(1)
+            expect(page.locator('.issue-card')).to_contain_text('fixture-job')
             page.get_by_text('error / heartbeat-registration-rejected',exact=True).wait_for()
+            diagnostics=page.get_by_role('group',name='Источник диагностики')
+            diagnostics.get_by_role('button',name='Сервер',exact=True).click()
+            page.get_by_text('История · 1',exact=True).click()
             page.get_by_text('server / NAS_NETWORK_FAILED',exact=True).wait_for()
+            diagnostics.get_by_role('button',name='Фоновые задачи').click()
             page.get_by_text('telegram-health',exact=True).wait_for()
             page.get_by_role('link',name='Хранилище').click()
             page.get_by_role('heading',name='Файлы сервера').wait_for()
@@ -1432,6 +1479,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Правый аудиоканал · Требуется проверка',exact=True).wait_for()
             page.get_by_text('fixture',exact=True).wait_for()
             page.get_by_text('Код причины 0x50001',exact=True).wait_for()
+            page.get_by_text('fixture.exe · PID 4212',exact=True).wait_for()
+            page.get_by_text('PID события · 3504',exact=True).wait_for()
             page.get_by_text('Неполные данные по 1 из 1 ПК',exact=False).wait_for()
             with page.expect_download() as downloaded:
                 page.get_by_role('button',name='Сводка страницы').click()
@@ -1459,6 +1508,8 @@ with tempfile.TemporaryDirectory() as temp:
             for width in (390,320):
                 page.set_viewport_size({'width':width,'height':845})
                 page.get_by_text('Код причины 0x50001',exact=True).wait_for()
+                page.get_by_text('fixture.exe · PID 4212',exact=True).wait_for()
+                page.get_by_text('PID события · 3504',exact=True).wait_for()
                 assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
             page.set_viewport_size({'width':1440,'height':850})
             fixtures['admin/agents']=[station]
@@ -1467,7 +1518,7 @@ with tempfile.TemporaryDirectory() as temp:
             reference_hardware=fixtures['admin/agents/'+pcid+'/hardware']
             fixtures['admin/agents']=[station,peer]
             for machine,ram in [(station,32),(peer,16)]:
-                fixtures['admin/agents/'+machine['id']+'/hardware']={'latest':{'at':now,'sample':{'ramTotal':ram*1024**3,'gpus':[]}},'history':[]}
+                fixtures['admin/agents/'+machine['id']+'/hardware']={'latest':{'at':now,'sample':{'ramTotal':ram*1024**3,'cpu':'i7-14700KF','gpus':[{'name':'NVIDIA GeForce RTX '+('4070 Ti SUPER' if ram==32 else '5080'),'totalMiB':16376 if ram==32 else 16303}]}},'history':[]}
             fixtures['admin/analytics']['games']=[{'name':'Fixture game'}]
             fixtures['admin/analytics/performance']={'minimumSamples':5,'stations':[{'id':pcid,'fps':120,'low1Fps':85,'samples':20},{'id':peer['id'],'fps':100,'low1Fps':80,'samples':20}]}
             page.get_by_role('link',name='Мониторинг',exact=True).click()
@@ -1481,6 +1532,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('combobox',name='Второй ПК').wait_for()
             page.get_by_text('LAB-01 быстрее в этой игре на 20 %',exact=False).wait_for()
             page.get_by_text('больше оперативной памяти',exact=False).wait_for()
+            expect(page.locator('.monitor-vs td[data-lead=true]').filter(has_text='5080')).to_contain_text('Мощнее по классу')
+            expect(page.locator('.monitor-vs tr').filter(has_text='Видеопамять').locator('[data-lead=true]')).to_have_count(0)
+            page.get_by_role('button',name='Только различия').click()
+            expect(page.locator('.monitor-vs')).not_to_contain_text('i7-14700KF')
+            expect(page.locator('.monitor-vs')).to_contain_text('4070 Ti SUPER')
             page.get_by_role('button',name='Назад',exact=True).click()
             fixtures['admin/agents']=[station]
             fixtures['admin/agents/'+pcid+'/hardware']=reference_hardware
@@ -1836,6 +1892,15 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures['admin/lan']['hosts']=[]
             expect(page.get_by_role('tab',name='Приёмка',exact=True)).to_have_count(0)
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Сценарии',exact=True).click()
+            fixtures['admin/agents']=[{**station,'automationStatus':'on-demand'}]
+            for app,key in [('G HUB','ghub'),('MSI Center','msi')]:
+                fixtures['admin/agents']=[{**station,'online':True,'jobs':[],'policyRgbReady':True,'snapshot':{'rgb':{'setupAvailable':True}}}]
+                page.get_by_role('button',name='Настроить '+app,exact=True).click()
+                page.get_by_role('combobox',name='ПК для настройки').click()
+                page.get_by_role('option',name=re.compile('^LAB-01')).click()
+                with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                    page.get_by_role('button',name='Запустить настройку '+app,exact=True).click()
+                assert commands[-1]['kind']=='rgb-setup-'+key and commands[-1]['color'] is None
             fixtures['admin/agents']=[{**station,'automationStatus':'on-demand'}]
             page.get_by_role('button',name='Записать сценарий').click()
             source=page.get_by_role('combobox',name='Источник',exact=True)

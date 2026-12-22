@@ -37,7 +37,7 @@ async function create() {
   peers.push(pc);
   return pc;
 }
-const version = '1.1.25';
+const version = '1.1.26';
 const modes = ['edge','chrome','firefox','yandex'].map(key=>({key,state:'normal',clubState:'normal'}));
 const snapshot = {machine:'TEST',os:'Windows fixture',devices:[],agentVersion:version,maintenanceAllowed:false};
 const agent = (p,extra={}) => call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot,remoteCommands:true,pinProtection:true,...extra});
@@ -310,6 +310,33 @@ try {
   assert.equal((await pollLinux('1.1.23',false)).job,null);
   assert.equal((await view(linux)).jobs.find(j=>j.id===pendingLight.jobId).state,'declined');
   console.log('PASS: Linux OpenRGB capability, manual commands, policy, downgrade and isolated permissions');
+
+  const rgbPeers=[await create(),await create(),await create()];
+  const expectedLights=new Map();
+  const pollLights=p=>agent(p,{snapshot:{...snapshot,rgb:{at:new Date().toISOString(),setupAvailable:true,
+    processes:['msi','ghub','signalrgb','fury-ctrl','openrgb'].map(key=>({key,state:'not-observed'}))}}});
+  for(const p of rgbPeers){await pollLights(p);expectedLights.set(p.id,{pc:null,mouse:null});}
+  for(const size of [1,2,3])for(const mask of [1,2,3]){
+    const chosen=rgbPeers.slice(0,size);
+    const pcColor=mask&1?'#BB00'+size+mask:undefined,mouseColor=mask&2?'#FF00'+size+mask:undefined;
+    const receipts=await submit({confirm:true,agentIds:chosen.map(p=>p.id),pcColor,mouseColor});
+    for(const p of chosen){
+      status(receipts,p,'accepted');
+      for(const [kind,color,key] of [['rgb-msi-board',pcColor,'pc'],['rgb-mouse',mouseColor,'mouse']]){
+        if(!color)continue;
+        const {job}=await pollLights(p);
+        assert.equal(job.kind,kind);assert.equal(job.color,color);
+        await result(p,'agent',job);
+        expectedLights.get(p.id)[key]=color;
+      }
+    }
+    for(const p of rgbPeers){
+      const state=await pollLights(p);assert.equal(state.job,null);
+      const target=expectedLights.get(p.id);
+      assert.deepEqual(state.desiredRgb,target.pc||target.mouse?target:null);
+    }
+  }
+  console.log('PASS: individual, group and club colours for board, mouse and both, including replacement');
 
   if (process.argv.includes('--offline')) {
     await delay(Math.max(0,offlineSince+46_000-Date.now()));

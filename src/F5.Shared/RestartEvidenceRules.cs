@@ -9,6 +9,9 @@ public static class RestartEvidenceRules {
         e!=null&&e.RecordId>0&&e.At>=earliest&&e.At<=latest&&
         ((e.Provider,e.EventId) is ("Microsoft-Windows-Kernel-Power",41) or ("User32",1074) or ("EventLog",6008) or ("Microsoft-Windows-WER-SystemErrorReporting",1001))&&
         (e.Process==null||e.EventId==1074&&ProcessName(e.Process))&&
+        (e.EventProcessId==null||e.EventId==1074&&e.EventProcessId>0)&&
+        (e.WmiClientPid==null?e.WmiClientProcess==null:e.Process=="wmiprvse.exe"&&e.WmiClientPid>0&&
+            (e.WmiClientProcess==null||ProcessName(e.WmiClientProcess)))&&
         (e.JobId==null||e.EventId==1074&&e.Process=="shutdown.exe"&&Guid.TryParseExact(e.JobId,"N",out _))&&
         (e.BugCheckCode==null||e.EventId==41)&&(e.ReasonCode==null||e.EventId==1074)&&
         (e.BootAt is not {} boot||boot!=default&&boot<=e.At&&e.At-boot<=TimeSpan.FromDays(7));
@@ -17,7 +20,12 @@ public static class RestartEvidenceRules {
     // in either order. Never attach a Windows job comment to a different process.
     static RestartEvidence Combine(RestartEvidence first,RestartEvidence next){
         var best=first.Process==null&&next.Process!=null||first.JobId==null&&next.JobId!=null?next:first;
+        var client=first.WmiClientPid!=null?first:next;
+        if(client.WmiClientProcess==null&&next.WmiClientPid==client.WmiClientPid)client=next;
         return best with{
+            EventProcessId=first.EventProcessId??next.EventProcessId,
+            WmiClientPid=best.Process=="wmiprvse.exe"?client.WmiClientPid:null,
+            WmiClientProcess=best.Process=="wmiprvse.exe"?client.WmiClientProcess:null,
             BootAt=first.BootAt??next.BootAt,
             ReasonCode=first.ReasonCode??next.ReasonCode,
             BugCheckCode=first.BugCheckCode??next.BugCheckCode

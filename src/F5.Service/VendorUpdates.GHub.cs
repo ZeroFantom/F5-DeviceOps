@@ -5,7 +5,7 @@ static partial class VendorUpdates {
     // The global release notes list a minimum across platforms. The installed client knows
     // whether Logitech has offered another build on this PC's channel.
     static bool CheckGHubClient(Version? installed,Version? published)=>
-        installed!=null&&(published==null||installed>=published);
+        installed!=null;
 
     static Version? ClientVersion(string file){
         LauncherWorkflow.RequireOrdinaryFile(file);
@@ -86,7 +86,7 @@ static partial class VendorUpdates {
         var catalog=new Version(2026,8,1032158);
         var next=new Version(2026,8,1032160,0);
         var r=new InstallerRequest(Guid.NewGuid().ToString("N"),"update-ghub",new string('A',64),DateTimeOffset.UtcNow,null,v.ToString());
-        if(!CheckGHubClient(v,catalog)||!CheckGHubClient(v,null)||CheckGHubClient(v,next)||CheckGHubClient(null,catalog)||
+        if(!CheckGHubClient(v,catalog)||!CheckGHubClient(v,null)||!CheckGHubClient(v,next)||CheckGHubClient(null,catalog)||
             !InstallerProtocol.Valid(r)||!InstallerProtocol.GHubClient(r)||InstallerProtocol.GHubClient(r with{BeforeVersion=null})||
             InstallerProtocol.Valid(r with{Kind="update-nvidia-app"})||InstallerProtocol.Valid(r with{ProfileSha256=r.Sha256})||
             InstallerProtocol.Valid(r with{BeforeVersion="unknown"})||InstallerProtocol.Valid(r with{Sha256=""})||

@@ -2,6 +2,7 @@ import {date} from './TelemetryUi';
 
 export interface Evidence {
  recordId:number;at:string;provider:string;eventId:number;process?:string|null;jobId?:string|null;
+ eventProcessId?:number|null;wmiClientPid?:number|null;wmiClientProcess?:string|null;
  bugCheckCode?:number|null;reasonCode?:number|null;bootAt?:string|null;
 }
 export interface RestartDetail {
@@ -28,6 +29,20 @@ export function EventType({event:e}:{event:Evidence}){
 export function EventTime({event:e}:{event:Evidence}){
  return <><time dateTime={e.at}>{date(e.at)}</time>
   {e.bootAt&&<small className="cell-detail">Запуск Windows <br/>{date(e.bootAt)}</small>}</>;
+}
+
+export function EventProcess({event:e}:{event:Evidence}){
+ if(e.eventId!==1074)return <>—</>;
+ const wmi=e.process==='wmiprvse.exe';
+ return <div className="restart-process">
+  {wmi&&e.wmiClientPid&&<>
+   <small>Возможный инициатор WMI</small>
+   <code>{e.wmiClientProcess||'Имя неизвестно'} · PID {e.wmiClientPid}</code>
+  </>}
+  <code>{e.process||'Процесс неизвестен'}</code>
+  {e.eventProcessId&&<small>PID события · {e.eventProcessId}</small>}
+  {wmi&&!e.wmiClientPid&&<small>Инициатор WMI неизвестен</small>}
+ </div>;
 }
 
 export function JobAttribution({detail:x}:{detail:RestartDetail}){

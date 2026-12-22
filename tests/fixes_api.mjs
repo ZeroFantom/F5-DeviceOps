@@ -28,6 +28,10 @@ try{
  const address=await call(s+'/management-address','GET',pc.serviceToken);
  checkResponse('get','/api/v1/service/{id}/management-address',address);
  assert.equal(address.address,null);
+ assert.equal(address.ssh??null,null);
+ await call(s+'/management-address?sshRepair=true','GET',pc.token,undefined,401);
+ const repair=await call(s+'/management-address?sshRepair=true','GET',pc.serviceToken);
+ assert.equal(repair.ssh??null,null); // plain HTTP never returns a profile
  const snapshot={machine:'FIXES-MOCK',os:'Windows fixture',devices:[{class:'Mouse',name:'Test mouse',status:'OK'}],agentVersion:'0.3.1',maintenanceAllowed:true,elevated:false};
  await call(a+'/heartbeat','POST',pc.token,{snapshot});
  const queued=await call('admin/agents/'+pc.id+'/jobs/inventory','POST');
@@ -54,7 +58,7 @@ try{
   const jobs='admin/agents/'+pc.id+'/jobs/';
   const cancel=(id,status=200,token=key,query='?active=true')=>call(jobs+id+'/cancel'+query,'POST',token,undefined,status);
   const pollAgent=()=>call(a+'/heartbeat','POST',pc.token,{snapshot});
-  const pollService=(extra={})=>call(s+'/heartbeat','POST',pc.serviceToken,{version:'1.1.25',...extra});
+  const pollService=(extra={})=>call(s+'/heartbeat','POST',pc.serviceToken,{version:'1.1.26',...extra});
   const finish=(channel,id,body,status=200)=>call(channel+'/jobs/'+id+'/result','POST',channel===a?pc.token:pc.serviceToken,body,status);
   const lookup=async id=>(await call('admin/agents')).find(row=>row.id===pc.id).jobs.find(row=>row.id===id);
   const stopped={state:'cancelled',summary:'Fixture stopped before changes'};
@@ -272,7 +276,7 @@ try{
  assert.equal(op.job.id,oj.id);assert.equal(op.job.kind,'rgb-openrgb-device');assert.equal(op.job.color,target+':#112233');
  await call(a+'/jobs/'+oj.id+'/result','POST',pc.token,{state:'completed',summary:'Fixture OpenRGB only'});
  await call('admin/jobs/batch','POST',key,{...batch('rgb-openrgb-device'),color:target+':#112233'},400);
- const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.25',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
+ const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.26',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
  await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat);
  for(const [kind,color,state] of [['rgb-pc','#123456','completed'],['rgb-mouse','#654321','completed'],['rgb-pc','#FFFFFF','failed']]){
   const [entry]=await call('admin/jobs/batch','POST',key,batch(kind,{color}));assert.equal(entry.status,'queued');
@@ -340,7 +344,7 @@ try{
  assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,warpFallbackReady:true});
  assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
- const combined={version:'1.1.25',fixesReady:true,warpFallbackReady:true,combinedNetworkReady:true,apexNetworkReady:true};
+ const combined={version:'1.1.26',fixesReady:true,warpFallbackReady:true,combinedNetworkReady:true,apexNetworkReady:true};
  await call(s+'/heartbeat','POST',pc.serviceToken,combined);
  const warp=await enqueue('fix-apex-warp',{confirmNetwork:true});
  assert.equal(warp.status,'region-blocked');assert.equal(warp.jobId,null);

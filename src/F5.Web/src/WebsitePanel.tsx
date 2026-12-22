@@ -1,7 +1,7 @@
 import {DataTable} from './DataTable';
 import {ActionLink} from './PanelCard';
 import {useState} from 'react';
-import {CheckCheck,Globe2,Plus,RefreshCw,Search,Trash2} from 'lucide-react';
+import {Plus,RefreshCw,Search,Trash2} from 'lucide-react';
 import {BrowserSection,type BrowserSections} from './BrowserSection';
 import {FeatureSwitch} from './WorkspaceUi';
 import {Pagination} from './Pagination';
@@ -38,7 +38,7 @@ function DomainList({title,domains}:{title:string;domains:string[]}){
  </details>;
 }
 export function WebsitePanel(props:PageProps&BrowserSections&{stations:Station[];fleetError:string}){
- const {stations,fleetError,policy,openPolicy}=props;
+ const {stations,fleetError,policy}=props;
  const [page,setPage]=useState(0);
  const rules=useResource<Rules>('/website-rules',props,60000),status=useResource<Status[]>('/website-rules/status',props,10000),m=useMutation(props);
  const [draft,setDraft]=useState<Draft|null>(null),[filter,setFilter]=useState('');
@@ -65,7 +65,7 @@ export function WebsitePanel(props:PageProps&BrowserSections&{stations:Station[]
  const locked=m.busy||!!rules.error||!rules.data;
  const visibleStatus=statusRows.filter(x=>(statusFilter==='all'||actualState(x)===statusFilter)&&(!stationId||x.id===stationId));
  return <>
- <BrowserSection name="sites" title="Правила сайтов" icon={Globe2} policy={policy} openPolicy={openPolicy}
+ <BrowserSection name="sites" policy={policy}
    summary={'Chrome и Edge'+(rules.data?' · включено '+rows.filter(c=>c.enabled).length+' из '+rows.length:'')}>
  <Feedback error={rules.error||fleetError||(!draft&&m.error)||''} notice={m.notice}/>
  {!draft&&<>
@@ -114,7 +114,7 @@ export function WebsitePanel(props:PageProps&BrowserSections&{stations:Station[]
  <StationPicker stations={stations} selected={draft.category.agentIds} available={s=>s.serviceOnline} disabled={m.busy||!!fleetError} max={1000} onChange={ids=>setDraft({...draft,category:{...draft.category,agentIds:ids}})}/>
  <div className="toolbar"><button disabled={m.busy}>Сохранить</button><button type="button" className="secondary" disabled={m.busy} onClick={()=>setDraft(null)}>Отмена</button></div><Feedback error={m.error}/></form>}
  </BrowserSection>
- <BrowserSection name="check" title="Проверка правил" icon={CheckCheck} policy={policy} openPolicy={openPolicy}
+ <BrowserSection name="check" policy={policy}
   summary={fresh?'Подтвердили '+counts.applied+' из '+counts.all+' ПК':'Подтверждения на ПК'}>
  <div className="website-diagnostics">
  <Feedback error={rules.error||status.error||fleetError}/>

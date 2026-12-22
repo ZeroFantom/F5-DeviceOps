@@ -10,6 +10,8 @@ public static class MaintenanceCommandCatalog {
     static readonly Descriptor[] Entries=[
         Agent("inventory",legacy:true),Agent("device-test",legacy:true),Agent("device-test-local",targets:1),
         Agent("agent-fullscreen",minutes:2),Agent("rgb-pc","rgb"),Agent("rgb-mouse","rgb"),
+        Agent(MaintenanceJobs.MsiBoard,"rgb"),Agent(MaintenanceJobs.MsiRam,"rgb"),Agent(MaintenanceJobs.MsiBoth,"rgb"),
+        Agent("rgb-setup-ghub",targets:1,minutes:3),Agent("rgb-setup-msi",targets:1,minutes:3),
         Agent("rgb-signal-on",targets:1,route:"signal-rgb"),Agent("rgb-signal-off",targets:1,route:"signal-rgb"),
         Agent("rgb-signal-brightness","brightness",targets:1,route:"signal-rgb"),
         Service("restart-pc","restart",minutes:2),Service("restart-firmware","restart",targets:1,minutes:2),
@@ -24,6 +26,7 @@ public static class MaintenanceCommandCatalog {
         Service("preparation-recheck",targets:1,route:"preparation-recheck"),
         Service(BrowserModes.OverrideCommand),Service("browser-normal",legacy:true),Service("browser-private",legacy:true),Service("browser-no-private",legacy:true),
         Service("update-ghub"),Service("update-nvidia-app"),Service("update-nvidia-driver"),Service("update-nvidia-check"),Service("update-software-scan"),
+        Service(MaintenanceJobs.Faceit,"installation",1,minutes:3),
         Service(RgbSdkProvisioning.Command,"installation",1),
         Service("update-steam","installation",1,legacy:true),
         ..DesktopApps.Kinds.Select(k=>Service(k,DesktopApps.Network(k)?"network":DesktopApps.Upgrade(k)?"installation":"host-policy",1,2)),

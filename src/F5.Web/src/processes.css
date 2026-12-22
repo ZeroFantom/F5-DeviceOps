@@ -11,3 +11,6 @@
 .process-list td:first-child small{margin-top:3px}
 .process-list .record-table :is(td,th):last-child{width:134px;text-align:right}
 .process-list .record-table button{white-space:normal;padding:6px}
+.startup-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 4px;flex-wrap:wrap;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.startup-item small{display:block;color:var(--muted);margin-top:4px}
+.startup-item button[aria-checked=true]{color:#70e1ba;border-color:#70e1ba66;background:#70e1ba0a}

@@ -142,7 +142,7 @@ internal sealed partial class GuestExperience {
             if(!widget.IsVisible){Render(false);widget.Show();PlaceChat();}
             if(desktop&&widget.WindowState==WindowState.Minimized){widget.WindowState=WindowState.Normal;PlaceChat();}
         }
-        if(!poolEnabled&&ChatAvailable&&!profile.Gaming&&!attempted&&!preparing&&!working){attempted=true;_ = Prepare();}
+        if(!poolEnabled&&!profile.Gaming&&!attempted&&!preparing&&!working&&(ChatAvailable||CanStageLocalModel())){attempted=true;_ = Prepare();}
         if(!poolEnabled&&GuestSignedIn&&autoDownload&&model.Prepared&&!model.MayBeLoaded&&!profile.Gaming&&resourcePolicy?.Key is ("balanced" or "enhanced")&&!expanded&&!working&&!preparing&&!unloading&&canAct()&&now-policyAt<TimeSpan.FromSeconds(30)&&now-lastGameSeen>=TimeSpan.FromMinutes(5)&&IdleForDownload()&&now>=nextExtraCheck){nextExtraCheck=now.AddHours(6);_ = PrepareExtra();}
     }
     [StructLayout(LayoutKind.Sequential)] struct LastInput {public uint Size,Tick;}

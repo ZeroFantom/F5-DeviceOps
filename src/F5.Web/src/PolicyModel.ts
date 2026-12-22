@@ -69,7 +69,7 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
   const detail=all?modeText[updates[0].state]:updates.map(u=>browsers.find(b=>b[0]===u.key)?.[1]+' · '+modeText[u.state]).join(', ');
   summary.push({title,detail,count:count('browser')});
  }
- if(lights.pc.enabled)summary.push({title:'Подсветка ПК',detail:lights.pc.value,hex:lights.pc.value,count:count('color')});
+ if(lights.pc.enabled)summary.push({title:'Подсветка платы',detail:lights.pc.value,hex:lights.pc.value,count:count('color')});
  if(lights.mouse.enabled)summary.push({title:'Подсветка мыши',detail:lights.mouse.value,hex:lights.mouse.value,count:count('color')});
  if(source)summary.push({title:desk.content?'Ярлыки и сетка':'Только сетка',detail:source.sourceName,count:count('layout')});
  if(desk.image)summary.push({title:'Обои',detail:desk.file+' · '+({desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'})[desk.screen],count:count('wall')});

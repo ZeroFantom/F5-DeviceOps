@@ -34,7 +34,7 @@ internal static partial class GuestAppPilot
     internal static string Label(string kind)=>kind switch{"ghub"=>"G HUB","msi"=>"MSI Center","steam"=>"Steam",_=>""};
     static bool Same(string? a,string b)=>string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
     static bool Title(string kind,string title)=>Supports(kind)&&(Same(title,Label(kind))||
-        kind=="ghub"&&Same(title,"Logitech G HUB")||kind=="steam"&&(Same(title,"Steam Settings")||Same(title,"Настройки Steam")));
+        kind=="msi"&&Same(title,"DCv2")||kind=="ghub"&&Same(title.Replace('\u00a0',' '),"Logitech G HUB")||kind=="steam"&&(Same(title,"Steam Settings")||Same(title,"Настройки Steam")));
 
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr handle,out int pid);
@@ -44,7 +44,7 @@ internal static partial class GuestAppPilot
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr handle);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr handle,StringBuilder text,int count);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr handle,StringBuilder text,int count);
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string className,string? title);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent,IntPtr after,string? className,string? title);
     [DllImport("kernel32.dll")] static extern SafeProcessHandle OpenProcess(uint access,bool inherit,int id);
     [DllImport("advapi32.dll")] static extern bool OpenProcessToken(SafeProcessHandle process,uint access,out SafeAccessTokenHandle token);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
@@ -67,7 +67,7 @@ internal static partial class GuestAppPilot
         return child!=IntPtr.Zero&&GetWindowThreadProcessId(child,out var owner)!=0&&owner==pid;
     }
 
-    static IntPtr Active(string kind,out int pid)
+    internal static IntPtr Active(string kind,out int pid)
     {
         pid=0;
         var frame=GetForegroundWindow();
@@ -79,6 +79,28 @@ internal static partial class GuestAppPilot
         return GetWindowThreadProcessId(handle,out pid)!=0&&pid>0&&IsWindowEnabled(handle)&&GetForegroundWindow()==frame?handle:IntPtr.Zero;
     }
 
+    internal static bool MsiWindow(IntPtr hwnd,int pid){
+        var title=new StringBuilder(100);
+        return hwnd!=IntPtr.Zero&&GetWindowThreadProcessId(hwnd,out var owner)!=0&&owner==pid&&
+            IsWindowEnabled(hwnd)&&GetWindow(hwnd,4)==IntPtr.Zero&&GetWindowText(hwnd,title,title.Capacity)>0&&Title("msi",title.ToString());
+    }
+    internal static IntPtr FindMsi(out int pid){
+        var active=Active("msi",out pid);
+        if(active!=IntPtr.Zero)return active;
+        var found=IntPtr.Zero;
+        var seen=new HashSet<IntPtr>();
+        foreach(var title in new[]{"MSI Center","DCv2"})
+        for(var h=FindWindowEx(IntPtr.Zero,IntPtr.Zero,null,title);h!=IntPtr.Zero;h=FindWindowEx(IntPtr.Zero,h,null,title)){
+            if(!seen.Add(h)||seen.Count>32)throw new InvalidOperationException("Список окон MSI Center изменился.");
+            if(!IsWindowVisible(h)||GetWindowThreadProcessId(h,out var id)==0||!MsiWindow(h,id))continue;
+            using var p=Process.GetProcessById(id);
+            if(!Trusted(p,"msi",true))continue;
+            if(found!=IntPtr.Zero)throw new InvalidOperationException("Открыто несколько окон MSI Center.");
+            found=h;pid=id;
+        }
+        return found;
+    }
+
     static bool Standard(string kind,string path,string root)=>root.Length!=0&&kind switch{
         "ghub"=>Same(path,Path.Combine(root,"LGHUB","lghub.exe")),
         "msi"=>Same(path,Path.Combine(root,"MSI","MSI Center","MSI Center.exe")),
@@ -87,7 +109,7 @@ internal static partial class GuestAppPilot
             Same(path,Path.Combine(root,"Steam","bin","cef","cef.win7","steamwebhelper.exe")),
         _=>false};
 
-    static bool Trusted(Process target,string kind,bool verifySignature)
+    internal static bool Trusted(Process target,string kind,bool verifySignature)
     {
         if(!Supports(kind)||!Automation.FreeWindowPolicy.Allowed(target))return false;
         using var handle=OpenProcess(0x1000,false,target.Id);
@@ -151,7 +173,7 @@ internal static partial class GuestAppPilot
     [StructLayout(LayoutKind.Sequential)] struct ProviderCertHeader { public int Size; public IntPtr Certificate; }
 
     // Offline trust checks run only in the time-limited UIA worker.
-    static bool Signed(string path,string kind)
+    internal static bool Signed(string path,string kind)
     {
         using var locked=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
         var verify=new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");

@@ -58,6 +58,21 @@ function ServiceMatches($bin){
     return $svc.StartName -eq 'LocalSystem' -and $image -in @($exe,('"'+$exe+'"')) -and (Test-Path -LiteralPath $exe -PathType Leaf)
 }
 function Digest($path){return (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash}
+function EmptySshFolder($path){
+    $item=Get-Item -Force -LiteralPath $path -ErrorAction Stop
+    return ($item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+        [IO.Directory]::GetFileSystemEntries($path).Length -eq 0)
+}
+function StageEmptySsh($path,$backup){
+    if(-not (EmptySshFolder $path)){throw 'Existing SSH data'}
+    [IO.Directory]::Move($path,$backup)
+    if(-not (EmptySshFolder $backup)){throw 'SSH folder changed'}
+}
+function FinishEmptySsh($path,$backup){
+    if(-not [IO.Directory]::Exists($backup)){return}
+    if(-not (Test-Path -LiteralPath $path)){[IO.Directory]::Move($backup,$path)}
+    elseif(EmptySshFolder $backup){[IO.Directory]::Delete($backup,$false)}
+}
 function ActiveFirewall{
     $profiles=@(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop)
     return $profiles.Count -eq 3 -and @($profiles|Where-Object {$_.Enabled -ne 'True'}).Count -eq 0
@@ -158,7 +173,12 @@ if($r.mode -ne 'install'){throw 'Invalid mode'}
 $p=$r.profile
 if(-not (ValidProfile $p)){throw 'Invalid SSH profile'}
 try{if(-not (LocalAdmin $p.adminUser)){exit 27}}catch{exit 27}
-if((Get-Service sshd -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $ssh) -or (Test-Path -LiteralPath $marker)){exit 28}
+if((Get-Service sshd -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $marker)){exit 28}
+try{
+    $stageEmpty=Test-Path -LiteralPath $ssh
+    if($stageEmpty -and -not (EmptySshFolder $ssh)){exit 28}
+    if([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains 22){exit 28}
+}catch{exit 28}
 foreach($n in @($rule,$guard,'OpenSSH-Server-In-TCP','sshd')){if(Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue){exit 28}}
 $bin=Join-Path $env:SystemRoot 'System32\OpenSSH'
 $msiBin=Join-Path $env:ProgramFiles 'OpenSSH'
@@ -170,6 +190,8 @@ try{
     if($block.Enabled -ne 'True' -or $block.Direction -ne 'Inbound' -or $block.Action -ne 'Block'){exit 38}
 }catch{exit 38}
 $installed=$false
+$attempted=$false
+$backup=$null
 # Report only a bounded stage code to Setup. Never relay exception text or command output.
 $failure=31
 try{
@@ -177,6 +199,15 @@ try{
         $state=(Get-WindowsCapability -Online -Name $cap -ErrorAction Stop).State
         if($state -in @('InstallPending','UninstallPending')){$failure=32;throw 'Restart required'}
         if($state -eq 'Installed'){$failure=28;throw 'Existing OpenSSH installation'}
+        # Do not inherit a pre-existing ProgramData directory or its ACL.
+        if($stageEmpty){
+            $failure=28
+            $backup=$ssh+'.f5-empty-'+[guid]::NewGuid().ToString('N')
+            StageEmptySsh $ssh $backup
+            $failure=31
+        }
+        if(Test-Path -LiteralPath $ssh){$failure=28;throw 'SSH folder appeared'}
+        $attempted=$true
         $result=Add-WindowsCapability -Online -Name $cap -ErrorAction Stop
         if($result.RestartNeeded){$failure=32;throw 'Restart required'}
         $state=(Get-WindowsCapability -Online -Name $cap).State
@@ -235,10 +266,13 @@ try{
     try{
         if($installed -and (ServiceMatches $bin)){Set-Service sshd -StartupType Disabled;Stop-Service sshd -ErrorAction SilentlyContinue}
         # Only undo the guard created by this invocation before any server exists.
+        elseif(-not $attempted){Remove-NetFirewallRule -Name $guard}
         elseif($failure -notin @(28,32) -and -not (Get-Service sshd -ErrorAction SilentlyContinue) -and
-               -not (Test-Path -LiteralPath $ssh) -and -not (Test-Path -LiteralPath (Join-Path $bin 'sshd.exe')) -and
+               (-not (Test-Path -LiteralPath $ssh) -or ($stageEmpty -and (EmptySshFolder $ssh))) -and -not (Test-Path -LiteralPath (Join-Path $bin 'sshd.exe')) -and
                -not (Test-Path -LiteralPath (Join-Path $msiBin 'sshd.exe'))){Remove-NetFirewallRule -Name $guard}
     }
     catch{exit 36}
     exit $failure
+}finally{
+    if($backup){FinishEmptySsh $ssh $backup}
 }

@@ -164,6 +164,7 @@ var assets = new AssetStore(dataDir);
 var releases = new Releases(dataDir);
 var updaterSelfRelease=new UpdaterSelfRelease(dataDir);
 var hardware = new HardwareStore(database);
+var stationGroups=new StationGroups(database);
 var analytics=new ClubAnalytics(database);
 string? GameWindow(string id){
     try{
@@ -486,7 +487,7 @@ RegisterOperational("telegram-health", ct => telegram.DeliverHealthAlerts(store,
 RegisterOperational("telegram-guest", ct => telegram.DeliverGuestAlerts(store,database,events,ct));
 RegisterOperational("telegram-equipment", ct => telegram.DeliverEquipmentAlerts(store,database,events,ct));
 RegisterOperational("telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
-workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged,staffInvitations,powerControl,releases,guestTickets));
+workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged,staffInvitations,powerControl,releases,guestTickets,hardware,stationGroups));
 admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(operations.List(status,limit??100));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 admin.MapGet("/operations/history",(string? status,string? kind,string? query,int? limit,int? offset)=>{
     try{return Results.Ok(operations.History(status,kind,query,limit??50,offset??0));}
@@ -530,7 +531,7 @@ admin.MapGet("/scenarios", () => assets.List());
 admin.MapGet("/guest-scenarios",()=>Results.Ok(new{revision=GuestScenarioCatalog.Revision,maxSteps=GuestScenarioCatalog.MaxSteps,maxNodes=GuestScenarioCatalog.MaxNodes,maxDepth=GuestScenarioCatalog.MaxDepth,maxCandidates=GuestScenarioCatalog.MaxCandidates,guestConfirmationRequired=true,source="built-in",dialogs=GuestScenarioCatalog.List()}));
 admin.MapPost("/scenarios", (RecordedScenario req) => {try{assets.Publish(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
 admin.MapDelete("/scenarios/{kind}/{sha}", (string kind,string sha) => {try{return assets.Delete(kind,sha)?Results.NoContent():Results.NotFound();}catch(InvalidDataException){return Results.BadRequest();}});
-var stationGroups=new StationGroups(database);
+
 var clubMap=new ClubMap(database);
 var websitePolicies=new WebsitePolicies(database);
 RegisterOperational("website-feeds",ct=>websitePolicies.Run(app.Logger,ct));
@@ -587,8 +588,13 @@ admin.MapPost("/agents/{id}/recording",(HttpContext ctx,string id,RecordingContr
         return Results.Conflict(new{error="Для воспроизведения обновите станцию."});
     return recordings.Control(id,Secrets.Hash(Bearer(ctx)),req,eligible);
 });
-admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId,req.StudioDialog));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
+admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId,req.StudioDialog,req.Startup));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 admin.MapPost("/agents/{id}/process-view/stop", (string id,LeaseRequest req)=>{live.Stop(id,req.LeaseId);return Results.NoContent();});
+admin.MapPost("/agents/{id}/process-view/startup", (string id,StartupRequest req)=>{
+    if(!store.Exists(id))return Results.NotFound();
+    try{live.ChangeStartup(id,req);return Results.NoContent();}
+    catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}
+});
 admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 TelemetryEndpoints.MapInventory(admin, store, software, vendorCatalog, hardware);
 admin.MapGet("/agents/{id}/ssh-candidate",IResult (string id,HttpContext ctx)=>{
@@ -828,6 +834,7 @@ admin.MapGet("/jobs/catalog",()=>Results.Ok(MaintenanceCommandCatalog.List()));
 admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(req.Kind==MaintenanceJobs.PreparationRecheck)return Results.BadRequest(new{error="Используйте отдельную проверку выбранной станции"});
     if(req.Kind==MaintenanceJobs.BrowserRollback)return Results.BadRequest(new{error="Используйте отдельную операцию отката"});
+    if(MaintenanceJobs.MsiColor(req.Kind)&&!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(MaintenanceJobs.SignalRgb(req.Kind))return Results.BadRequest(new {error="Используйте отдельную подтверждаемую операцию SignalRGB."});
     if (!MaintenanceJobs.Valid(req.Kind, req.Color) || req.AgentIds is null || req.AgentIds.Length is < 1 or > 100 || req.AgentIds.Any(id => !Guid.TryParseExact(id,"N",out _))) return Results.BadRequest(new { error="Некорректная команда или список ПК (1–100)." });
     if(req.Kind==BrowserModes.OverrideCommand?!BrowserModes.ValidChanges(req.BrowserChanges):req.BrowserChanges!=null)return Results.BadRequest(new {error="Некорректные режимы браузеров"});
@@ -835,6 +842,11 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(req.AgentIds.Length>descriptor.MaxTargets)return Results.BadRequest(new{error="Превышено допустимое число ПК для команды."});
     if(MaintenanceJobs.Servicing(req.Kind)&&(!req.ConfirmServicing||req.AgentIds.Length!=1))return Results.BadRequest(new {error="Выберите один ПК и подтвердите окно системного обслуживания."});
     if(MaintenanceJobs.Servicing(req.Kind)&&req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На ПК применяется релиз F5."});
+    if(req.Kind==MaintenanceJobs.Faceit){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(!req.ConfirmInstallation)return Results.BadRequest(new {error="Подтвердите восстановление FACEIT AC."});
+        if(releases.Target(req.AgentIds[0])?.State=="applying")return Results.Conflict(new {error="На ПК применяется выпуск F5."});
+    }
     if(req.Kind==RgbSdkProvisioning.Command){
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
         if(!req.ConfirmInstallation)return Results.BadRequest(new{error="Подтвердите загрузку библиотек подсветки."});
@@ -1055,7 +1067,15 @@ service.MapPost("/pool-worker/result",(HttpContext ctx,string id,PoolResult req)
     store.ClubOf(id) is {} club&&PoolHostIdle(id)?inferencePool.Complete(id,club,req,PoolSourceLive):Results.Conflict());
 service.MapPost("/pool-worker/minecraft",(HttpContext ctx,string id,MinecraftStatus report)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():
     store.ClubOf(id) is {} club?inferencePool.ReportWorld(id,club,ctx.Connection.RemoteIpAddress?.MapToIPv4().ToString(),report,PoolHostIdle(id)):Results.Conflict());
-service.MapGet("/management-address",(HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():Results.Ok(new ManagementAddress(ctx.Request.IsHttps&&ctx.Connection.LocalIpAddress is {} ip&&SshManagement.PrivateIp(ip.MapToIPv4().ToString())?ip.MapToIPv4().ToString():null)));
+service.MapGet("/management-address",IResult (HttpContext ctx,string id,bool? sshRepair)=>{
+    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
+    var address=ctx.Request.IsHttps&&ctx.Connection.LocalIpAddress is {} ip&&SshManagement.PrivateIp(ip.MapToIPv4().ToString())?ip.MapToIPv4().ToString():null;
+    SshProfile? ssh=null;
+    if(sshRepair==true&&address!=null&&ctx.Connection.RemoteIpAddress is {} source&&
+       SshManagement.OnLink(source.MapToIPv4().ToString())&&bootstrap.RemoteDefaults() is {} policy&&
+       string.Equals(store.ClubOf(id),policy.Club,StringComparison.OrdinalIgnoreCase))ssh=policy.Ssh;
+    return Results.Ok(new ManagementAddress(address,ssh));
+});
 service.MapPost("/local-job", (HttpContext ctx,string id,LocalJobRequest req)=>store.ServiceWrite(id,Bearer(ctx),()=>{
     if(!LocalKind(req.Kind))return Results.BadRequest();
     if(!store.ConsumeLocal(id,req))return Results.StatusCode(403);

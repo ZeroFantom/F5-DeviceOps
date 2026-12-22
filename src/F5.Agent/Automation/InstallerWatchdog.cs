@@ -15,7 +15,7 @@ internal static partial class Program
     /// <summary>Запускает один изолированный исполнитель для уже захваченного задания.</summary>
     /// <remarks>Не повторяет установку. При отказе внешний claim сохраняется; дерево установщика не завершается.</remarks>
     private static bool IsolatedInstall(string id, Action<string> progress, Action<string>? nativeResult) =>
-        RunInstallerChild(id, progress, nativeResult==null ? InstallerBudget : TimeSpan.FromSeconds(90),
+        RunInstallerChild(id, progress, nativeResult==null ? InstallerBudget : TimeSpan.FromMinutes(6),
             TimeSpan.FromSeconds(80), nativeResult==null ? InstallerSilence : TimeSpan.FromSeconds(85),nativeResult).GetAwaiter().GetResult();
 
     private static async Task<bool> RunInstallerChild(string id, Action<string> progress, TimeSpan budget,
@@ -118,10 +118,10 @@ internal static partial class Program
                 using(var mark=new FileStream(Path.Combine(Queue,id+".execution.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
                 {JsonSerializer.Serialize(mark,new{Id=id,Started=DateTimeOffset.UtcNow});mark.Flush(true);}
                 if(InstallerProtocol.GHubClient(r)){
-                    Progress("G HUB · проверка подписи приложения и раздела «Обновления»");
+                    Progress("G HUB · проверка подписи приложения и поиск обновления в окне G HUB");
                     watchdog.Change(TimeSpan.FromSeconds(85),Timeout.InfiniteTimeSpan);
-                    using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(75));
-                    var code=GHubSettings.StartUpdateAsync(r.Sha256,limit.Token,BeforeStep).GetAwaiter().GetResult();
+                    void Check(){BeforeStep();Pulse();}
+                    var code=GHubSettings.StartUpdateAsync(r.Sha256,CancellationToken.None,Check,Progress).GetAwaiter().GetResult();
                     Send(new("result",code,InstallerProtocol.GHubResult(code)));
                     return 0;
                 }

@@ -100,3 +100,7 @@
  .compat-panel .compat-actions>*{flex-basis:100%}
  .compat-panel .compat-settings .ui-select-field{flex-basis:100%}
 }
+
+.restart-process{display:grid;gap:4px;line-height:1.4;overflow-wrap:anywhere;white-space:normal}
+.restart-process small{color:var(--muted);font-size:12px}
+.restart-process code{white-space:normal;overflow-wrap:anywhere}

@@ -45,7 +45,7 @@ internal static class BootHealth {
         var manager=await Read("bcdedit.exe",["/enum","{bootmgr}"],12);
         var current=await Read("bcdedit.exe",["/enum","{current}"],12);
         progress("Чтение сведений системного раздела");
-        var partitions=await Read(@"WindowsPowerShell\v1.0\powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(Probe))],20);
+        var partitions=await Read(@"WindowsPowerShell\v1.0\powershell.exe",["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(Probe))],60);
         PartitionReport? report=null;
         if(partitions is {Code:0} p)try{report=JsonSerializer.Deserialize<PartitionReport>(p.Output,Json);}catch(JsonException){}
         progress("Чтение конфигурации Windows RE");

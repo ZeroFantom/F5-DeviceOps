@@ -4,7 +4,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class LocalWindow {
     GHubLightingStatus? hubStatus;
-    DateTimeOffset checkHubAfter,openHubAfter;
+    DateTimeOffset checkHubAfter;
 
     void HubStatus(string? code,TimeSpan interval){
         var now=DateTimeOffset.UtcNow;
@@ -40,14 +40,9 @@ internal sealed partial class LocalWindow {
             if(state==GHubPreferences.State.Matches)result="ready";
             else if(state==GHubPreferences.State.Applied)result="applied";
             else if(!running)result="not-running";
-            else{
-                // Only bring up a tray-only window on a confirmed mismatch, at most
-                // once per hour. Never compete with a running G HUB for settings.db.
-                bool open=state==GHubPreferences.State.Different&&DateTimeOffset.UtcNow>=openHubAfter;
-                if(open)openHubAfter=DateTimeOffset.UtcNow.AddHours(1);
-                var outcome=await GHubSettings.ApplyAsync(Allowed,cancel.Token,open);
-                result=outcome.Code;
-            }
+            // The tray process can outlive the UI. Even --background can activate G HUB.
+            // Keep the periodic check independent of the window and of the interactive workflow.
+            else result=state==GHubPreferences.State.Different?"waiting":"hidden";
             if(result=="applied"){
                 Lighting.ReleaseMouse();
                 checkColorsAfter=default;

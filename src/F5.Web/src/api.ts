@@ -1,4 +1,4 @@
-export interface Session { token: string; role: 'admin'; expiresAt: string; name?: string }
+export interface Session { token: string; role: 'admin'; expiresAt: string|null; name?: string }
 interface RequestOptions { method?: string; token?: string; body?: unknown; signal?: AbortSignal; headers?: Record<string,string> }
 export class ApiError extends Error {
   constructor(public readonly status: number, message?: string, public readonly code?: string) {
@@ -13,7 +13,7 @@ async function request<T>(path: string, {method='GET',token,body,signal,headers=
   const content=await response.text();return (content.trim()?JSON.parse(content):null) as T;
 }
 function validate(value: Session|null): Session {
-  if(!value||typeof value.token!=='string'||!value.token.startsWith('f5-session:')||value.role!=='admin'||!Number.isFinite(Date.parse(value.expiresAt))||Date.parse(value.expiresAt)<=Date.now())throw new Error('Некорректная сессия сервера');
+  if(!value||typeof value.token!=='string'||!value.token.startsWith('f5-session:')||value.role!=='admin'||value.expiresAt!=null&&(!Number.isFinite(Date.parse(value.expiresAt))||Date.parse(value.expiresAt)<=Date.now()))throw new Error('Некорректная сессия сервера');
   return value;
 }
 export async function restore(signal: AbortSignal): Promise<Session|null>{

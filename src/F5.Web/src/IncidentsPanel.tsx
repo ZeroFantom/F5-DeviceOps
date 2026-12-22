@@ -5,7 +5,7 @@ import {Pagination} from './AdminUi';
 import {SelectField} from './WorkspaceUi';
 import {StationSelect,date,useResource,type PageProps,type Station} from './TelemetryUi';
 import {PeripheralFindings} from './PeripheralFindings';
-import {EventTime,EventType,JobAttribution,events,hex,origins,type RestartDetail} from './RestartDetails';
+import {EventTime,EventType,EventProcess,JobAttribution,events,hex,origins,type RestartDetail} from './RestartDetails';
 import {stationFromHash} from './StationWorkspace';
 
 interface Row {stationId:string;stationName:string;detail:RestartDetail}
@@ -140,13 +140,13 @@ export function IncidentsPanel(props:PageProps){
     <button className="secondary" disabled={!r?.rows.length||!!data.error||data.loading} onClick={()=>r&&saveReport(r)}><Download size={15}/>Сводка страницы</button>
    </div>
    {data.loading&&!r?<p role="status">Загрузка событий…</p>:!r?<p>Отчёт недоступен.</p>:<>
-    {(wmi||r.rows.some(x=>x.detail.evidence.process==='wmiprvse.exe'))&&<p className="incident-wmi"><Info size={16}/><span>Windows указала посредника WMI. По имени wmiprvse.exe нельзя определить, какая программа отправила запрос.</span></p>}
+    {(wmi||r.rows.some(x=>x.detail.evidence.process==='wmiprvse.exe'))&&<p className="incident-wmi"><Info size={16}/><span>wmiprvse.exe — посредник WMI. Возможный инициатор указан при единственном совпадении по времени с локальным запросом выключения или перезагрузки.</span></p>}
     {r.rows.length?<DataTable listOnly paged columns={['Время записи','Станция','Событие','Процесс','Задание F5']}>
      {r.rows.map(x=>{const e=x.detail.evidence;return <tr key={x.stationId+':'+e.provider+':'+e.recordId+':'+e.at}>
       <td><EventTime event={e}/></td>
       <td><a className="incident-pc" href={'#stations?pc='+encodeURIComponent(x.stationId)}><Monitor size={14}/>{x.stationName}</a></td>
       <td><EventType event={e}/></td>
-      <td>{e.process?<code>{e.process}</code>:'—'}</td>
+      <td><EventProcess event={e}/></td>
       <td><JobAttribution detail={x.detail}/></td>
      </tr>;})}
     </DataTable>:<p className="incident-empty" role="status"><Clock3 size={18}/>По выбранным условиям записей нет. Проверьте период и доступность журнала.</p>}

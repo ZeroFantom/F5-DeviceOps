@@ -113,13 +113,12 @@ internal static class GHubPreferences {
             bool Safe()=>DesktopShortcutRepair.Local(path)&&DesktopShortcutRepair.NoLinks(path)&&new FileInfo(path).Length is >0 and <=268435456&&
                 new[]{"-journal","-wal","-shm"}.All(s=>!File.Exists(path+s)||DesktopShortcutRepair.NoLinks(path+s));
             if(!Safe()||!authorized())return State.Unknown;
-            bool canEdit=Closed();
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder{
-                DataSource=path,Mode=canEdit?SqliteOpenMode.ReadWrite:SqliteOpenMode.ReadOnly,
+                DataSource=path,Mode=SqliteOpenMode.ReadOnly,
                 Pooling=false,Cache=SqliteCacheMode.Private,DefaultTimeout=1
             }.ToString());
             db.Open();
-            return Sync(db,canEdit?()=>authorized()&&GuestUiAutomation.GuestDesktop()&&Closed()&&Safe():null);
+            return Sync(db,null);
         }catch(Exception e)when(e is SqliteException or IOException or UnauthorizedAccessException or JsonException or
             InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception){return State.Unknown;}
     }

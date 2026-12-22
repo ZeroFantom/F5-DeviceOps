@@ -18,7 +18,7 @@ $p=[Diagnostics.Process]::Start($start)
 try{
     $out=$p.StandardOutput.ReadToEndAsync()
     $err=$p.StandardError.ReadToEndAsync()
-    if(-not $p.WaitForExit(20000)){$p.Kill();throw 'Boot partition probe timed out'}
+    if(-not $p.WaitForExit(60000)){$p.Kill();throw 'Boot partition probe timed out'}
     if($p.ExitCode -ne 0){throw 'Boot partition probe failed'}
     $r=$out.GetAwaiter().GetResult()|ConvertFrom-Json
     foreach($key in @('systemPartitions','espPartitions','systemEspPartitions')){

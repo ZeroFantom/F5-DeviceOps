@@ -1,7 +1,7 @@
 import {SshConsole,type SshEvidence} from './SshConsole';
-import {EventTime,EventType,JobAttribution,type RestartDetail} from './RestartDetails';
+import {EventTime,EventType,EventProcess,JobAttribution,type RestartDetail} from './RestartDetails';
 import {DataTable} from './DataTable';
-import {ArrowLeft,ChevronRight,Cpu,GitCompareArrows,ScanLine,KeyRound,Network} from 'lucide-react';
+import {ArrowLeft,ChevronRight,Cpu,Gpu as GpuIcon,MemoryStick,HardDrive,CircuitBoard,Monitor,Mouse,GitCompareArrows,ScanLine,KeyRound,Network} from 'lucide-react';
 import {Pagination} from './Pagination';
 import {StationModel} from './StationModel';
 import './monitor.css';
@@ -138,7 +138,11 @@ function PreparationOverview({sample,id,canRecheck,onRecheck,notice,...props}:Pa
     <div><dt>Политика SSH при установке</dt><dd data-tone={policyFailed?'warn':''}>{policyText}</dd></div>
    </dl>
    {(missing||stopped||policyFailed&&latest===original)&&<p className="prep-warning">{missing?
-    'Проверьте установку OpenSSH Server в Windows. Состояние ключей проверяется отдельно.':
+    original?.sshSetupIssue==='firewall'?
+     'Проверьте профили Domain, Private и Public. Перед включением убедитесь, что сохранятся доступ к ПК и связь с F5. Затем повторите настройку OpenSSH в обслуживании станции.':
+    original?.sshSetupIssue==='conflict'?
+     'При установке F5 обнаружил следы OpenSSH. Проверьте папку C:\\ProgramData\\ssh, файлы sshd.exe и правила SSH. Не удаляйте ключи. Для повторной установки откройте «Обслуживание станции → Игровой ПК → Повторить настройку OpenSSH» в обновлённом Agent. Нужны все три профиля брандмауэра.':
+     'Проверьте установку OpenSSH Server в Windows. Состояние ключей проверяется отдельно.':
     stopped?'Проверьте запуск службы OpenSSH Server в Windows.':'Проверьте применение политики OpenSSH при установке и результат входа.'}</p>}
   </>}
   <SshCandidatePanel key={id} {...props} stationId={id}/>
@@ -292,7 +296,7 @@ function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:st
   {!d.restartHistory?.length?<p>Нет сохранённых событий.</p>:<DataTable listOnly columns={['Время записи','Событие','Процесс','Задание F5']}>
    {d.restartHistory.map(x=><tr key={x.evidence.provider+':'+x.evidence.recordId+':'+x.evidence.at}>
     <td><EventTime event={x.evidence}/></td><td><EventType event={x.evidence}/></td>
-    <td>{x.evidence.process||'—'}</td><td><JobAttribution detail={x}/></td>
+    <td><EventProcess event={x.evidence}/></td><td><JobAttribution detail={x}/></td>
    </tr>)}
   </DataTable>}</section>
  <section className="panel"><h3>События Windows и оборудования</h3>{s?.eventHealth?.groups.map(x=><p key={x.key}>{x.key} · 24 ч: {number(x.count24h)} · 7 дн.: {number(x.count7d)}{x.capped?' · лимит выборки':''} · {date(x.latest)}</p>)}{d.equipmentHistory?.map((x,i)=><p key={i}>{date(x.at)} · {x.scope} · {x.kind} · {x.details.join(', ')}</p>)}</section></>}</>}
@@ -374,6 +378,28 @@ function capacityNotes(samples:(Sample|null|undefined)[],names:string[]){
  const video=(sample:Sample)=>sample.gpus?.length===1?(sample.gpus[0].totalMiB||0)*1024**2:0;
  return [more(video(a),video(b),'видеопамяти'),more(a.ramTotal,b.ramTotal,'оперативной памяти')].filter(Boolean).join(' ');
 }
+// Only order recognized desktop variants. Never infer speed from an arbitrary model number.
+const desktopTiers=[
+ ['4060'],['4060 TI','5060'],['4070','5060 TI'],['4070 SUPER','5070','4070 TI'],
+ ['4070 TI SUPER'],['4080','4080 SUPER','5070 TI'],['5080'],['4090'],['5090']
+];
+function gpuTier(sample:Sample|null|undefined){
+ if(sample?.gpus?.length!==1)return null;
+ const model=sample.gpus[0].name?.trim().toUpperCase().replace(/\s+/g,' ')
+  .match(/^(?:NVIDIA )?(?:GEFORCE )?RTX (\d{4}(?: TI)?(?: SUPER)?)$/)?.[1];
+ if(!model)return null;
+ const tier=desktopTiers.findIndex(list=>list.includes(model));
+ return tier<0?null:tier+1;
+}
+type Reading=number|null|undefined;
+function comparison(label:string,values:(string|null|undefined)[],scores:Reading[]=[],advantage='Выше',margin=0){
+ const [x,y]=values.map(v=>v?.trim()||'—');
+ const known=![x,y].includes('—');
+ const different=known&&x.toLowerCase()!==y.toLowerCase();
+ const [a,b]=scores;
+ const leader=different&&a!=null&&b!=null&&a!==b&&Math.abs(a-b)>=Math.min(a,b)*margin?(a>b?0:1):-1;
+ return {label,values:[x,y],known,different,leader,advantage};
+}
 function CompareStations({initial,stations,back,...props}:PageProps&{initial:string;stations:Station[];back:()=>void}){
  const [left,setLeft]=useState(initial||stations[0]?.id||''),[right,setRight]=useState(stations.find(x=>x.id!==left)?.id||''),[game,setGame]=useState('');
  const ids=[left,right].map(id=>stations.some(s=>s.id===id)?id:'');
@@ -386,14 +412,25 @@ function CompareStations({initial,stations,back,...props}:PageProps&{initial:str
  const stats=ids.map(id=>fps.data?.stations.find(x=>x.id===id));
  const samples=[a.data?.latest?.sample,b.data?.latest?.sample];
  const issue=a.error||b.error||catalog.error||fps.error;
+ const [onlyDiff,setOnlyDiff]=useState(false);
+ const enough=stats.every(x=>x&&x.samples>=(fps.data?.minimumSamples||5))&&!fps.error;
+ const cores=samples.map(s=>s?.parts?.processors?.[0]?.cores);
+ const score=[a,b].map(x=>x.data?.health?.score);
  const rows=[
-  ['Средний FPS',...stats.map(x=>number(x?.fps))],['FPS при просадках',...stats.map(x=>number(x?.low1Fps))],['Замеры',...stats.map(x=>number(x?.samples))],
-  ['Процессор',...samples.map(s=>s?.cpu)],['Ядра',...samples.map(s=>number(s?.parts?.processors?.[0]?.cores))],
-  ['Видеокарты',...samples.map(s=>s?.gpus?.map(g=>g.name).join(', '))],
-  ['Видеопамять',...samples.map(s=>s?.gpus?.map(g=>number(g.totalMiB,' МиБ')).join(', '))],['Оперативная память',...samples.map(s=>bytes(s?.ramTotal))],
-  ['Материнская плата',...samples.map(s=>s?.board)],['Накопители',...samples.map(s=>s?.parts?.storage?.map(d=>d.model).join(', '))],
-  ['Состояние',...[a,b].map(x=>number(x.data?.health?.score,'%'))],['Последний снимок',...[a,b].map(x=>date(x.data?.latest?.at))]
+  comparison('Процессор',samples.map(s=>s?.cpu)),
+  comparison('Ядра',cores.map(x=>number(x)),cores,'Больше ядер'),
+  comparison('Видеокарты',samples.map(s=>s?.gpus?.map(g=>g.name).sort().join(', ')),samples.map(gpuTier),'Мощнее по классу'),
+  comparison('Видеопамять',samples.map(s=>s?.gpus?.map(g=>number(g.totalMiB,' МиБ')).sort().join(', ')),
+   samples.map(s=>s?.gpus?.length===1?s.gpus[0].totalMiB:null),'Больше памяти',.1),
+  comparison('Оперативная память',samples.map(s=>bytes(s?.ramTotal)),samples.map(s=>s?.ramTotal),'Больше памяти',.1),
+  comparison('Материнская плата',samples.map(s=>s?.board)),
+  comparison('Накопители',samples.map(s=>s?.parts?.storage?.map(d=>[d.model,d.capacity?bytes(d.capacity):''].filter(Boolean).join(' · ')).sort().join(', '))),
+  comparison('Состояние',score.map(x=>number(x,'%')),score,'Выше оценка'),
+  comparison('Средний FPS',stats.map(x=>number(x?.fps)),enough?stats.map(x=>x?.fps):[],'Выше FPS',.05),
+  comparison('FPS при просадках',stats.map(x=>number(x?.low1Fps)),enough?stats.map(x=>x?.low1Fps):[],'Выше FPS',.05),
+  comparison('Замеры',stats.map(x=>number(x?.samples)))
  ];
+ const differences=rows.filter(row=>row.different);
  return <section className="panel monitor-stack">
   <div className="section-heading"><h2>Сравнение ПК</h2><button className="secondary" onClick={back}><ArrowLeft size={16}/>Назад</button></div>
   <div className="monitor-match">
@@ -411,14 +448,50 @@ function CompareStations({initial,stations,back,...props}:PageProps&{initial:str
     <small>{capacityNotes(samples,names)}</small>
    </div>
   </div>
-  <div className="monitor-vs">
-   <table><thead><tr><th scope="col">{names[0]}</th><th scope="col">Параметры</th><th scope="col">{names[1]}</th></tr></thead>
-    <tbody>{rows.map(([label,x,y])=><tr key={label}><td>{x||'—'}</td><th scope="row">{label}</th><td>{y||'—'}</td></tr>)}</tbody>
-   </table>
+  <div className="section-heading">
+   <strong>Различий · {differences.length} из {rows.filter(r=>r.known).length} сопоставимых</strong>
+   <button className="secondary" aria-pressed={onlyDiff} onClick={()=>setOnlyDiff(!onlyDiff)}>{onlyDiff?'Все параметры':'Только различия'}</button>
   </div>
+  {onlyDiff&&!differences.length?<small>Среди сопоставимых параметров нет различий.</small>:<div className="monitor-vs">
+   <table><thead><tr><th scope="col">{names[0]}</th><th scope="col">Параметры</th><th scope="col">{names[1]}</th></tr></thead>
+    <tbody>{(onlyDiff?differences:rows).map(row=>{
+     const cell=(i:number)=><td data-lead={row.leader===i}>{row.values[i]}{row.leader===i&&<small>↑ {row.advantage}</small>}</td>;
+     return <tr key={row.label} data-diff={row.different}>{cell(0)}
+      <th scope="row">{row.label}{row.different&&<small>Различаются</small>}</th>{cell(1)}</tr>;
+    })}</tbody>
+   </table>
+  </div>}
+  <small>Снимки · {names[0]} — {date(a.data?.latest?.at)} · {names[1]} — {date(b.data?.latest?.at)}</small>
+  {rows.some(r=>r.advantage==='Мощнее по классу'&&r.leader>=0)&&<small>Класс видеокарты оценён по модели настольной GeForce RTX. Реальная скорость в игре зависит от настроек и разрешения.</small>}
  </section>;
 }
 
+const partIcons:Record<string,typeof Cpu>={cpu:Cpu,gpu:GpuIcon,board:CircuitBoard,ram:MemoryStick,disk:HardDrive,network:Network,peripheral:Mouse,monitor:Monitor};
+function PartsCatalog({rows,total,open}:{rows:CatalogRow[];total:number;open:(row:CatalogRow)=>void}){
+ const groups=new Map<string,CatalogRow[]>();
+ for(const row of rows){
+  const list=groups.get(row.category)??[];
+  list.push(row);
+  groups.set(row.category,list);
+ }
+ return <>
+  <small>Моделей · {total}</small>
+  {Array.from(groups,([key,items])=>{
+   const Icon=partIcons[key]||Cpu;
+   return <section className="parts-group" key={key}>
+    <h3><Icon size={18}/>{categoryLabels[key]||key}</h3>
+    <div>{items.map((item,index)=>{
+     const fresh=item.distribution.filter(x=>x.fresh).length;
+     return <button className="secondary" key={index} onClick={()=>open(item)}>
+      <span>{item.model}</span><ChevronRight size={16}/>
+      <small>{[item.manufacturer,item.capacityBytes?bytes(item.capacityBytes):''].filter(Boolean).join(' · ')}</small>
+      <span className="parts-count" data-fresh={fresh===item.stations}>Актуально · {fresh} из {item.stations} ПК</span>
+     </button>;
+    })}</div>
+   </section>;
+  })}
+ </>;
+}
 function ModelCard({model,open,back,...props}:PageProps&{model:CatalogRow;open:(id:string)=>void;back:()=>void}){
  // A search by station narrows the distribution. Look up the actual model before listing its peers.
  const filter=new URLSearchParams({category:model.category,query:model.model.slice(0,128),size:'100',...(model.manufacturer?{manufacturer:model.manufacturer}:{})});
@@ -488,15 +561,12 @@ function Monitoring(props:PageProps){
    <div className="toolbar monitor-filters">
     <input type="search" aria-label="Поиск" placeholder={parts?'Модель или производитель':'ПК или причина проверки'} value={query} maxLength={128} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>
     <SelectField label={parts?'Категория':'Приоритет'} value={filter} onChange={v=>{setFilter(v);setPage(0);}} options={[{value:'',label:'Все'},...Object.entries(labels).map(([value,label])=>({value,label}))]}/>
-    {parts&&<label><input type="checkbox" checked={fresh} onChange={e=>{setFresh(e.target.checked);setPage(0);}}/> Только актуальные</label>}
+    {parts&&<label className="parts-fresh"><input type="checkbox" checked={fresh} onChange={e=>{setFresh(e.target.checked);setPage(0);}}/> Только актуальные</label>}
    </div>
    {resource.error&&<p role="alert">{resource.error}</p>}
    {fleet.error&&<p role="alert">{fleet.error}</p>}
    {!parts&&care.error&&<p role="alert">Проверки за сутки недоступны. {care.error}</p>}
-   {parts?<DataTable listOnly paged summary={'Моделей · '+total} columns={['Комплектующее','Категория','Ёмкость','Станций','Актуально']}>
-    {catalog.data?.rows.map((p,i)=><tr key={i}><td><button className="monitor-name" onClick={()=>setModel(p)}><Cpu size={19}/><span>{p.model}<small>{p.manufacturer}</small></span><ChevronRight size={15}/></button></td>
-     <td>{labels[p.category]||p.category}</td><td>{bytes(p.capacityBytes)}</td><td>{p.stations}</td><td>{p.distribution.filter(x=>x.fresh).length} из {p.stations}</td></tr>)}
-   </DataTable>:<DataTable listOnly paged summary={'Станций · '+total} columns={['Станция','Приоритет','Агент','Служба','Оценка','Покрытие','Устройства за сутки']}>
+   {parts?<PartsCatalog rows={catalog.data?.rows||[]} total={total} open={setModel}/>:<DataTable listOnly paged summary={'Станций · '+total} columns={['Станция','Приоритет','Агент','Служба','Оценка','Покрытие','Устройства за сутки']}>
     {service.data?.rows.map(pc=>{
      const alerts=byStation.get(pc.id);
      return <tr key={pc.id}>

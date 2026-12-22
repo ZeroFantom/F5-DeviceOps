@@ -13,7 +13,7 @@ internal static class AppDispatch {
         internal void Withdraw(){
             lock(this)if(!delivered)Completion.TrySetCanceled(cancel);
         }
-        internal string? Offer(AppReceipt? receipt){
+        internal string? Offer(AppReceipt? receipt,bool supported){
             lock(this){
                 if(Completion.Task.IsCompleted)return null;
                 if(!delivered&&cancel.IsCancellationRequested){Completion.TrySetCanceled(cancel);return null;}
@@ -27,6 +27,8 @@ internal static class AppDispatch {
                         return null;
                     }
                 }
+                // A delivered job can finish just as the desktop becomes busy.
+                if(!supported)return null;
                 delivered=true;
                 return id;
             }
@@ -34,13 +36,13 @@ internal static class AppDispatch {
     }
     static Request? pending;
     static long supportedAt=long.MinValue;
-    internal static bool Ready=>WorkerLaunch.Available&&Volatile.Read(ref supportedAt)>Environment.TickCount64-35_000;
+    internal static bool Ready=>WorkerLaunch.Available&&CanOpen;
+    internal static bool CanOpen=>Volatile.Read(ref supportedAt)>Environment.TickCount64-35_000;
 
     internal static string? Observe(bool supported,AppReceipt? receipt){
         Volatile.Write(ref supportedAt,supported?Environment.TickCount64:long.MinValue);
         var request=Volatile.Read(ref pending);
-        if(request==null||!supported)return null;
-        return request.Offer(receipt);
+        return request?.Offer(receipt,supported);
     }
 
     static async Task<string> RequestOpen(string id,TimeSpan timeout,CancellationToken cancel=default){
@@ -60,14 +62,15 @@ internal static class AppDispatch {
 
     internal static async Task<string> Run(Job job,Action<string> progress,Func<Task<string>> refresh,CancellationToken cancel,Func<bool> zapretAllowed){
         cancel.ThrowIfCancellationRequested();
-        if(!DesktopApps.Allowed(job)||!Ready)throw new InvalidOperationException("Нет подтверждённого запроса или интерактивного Agent.");
+        bool Available()=>DesktopApps.OpenOnly(job.Kind)?CanOpen:Ready;
+        if(!DesktopApps.Allowed(job)||!Available())throw new InvalidOperationException("Нет подтверждённого запроса или интерактивного Agent.");
         if(job.Kind==DesktopApps.Stop)return MediaNetwork.Stop();
         string network="";
         if(DesktopApps.Media(job.Kind)){
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
             network=await MediaNetwork.Prepare(job.Kind,progress,()=>Ready,timeout.Token,zapretAllowed,cancel)+" ";
         }
-        if(!Ready)throw new InvalidOperationException("Сеанс обслуживания прерван.");
+        if(!Available())throw new InvalidOperationException("Сеанс обслуживания прерван.");
         var upgrade=DesktopApps.Upgrade(job.Kind);
         var product=DesktopApps.Product(job.Kind);
         var before=upgrade?LauncherInventory.Collect().Single(x=>x.Key==product!.Key):null;
@@ -103,7 +106,7 @@ internal static class AppDispatch {
             throw new Exception("Application allowlist");
         var id=Guid.NewGuid().ToString("N");var request=RequestOpen(id,TimeSpan.FromSeconds(3));
         if(Observe(false,null)!=null||Observe(true,new("other","opened"))!=id||Observe(true,new(id,"data"))!=id||
-           request.IsCompleted||Observe(true,new(id,"opened"))!=null||await request!="opened"||Observe(true,null)!=null)
+           request.IsCompleted||Observe(false,new(id,"opened"))!=null||await request!="opened"||Observe(true,null)!=null)
             throw new Exception("Application receipt isolation");
         foreach(var mode in new[]{"pending","declined","completed"}){
             using var cancel=new CancellationTokenSource();

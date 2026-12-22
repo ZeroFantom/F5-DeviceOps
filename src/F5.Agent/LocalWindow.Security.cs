@@ -57,7 +57,7 @@ internal sealed partial class LocalWindow {
             if(code.Length is <6 or >10||!code.All(ch=>ch is >= '0' and <= '9')){pinHint.Text="PIN: от 6 до 10 цифр, без букв и пробелов.";pinBox.Focus();return;}
             using var response=await Send(HttpMethod.Post,"admin-pin/verify",new AdminPinAttempt(code));
             if((epoch!=lockEpoch||!IsVisible)&&!response.IsSuccessStatusCode)return;
-            if((int)response.StatusCode==429){pinHint.Text="Слишком много попыток. Повторите через 5 минут.";return;}
+            if((int)response.StatusCode==429){pinHint.Text="Сервер временно ограничил вход. Проверьте версию сервера.";return;}
             if(!response.IsSuccessStatusCode){pinHint.Text="PIN не принят или не назначен.";return;}
             var grant=await response.Content.ReadFromJsonAsync<AdminPinGrant>();
             if(grant==null||grant.Session.Length!=64||grant.ExpiresAt<=DateTimeOffset.UtcNow){pinHint.Text="Сервер не подтвердил действующий сеанс. Повторите вход.";return;}

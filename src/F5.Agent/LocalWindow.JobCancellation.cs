@@ -37,12 +37,20 @@ internal sealed partial class LocalWindow {
         try{
             if(control.Requested){
                 // If this is a retry of an already committed RGB job the journal wins.
-                if(job.Kind is "rgb-pc" or "rgb-mouse"||MaintenanceJobs.SignalRgb(job.Kind))
+                if(job.Kind is "rgb-pc" or "rgb-mouse"||MaintenanceJobs.MsiColor(job.Kind)||MaintenanceJobs.SignalRgb(job.Kind))
                     return await Maintenance.Run(job,()=>false,()=>control.Requested);
                 return AgentJobControl.Cancelled();
             }
             if(job.Kind=="inventory")return await RemoteInventory(control.Token);
             if(!RemoteJob(job))return new("declined","Рабочий стол Windows недоступен или станция занята.");
+            if(MaintenanceJobs.LightingSetup(job.Kind)){
+                if(job.Origin is not ("admin-api" or "telegram")||job.Color!=null)return new("declined","Настройка доступна только администратору.");
+                bool Allowed()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&
+                    DateTimeOffset.UtcNow<job.Created.AddMinutes(3);
+                var outcome=await Task.Run(()=>LightingSetup.Run(job.Kind,Allowed,control.Token));
+                if(outcome.State=="completed"){checkHubAfter=default;checkColorsAfter=default;}
+                return outcome;
+            }
             if(job.Kind=="device-test-local")return await RunPeripheralHealth(job,control.Token);
             if(job.Kind=="device-test")return await RemoteWebTests(job,control.Token);
             if(job.Kind=="agent-fullscreen"){
@@ -54,7 +62,13 @@ internal sealed partial class LocalWindow {
             if(LauncherReview.Url(job.Kind) is {} url){
                 Open(url);return new("completed","Открыт официальный источник. Установка не выполнялась.");
             }
-            return await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested));
+            var applied=await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
+                ()=>job.Origin is ("admin-api" or "telegram")&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen));
+            if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse")){
+                try{SavedLights().Remember(job,applied.Summary);}
+                catch(Exception e){WriteLog("RGB · "+e.Message);journal.Add("rgb-storage-failed",job.Id);}
+            }
+            return applied;
         }
         catch(OperationCanceledException e) when(control.Requested&&e.CancellationToken==control.Token&&
             job.Kind is "device-test" or "device-test-local" or "inventory"){

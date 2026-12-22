@@ -12,15 +12,14 @@ static class Maintenance {
     internal static async Task<string> Restore(string kind,string hex,Func<bool> permitted){
         if(!MaintenanceJobs.Valid(kind,hex)||!permitted())throw new InvalidOperationException("Нет разрешения RGB.");
         return kind switch{
-            "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.Run(()=>Lighting.Msi(hex,permitted,true))),
             "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",()=>Lighting.Mouse(hex,permitted)),
             _=>throw new InvalidOperationException("Неизвестный контроллер")
         };
     }
     static readonly string Journal=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","maintenance-jobs");
     /// <summary>Выполняет разрешённую RGB-операцию после сохранения маркера и возвращает прежний результат при повторной доставке.</summary>
-    public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null,Func<bool>? cancelRequested=null) {
-        if((j.Kind is not ("rgb-pc" or "rgb-mouse")&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
+    public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null,Func<bool>? cancelRequested=null,Func<bool>? allowMsiUi=null) {
+        if((j.Kind is not ("rgb-pc" or "rgb-mouse")&&!MaintenanceJobs.MsiColor(j.Kind)&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
         return await DurableJobJournal.Run(Journal,j.Id,async () =>
         {
             if(cancelRequested?.Invoke()==true)return F5.AgentInternal.AgentJobControl.Cancelled();
@@ -28,7 +27,11 @@ static class Maintenance {
             try {
                 if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; команда не выполнена.");
                 string summary=j.Kind switch {
-                    "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.Run(()=>Lighting.Msi(j.Color!,permitted)),"MysticLight_SDK_x64.dll",permitted),
+                    var target when MaintenanceJobs.MsiColor(target)&&allowMsiUi!=null=>
+                        await F5.AgentInternal.LightingSetup.BoardColor(j.Color!,()=>permitted?.Invoke()==true&&allowMsiUi(),"MSI Center.",target),
+                    "rgb-pc" when allowMsiUi!=null=>
+                        await F5.AgentInternal.LightingSetup.BoardColor(j.Color!,()=>permitted?.Invoke()==true&&allowMsiUi(),"MSI Center."),
+                    "rgb-pc"=>throw new InvalidOperationException("Для MSI Center нужен свободный рабочий стол."),
                     "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",()=>Lighting.Mouse(j.Color!,permitted),"LogitechLedEnginesWrapper.dll",permitted),
                     "rgb-signal-on"=>await F5.AgentInternal.RgbLocal.Signal("on",0,permitted),
                     "rgb-signal-off"=>await F5.AgentInternal.RgbLocal.Signal("off",0,permitted),
@@ -65,7 +68,7 @@ static partial class Lighting {
     static void RequirePermission(Func<bool>? permitted){if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; дальнейшие изменения остановлены.");}
     static int Percentage(byte value)=>(int)Math.Round(value*100.0/255);
     internal static void SdkContractSelfTest(){
-        MsiContractSelfTest();
+        if(MsiCategory("MSI_MB")!="MB"||MsiCategory("MSI_DRAM")!="DRAM")throw new Exception("MSI zone aliases");
         if(MouseDeviceType!=3||AllLightingCapabilities!=7||Percentage(0)!=0||Percentage(128)!=50||Percentage(255)!=100)
             throw new InvalidOperationException("Logitech RGB channel contract");
     }

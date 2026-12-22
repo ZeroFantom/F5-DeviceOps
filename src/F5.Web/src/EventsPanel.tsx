@@ -1,13 +1,63 @@
+import {Sections} from './Timeline';
+import './diagnostic-view.css';
 import {DataTable} from './DataTable';
 import {SelectField,choices} from './WorkspaceUi';
 import {useState} from 'react';
-import {useResource,StationSelect,date,Metrics,number} from './TelemetryUi';
+import {useResource,StationSelect,date} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 interface EventRow {id:string;at:string;source:string;code:string;jobId:string|null;received:string}
 interface StationIssue {id:string;stationId:string;component:string;at:string;receivedAt:string;severity:string;code:string;jobId:string|null;recommendation:string}
 interface ServerIssue {id:string;at:string;severity:string;code:string;component:string;context:string;errorId:string|null;status:number|null;recommendation:string}
 interface ServerIssues {entries:ServerIssue[];droppedSinceStart:number;retentionDays:number;maxEntries:number}
 interface Worker {name:string;state:string;changedAt:string;failureCount:number;lastFailureAt:string|null;lastCode:string|null;recommendation:string|null}
+type Issue=StationIssue|ServerIssue;
+const titles:Record<string,string>={
+ 'rgb-restore-board-failed':'Не удалось восстановить цвет платы за 3 попытки',
+ 'rgb-restore-dram-failed':'Не удалось восстановить цвет памяти за 3 попытки',
+ 'rgb-restore-mouse-failed':'Не удалось восстановить цвет мыши за 3 попытки',
+ 'rgb-storage-failed':'Ошибка сохранения настроек подсветки',
+
+ 'heartbeat-registration-rejected':'Сервер отклонил регистрацию',
+ 'heartbeat-transport-failed':'Нет ответа от сервера',
+ 'updater-failed':'Не удалось обновить клиент',
+ 'component-spool-delivery-failed':'Не подтверждена доставка событий',
+ 'ipc-upstream-failed':'Служба не передала данные',
+ 'realtime-unavailable':'Канал уведомлений недоступен',
+ API_RESPONSE_FAILURE:'Ошибка ответа API',
+ NAS_NETWORK_FAILED:'Нет связи с NAS'
+};
+function IssueList({items,names}:{items:Issue[];names:Map<string,string>}){
+ const groups=new Map<string,Issue[]>();
+ for(const x of items){
+  const key=JSON.stringify([x.severity,x.component,x.code,x.recommendation,'stationId' in x?x.stationId:[x.context,x.status]]);
+  const group=groups.get(key)??[];
+  group.push(x);
+  groups.set(key,group);
+ }
+ const ordered=Array.from(groups,([key,events])=>{
+  events.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at));
+  return {key,events,latest:events[0]};
+ }).sort((a,b)=>Date.parse(b.latest.at)-Date.parse(a.latest.at));
+ return <>
+  <small>Групп · {groups.size}　Событий · {items.length} из последних 100</small>
+  {ordered.map(({key,events,latest:x})=><article className="issue-card" data-level={x.severity} key={key}>
+   <header>
+    <strong>{'stationId' in x?(names.get(x.stationId)||x.stationId)+' · '+x.component:x.component}</strong>
+    <b>{x.severity==='error'?'Ошибка':'Предупреждение'}</b>
+    <time>{date(x.at)}</time>
+   </header>
+   <h3>{titles[x.code]||x.code}</h3>
+   {'context' in x&&<small>{x.context} {x.status&&'· HTTP '+x.status}</small>}
+   <p>{x.recommendation}</p>
+   <details>
+    <summary>История · {events.length}</summary>
+    <small>{'stationId' in x?x.severity:x.component} / {x.code}</small>
+    {events.map(e=><div key={e.id}>{date(e.at)} · {'receivedAt' in e?
+     'Получено '+date(e.receivedAt)+(e.jobId?' · Задание '+e.jobId:''):'ID '+(e.errorId||e.id)}</div>)}
+   </details>
+  </article>)}
+ </>;
+}
 export function DiagnosticsPanel(props:PageProps){
  const stations=useResource<Station[]>('/agents',props,15000),fleet=stations.data||[];
  const [station,setStation]=useState(''),[component,setComponent]=useState(''),[severity,setSeverity]=useState('');
@@ -15,17 +65,48 @@ export function DiagnosticsPanel(props:PageProps){
  const server=useResource<ServerIssues>('/diagnostics/errors?limit=100'+(severity?'&severity='+severity:''),props,30000);
  const workers=useResource<Worker[]>('/diagnostics/workers',props,30000);
  const names=new Map(fleet.map(s=>[s.id,s.name]));
- return <div className="settings-stack">{stations.error&&<p role="alert">{stations.error}</p>}<section className="panel"><div className="section-heading"><div><h2>Централизованная диагностика</h2><p>Исторические предупреждения и ошибки, состояние фоновых задач и текущая доступность Agent/Service. Причина офлайн не устанавливается без поступивших данных.</p></div></div>
- <Metrics items={[{label:'Agent и Service на связи',value:number(fleet.filter(s=>s.online&&s.serviceOnline).length)},{label:'Только Service',value:number(fleet.filter(s=>!s.online&&s.serviceOnline).length)},{label:'Только Agent',value:number(fleet.filter(s=>s.online&&!s.serviceOnline).length)},{label:'Обе роли офлайн',value:number(fleet.filter(s=>!s.online&&!s.serviceOnline).length)}]}/>
- <div className="toolbar"><StationSelect history stations={fleet} label="Станция" empty="Все ПК" value={station} onChange={setStation} disabled={!!stations.error}/><SelectField label="Компонент" value={component} onChange={setComponent} options={[{value:'',label:'Все'},...['agent','service','worker','updater'].map(x=>({value:x,label:x}))]}/><SelectField label="Уровень" value={severity} onChange={setSeverity} options={choices([['','Все'],['warning','Предупреждения'],['error','Ошибки']])}/></div>
- <h3>Диагностика станций</h3>{stationIssues.error&&<p role="alert">{stationIssues.error}</p>}{stationIssues.loading&&<p>Загрузка…</p>}<DataTable listOnly columns={["ПК / компонент", "Событие / приём", "Уровень / код", "Рекомендация"]}>{stationIssues.data?.map(x=><tr key={x.stationId+':'+x.id}><td>{names.get(x.stationId)||x.stationId} / {x.component}</td><td>{date(x.at)} / {date(x.receivedAt)}</td><td>{x.severity} / {x.code}</td><td>{x.recommendation}</td></tr>)}</DataTable>{stationIssues.data?.length===0&&<p>Нет поступивших событий по фильтру.</p>}</section>
- <section className="panel"><h3>Ошибки сервера и зависимостей</h3><p>До 100 записей по уровню; фильтры ПК и компонента действуют только на диагностику станций. История не является проверкой текущей доступности хранилища.</p>{server.error&&<p role="alert">{server.error}</p>}{server.loading&&<p>Загрузка…</p>}{server.data&&<p>Хранение: {server.data.retentionDays} дней, до {server.data.maxEntries} событий. Потеряно с запуска: {server.data.droppedSinceStart}.</p>}<DataTable listOnly columns={["Время", "Компонент / код", "Контекст / HTTP", "ID ошибки", "Рекомендация"]}>{server.data?.entries.map(x=><tr key={x.id}><td>{date(x.at)}</td><td>{x.component} / {x.code}</td><td>{x.context} / {x.status??'—'}</td><td>{x.errorId||'—'}</td><td>{x.recommendation}</td></tr>)}</DataTable>{server.data?.entries.length===0&&<p>Нет записей по фильтру.</p>}</section>
- <section className="panel"><h3>Фоновые задачи сервера</h3><p>Running — задача запущена, не гарантия доступности зависимости. Счётчики с текущего запуска сервера.</p>{workers.error&&<p role="alert">{workers.error}</p>}{workers.loading&&<p>Загрузка…</p>}<DataTable listOnly columns={["Задача", "Состояние / изменено", "Сбоев", "Последняя ошибка", "Рекомендация"]}>{workers.data?.map(x=><tr key={x.name}><td>{x.name}</td><td>{x.state} / {date(x.changedAt)}</td><td>{x.failureCount}</td><td>{x.lastCode||'—'} / {date(x.lastFailureAt)}</td><td>{x.recommendation||'—'}</td></tr>)}</DataTable></section></div>;
+ const [view,setView]=useState('Станции');
+ const local=view==='Станции',background=view==='Фоновые задачи';
+ const current=local?stationIssues:background?workers:server;
+ const items=local?stationIssues.data:server.data?.entries;
+ return <section className="panel diagnostic-view">
+  <h2>Централизованная диагностика</h2>
+  <Sections label="Источник диагностики" items={['Станции','Сервер','Фоновые задачи']} value={view} onChange={setView}/>
+  {local&&<>
+   {stations.error&&<p role="alert">{stations.error}</p>}
+   {stations.data&&<div className="diagnostic-counts">
+    <span>На связи · {fleet.filter(s=>s.online&&s.serviceOnline).length}</span>
+    <span>Только Service · {fleet.filter(s=>!s.online&&s.serviceOnline).length}</span>
+    <span>Только Agent · {fleet.filter(s=>s.online&&!s.serviceOnline).length}</span>
+    <span>Нет связи · {fleet.filter(s=>!s.online&&!s.serviceOnline).length}</span>
+   </div>}
+  </>}
+  {!background&&<div className="toolbar">
+   {local&&<><StationSelect history stations={fleet} label="Станция" empty="Все ПК" value={station} onChange={setStation} disabled={!!stations.error}/>
+    <SelectField label="Компонент" value={component} onChange={setComponent} options={[{value:'',label:'Все'},...['agent','service','worker','updater'].map(x=>({value:x,label:x}))]}/></>}
+   <SelectField label="Уровень" value={severity} onChange={setSeverity} options={choices([['','Все'],['warning','Предупреждения'],['error','Ошибки']])}/>
+  </div>}
+  {current.error&&<p role="alert">{current.error}</p>}
+  {current.loading&&<p>Загрузка…</p>}
+  {background?<>
+   <small>Сбои с запуска сервера. Работа задачи не гарантирует доступность зависимости.</small>
+   <div className="worker-cards">{workers.data?.map(x=><article key={x.name} className="issue-card" data-level={x.failureCount?'warning':'ok'}>
+    <header><strong>{x.name}</strong><b>{x.state}</b></header>
+    <small>С {date(x.changedAt)} · Сбоев {x.failureCount}</small>
+    {x.lastCode&&<div>{x.lastCode} · {date(x.lastFailureAt)}</div>}
+    {x.recommendation&&<p>{x.recommendation}</p>}
+   </article>)}</div>
+   {workers.data?.length===0&&<p>Нет фоновых задач.</p>}
+  </>:<>
+   {!local&&server.data&&<small>Хранение · {server.data.retentionDays} дней, до {server.data.maxEntries} событий. Потеряно с запуска · {server.data.droppedSinceStart}.</small>}
+   {items&&(items.length?<IssueList items={items} names={names}/>:<p>Нет событий по фильтру.</p>)}
+  </>}
+ </section>;
 }
 function eventTitle(code:string){
  if(code==='download-suspected-cheat')return 'Подозрение на чит в загрузках';
  if(code==='download-alert-dismissed')return 'Отметка о загрузке снята';
- return code;
+ return titles[code]||code;
 }
 export function EventsPanel(props:PageProps){
  const fleet=useResource<Station[]>('/agents',props,15000),[id,setId]=useState(''),[limit,setLimit]=useState(200),[query,setQuery]=useState(''),[source,setSource]=useState('');

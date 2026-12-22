@@ -39,7 +39,7 @@ internal sealed partial class LocalWindow {
         libraries.Children.Add(sdkStatus);
         libraries.Children.Add(Btn("Проверить наличие SDK",()=>{sdkStatus.Message=Lighting.Status();return Task.CompletedTask;}));
         libraries.Children.Add(Label("F5 проверяет контрольные суммы SDK. Загруженные вручную библиотеки сохранятся.",12,Muted));
-        foreach(var (key,title) in new[]{("ghub","Logitech LED"),("msi","Mystic Light")}){
+        foreach(var (key,title) in new[]{("ghub","Logitech LED")}){
             libraries.Children.Add(Btn("Загрузить · "+title,()=>Local("Проверка SDK",async()=>{
                 RequirePin();var epoch=lockEpoch;var ct=adminActions.Token;
                 bool Allowed()=>!ct.IsCancellationRequested&&Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null;
@@ -71,7 +71,7 @@ internal sealed partial class LocalWindow {
             targets.Children.Add(Btn(name,()=>Local("Применяем подсветку",async()=>{
                 if(active!=null||serviceJob!=null)throw new InvalidOperationException("Дождитесь завершения задания");
                 var selected=color.Text;var epoch=lockEpoch;
-                var result=await Task.Run(()=>Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,Color:selected),()=>Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null));
+                var result=await Task.Run(()=>Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,Color:selected),()=>Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null,allowMsiUi:()=>!guest.ActionRunning));
                 sdkStatus.Message=Lighting.Status();rgbWatch=null;detail.Text=result.Summary;WriteLog(result.Summary);journal.Add(result.State=="completed"?"local-rgb-applied":"local-rgb-failed");
             }),true));
         var palette=new Grid{ColumnDefinitions=new("Auto,*"),ColumnSpacing=16};
@@ -158,7 +158,7 @@ internal sealed partial class LocalWindow {
         view.Children.Add(new FluentAvalonia.UI.Controls.InfoBar{Title="Автоматизация",Message="При обновлении G HUB, NVIDIA и выполнении сценариев FlaUI запускается автоматически. Windows может запросить права администратора.",Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational,IsOpen=true,IsClosable=false});
         async Task Run(string kind){
             if(MaintenanceJobs.NeedsAutomation(kind)&&(!CanUseAutomation()||serviceJob!=null))
-                throw new InvalidOperationException("Станция занята. Завершите игру, гостевой сеанс или текущее задание.");
+                throw new InvalidOperationException("Станция занята. Завершите игру или текущее задание.");
             await Local("Отправляем запрос службе",async()=>{
                 RequirePin();
                 var requestId=Guid.NewGuid().ToString("N");var epoch=lockEpoch;

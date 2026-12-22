@@ -17,8 +17,7 @@ internal sealed partial class LocalWindow {
         epoch==lockEpoch&&!guest.HasGuestSession&&string.IsNullOrEmpty(pinBox.Text);
     TextBlock? automationProgress;
 
-    bool CanUseAutomation()=>desktopAvailable&&!exiting&&active==null&&!localBusy&&!guest.HasGuestSession&&
-        !guest.ActionRunning&&!GuestResources.GameRunning();
+    bool CanUseAutomation()=>CanOpenClient();
 
     [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")]static extern bool IsIconic(IntPtr hwnd);
@@ -158,8 +157,19 @@ internal sealed partial class LocalWindow {
         automationProgress.Text=product+" · "+summary;
     }
 
+    string? hubLaunchId;
+    async Task PrepareHub(string id){
+        bool Allowed()=>!exiting&&serviceJob?.Id==id&&serviceJob.CancelRequested==false&&CanUseAutomation()&&!InteractionOpen;
+        try{await Task.Run(()=>LightingSetup.StartHubForUpdate(Allowed,lifetime.Token));}
+        catch(Exception e) when(e is not OutOfMemoryException){Debug.WriteLine("G HUB startup: "+e.GetType().Name);}
+    }
     void LaunchRequestedAutomation(PollResponse? data){
         if(data==null)return;
+        if(data.ServiceJob is {State:"delivered",Kind:"update-ghub",CancelRequested:false} hub&&
+            hub.Id!=hubLaunchId&&!AgentJobControl.Matches(hub,data)&&CanUseAutomation()&&!InteractionOpen){
+            hubLaunchId=hub.Id;
+            _=PrepareHub(hub.Id);
+        }
         // The local service hint and the authenticated server job must agree.
         if(workerRequested is {} id&&id!=lastWorker&&data.ServiceJob is {State:"delivered"} job&&
             job.Id==id&&!AgentJobControl.Matches(job,data)&&Guid.TryParseExact(id,"N",out _)&&MaintenanceJobs.NeedsAutomation(job.Kind)){
