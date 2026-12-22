@@ -382,9 +382,9 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
                     if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
-                    if payload['kind']=='update-rgb-sdk': assert payload['confirmInstallation'] is True and payload['color'] is None
+                    if payload['kind'] in ('update-rgb-sdk','fix-faceit-ac'): assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
                     if payload['kind']=='browser-overrides':
                         assert payload['browserChanges']==[{'key':'edge','state':'disabled'},{'key':'chrome','state':'forced'}]
@@ -815,7 +815,7 @@ with tempfile.TemporaryDirectory() as temp:
             fleet_tabs.get_by_role('tab',name='Команды',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
-            assert picker.locator('.command-card').count()==32
+            assert picker.locator('.command-card').count()==33
             def command_bounds():
                 assert picker.locator('.command-card').evaluate_all("""nodes=>nodes.every(n=>{const box=n.getBoundingClientRect();return [...n.querySelectorAll('.command-text strong,.command-text small')].every(e=>{const r=e.getBoundingClientRect();return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1})})""")
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
@@ -1058,6 +1058,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('Проверка подготовки назначена.',exact=False).wait_for()
             assert len(commands)==2
+            search.fill('FACEIT')
+            search.press('Enter')
+            expect(picker.get_by_role('button',name='Восстановить FACEIT AC',exact=True)).to_have_attribute('aria-pressed','true')
+            with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                page.get_by_role('button',name='Выполнить · 1 ПК').click()
+            assert commands[-1]['kind']=='fix-faceit-ac'
+            page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
             fleet_tabs.get_by_role('tab',name='Браузеры',exact=True).click()
             assert page.locator('.command-picker').count()==0
             heading=page.locator('.browser-heading').first

@@ -25,6 +25,7 @@ public static class MaintenanceCommandCatalog {
         Service("preparation-recheck",targets:1,route:"preparation-recheck"),
         Service(BrowserModes.OverrideCommand),Service("browser-normal",legacy:true),Service("browser-private",legacy:true),Service("browser-no-private",legacy:true),
         Service("update-ghub"),Service("update-nvidia-app"),Service("update-nvidia-driver"),Service("update-nvidia-check"),Service("update-software-scan"),
+        Service(MaintenanceJobs.Faceit,"installation",1,minutes:3),
         Service(RgbSdkProvisioning.Command,"installation",1),
         Service("update-steam","installation",1,legacy:true),
         ..DesktopApps.Kinds.Select(k=>Service(k,DesktopApps.Network(k)?"network":DesktopApps.Upgrade(k)?"installation":"host-policy",1,2)),

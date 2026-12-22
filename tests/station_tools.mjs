@@ -280,6 +280,7 @@ try{
    const [accepted]=await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind});
    assert.equal(accepted.status,'queued');
    const {job}=await lampReport(true);
+   assert.equal(job.origin,'admin-api');
    assert.equal(job.kind,kind);
    await call('agent/'+a.id+'/jobs/'+job.id+'/result','POST',a.token,{state:'completed',summary:'Fixture only'});
  }

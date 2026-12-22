@@ -72,9 +72,10 @@ public static class MaintenanceJobs {
     public static bool WindowsHealth(string? kind)=>kind=="fix-windows-diagnose";
     public static bool GameNetwork(string? kind)=>kind=="fix-game-network-diagnose";
     public const string BrowserRollback="fix-browser-privacy-rollback";
+    public const string Faceit="fix-faceit-ac";
     public const string PreparationRecheck="preparation-recheck";
     public static bool Fix(string? kind)=>kind==BrowserRollback||GameNetwork(kind)||BootHealth(kind)||StorageHealth(kind)||Servicing(kind)||WindowsHealth(kind)||NetworkFix(kind)||PackageStage(kind)||kind is "fix-browser-privacy" or "fix-apex-diagnose";
-    public static bool Privileged(string kind) => NetworkStop(kind) || DesktopApps.Valid(kind) || kind==PreparationRecheck || Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
+    public static bool Privileged(string kind) => kind==Faceit || NetworkStop(kind) || DesktopApps.Valid(kind) || kind==PreparationRecheck || Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
     public static bool LightingSetup(string? kind)=>kind is "rgb-setup-ghub" or "rgb-setup-msi";
     public static bool SignalRgb(string? kind)=>kind is "rgb-signal-on" or "rgb-signal-off" or "rgb-signal-brightness";
     public static bool Valid(string? kind, string? color) => MaintenanceCommandCatalog.Valid(kind,color);
