@@ -85,6 +85,38 @@ internal static partial class Program {
         var state=LauncherInventory.Collect(resolved:(name,path)=>{if(name==key)found=path;}).Single(x=>x.Key==key);
         return (found,state);
     }
+    // Open only. Never pass a redirected path to the shell or maintenance workflow.
+    static string? ClientTarget(string parent,string? target,string file){
+        if(string.IsNullOrWhiteSpace(target)||target.Contains('/')||target.StartsWith('\\')||
+           target.Split('\\').Any(x=>x is "" or "." or "..")||
+           (target.Contains(':')&&!Path.IsPathFullyQualified(target)))return null;
+        var path=Path.Combine(parent,target,file);
+        return LauncherLocation.ClientPath(path)&&Path.GetFullPath(path).Equals(path,StringComparison.OrdinalIgnoreCase)?path:null;
+    }
+    static string? OpenLocation(string key){
+        var candidates=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Check(string directory,string file){
+            try{
+                var parent=Path.GetDirectoryName(directory);
+                if(parent==null||!SoftwareInventory.LocalPath(parent,true))return;
+                var folder=new DirectoryInfo(directory);
+                var path=ClientTarget(parent,folder.LinkTarget??folder.Name,file);
+                if(path!=null&&SoftwareInventory.LocalPath(path,false))candidates.Add(path);
+            }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException){}
+        }
+        if(key=="tlauncher"){
+            var roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            if(Path.IsPathFullyQualified(roaming)&&roaming.Length>2&&LauncherLocation.Supported(roaming[..2].ToUpperInvariant()))
+                Check(Path.Combine(roaming,".minecraft"),"TLauncher.exe");
+        }
+        if(key is "epic" or "ea-app"){
+            foreach(var root in LauncherInventory.Roots){
+                if(key=="epic")Check(Path.Combine(root,@"Epic Games\Launcher\Portal\Binaries\Win64"),"EpicGamesLauncher.exe");
+                else Check(Path.Combine(root,@"Electronic Arts\EA Desktop\EA Desktop"),"EADesktop.exe");
+            }
+        }
+        return candidates.Count==1?candidates.Single():null;
+    }
     static bool Running(string file){
         var rows=Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file));
         try{return rows.Length>0;}finally{foreach(var p in rows)p.Dispose();}
@@ -105,6 +137,8 @@ internal static partial class Program {
         var key=product.Key;
         if(job.Kind=="app-site-"+key)return BrowseSite(DesktopApps.Website(key),guard,"site");
         var (client,before)=Locate(key);
+        if(client==null&&before.InstallDrive=="unknown"&&job.Kind=="app-open-"+key)
+            client=OpenLocation(key);
         if(client==null)return "missing";
         if(!DesktopApps.Upgrade(job.Kind))return OpenClient(client,product.Publishers,guard);
         if(!LauncherLocation.Supported(before.InstallDrive))return "missing";
@@ -190,6 +224,13 @@ internal static partial class Program {
     }
 
     internal static void AppSelfTest(){
+        if(OperatingSystem.IsWindows()){
+            const string parent=@"D:\Apps";
+            if(ClientTarget(parent,@"1.2.3\EA Desktop","EADesktop.exe")!=@"D:\Apps\1.2.3\EA Desktop\EADesktop.exe"||
+               ClientTarget(parent,@"D:\Launcher","EpicGamesLauncher.exe")!=@"D:\Launcher\EpicGamesLauncher.exe"||
+               new[]{@"\\host\share",@"\\?\C:\Apps",@"..\other",@"C:relative",@"E:\Apps",@"C:\Ads:stream",@"/remote"}.Any(x=>ClientTarget(parent,x,"TLauncher.exe")!=null))
+                throw new Exception("Launcher directory target validation");
+        }
         foreach(var p in LauncherWorkflow.Products){
             if(!Uri.TryCreate(DesktopApps.Website(p.Key),UriKind.Absolute,out var page)||page.Scheme!="https")throw new Exception("Manufacturer site");
             if(InstallerUrl(p.Key) is {} source){
