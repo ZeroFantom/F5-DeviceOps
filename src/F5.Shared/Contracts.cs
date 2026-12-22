@@ -9,7 +9,8 @@ public record AdminPinStatus(bool Configured, bool SessionValid);
 public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
 public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null, DateTimeOffset? GameDeliveredAt = null, GameRecoveryReview? GameReview = null,DateTimeOffset? GameUpdatePermitAt=null,string? OperatorNote=null,string? CancelledBy=null,BrowserChange[]? BrowserChanges=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool CancelRequested=false);
-public record RgbTargets(string? Pc=null,string? Mouse=null);
+public record RgbTargets(string? Pc=null,string? Mouse=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]string? Dram=null);
 public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false,bool DeviceUseEnabled=false,RgbTargets? DesiredRgb=null,RecordingOrder? Recording=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? CancelJobId=null,bool ZapretAllowed=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] NetworkBadges? NetworkBadges=null);

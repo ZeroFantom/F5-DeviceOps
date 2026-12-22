@@ -1124,9 +1124,9 @@ with tempfile.TemporaryDirectory() as temp:
             all_pcs.click()
             policy.get_by_role('button',name='Зона карты · Основной зал',exact=True).click()
             policy.get_by_role('button',name='Все браузеры · Инкогнито',exact=True).click()
-            expect(policy.get_by_role('switch',name='Изменить цвет ПК')).to_have_count(0)
+            expect(policy.get_by_role('switch',name='Изменить цвет платы')).to_have_count(0)
             policy.get_by_role('button',name='Подсветка',exact=True).click()
-            for device,label,color in [('ПК','ПК','#38D6FF'),('Мышь','мыши','#FF405F')]:
+            for device,label,color in [('Плата','платы','#38D6FF'),('Мышь','мыши','#FF405F')]:
                 toggle=policy.get_by_role('switch',name='Изменить цвет '+label,exact=True)
                 toggle.click()
                 expect(toggle).to_have_attribute('aria-checked','true')

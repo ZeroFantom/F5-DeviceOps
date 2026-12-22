@@ -29,7 +29,7 @@ sealed record PolicyReceipt(string Id,string Status,string? PlanId=null);
 sealed record PolicyStep(string Kind,string? Color=null,string State="waiting",string? JobId=null){
     internal bool Valid()=>(BrowserModes.Command(Kind)||Kind is "rgb-pc" or "rgb-mouse")&&MaintenanceJobs.Valid(Kind,Color);
 }
-sealed record StationPolicyPlan(string PlanId,DateTimeOffset Created,string Actor,PolicyStep[] Steps){
+sealed record StationPolicyPlan(string PlanId,DateTimeOffset Created,string Actor,PolicyStep[] Steps,bool Telegram=false){
     internal PolicyStep[] Status(AgentRecord station,DateTimeOffset now){
         var expired=now-Created>=TimeSpan.FromHours(24);
         return Steps.Select(step=>{
@@ -61,8 +61,8 @@ sealed partial class Store {
         station.Policy?.Status(station,DateTimeOffset.UtcNow).Any(s=>
             s.State is "waiting" or "queued" or "delivered" && (filter==null||filter(s.Kind)))==true;
 
-    static bool PendingConflict(AgentRecord station,string kind)=>kind is "rgb-pc" or "rgb-mouse"
-        ? PolicyPending(station,k=>k==kind)
+    static bool PendingConflict(AgentRecord station,string kind)=>(kind is "rgb-pc" or "rgb-mouse"||MaintenanceJobs.MsiColor(kind))
+        ? PolicyPending(station,k=>k==kind||k=="rgb-pc"&&MaintenanceJobs.MsiColor(kind))
         : (BrowserModes.Command(kind)||kind is "browser-normal" or "browser-private" or "browser-no-private" or
             "fix-browser-privacy" or MaintenanceJobs.BrowserRollback)&&PolicyPending(station,BrowserModes.Command);
 
@@ -79,7 +79,7 @@ sealed partial class Store {
 
     // One transaction for the whole accepted subset. The in-memory records are replaced only
     // after commit, and the same gate protects dispatch, cancellation and result processing.
-    internal PolicyReceipt[] AssignPolicies(string[] ids,PolicyStep[] steps,string actor){
+    internal PolicyReceipt[] AssignPolicies(string[] ids,PolicyStep[] steps,string actor,bool telegram=false){
         lock(gate){
             var now=DateTimeOffset.UtcNow;
             var updates=new Dictionary<string,AgentRecord>();
@@ -89,7 +89,7 @@ sealed partial class Store {
                 var a=ExpiredCopy(current);
                 if(PolicyPending(a))return new PolicyReceipt(id,"busy");
                 if(!steps.All(x=>PolicyReady(a,x)))return new PolicyReceipt(id,"not-ready");
-                var plan=new StationPolicyPlan(Guid.NewGuid().ToString("N"),now,actor,steps);
+                var plan=new StationPolicyPlan(Guid.NewGuid().ToString("N"),now,actor,steps,telegram);
                 updates.Add(id,a with{Policy=plan});
                 return new PolicyReceipt(id,"accepted",plan.PlanId);
             }).ToArray();
@@ -129,7 +129,10 @@ sealed partial class Store {
         var step=steps[index];
         if(!PolicyReady(a,step))steps[index]=step with{State="declined"};
         else{
-            var job=new Job(Guid.NewGuid().ToString("N"),step.Kind,now,Color:step.Color,Origin:"admin-api",Actor:plan.Actor);
+            // A policy targets the board, never the independent DRAM zone.
+            var kind=step.Kind=="rgb-pc"&&!LinuxStation(a)&&a.Snapshot?.AgentVersion==ReleaseVersion.Current&&
+                a.Snapshot.Rgb?.SetupAvailable==true?MaintenanceJobs.MsiBoard:step.Kind;
+            var job=new Job(Guid.NewGuid().ToString("N"),kind,now,Color:step.Color,Origin:plan.Telegram?"telegram":"admin-api",Actor:plan.Actor);
             a.Jobs.Add(job);
             TrimJobs(a.Jobs);
             steps[index]=step with{State="queued",JobId=job.Id};

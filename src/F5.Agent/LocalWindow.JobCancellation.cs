@@ -62,8 +62,13 @@ internal sealed partial class LocalWindow {
             if(LauncherReview.Url(job.Kind) is {} url){
                 Open(url);return new("completed","Открыт официальный источник. Установка не выполнялась.");
             }
-            return await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
+            var applied=await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
                 ()=>job.Origin is ("admin-api" or "telegram")&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen));
+            if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse")){
+                try{SavedLights().Remember(job,applied.Summary);}
+                catch(Exception e){WriteLog("RGB · "+e.Message);journal.Add("rgb-storage-failed",job.Id);}
+            }
+            return applied;
         }
         catch(OperationCanceledException e) when(control.Requested&&e.CancellationToken==control.Token&&
             job.Kind is "device-test" or "device-test-local" or "inventory"){

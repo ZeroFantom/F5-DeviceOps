@@ -120,18 +120,9 @@ internal sealed partial class LocalWindow {
         if(exiting)return;
         await ApplyGHubDefaults(data);
         if(exiting)return;
-        if(data is {DesiredRgb:{} colors,Job:null,Inspection:null}&&RemoteReady&&
-            serviceJob==null&&active==null&&work==null&&!localBusy&&!testing&&!guest.ActionRunning&&DateTimeOffset.UtcNow>=checkColorsAfter){
-            checkColorsAfter=DateTimeOffset.UtcNow.AddMinutes(2);
-            bool Permit()=>RemoteReady&&active==null&&serviceJob==null&&!guest.ActionRunning;
-            localBusy=true;
-            try{
-                foreach(var (kind,color) in new[]{("rgb-mouse",colors.Mouse)}){
-                    if(color==null||!Permit())continue;
-                    try{await Task.Run(()=>Maintenance.Restore(kind,color,Permit));}
-                    catch(Exception error){WriteLog("RGB "+kind+" · "+error.Message);checkColorsAfter=DateTimeOffset.UtcNow.AddMinutes(5);}
-                }
-            }finally{localBusy=false;}
+        if(data is {Job:null,Inspection:null,Recording:null}&&work==null&&!localBusy&&DateTimeOffset.UtcNow>=checkColorsAfter){
+            checkColorsAfter=DateTimeOffset.UtcNow.AddSeconds(45);
+            await RestoreLighting(data.DesiredRgb);
         }
         if(data?.Inspection is {} lease){var canClose=RemoteReady&&!guest.ActionRunning&&!localBusy&&active==null&&serviceJob==null&&data.Job==null;var ct=lifetime.Token;var report=lease.StudioDialog is {} dialog
                 ?await InspectStudio(lease.Id,dialog,ct)

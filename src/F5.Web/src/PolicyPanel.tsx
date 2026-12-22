@@ -15,7 +15,7 @@ import './PolicyPanel.css';
 const modes=['skip','normal','forced'] as const;
 const stateLabel:Record<string,string>={waiting:'Ожидает',queued:'В очереди',delivered:'Выполняется',completed:'Выполнено',
  failed:'Ошибка',expired:'Истекло',declined:'Отклонено',cancelled:'Отменено'};
-const devices:Record<string,string>={'rgb-pc':'Подсветка ПК','rgb-mouse':'Подсветка мыши'};
+const devices:Record<string,string>={'rgb-pc':'Подсветка платы','rgb-mouse':'Подсветка мыши'};
 const zoneLabel={group:'Группа',map:'Зона карты',tariff:'Тарифная зона'};
 const icons={group:Layers,map:MapPin,tariff:Tag};
 const order=new Intl.Collator('ru',{numeric:true});

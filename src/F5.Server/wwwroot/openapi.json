@@ -30580,6 +30580,17 @@
                       }
                     ]
                   },
+                  "dram": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "mouse": {
                     "anyOf": [
                       {
@@ -31321,6 +31332,17 @@
                       }
                     ]
                   },
+                  "dram": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "mouse": {
                     "anyOf": [
                       {
@@ -31456,6 +31478,11 @@
               "local-source-opened",
               "local-rgb-applied",
               "local-rgb-failed",
+              "rgb-restore-board-failed",
+              "rgb-restore-dram-failed",
+              "rgb-restore-mouse-failed",
+              "rgb-storage-failed",
+
               "ipc-timeout",
               "ipc-invalid-frame",
               "ipc-truncated-frame",

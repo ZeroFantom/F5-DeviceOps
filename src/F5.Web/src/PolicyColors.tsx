@@ -64,7 +64,7 @@ export function PolicyColors({lights,change}:{lights:Lights;change:(next:Lights)
  }
  function link(){
   const source=lights.pc.enabled?lights.pc:lights.mouse.enabled?lights.mouse:lights.pc;
-  change(lights.linked?{...lights,linked:false}:{pc:source,mouse:source,linked:true});
+  change(lights.linked?{...lights,linked:false}:{pc:{...source,enabled:true},mouse:{...source,enabled:true},linked:true});
  }
  return <section className="policy-block">
   <div className="policy-title"><h3><Palette size={18}/>Подсветка</h3>
@@ -72,8 +72,9 @@ export function PolicyColors({lights,change}:{lights:Lights;change:(next:Lights)
     {lights.linked?<Link2 size={15}/>:<Unlink size={15}/>}Один цвет
    </button>
   </div>
+  <small>Выберите плату, мышь или обе. Для платы откроется MSI Center. Память останется без изменений.</small>
   <div className="policy-lights">{(['pc','mouse'] as const).map(unit=>{
-   const label=unit==='pc'?'ПК':'Мышь',name=unit==='pc'?'ПК':'мыши',item=lights[unit];
+   const label=unit==='pc'?'Плата':'Мышь',name=unit==='pc'?'платы':'мыши',item=lights[unit];
    const valid=validColor(item.value),color=valid?item.value:initialLights[unit].value;
    function input(value:string){update(unit,{enabled:true,value:(value.startsWith('#')?'':'#')+value.toUpperCase()});}
    return <div key={unit} className="policy-light" data-on={item.enabled}>

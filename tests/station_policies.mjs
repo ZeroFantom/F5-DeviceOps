@@ -154,12 +154,12 @@ try {
   await result(a,'service',pc,'completed',404);
   assert.equal((await agent(a)).desiredRgb,null);
   await result(a,'agent',pc);
-  assert.deepEqual((await view(a)).desiredRgb,null);
+  assert.deepEqual((await view(a)).desiredRgb,{pc:pc.color,mouse:null});
   const chrome=await deliver(a,'service','browser-chrome-normal');
   await result(a,'service',chrome,'failed');
   const mouse=await deliver(a,'agent','rgb-mouse','#ABCDEF');
   await result(a,'agent',mouse);
-  assert.deepEqual((await agent(a)).desiredRgb,{pc:null,mouse:mouse.color});
+  assert.deepEqual((await agent(a)).desiredRgb,{pc:pc.color,mouse:mouse.color});
   assert.equal((await service(a)).job,null);
   const final=await plan(a);
   assert.deepEqual(Object.fromEntries(final.steps.map(s=>[s.kind,s.state])),{
@@ -197,7 +197,7 @@ try {
   assert.equal(rejected.actor,'server-key');
   await result(a,'agent',rejected,'failed');
   await result(a,'agent',rejected,'completed',404);
-  assert.deepEqual((await agent(a)).desiredRgb,{pc:null,mouse:mouse.color});
+  assert.deepEqual((await agent(a)).desiredRgb,{pc:pc.color,mouse:mouse.color});
 
   const forceAll={browsers:modes.map(({key})=>({key,state:'forced'}))};
   await service(unknown,{browserModes:modes.map(m=>m.key==='firefox'?{...m,state:'unknown'}:m)});
@@ -310,6 +310,33 @@ try {
   assert.equal((await pollLinux('1.1.23',false)).job,null);
   assert.equal((await view(linux)).jobs.find(j=>j.id===pendingLight.jobId).state,'declined');
   console.log('PASS: Linux OpenRGB capability, manual commands, policy, downgrade and isolated permissions');
+
+  const rgbPeers=[await create(),await create(),await create()];
+  const expectedLights=new Map();
+  const pollLights=p=>agent(p,{snapshot:{...snapshot,rgb:{at:new Date().toISOString(),setupAvailable:true,
+    processes:['msi','ghub','signalrgb','fury-ctrl','openrgb'].map(key=>({key,state:'not-observed'}))}}});
+  for(const p of rgbPeers){await pollLights(p);expectedLights.set(p.id,{pc:null,mouse:null});}
+  for(const size of [1,2,3])for(const mask of [1,2,3]){
+    const chosen=rgbPeers.slice(0,size);
+    const pcColor=mask&1?'#BB00'+size+mask:undefined,mouseColor=mask&2?'#FF00'+size+mask:undefined;
+    const receipts=await submit({confirm:true,agentIds:chosen.map(p=>p.id),pcColor,mouseColor});
+    for(const p of chosen){
+      status(receipts,p,'accepted');
+      for(const [kind,color,key] of [['rgb-msi-board',pcColor,'pc'],['rgb-mouse',mouseColor,'mouse']]){
+        if(!color)continue;
+        const {job}=await pollLights(p);
+        assert.equal(job.kind,kind);assert.equal(job.color,color);
+        await result(p,'agent',job);
+        expectedLights.get(p.id)[key]=color;
+      }
+    }
+    for(const p of rgbPeers){
+      const state=await pollLights(p);assert.equal(state.job,null);
+      const target=expectedLights.get(p.id);
+      assert.deepEqual(state.desiredRgb,target.pc||target.mouse?target:null);
+    }
+  }
+  console.log('PASS: individual, group and club colours for board, mouse and both, including replacement');
 
   if (process.argv.includes('--offline')) {
     await delay(Math.max(0,offlineSince+46_000-Date.now()));

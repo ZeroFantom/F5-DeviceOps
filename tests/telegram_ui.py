@@ -20,7 +20,7 @@ with sync_playwright() as p:
         if(window.deny)return Promise.resolve({result:JSON.stringify({error:'Нет доступа'})});
         if(data==='tickets')return Promise.resolve({result:JSON.stringify({fresh:2,accepted:3,attention:1,high:2})});
         if(data==='releases')return Promise.resolve({result:JSON.stringify({current:'1.1.0',versions:['1.2.0','1.1.0'],active:2,completed:3,failed:1,unknown:0})});
-        if(data.startsWith('pc:'))return Promise.resolve({result:JSON.stringify({nonce:'test',ssh:'firewall',ai:'cli-missing'})});
+        if(data.startsWith('pc:'))return Promise.resolve({result:JSON.stringify({nonce:'test',group:'VIP',total:6,count:2,ssh:'firewall',ai:'cli-missing'})});
         if(data.startsWith('run:'))return Promise.resolve({result:JSON.stringify({status:'queued'})});
         const [,filter,p]=data.split(':');
         const all=Array.from({length:6},(_,i)=>({id:String(i+1),name:'PC-'+(i+1),agent:i!==2,service:i!==4}));
@@ -101,13 +101,23 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('#total').textContent==='6'")
     assert page.locator('#tickets').is_hidden()
     page.locator('#rows .row').first.click()
-    page.locator('#pc select').select_option('rgb-setup-ghub')
+    page.get_by_label('Действие').select_option('rgb-setup-ghub')
     assert page.locator('#pc input').is_hidden()
     page.locator('#pc button').click()
     assert not any(x.startswith('run:') for x in page.evaluate('window.calls'))
     page.locator('#pc button').click()
     page.get_by_text('В очереди',exact=True).wait_for()
-    assert page.evaluate('window.calls.at(-1)')=='run:test:rgb-setup-ghub:'
+    assert page.evaluate('window.calls.at(-1)')=='run:test:p:rgb-setup-ghub:'
+    for scope in ('p','g','a'):
+        for action in ('pair','rgb-msi-board','rgb-mouse'):
+            page.locator('#rows .row').first.click()
+            page.locator('#rows .row').first.click()
+            page.get_by_label('Действие').select_option(action)
+            page.get_by_label('Получатели').select_option(scope)
+            page.locator('#pc button').click()
+            page.locator('#pc button').click()
+            page.get_by_text('В очереди',exact=True).wait_for()
+            assert page.evaluate('window.calls.at(-1)')==f'run:test:{scope}:{action}:#00a0ff'
     page.evaluate('window.deny=true')
     page.locator('#refresh').click()
     page.wait_for_function("document.querySelector('#state').textContent==='Нет доступа'")
@@ -122,6 +132,6 @@ with sync_playwright() as p:
     assert all(page.locator('#'+k).inner_text()=='—' for k in ('health','equipment','guest'))
     assert not errors,errors
     assert not network,network
-    assert all(x in ('releases','tickets') or x.startswith(('fleet:','pc:','run:test:rgb-setup-ghub:')) for x in page.evaluate('window.calls'))
+    assert all(x in ('releases','tickets') or x.startswith(('fleet:','pc:','run:test:')) for x in page.evaluate('window.calls'))
     browser.close()
 print('PASS: native Telegram widget browser mock, pagination, denied access, timeout, no network')

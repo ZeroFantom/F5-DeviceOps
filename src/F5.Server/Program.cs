@@ -164,6 +164,7 @@ var assets = new AssetStore(dataDir);
 var releases = new Releases(dataDir);
 var updaterSelfRelease=new UpdaterSelfRelease(dataDir);
 var hardware = new HardwareStore(database);
+var stationGroups=new StationGroups(database);
 var analytics=new ClubAnalytics(database);
 string? GameWindow(string id){
     try{
@@ -486,7 +487,7 @@ RegisterOperational("telegram-health", ct => telegram.DeliverHealthAlerts(store,
 RegisterOperational("telegram-guest", ct => telegram.DeliverGuestAlerts(store,database,events,ct));
 RegisterOperational("telegram-equipment", ct => telegram.DeliverEquipmentAlerts(store,database,events,ct));
 RegisterOperational("telegram-notices", ct => telegram.DeliverNotices(store,events,ct));
-workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged,staffInvitations,powerControl,releases,guestTickets,hardware));
+workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct => telegram.PollLocalBot(store,ct,initializationTelegram,()=>initializationGate.Ready,()=>initializationGate.Damaged,staffInvitations,powerControl,releases,guestTickets,hardware,stationGroups));
 admin.MapGet("/operations",(string? status,int? limit)=>{try{return Results.Ok(operations.List(status,limit??100));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 admin.MapGet("/operations/history",(string? status,string? kind,string? query,int? limit,int? offset)=>{
     try{return Results.Ok(operations.History(status,kind,query,limit??50,offset??0));}
@@ -530,7 +531,7 @@ admin.MapGet("/scenarios", () => assets.List());
 admin.MapGet("/guest-scenarios",()=>Results.Ok(new{revision=GuestScenarioCatalog.Revision,maxSteps=GuestScenarioCatalog.MaxSteps,maxNodes=GuestScenarioCatalog.MaxNodes,maxDepth=GuestScenarioCatalog.MaxDepth,maxCandidates=GuestScenarioCatalog.MaxCandidates,guestConfirmationRequired=true,source="built-in",dialogs=GuestScenarioCatalog.List()}));
 admin.MapPost("/scenarios", (RecordedScenario req) => {try{assets.Publish(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
 admin.MapDelete("/scenarios/{kind}/{sha}", (string kind,string sha) => {try{return assets.Delete(kind,sha)?Results.NoContent():Results.NotFound();}catch(InvalidDataException){return Results.BadRequest();}});
-var stationGroups=new StationGroups(database);
+
 var clubMap=new ClubMap(database);
 var websitePolicies=new WebsitePolicies(database);
 RegisterOperational("website-feeds",ct=>websitePolicies.Run(app.Logger,ct));

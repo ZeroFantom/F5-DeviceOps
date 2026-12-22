@@ -6,6 +6,7 @@ internal static class TelegramWidgets {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     internal sealed record Station(string Name,bool Agent,bool Service,string? Id=null);
     internal static bool LightingAction(string kind,string hex)=>
+        kind=="pair"?F5.Shared.MaintenanceJobs.Valid("rgb-mouse",hex):
         (F5.Shared.MaintenanceJobs.MsiColor(kind)||kind is "rgb-mouse" or "rgb-setup-ghub" or "update-ghub")&&
         F5.Shared.MaintenanceJobs.Valid(kind,hex==""?null:hex);
     internal sealed record NotificationSummary(int Health,int Equipment,int Guest);
@@ -85,19 +86,22 @@ function card(r,line){
  const query=q=>TelegramWidget.request(q).then(a=>JSON.parse(a.result));
  query('pc:'+r.id).then(d=>{
  if(!d.nonce)throw Error();
- box.innerHTML='<strong></strong><p></p><select aria-label="Действие"><option value="rgb-msi-both">MSI · плата и память</option><option value="rgb-msi-board">MSI · плата</option><option value="rgb-msi-dram">MSI · память</option><option value="rgb-mouse">G HUB · цвет мыши</option><option value="rgb-setup-ghub">G HUB · настройки по умолчанию</option><option value="update-ghub">G HUB · обновить</option></select><div class="nav"><input type="color" aria-label="Цвет" value="#00a0ff"><button>Далее</button></div><p></p>';
- const [title,info,op,c,b,n]=box.querySelectorAll('strong,p,select,input,button');
+ box.innerHTML='<strong></strong><p></p><select aria-label="Действие"><option value="pair">Плата и мышь</option><option value="rgb-msi-both">MSI · плата и память</option><option value="rgb-msi-board">MSI · плата</option><option value="rgb-msi-dram">MSI · память</option><option value="rgb-mouse">G HUB · цвет мыши</option><option value="rgb-setup-ghub">G HUB · настройки по умолчанию</option><option value="update-ghub">G HUB · обновить</option></select><select aria-label="Получатели"></select><div class="nav"><input type="color" aria-label="Цвет" value="#00a0ff"><button>Далее</button></div><p></p>';
+ const [title,info,op,s,c,b,n]=box.querySelectorAll('strong,p,select,input,button');
  title.textContent=r.name;
+ s.add(new Option(r.name,'p'));
+ if(d.group)s.add(new Option(d.group+' · '+d.count,'g'));
+ s.add(new Option('Все ПК · '+d.total,'a'));
  info.textContent='Последний отчёт · SSH '+(d.ssh||'—')+' · AI '+(d.ai||'—');
  let request;
- op.onchange=c.oninput=()=>{request=null;c.hidden=['rgb-setup-ghub','update-ghub'].includes(op.value);b.textContent='Далее';n.textContent=''};
+ s.onchange=op.onchange=c.oninput=()=>{request=null;s.hidden=!['pair','rgb-msi-board','rgb-mouse'].includes(op.value);if(s.hidden)s.value='p';c.hidden=['rgb-setup-ghub','update-ghub'].includes(op.value);b.textContent='Далее';n.textContent=''};
  b.onclick=async()=>{
  if(!request){
- request='run:'+d.nonce+':'+op.value+':'+(c.hidden?'':c.value);
- n.textContent=op.selectedOptions[0].text+(c.hidden?'':' '+c.value)+(op.value==='rgb-mouse'?'':' · Откроется окно на ПК');
+ request='run:'+d.nonce+':'+s.value+':'+op.value+':'+(c.hidden?'':c.value);
+ n.textContent=s.selectedOptions[0].text+' · '+op.selectedOptions[0].text+(c.hidden?'':' '+c.value)+(op.value==='rgb-mouse'?'':' · Откроется окно на ПК');
  b.textContent='Подтвердить';return}
- b.disabled=op.disabled=c.disabled=true;
- try{const a=await query(request);n.textContent=a.error||({queued:'В очереди',busy:'ПК занят',offline:'Нет связи','old-agent':'Обновите Agent','service-offline':'Служба недоступна'})[a.status]||'Команда недоступна'}
+ b.disabled=s.disabled=op.disabled=c.disabled=true;
+ try{const a=await query(request);n.textContent=a.error||({queued:'В очереди',busy:'ПК занят',offline:'Нет связи','old-agent':'Обновите Agent','service-offline':'Служба недоступна'})[a.status]||a.status||'Команда недоступна'}
  catch{n.textContent='Нет ответа. Проверьте историю команд.'}
  };
  }).catch(()=>box.textContent='Нет данных');

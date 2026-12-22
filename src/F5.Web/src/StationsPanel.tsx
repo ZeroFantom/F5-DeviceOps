@@ -35,7 +35,7 @@ import {useResource,date,number,StationSelect,stationAvailable} from './Telemetr
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,StationPicker,Pagination} from './AdminUi';
 interface Job {cancelRequested?:boolean;cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
-interface Pc extends Station {serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;setupAvailable?:boolean;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
+interface Pc extends Station {serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;dram?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;setupAvailable?:boolean;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
 interface BatchResult {id:string;status:string;jobId:string|null}
 const msiOptions=[
  {value:'rgb-pc',label:'MSI Center · доступные зоны'},
@@ -43,7 +43,7 @@ const msiOptions=[
  {value:'rgb-msi-dram',label:'Оперативная память · DRAM'},
  {value:'rgb-msi-both',label:'Плата и память'}
 ];
-const msiHelp='FlaUI откроет MSI Center, если нужно. После применения общий цвет ПК больше не восстанавливается автоматически.';
+const msiHelp='FlaUI откроет MSI Center, если нужно. Цвет выбранной зоны сохранится для восстановления после перезагрузки.';
 function msiIssue(p:Pc,key:string){
  if(!key.startsWith('rgb-msi-'))return '';
  if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||p.snapshot?.agentVersion!==document.documentElement.dataset.release)return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
@@ -563,7 +563,7 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  return <section className="settings-card">
  <div className="section-heading"><h3>Контроллеры подсветки</h3><button className="secondary" disabled={busy||!pc.serviceOnline} onClick={()=>void send('update-software-scan','Обновить инвентаризацию ПО')}>Проверить ПО</button></div>
  <Feedback notice={m.notice} error={m.error||software.error}/>
- {pc.desiredRgb&&<div className="toolbar"><strong>ПК · {pc.desiredRgb.pc||'—'}　Мышь · {pc.desiredRgb.mouse||'—'}</strong>
+ {pc.desiredRgb&&<div className="toolbar"><strong>После перезагрузки · Плата {pc.desiredRgb.pc||'—'} · Память {pc.desiredRgb.dram||'—'} · Мышь · {pc.desiredRgb.mouse||'—'}</strong>
  <button className="secondary" disabled={busy} onClick={()=>void m.run(async()=>{await deleteAdmin('/agents/'+encodeURIComponent(pc.id)+'/rgb-targets',props.session);refresh();})}>Не восстанавливать цвет</button></div>}
  <div className="lighting-state">{present.map(key=><span key={key} className={running(key)?'online':''}>{providers[key]} {installed(key)?.version} · {running(key)?'запущен':'установлен'}</span>)}</div>
  {!present.length&&<p>{inventory?'Контроллеры не обнаружены.':'Ожидаем инвентаризацию ПО.'}</p>}

@@ -283,7 +283,7 @@ try{
   assert.equal((await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat)).job.id,entry.jobId);
   await call(a+'/jobs/'+entry.jobId+'/result','POST',pc.token,{state,summary:'Fixture only'});
  }
- assert.deepEqual((await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat)).desiredRgb,{pc:null,mouse:'#654321'});
+ assert.deepEqual((await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat)).desiredRgb,{pc:'#123456',mouse:'#654321'});
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null,pinProtection:true})).desiredRgb,null);
  await call('admin/agents/'+pc.id+'/rgb-targets','DELETE',key,undefined,204);
  assert.equal((await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat)).desiredRgb,null);

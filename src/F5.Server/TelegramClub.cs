@@ -557,10 +557,10 @@ sealed class TelegramClub
         }finally{writes.Release();}
     }
     // Private chat only. Commands always require a linked, active employee account.
-    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null,Releases? releases=null,GuestTickets? tickets=null,HardwareStore? hardware=null){
+    public async Task PollLocalBot(Store store,CancellationToken ct,InitializationTelegram? setup=null,Func<bool>? operational=null,Func<bool>? blocked=null,StaffInvitations? staff=null,PowerControl? powerControl=null,Releases? releases=null,GuestTickets? tickets=null,HardwareStore? hardware=null,StationGroups? groups=null){
         long bot=0,offset=0,menuBot=0;var nextPower=DateTimeOffset.MinValue;
         var menuRetry=DateTimeOffset.MinValue;
-        var lightingCards=new Dictionary<long,(string Token,string Station,string Account,int Message,DateTimeOffset Until)>();
+        var lightingCards=new Dictionary<long,(string Token,string Station,string Account,int Message,DateTimeOffset Until,string[] Group,string[] All)>();
         var panels=new Dictionary<long,int>();var ticketGrants=new TelegramTicketConfirmation();var wakeGrants=new TelegramWakeConfirmation();
         while(!ct.IsCancellationRequested){
             if(blocked?.Invoke()==true){await Task.Delay(Timeout.Infinite,ct);return;}
@@ -612,27 +612,43 @@ sealed class TelegramClub
                                 var pc=stations.SingleOrDefault(x=>x.Id==request[3..]);
                                 if(pc!=null&&accounts.FindTelegram(viewer) is {} owner){
                                     var nonce=Convert.ToHexString(RandomNumberGenerator.GetBytes(12));
-                                    lightingCards[viewer]=(nonce,pc.Id,owner.Id,messageId,DateTimeOffset.UtcNow.AddMinutes(2));
+                                    var group=groups?.Read(stations.ToDictionary(x=>x.Id,x=>x.Club)).Groups.SingleOrDefault(g=>g.AgentIds.Contains(pc.Id));
+                                    var all=stations.Select(x=>x.Id).ToArray();
+                                    lightingCards[viewer]=(nonce,pc.Id,owner.Id,messageId,DateTimeOffset.UtcNow.AddMinutes(2),group?.AgentIds??[],all);
                                     var sample=hardware?.ReadLatest(pc.Id)?.Sample;
                                     var prep=sample?.PreparationRecheck??sample?.Preparation;
                                     var ai=pc.Snapshot?.Ai;
-                                    response=JsonSerializer.Serialize(new{nonce,ssh=prep?.SshSetupIssue??prep?.SshPolicy,ai=ai?.Preparation?.State??ai?.State});
+                                    response=JsonSerializer.Serialize(new{nonce,group=group?.Name,count=group?.AgentIds.Length,total=all.Length,ssh=prep?.SshSetupIssue??prep?.SshPolicy,ai=ai?.Preparation?.State??ai?.State});
                                 }
                             }else if(request.StartsWith("run:",StringComparison.Ordinal)){
                                 response=TelegramWidgets.Error("Выберите ПК заново");
-                                if(request.Split(':') is ["run",var nonce,var kind,var hex]&&
+                                if(request.Split(':') is ["run",var nonce,var scope,var kind,var hex]&&
                                    lightingCards.TryGetValue(viewer,out var card)&&card.Token==nonce&&card.Message==messageId&&
                                    card.Until>DateTimeOffset.UtcNow&&TelegramWidgets.LightingAction(kind,hex)){
                                     lightingCards.Remove(viewer);
                                     await writes.WaitAsync(ct);
                                     try{
                                         if(ReferenceEquals(Find(club.Id),club)&&operational?.Invoke()!=false&&blocked?.Invoke()!=true&&
-                                           accounts.FindTelegram(viewer)?.Id==card.Account&&Employees(club).Any(e=>e.UserId==viewer&&Allowed(e,kind))&&
+                                           accounts.FindTelegram(viewer)?.Id==card.Account&&Employees(club).Any(e=>e.UserId==viewer&&(kind=="pair"?Allowed(e,"rgb-msi-board")&&Allowed(e,"rgb-mouse"):Allowed(e,kind)))&&
                                            store.Views().Any(x=>x.Id==card.Station&&x.Club.Equals(club.Club,StringComparison.OrdinalIgnoreCase))&&
                                            releases?.Target(card.Station)?.State!="applying"){
-                                            var batch=new BatchJob([card.Station],kind,hex==""?null:hex,ConfirmInstallation:kind=="update-ghub");
-                                            var status=JsonSerializer.SerializeToElement(store.Batch(batch,"telegram",card.Account).Single()).GetProperty("status").GetString();
-                                            response=JsonSerializer.Serialize(new{status});
+                                            if(kind is "pair" or "rgb-msi-board" or "rgb-mouse"){
+                                                var targets=scope switch{"g"=>card.Group,"a"=>card.All,"p"=>[card.Station],_=>Array.Empty<string>()};
+                                                var live=store.Views().Where(x=>x.Club.Equals(club.Club,StringComparison.OrdinalIgnoreCase)).Select(x=>x.Id).ToHashSet();
+                                                if(targets.Length>0&&targets.All(live.Contains)){
+                                                    var ready=targets.Where(id=>releases?.Target(id)?.State!="applying").ToArray();
+                                                    int accepted=0;
+                                                    foreach(var ids in ready.Chunk(100)){
+                                                        var policy=new StationPolicyRequest(true,ids,PcColor:kind=="rgb-mouse"?null:hex,MouseColor:kind=="rgb-msi-board"?null:hex);
+                                                        if(policy.Steps() is {} steps)accepted+=store.AssignPolicies(ids,steps,card.Account,telegram:true).Count(x=>x.Status=="accepted");
+                                                    }
+                                                    response=JsonSerializer.Serialize(new{status=$"Принято {accepted} из {targets.Length} ПК"});
+                                                }
+                                            }else if(scope=="p"){
+                                                var batch=new BatchJob([card.Station],kind,hex==""?null:hex,ConfirmInstallation:kind=="update-ghub");
+                                                var status=JsonSerializer.SerializeToElement(store.Batch(batch,"telegram",card.Account).Single()).GetProperty("status").GetString();
+                                                response=JsonSerializer.Serialize(new{status});
+                                            }
                                         }
                                     }finally{writes.Release();}
                                 }

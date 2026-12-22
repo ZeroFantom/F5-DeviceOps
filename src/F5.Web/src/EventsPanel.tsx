@@ -12,6 +12,11 @@ interface ServerIssues {entries:ServerIssue[];droppedSinceStart:number;retention
 interface Worker {name:string;state:string;changedAt:string;failureCount:number;lastFailureAt:string|null;lastCode:string|null;recommendation:string|null}
 type Issue=StationIssue|ServerIssue;
 const titles:Record<string,string>={
+ 'rgb-restore-board-failed':'Не удалось восстановить цвет платы за 3 попытки',
+ 'rgb-restore-dram-failed':'Не удалось восстановить цвет памяти за 3 попытки',
+ 'rgb-restore-mouse-failed':'Не удалось восстановить цвет мыши за 3 попытки',
+ 'rgb-storage-failed':'Ошибка сохранения настроек подсветки',
+
  'heartbeat-registration-rejected':'Сервер отклонил регистрацию',
  'heartbeat-transport-failed':'Нет ответа от сервера',
  'updater-failed':'Не удалось обновить клиент',
@@ -101,7 +106,7 @@ export function DiagnosticsPanel(props:PageProps){
 function eventTitle(code:string){
  if(code==='download-suspected-cheat')return 'Подозрение на чит в загрузках';
  if(code==='download-alert-dismissed')return 'Отметка о загрузке снята';
- return code;
+ return titles[code]||code;
 }
 export function EventsPanel(props:PageProps){
  const fleet=useResource<Station[]>('/agents',props,15000),[id,setId]=useState(''),[limit,setLimit]=useState(200),[query,setQuery]=useState(''),[source,setSource]=useState('');

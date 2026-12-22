@@ -745,13 +745,14 @@ sealed partial class Store {
         a.Jobs[i]=job with{State=r.State,Result=r.Summary,Findings=r.Findings,OperatorNote=r.OperatorNote,
             CancelRequested=r.State=="cancelled",Progress=null,Updated=DateTimeOffset.UtcNow};
         var done=a.Jobs[i];
-        // Never overwrite separate board and memory colours with a prior SDK target.
-        bool uiColor=MaintenanceJobs.MsiColor(done.Kind)||done is {Kind:"rgb-pc",Origin:"admin-api" or "telegram"}&&a.Snapshot?.AgentVersion==ReleaseVersion.Current&&!LinuxStation(a);
-        if(done.State=="completed"&&uiColor&&a.DesiredRgb is {} previous)
-            a=a with{DesiredRgb=previous.Mouse==null?null:previous with{Pc=null}};
-        if(!uiColor&&!LinuxStation(a)&&done is {State:"completed",Origin:"admin-api" or "telegram",Kind:"rgb-pc" or "rgb-mouse"}&&MaintenanceJobs.Valid(done.Kind,done.Color)){
+        if(!LinuxStation(a)&&done is {State:"completed",Origin:"admin-api" or "telegram"}&&
+           (MaintenanceJobs.MsiColor(done.Kind)||done.Kind is "rgb-pc" or "rgb-mouse")&&MaintenanceJobs.Valid(done.Kind,done.Color)){
             var targets=a.DesiredRgb??new RgbTargets();
-            a=a with{DesiredRgb=done.Kind=="rgb-pc"?targets with{Pc=done.Color}:targets with{Mouse=done.Color}};
+            if(done.Kind=="rgb-mouse")targets=targets with{Mouse=done.Color};
+            if(done.Kind is "rgb-pc" or MaintenanceJobs.MsiBoard or MaintenanceJobs.MsiBoth)targets=targets with{Pc=done.Color};
+            if(done.Kind is MaintenanceJobs.MsiRam or MaintenanceJobs.MsiBoth||done.Kind=="rgb-pc"&&r.Summary.StartsWith("MSI Center · MB и DRAM ·",StringComparison.Ordinal))
+                targets=targets with{Dram=done.Color};
+            a=a with{DesiredRgb=targets};
         }
         Save(a);Changed?.Invoke();return true; } }
 }

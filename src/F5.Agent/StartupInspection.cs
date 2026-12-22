@@ -23,6 +23,7 @@ internal static class StartupInspection {
         return bytes;
     }
     internal static void SelfTest(){
+        LightingRestore.SelfTest().GetAwaiter().GetResult();
         const string app="9426MICRO-STARINTERNATION.MSICenter_kzh8wxbdkxb8p!App";
         if(Enabled(State(true))!=true||Enabled(State(false))!=false||Enabled(null)!=true||
            Enabled(new byte[12])!=null||Enabled(new byte[]{3})!=null||Enabled("2")!=null||
