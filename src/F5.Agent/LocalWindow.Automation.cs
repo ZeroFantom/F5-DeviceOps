@@ -17,8 +17,7 @@ internal sealed partial class LocalWindow {
         epoch==lockEpoch&&!guest.HasGuestSession&&string.IsNullOrEmpty(pinBox.Text);
     TextBlock? automationProgress;
 
-    bool CanUseAutomation()=>desktopAvailable&&!exiting&&active==null&&!localBusy&&!guest.HasGuestSession&&
-        !guest.ActionRunning&&!GuestResources.GameRunning();
+    bool CanUseAutomation()=>CanOpenClient()&&!guest.HasGuestSession;
 
     [DllImport("user32.dll")]static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")]static extern bool IsIconic(IntPtr hwnd);

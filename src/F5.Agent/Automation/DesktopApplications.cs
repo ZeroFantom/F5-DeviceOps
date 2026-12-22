@@ -125,7 +125,7 @@ internal static partial class Program {
             }else BrowseSite(DesktopApps.Website(key),guard,"manual");
             return await waitForVendor()&&Updated()?"updated":"manual";
         }
-        if(InstallerUrl(key)==null)return await NativeOrSite();
+        if(InstallerUrl(key)==null||key=="steam"&&string.IsNullOrWhiteSpace(before.Version))return await NativeOrSite();
         if(!LauncherLocation.Candidate(before)||LauncherWorkflow.CompareVersions(key,before.Version!,before.Version!)!=0)
             return "version";
         if(Running(client))return "busy";

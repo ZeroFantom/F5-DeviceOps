@@ -774,8 +774,8 @@ $('serverClubSave').onclick=async()=>{
 
 function setAdminSession(data){
  if(!data||typeof data.token!=='string'||!data.token.startsWith('f5-session:'))throw Error('Некорректная сессия сервера');
- const expires=Date.parse(data.expiresAt);if(!Number.isFinite(expires)||expires<=Date.now())throw Error('Сессия истекла');
- key=data.token;sessionExpiry=expires;clearTimeout(sessionTimer);sessionTimer=setTimeout(expireAdminSession,Math.max(0,expires-Date.now()));
+ const expires=data.expiresAt==null?Infinity:Date.parse(data.expiresAt);if(!(expires>Date.now()))throw Error('Сессия истекла');
+ key=data.token;sessionExpiry=expires;clearTimeout(sessionTimer);if(Number.isFinite(expires))sessionTimer=setTimeout(expireAdminSession,Math.max(0,expires-Date.now()));
 }
 function expireAdminSession(){if(!key)return;clearAdminUi();$('error').textContent='Сессия истекла. Войдите в аккаунт снова.';}
 async function restoreAdminSession(){

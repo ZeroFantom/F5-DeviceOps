@@ -89,6 +89,11 @@ try{
  await start('app-open-steam',{agentIds:[a.id,d.id]},400);
  await start('app-open-steam',{color:'https://example.org'},400);
  assert.equal((await start('app-open-steam'))[0].status,'not-ready');
+ await serviceState({launcherOpenReady:true});
+ assert.equal((await station(d)).launcherOpenReady,true);
+ assert.equal((await start('app-refresh-steam',{confirmInstallation:true}))[0].status,'not-ready');
+ assert.equal((await start('app-site-steam'))[0].status,'queued');
+ assert.equal((await serviceState({})).job,null);
  await serviceState(ready);
  assert.equal((await station(d)).desktopAppsReady,true);
  const [revoked]=await start('app-open-steam');assert.equal(revoked.status,'queued');

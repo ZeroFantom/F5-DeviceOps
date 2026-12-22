@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as temp:
             token = 'f5-session:fixture'
             now = datetime.now(timezone.utc).isoformat()
             expires = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
-            session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
+            session = {'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
             station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.26','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}

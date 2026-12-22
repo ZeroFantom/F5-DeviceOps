@@ -59,7 +59,7 @@ static partial class Lighting {
             ?index:null;
     }
     static string? SolidStyle(string[]? styles){
-        foreach(var name in new[]{"No animation","Steady","Static","Static Color","Always On","Steady On","Постоянное свечение"})
+        foreach(var name in new[]{"NoAnimation","No animation","Steady","Static","Static Color","Always On","Steady On","Постоянное свечение"})
             if(styles?.FirstOrDefault(style=>name.Equals(style?.Trim(),StringComparison.OrdinalIgnoreCase)) is {} supported)return supported;
         return null;
     }
@@ -119,6 +119,7 @@ static partial class Lighting {
             var mode=api.Style(zone.Type,zone.Index,zone.Solid);
             CheckMsiTimeout(mode,zone.Name+" · режим "+zone.Solid);
             if(mode!=0)return "режим "+zone.Solid+" · "+MsiError(mode);
+            if(zone.Solid.Equals("NoAnimation",StringComparison.OrdinalIgnoreCase))Thread.Sleep(300);
         }
         RequirePermission(permitted);
         int rc=api.Set(zone.Type,zone.Index,c.R,c.G,c.B);
@@ -135,9 +136,10 @@ static partial class Lighting {
         if(first?.Batch is not {} batch||api.Style==null||api.Sync==null)
             throw new InvalidOperationException("Плата или SDK не сообщает о поддержке режима.");
         var names=batch.Names;
-        if(names.Length is 0 or >65536||names.Any(n=>NamedArea(n)==null)||
+        if(names.Length==0)throw new InvalidOperationException($"Нет имён LED для Direct All Sync. Зон платы: {board.Length}.");
+        if(names.Length>65536||names.Any(n=>NamedArea(n)==null)||
             !board.Select(z=>z.Index).ToHashSet().SetEquals(names.Select(n=>NamedArea(n)!.Value)))
-            throw new InvalidOperationException("SDK не вернул полную карту светодиодов платы.");
+            throw new InvalidOperationException($"SDK вернул неполную карту светодиодов. Зон: {board.Length}, имён: {names.Length}.");
         var r=Enumerable.Repeat((int)c.R,names.Length).ToArray();
         var g=Enumerable.Repeat((int)c.G,names.Length).ToArray();
         var b=Enumerable.Repeat((int)c.B,names.Length).ToArray();
@@ -237,6 +239,15 @@ static partial class Lighting {
             MsiZones(api,"MSI_MB","300",null).Count()!=2||
             MsiZones(api with{Names=null},"MSI_MB","0",null).Any())
             throw new InvalidOperationException("Mystic Light board area or status contract");
+        var unnamed=api with{
+            Names=(string _,out string[] names)=>{names=[];return 0;},
+            Info=(string _,uint index,out string name,out string[] styles)=>{name="Header";styles=["Off","NoAnimation","Direct All Sync"];return 0;},
+            Style=(_,_,style)=>style=="NoAnimation"?0:-103,
+            Set=(_,_,_,_,_)=>0
+        };
+        var headers=MsiZones(unnamed,"MSI_MB","3",null).ToArray();
+        if(headers.Length!=3||headers.Any(z=>z.Solid!="NoAnimation")||ApplyMsiZone(unnamed,headers[0],(255,128,0),false,null)!=null)
+            throw new InvalidOperationException("MSI board without individual LED names");
         int reads=0;
         var delayed=api with{
             Set=(_,_,_,_,_)=>0,

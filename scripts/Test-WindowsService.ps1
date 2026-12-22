@@ -164,13 +164,14 @@ try {
         $credential=[pscredential]::new("$env:COMPUTERNAME\$name",$pw)
         $child=Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Credential $credential -LoadUserProfile -WorkingDirectory "$env:SystemRoot\System32" -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"' + $childScript + '"') -PassThru
         $agentOnline=$false
-        for($i=0;$i -lt 25;$i++){
+        # The first interactive profile on a cold runner can take over 25 seconds to load.
+        for($i=0;$i -lt 75;$i++){
             $pc=@(Admin 'agents' | Where-Object id -eq $a.id)[0]
             if($pc.online -and $pc.serviceOnline){$agentOnline=$true;break}
             if($child.HasExited){throw "Standard-user IPC process exited $($child.ExitCode)"}
             Start-Sleep -Seconds 1
         }
-        Require $agentOnline 'Standard-user heartbeat did not set agent online'
+        Require $agentOnline "Standard-user heartbeat missing (agent=$($pc.online), service=$($pc.serviceOnline))"
         $job=@(Admin 'jobs/batch' 'POST' @{agentIds=@($a.id);kind='inventory'})[0]
         Require ($job.status -eq 'queued') 'Inventory job was not queued'
         Require ($child.WaitForExit(35000)) 'Standard-user IPC process did not finish'

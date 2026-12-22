@@ -54,7 +54,7 @@ SDK int MLAPI_GetLedName(BSTR type, SAFEARRAY** names) {
 SDK int MLAPI_GetLedInfo(BSTR type, DWORD index, BSTR* name, SAFEARRAY** styles) {
     if (zone(type, index) < 0) return -102;
     *name = SysAllocString(index == 0 ? L"Mainboard" : L"JARGB_V2_1");
-    *styles = strings(L"Rainbow", L"No animation", index == 0 ? L"Direct All Sync" : nullptr);
+    *styles = strings(L"Rainbow", index==0 ? L"No animation" : L"NoAnimation", index == 0 ? L"Direct All Sync" : nullptr);
     return *name && *styles ? 0 : -1;
 }
 SDK int MLAPI_SetLedStyle(BSTR type, DWORD index, BSTR style) {
@@ -64,7 +64,7 @@ SDK int MLAPI_SetLedStyle(BSTR type, DWORD index, BSTR style) {
         direct = true;
         return 0;
     }
-    if (!style || wcscmp(style, L"No animation")) return -103;
+    if (!style || wcscmp(style, index==0 ? L"No animation" : L"NoAnimation")) return -103;
     solid[pos] = true;
     return 0;
 }

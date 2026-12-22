@@ -1,4 +1,4 @@
-import {appHelp,appCommands} from './DesktopApps';
+import {appReady,appHelp,appCommands} from './DesktopApps';
 import {Play,Globe,Download,BookOpen,History,FileCheck2,Gamepad2} from 'lucide-react';
 import {WorkerStatus,workerReason} from './StationReadiness';
 import {DataTable} from './DataTable';
@@ -206,7 +206,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  }
  async function desktopApp(kind:string){
   const label=appCommands.find(([,key])=>key===kind)?.[0];
-  if(!label||m.busy||!pc.desktopAppsReady||!pc.online||!pc.serviceOnline||!window.confirm(label+' · '+pc.name+'\n'+appHelp(kind)))return;
+  if(!label||m.busy||!appReady(pc,kind)||!pc.online||!pc.serviceOnline||!window.confirm(label+' · '+pc.name+'\n'+appHelp(kind)))return;
   await m.run(async()=>{
    const [r]=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,confirmInstallation:kind.startsWith('app-refresh-')});
    if(r?.id!==pc.id||r.status!=='queued'||!r.jobId){m.setError('Команда не принята. Проверьте готовность станции и историю заданий.');return;}
@@ -214,14 +214,16 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
   });
  }
  function launcherControls(c:Component){
-  const enabled=pc.desktopAppsReady&&pc.online&&pc.serviceOnline&&!m.busy;
+  const enabled=appReady(pc,"app-open-"+c.key)&&pc.online&&pc.serviceOnline&&!m.busy;
   const located=clientLocated(c);
-  const native=c.key==='riot'||c.key==='tlauncher';
+  const native=c.key==='steam'||c.key==='riot'||c.key==='tlauncher';
   const client=names[c.key]||c.key;
   return <div className="toolbar app-actions">
-    <button type="button" aria-label={'Открыть '+client} disabled={!enabled||!located} onClick={()=>void desktopApp('app-open-'+c.key)}><Play size={15}/>Открыть</button>
-    <button type="button" className="secondary" aria-label={'Обновить у издателя · '+client} disabled={!enabled||!located||!native&&!c.version} onClick={()=>void desktopApp('app-refresh-'+c.key)}><Download size={15}/>{c.key==='tlauncher'?'Инструкция':'Обновить'}</button>
+    <button type="button" aria-label={'Открыть '+client} disabled={!enabled||c.installDrive==="ambiguous"} onClick={()=>void desktopApp('app-open-'+c.key)}><Play size={15}/>Открыть</button>
+    <button type="button" className="secondary" aria-label={'Обновить у издателя · '+client} disabled={!enabled||!pc.desktopAppsReady||!located||!native&&!c.version} onClick={()=>void desktopApp('app-refresh-'+c.key)}><Download size={15}/>{c.key==='tlauncher'?'Инструкция':'Обновить'}</button>
     <button type="button" className="secondary" aria-label={'Сайт издателя · '+client} disabled={!enabled} onClick={()=>void desktopApp('app-site-'+c.key)}><Globe size={15}/>Сайт</button>
+    {!located&&<small>{c.installDrive==='ambiguous'?'Найдено несколько копий.':'Путь проверит агент при запуске. Для обновления нужна свежая опись ПО.'}</small>}
+    {located&&!c.version&&<small>Версия неизвестна. Профиль клуба требует номер сборки.</small>}
   </div>;
  }
  function inventory(items:Component[],launcher=false){
@@ -254,10 +256,10 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  <Sections label="Установленное ПО" value={section} onChange={setSection} items={['Лаунчеры','Программы','Игры','Античиты','Восстановление']}/>
  {section==='Программы'&&inventory(components)}
  {section==='Лаунчеры'&&<>
+   <p role="status">{!pc.serviceOnline?'Нет связи со службой F5.':!pc.online?'Агент не в сети.':pc.desktopAppsReady?'Открытие приложений доступно.':pc.launcherOpenReady?'Можно открыть лаунчер или сайт. Для обновления завершите гостевой сеанс.':pc.automationStatus==='occupied'?'Станция занята. Завершите игру или активное действие агента.':'Запустите установленный агент без повышения прав в разблокированном локальном сеансе Windows.'}</p>
   {launchers.length?inventory(launchers,true):<p>Служба ещё не передала список лаунчеров.</p>}
   <details><summary>Условия обслуживания</summary>
    <WorkerStatus pc={pc}/>
-   <p>{pc.desktopAppsReady?'Открытие приложений доступно.':'Для запуска нужен свободный сеанс Windows и связь с Agent и Service.'}</p>
    <p>Для профиля клуба нужны одна копия клиента на C: или D:, известная версия и допуск станции.</p>
   </details>
  <details><summary>Ручная сверка обслуживания лаунчера</summary><label>Лаунчер<select value={manualLauncher} onChange={e=>setManualLauncher(e.target.value)}><option value="">Выберите лаунчер</option>{launchers.map(x=><option key={x.key} value={x.key}>{names[x.key]||x.key}</option>)}</select></label>{manualLauncher&&<ManualLauncherMaintenance key={pc.id+":"+manualLauncher} launcher={manualLauncher} pc={pc} {...props}/>}</details>

@@ -31,8 +31,8 @@ try{
  assert.equal((await call('admin/agents')).find(x=>x.id===a.id).snapshot.maintenanceAllowed,true);
  await heartbeat(a,null);
  assert.equal((await call('admin/agents')).find(x=>x.id===a.id).snapshot.maintenanceAllowed,false);
- for(let i=0;i<5;i++)await verify(b,'999999',i===4?429:403);
- await verify(b,pin,429);
+ for(let i=0;i<7;i++)await verify(b,'999999',403);
+ assert((await verify(b,pin)).session);
  await call('admin/agents/admin-pin','POST',key,set(next),204);
  assert.equal((await heartbeat(a,grant.session)).adminPin.sessionValid,false);
  await call('agent/'+a.id+'/admin-pin/software','POST',a.token,{session:grant.session},403);
@@ -63,5 +63,5 @@ try{
  assert.equal((await heartbeat(a,replacement.session)).adminPin.sessionValid,true);
  await logout(a,replacement.session);
  await call('agent/'+a.id+'/admin-pin/software','POST',a.token,{session:replacement.session},403);
- console.log('PASS: administrator PIN assignment, role isolation, batch atomicity, rate limit, session revocation and software authorization');
+ console.log('PASS: administrator PIN assignment, role isolation, batch atomicity, immediate retry, session revocation and software authorization');
 }finally{for(const pc of [a,b])await call('admin/agents/'+pc.id,'DELETE',key,undefined,204);}

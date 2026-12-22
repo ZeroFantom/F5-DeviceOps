@@ -1,6 +1,6 @@
 import {linuxGuestAi,linuxIssue,linuxLighting,linuxMode,openRgbSetup} from './LinuxStation';
 import {StationConsole} from './SshConsole';
-import {appCommands,appGroup,appGroups,appHelp,mediaCommand} from './DesktopApps';
+import {appReady,appCommands,appGroup,appGroups,appHelp,mediaCommand} from './DesktopApps';
 import {LightingDefaults,SdkStatus,WorkerStatus,workerReason} from './StationReadiness';
 import type {LightingCheck,SdkReport} from './StationReadiness';
 import {DataTable,ViewSwitch,useListView} from './DataTable';
@@ -221,7 +221,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if(serviceCommand&&!p.serviceOnline)return 'Служба не в сети';
   if((!serviceCommand||kind.startsWith('app-'))&&!p.online)return 'Агент не в сети';
   if(kind.startsWith('restart-'))return restartIssue(p,kind==='restart-firmware',restartMode);
-  if(kind.startsWith('app-')&&!p.desktopAppsReady)return 'Проверьте сеанс Windows и обновите Agent и Service';
+  if(kind.startsWith('app-')&&!appReady(p,kind))return 'Проверьте сеанс Windows и обновите Agent и Service';
   if((kind==='fix-faceit-ac'||kind.startsWith('network-stop-'))&&p.serviceVersion!==document.documentElement.dataset.release)return 'Обновите службу Windows';
   if((networkFix.has(kind)||kind==='app-youtube'||kind==='app-discord')&&!p.zapretAllowed)return 'Zapret доступен только в России. Проверьте страну внешнего IP в разделе «Трафик».';
   if(networkFix.has(kind))return networkIssue(p);
