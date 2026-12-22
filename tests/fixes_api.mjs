@@ -28,6 +28,10 @@ try{
  const address=await call(s+'/management-address','GET',pc.serviceToken);
  checkResponse('get','/api/v1/service/{id}/management-address',address);
  assert.equal(address.address,null);
+ assert.equal(address.ssh??null,null);
+ await call(s+'/management-address?sshRepair=true','GET',pc.token,undefined,401);
+ const repair=await call(s+'/management-address?sshRepair=true','GET',pc.serviceToken);
+ assert.equal(repair.ssh??null,null); // plain HTTP never returns a profile
  const snapshot={machine:'FIXES-MOCK',os:'Windows fixture',devices:[{class:'Mouse',name:'Test mouse',status:'OK'}],agentVersion:'0.3.1',maintenanceAllowed:true,elevated:false};
  await call(a+'/heartbeat','POST',pc.token,{snapshot});
  const queued=await call('admin/agents/'+pc.id+'/jobs/inventory','POST');

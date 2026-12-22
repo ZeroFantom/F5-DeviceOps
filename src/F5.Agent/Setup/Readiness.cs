@@ -4,6 +4,47 @@ using System.Text.Json;
 namespace F5.AgentInternal.Setup;
 
 sealed partial class SetupForm {
+    // Separate local action: never retry on heartbeat, upgrade or a read-only recheck.
+    async Task RetrySsh(){
+        RequireAdmin();CheckNoMigration();NoLink(Root);
+        if(!RegisteredStationSettingsValid()||!Healthy())throw new InstallationFailure("Проверьте регистрацию и связь службы F5 с сервером.");
+        var file=Path.Combine(Root,"settings.json");
+        var station=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(file,16384),Json)!;
+        if(StationPreparation.Read(Root,station.Id)?.SshPolicy!="failed"||File.Exists(Path.Combine(Root,"managed-ssh.json"))){
+            Say("Повтор доступен после неудачной первичной подготовки SSH без действующей конфигурации F5.");return;
+        }
+        var origin=new Uri(station.Server);
+        async Task<ManagementAddress?> Policy(){
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            return await SshManagement.ResolveManagement(origin,station.Id,station.Token,timeout.Token,station.TlsPin,true);
+        }
+        var target=await Policy();
+        if(target?.Address==null||target.Ssh==null){
+            Say("Не получена политика SSH. Проверьте обновление F5 Server, локальный HTTPS и настройки развёртывания клуба.");return;
+        }
+        var profile=SshManagement.Validate(target.Ssh);
+        if(!await Confirm($"Настроить OpenSSH Server для {profile.AdminUser} с доступом от {target.Address}? Регистрация ПК сохранится. Для установки нужны включённые профили брандмауэра."))return;
+        using var migration=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));
+        using var operation=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
+        if(await Policy()!=target||JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(file,16384),Json)!=station)
+            throw new InstallationFailure("Политика SSH или регистрация изменилась. Повторите проверку.");
+        RequireAdmin();CheckNoMigration();CheckUpdaterIdle();ClientReplacement.CheckTasks();
+        var task=ExistingTask(AgentTask);
+        if(task==null)throw new InstallationFailure("Не подтверждена учётная запись Agent.");
+        string user=task.Definition.Principal.UserId;
+        var agentSid=user.StartsWith("S-1-",StringComparison.OrdinalIgnoreCase)?new System.Security.Principal.SecurityIdentifier(user):
+            (System.Security.Principal.SecurityIdentifier)new System.Security.Principal.NTAccount(user).Translate(typeof(System.Security.Principal.SecurityIdentifier));
+        if(ResolveAgentUser(profile.AdminUser).Equals(agentSid))throw new InstallationFailure("Для SSH нужен администратор, отличный от пользователя Agent.");
+        Say("Подготовка OpenSSH по политике клуба…");
+        try{await ManagedSsh.Run(Root,"install",target.Address,profile,CancellationToken.None);}
+        catch(OperationCanceledException){Say("Превышено время установки. Проверьте службу sshd.");return;}
+        var report=await StationPreparation.CaptureRecheck(Root,station.Id,CancellationToken.None);
+        if(report.SshService=="running"&&report.SshHost is {} host&&host.AdminUser==profile.AdminUser&&
+           host.ServerPublicKey==profile.PublicKey&&string.Equals(host.Machine,Environment.MachineName,StringComparison.OrdinalIgnoreCase))
+            Say("Служба sshd запущена. После отправки отчёта подтвердите ключ станции и проверьте вход в веб-панели.");
+        else Say("OpenSSH установлен, но работа службы или ключ ещё не подтверждены. Запросите перепроверку в веб-панели.");
+    }
+
     // Read-only checks. Never print the registration, public key contents or task command line.
     Task CheckReadiness(){
         RequireAdmin();

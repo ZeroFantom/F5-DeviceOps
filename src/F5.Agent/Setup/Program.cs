@@ -60,6 +60,7 @@ sealed partial class SetupForm : F5Dialog {
         Add("Открыть агент",()=>{NormalOnly();Start(Path.Combine(Agent,"F5.Agent.exe"));return Task.CompletedTask;});
         Add("Диагностика",Diagnose);
         Add("Проверить SSH и обновления",CheckReadiness);
+        Add("Повторить настройку OpenSSH",RetrySsh);
         Add("Проверить переход со старой версии",MigrationCheck);
         Add("Обновить или восстановить компоненты из комплекта",UpgradeInstalledStation);
         Add("Восстановить прерванную миграцию",RecoverMigration);

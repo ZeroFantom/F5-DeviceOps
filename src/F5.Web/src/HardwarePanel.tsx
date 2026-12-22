@@ -138,8 +138,10 @@ function PreparationOverview({sample,id,canRecheck,onRecheck,notice,...props}:Pa
     <div><dt>Политика SSH при установке</dt><dd data-tone={policyFailed?'warn':''}>{policyText}</dd></div>
    </dl>
    {(missing||stopped||policyFailed&&latest===original)&&<p className="prep-warning">{missing?
+    original?.sshSetupIssue==='firewall'?
+     'Проверьте профили Domain, Private и Public. Перед включением убедитесь, что сохранятся доступ к ПК и связь с F5. Затем повторите настройку OpenSSH в обслуживании станции.':
     original?.sshSetupIssue==='conflict'?
-     'При установке F5 обнаружил следы OpenSSH. Проверьте папку C:\\ProgramData\\ssh, файлы sshd.exe и правила SSH. Даже пустая папка останавливает установку. Сохраните имеющиеся ключи. Для настройки нужны все три профиля брандмауэра. Перепроверка и обычное обновление не устанавливают SSH.':
+     'При установке F5 обнаружил следы OpenSSH. Проверьте папку C:\\ProgramData\\ssh, файлы sshd.exe и правила SSH. Не удаляйте ключи. Для повторной установки откройте «Обслуживание станции → Игровой ПК → Повторить настройку OpenSSH» в обновлённом Agent. Нужны все три профиля брандмауэра.':
      'Проверьте установку OpenSSH Server в Windows. Состояние ключей проверяется отдельно.':
     stopped?'Проверьте запуск службы OpenSSH Server в Windows.':'Проверьте применение политики OpenSSH при установке и результат входа.'}</p>}
   </>}

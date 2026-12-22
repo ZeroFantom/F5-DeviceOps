@@ -7234,6 +7234,10 @@
         ],
         "parameters": [
           {
+            "name": "sshRepair", "in": "query", "schema": {"type": "boolean"},
+            "description": "Для локальной настройки по HTTPS дополнительно запросить публичный профиль SSH клуба."
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -31552,6 +31556,15 @@
       "ManagementAddress": {
         "type": "object",
         "properties": {
+          "ssh": {
+            "type": ["object", "null"],
+            "properties": {
+              "adminUser": {"type": "string"},
+              "publicKey": {"type": "string"},
+              "allowPreviewMsi": {"type": "boolean"}
+            },
+            "required": ["adminUser", "publicKey", "allowPreviewMsi"]
+          },
           "address": {
             "anyOf": [
               {

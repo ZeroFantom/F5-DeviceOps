@@ -1055,7 +1055,15 @@ service.MapPost("/pool-worker/result",(HttpContext ctx,string id,PoolResult req)
     store.ClubOf(id) is {} club&&PoolHostIdle(id)?inferencePool.Complete(id,club,req,PoolSourceLive):Results.Conflict());
 service.MapPost("/pool-worker/minecraft",(HttpContext ctx,string id,MinecraftStatus report)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():
     store.ClubOf(id) is {} club?inferencePool.ReportWorld(id,club,ctx.Connection.RemoteIpAddress?.MapToIPv4().ToString(),report,PoolHostIdle(id)):Results.Conflict());
-service.MapGet("/management-address",(HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx),true)?Results.Unauthorized():Results.Ok(new ManagementAddress(ctx.Request.IsHttps&&ctx.Connection.LocalIpAddress is {} ip&&SshManagement.PrivateIp(ip.MapToIPv4().ToString())?ip.MapToIPv4().ToString():null)));
+service.MapGet("/management-address",IResult (HttpContext ctx,string id,bool? sshRepair)=>{
+    if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
+    var address=ctx.Request.IsHttps&&ctx.Connection.LocalIpAddress is {} ip&&SshManagement.PrivateIp(ip.MapToIPv4().ToString())?ip.MapToIPv4().ToString():null;
+    SshProfile? ssh=null;
+    if(sshRepair==true&&address!=null&&ctx.Connection.RemoteIpAddress is {} source&&
+       SshManagement.OnLink(source.MapToIPv4().ToString())&&bootstrap.RemoteDefaults() is {} policy&&
+       string.Equals(store.ClubOf(id),policy.Club,StringComparison.OrdinalIgnoreCase))ssh=policy.Ssh;
+    return Results.Ok(new ManagementAddress(address,ssh));
+});
 service.MapPost("/local-job", (HttpContext ctx,string id,LocalJobRequest req)=>store.ServiceWrite(id,Bearer(ctx),()=>{
     if(!LocalKind(req.Kind))return Results.BadRequest();
     if(!store.ConsumeLocal(id,req))return Results.StatusCode(403);

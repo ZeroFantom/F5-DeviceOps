@@ -20,7 +20,7 @@ public static class InstallationStatus {
         "msi"=>"Установка пакета OpenSSH через Windows Installer не завершена.",
         "service"=>"Не удалось подтвердить состояние службы sshd после установки.",
         "config"=>"Не удалось подготовить конфигурацию или ключи OpenSSH.",
-        "firewall"=>"Не удалось подтвердить правила брандмауэра для OpenSSH.",
+        "firewall"=>"Для OpenSSH нужны включённые профили Domain, Private и Public и действующие правила брандмауэра. Проверьте их перед повторной настройкой.",
         "timeout"=>"Истекло время подготовки OpenSSH.",
         "setup"=>Describe(SshSetup),_=>null
     };
