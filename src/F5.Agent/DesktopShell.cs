@@ -63,9 +63,10 @@ internal sealed class DesktopShell:IDisposable {
     static void Check(int hr)=>Marshal.ThrowExceptionForHR(hr);
     T Own<T>(T obj) where T:class {com.Add(obj);return obj;}
     static object Obj(IntPtr p){if(p==IntPtr.Zero)throw new IOException("Explorer interface missing.");try{return Marshal.GetObjectForIUnknown(p);}finally{Marshal.Release(p);}}
-    internal static bool Idle(){
+    internal static bool Idle()=>CommandReady()&&!GuestResources.GameRunning();
+    internal static bool CommandReady(){
         var i=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
-        return GetLastInputInfo(ref i)&&unchecked((uint)Environment.TickCount-i.Time)>=120_000&&!GuestResources.GameRunning();
+        return GetLastInputInfo(ref i)&&Automation.Program.DesktopReady();
     }
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
     internal static bool Available=>GetShellWindow()!=IntPtr.Zero;
@@ -147,7 +148,7 @@ internal sealed class DesktopShell:IDisposable {
     internal static DesktopGrid Capture(out int skipped){
         using var shell=new DesktopShell(capture:true);
         skipped=shell.skipped;
-        if(!Idle())throw new DesktopReadError("ПК занят. Дождитесь двух минут бездействия после закрытия игры.");
+        if(!CommandReady())throw new DesktopReadError("Нужен доступный рабочий стол Windows.");
         return shell.grid with{Icons=shell.grid.Icons.Where(i=>DesktopLayout.Shortcut(i.Key)).ToArray()};
     }
     void Position(DesktopIcon[] items){

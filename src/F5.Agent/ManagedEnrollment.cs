@@ -14,18 +14,25 @@ static class ManagedEnrollment {
         if(!Uri.TryCreate(server,UriKind.Absolute,out var uri)||uri.Scheme!="https"||uri.IsLoopback||uri.AbsolutePath!="/"||uri.UserInfo.Length!=0||uri.Query.Length!=0||uri.Fragment.Length!=0||!Guid.TryParseExact(id,"N",out _)||token is not {Length:64}||!token.All(Uri.IsHexDigit))throw new InvalidDataException("Некорректная регистрация");
         var pin=e.TryGetProperty("tlsPin",out var trust)?trust.GetString():null;if(!LocalTls.ValidPin(pin))throw new InvalidDataException("Invalid server TLS pin");
         var settings=Path.Combine(folder,"settings.json");var expected=new Settings(uri.GetLeftPart(UriPartial.Authority),id!,token,pin);
-        Save(settings,expected,e.TryGetProperty("previousId",out var prior)?prior.GetString():null);
+        Save(settings,expected,e.TryGetProperty("previousId",out var prior)?prior.GetString():null,
+            e.TryGetProperty("replaceManaged",out var replace)&&replace.ValueKind==JsonValueKind.True);
         // Settings are already committed. A transient delete failure must not block heartbeat.
         try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}
     }
 
-    static void Save(string settings,Settings expected,string? previousId){
+    static void Save(string settings,Settings expected,string? previousId,bool replaceManaged=false){
         var replace=File.Exists(settings);
         if(replace){
             if((File.GetAttributes(settings)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Недопустимая ссылка на файл регистрации.");
             var current=JsonSerializer.Deserialize<Settings>(File.ReadAllText(settings));
             if(current==expected)return;
-            if(!Guid.TryParseExact(previousId,"N",out _)||current?.Id!=previousId||previousId==expected.Id)
+            // A failed reinstall can leave the user several grants behind Service.
+            // Only an explicit managed replacement for this SID, authority and TLS pin may reconcile it.
+            bool sameStation=replaceManaged&&current!=null&&Guid.TryParseExact(current.Id,"N",out _)&&
+                current.Id!=expected.Id&&expected.TlsPin!=null&&LocalTls.ValidPin(expected.TlsPin)&&
+                string.Equals(current.TlsPin,expected.TlsPin,StringComparison.OrdinalIgnoreCase)&&
+                string.Equals(current.Server,expected.Server,StringComparison.OrdinalIgnoreCase);
+            if(!sameStation&&(!Guid.TryParseExact(previousId,"N",out _)||current?.Id!=previousId||previousId==expected.Id))
                 throw new InvalidDataException("У пользователя уже есть другое подключение. Требуется ручная проверка.");
         }
         var temp=settings+"."+Guid.NewGuid().ToString("N")+".tmp";
@@ -50,6 +57,17 @@ static class ManagedEnrollment {
             if(JsonSerializer.Deserialize<Settings>(File.ReadAllText(path))!=next||
                 JsonSerializer.Deserialize<Settings>(File.ReadAllText(dir.GetFiles("settings.json.previous-*").Single().FullName))!=first)
                 throw new Exception("User registration recovery failed");
+            var pinned=next with{TlsPin=new string('A',64)};
+            File.WriteAllText(path,JsonSerializer.Serialize(pinned));
+            var retry=pinned with{Id=Guid.NewGuid().ToString("N"),Token=new string('C',64)};
+            foreach(var other in new[]{retry with{Server=first.Server},retry with{TlsPin=new string('D',64)},retry with{TlsPin=null}}){
+                try{Save(path,other,first.Id,true);throw new Exception("Foreign managed registration accepted");}catch(InvalidDataException){}
+            }
+            try{Save(path,retry,first.Id);throw new Exception("Implicit replacement accepted");}catch(InvalidDataException){}
+            Save(path,retry,first.Id,true);
+            Save(path,retry,first.Id,true);
+            if(JsonSerializer.Deserialize<Settings>(File.ReadAllText(path))!=retry||dir.GetFiles("settings.json.previous-*").Length!=2)
+                throw new Exception("Managed retry or idempotency failed");
             Console.WriteLine("PASS: authorized client replacement, profile backup and unrelated account guard");
         }finally{dir.Delete(true);}
     }

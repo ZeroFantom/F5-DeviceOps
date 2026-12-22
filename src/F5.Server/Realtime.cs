@@ -71,7 +71,7 @@ sealed class F5RealtimeHub(RealtimeSignals signals):Hub {
 sealed class RealtimeDispatch(RealtimeSignals signals,IHubContext<F5RealtimeHub> hub,DependencyDiagnostics diagnostics,InitializationGate? initializationGate=null):BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken){
         if(initializationGate!=null)await initializationGate.WaitReady(stoppingToken);
-        using var tick=new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+        using var tick=new PeriodicTimer(TimeSpan.FromMilliseconds(100));
         var online="";var nextCheck=DateTimeOffset.MinValue;
         while(await tick.WaitForNextTickAsync(stoppingToken)){
             try {

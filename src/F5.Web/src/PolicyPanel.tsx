@@ -92,7 +92,7 @@ function Summary({review}:{review:Review}){
    {r.notes.length>0&&<small>{r.notes.join(' · ')}</small>}
   </div>)}</div>
   {review.recipients.some(r=>r.color||r.browser)&&<small>Браузеры и подсветка дождутся ПК до 24 ч. Личные исключения браузеров сохранятся. Новый режим действует после перезапуска браузера.</small>}
-  {review.recipients.some(r=>r.wall||r.layout)&&<small>Рабочий стол и обои применятся после 2 мин бездействия вне игры. Очередь действует 20 мин.</small>}
+  {review.recipients.some(r=>r.wall||r.layout)&&<small>Рабочий стол и обои применятся на доступном рабочем столе. Очередь действует 20 мин.</small>}
  </>;
 }
 

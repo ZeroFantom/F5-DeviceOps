@@ -17,7 +17,7 @@ internal static class DesktopContentTransfer {
         if(!path.StartsWith(Path.TrimEndingDirectorySeparator(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Выход за рабочий стол.");
         return path;
     }
-    static void ClearSession(){if(!DesktopShell.Idle())throw new DesktopReadError("ПК стал занят. Повторите после двух минут бездействия.");}
+    static void ClearSession(){if(!DesktopShell.CommandReady())throw new DesktopReadError("ПК стал занят. Повторите на доступном рабочем столе.");}
     internal static int Rename(DesktopGrid grid,DesktopRename[] aliases){
         if(!DesktopLayout.ValidRenames(grid,aliases))throw new InvalidDataException("Список переименований отклонён.");
         var roots=new[]{Desktop(),Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)}.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();

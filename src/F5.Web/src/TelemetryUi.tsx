@@ -20,7 +20,7 @@ export function useResource<T>(path:string|null,{session,onExpire}:PageProps,int
    finally{pending=false;if(!controller.signal.aborted){setLoading(false);if(dirty){dirty=false;schedule();}}}
   }
   function schedule(){if(controller.signal.aborted||document.hidden)return;if(pending){dirty=true;return;}if(delayed!==undefined)return;
-   delayed=window.setTimeout(()=>{delayed=undefined;void load();},Math.max(0,2000-(Date.now()-last)));
+   delayed=window.setTimeout(()=>{delayed=undefined;void load();},Math.max(0,(events||route==='/agents'||route==='/operations'?350:2000)-(Date.now()-last)));
   }
   const route=path.split('?')[0];const events=route==='/download-alerts'||route==='/events'||route.endsWith('/events')||route==='/incidents'||route==='/peripheral-incidents'||route==='/diagnostics/stations';
   const fleet=route==='/station-policies'||route==='/lan'||route==='/agents'||route.startsWith('/agents/')||route==='/guest-tickets'||route==='/releases'||route==='/operations'||route==='/operations/history'||route==='/peripheral-assets'||route==='/peripheral-faults';

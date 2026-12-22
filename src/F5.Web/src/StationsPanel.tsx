@@ -38,7 +38,7 @@ import {useResource,date,number,StationSelect,stationAvailable} from './Telemetr
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,StationPicker,Pagination} from './AdminUi';
 interface Job {cancelRequested?:boolean;cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
-interface Pc extends Station {serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;dram?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;setupAvailable?:boolean;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
+interface Pc extends Station {serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;dram?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;elevated?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;setupAvailable?:boolean;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
 interface BatchResult {id:string;status:string;jobId:string|null}
 const msiOptions=[
  {value:'rgb-pc',label:'MSI Center · доступные зоны'},
@@ -576,7 +576,7 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
   !pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed?'Обновите Agent для удалённого управления.':
   conflict?'Закройте OpenRGB и SignalRGB перед управлением через MSI Center и G HUB.':
   pc.appsStatus==='locked'?'Для работы с окнами разблокируйте рабочий стол на ПК.':
-  pc.appsStatus==='game'?'Завершите игру перед запуском MSI Center.':null;
+  pc.snapshot?.elevated?'MSI Center требует обычного сеанса Windows. Для мыши доступен SDK G HUB.':null;
  const msiLabel=pcLight==='rgb-pc'?'ПК · MSI Center · Mystic Light':names.get(pcLight);
  const hub=present.includes('ghub'),msi=present.includes('msi');
  const sdk=live&&watch?.sdks?.find(s=>s.key==='ghub');

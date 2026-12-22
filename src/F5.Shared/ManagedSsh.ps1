@@ -85,7 +85,14 @@ function ServiceMatches($bin){
     $image=[Environment]::ExpandEnvironmentVariables([string]$svc.PathName)
     return $svc.StartName -eq 'LocalSystem' -and $image -in @($exe,('"'+$exe+'"')) -and (Test-Path -LiteralPath $exe -PathType Leaf)
 }
-function Digest($path){return (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash}
+function Digest($path){
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{
+        $file=[IO.File]::OpenRead($path)
+        try{return [BitConverter]::ToString($sha.ComputeHash($file)).Replace('-','')}
+        finally{$file.Dispose()}
+    }finally{$sha.Dispose()}
+}
 function EmptySshFolder($path){
     $item=Get-Item -Force -LiteralPath $path -ErrorAction Stop
     return ($item.PSIsContainer -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and

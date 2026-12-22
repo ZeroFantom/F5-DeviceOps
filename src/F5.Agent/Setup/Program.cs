@@ -201,6 +201,7 @@ sealed partial class SetupForm : F5Dialog {
         using var replacement=replaceClient?await PrepareClientReplacement():null;
         InstallationLog.Write("Копирование файлов клиента F5");
         Directory.CreateDirectory(Root);Protect(Root);Directory.CreateDirectory(Agent);Protect(Agent,true);
+        replacement?.RestoreManagedSsh();
         var pendingFile=Path.Combine(Root,ManagedInstallChannel.PendingFile);
         await Task.Run(()=>{
             CopyTree(Path.Combine(Kit,"service"),Path.Combine(Root,"bin"));
@@ -216,7 +217,7 @@ sealed partial class SetupForm : F5Dialog {
         replacement?.Commit();
         if(agentSid!=null){
             InstallationLog.Write("Настройка запуска Agent в сеансе пользователя");
-            try{ProvisionAgent(c,agentSid,replacement?.PreviousId);TryStartManagedAgent();}
+            try{ProvisionAgent(c,agentSid,replacement?.PreviousId,replaceClient);TryStartManagedAgent();}
             catch(Exception e){return InstallationLog.Error(e,InstallationStatus.AgentSetup);}
         }
 

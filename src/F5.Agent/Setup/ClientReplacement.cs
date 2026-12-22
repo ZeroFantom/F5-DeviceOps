@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.ServiceProcess;
 using System.Text.Json;
 using F5.Shared;
@@ -176,6 +178,36 @@ sealed partial class SetupForm {
             ready=true;
             return true;
         }
+        // Carry forward only the current installation's protected ownership record.
+        // ManagedSsh.CanResume still verifies the profile, binary, host key, config and service.
+        public void RestoreManagedSsh(){
+            if(!moved.Contains(Root))return;
+            RestoreMarker(Path.Combine(backup,Path.GetFileName(Root)),Root);
+        }
+        static void RestoreMarker(string oldRoot,string destination){
+            const string name="managed-ssh.json";
+            var source=Path.Combine(oldRoot,name);
+            if(UpdaterPathAbsent(source))return;
+            foreach(FileSystemInfo item in new FileSystemInfo[]{new DirectoryInfo(oldRoot),new FileInfo(source)}){
+                NoLink(item.FullName);
+                FileSystemSecurity acl=item is DirectoryInfo dir?dir.GetAccessControl():((FileInfo)item).GetAccessControl();
+                static bool Trusted(IdentityReference? sid)=>sid?.Value is "S-1-5-18" or "S-1-5-32-544";
+                if(!Trusted(acl.GetOwner(typeof(SecurityIdentifier)))||
+                   acl.GetAccessRules(true,true,typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+                      .Any(rule=>rule.AccessControlType==AccessControlType.Allow&&!Trusted(rule.IdentityReference)))
+                    throw new InstallationFailure("Не подтверждены права прежней настройки OpenSSH.");
+            }
+            var contents=ReadMigrationText(source,4096);
+            using var doc=JsonDocument.Parse(contents);
+            var m=doc.RootElement;
+            if(m.GetProperty("schema").GetInt32()!=1||
+               !string.Equals(m.GetProperty("machine").GetString(),Environment.MachineName,StringComparison.OrdinalIgnoreCase))
+                throw new InstallationFailure("Настройка OpenSSH относится к другой станции.");
+            var target=Path.Combine(destination,name);
+            using var output=new FileStream(target,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            output.Write(System.Text.Encoding.UTF8.GetBytes(contents));
+            output.Flush(true);
+        }
         public void Commit(){
             if(PreviousId is {} id&&File.Exists(Path.Combine(Root,ManagedInstallChannel.PendingFile)))
                 WriteMigrationFile(Path.Combine(Root,PreviousProfileFile),file=>file.Write(System.Text.Encoding.ASCII.GetBytes(id)));
@@ -210,6 +242,22 @@ sealed partial class SetupForm {
         }
 
         internal static void SelfTest(string fixture){
+            if(OperatingSystem.IsWindows()&&new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)){
+                var old=Directory.CreateDirectory(Path.Combine(fixture,"old-service")).FullName;
+                var fresh=Directory.CreateDirectory(Path.Combine(fixture,"new-service")).FullName;
+                Protect(old);Protect(fresh);
+                var source=Path.Combine(old,"managed-ssh.json");
+                var target=Path.Combine(fresh,"managed-ssh.json");
+                RestoreMarker(old,fresh);
+                if(File.Exists(target))throw new Exception("Unmanaged SSH adopted");
+                File.WriteAllText(source,JsonSerializer.Serialize(new{schema=1,machine=Environment.MachineName}));
+                RestoreMarker(old,fresh);
+                if(File.ReadAllText(source)!=File.ReadAllText(target))throw new Exception("SSH ownership lost on replacement");
+                File.Delete(target);
+                File.WriteAllText(source,JsonSerializer.Serialize(new{schema=1,machine="foreign-"+Environment.MachineName}));
+                try{RestoreMarker(old,fresh);throw new Exception("Foreign SSH ownership accepted");}
+                catch(InstallationFailure){}
+            }
             var agent=Path.Combine(Agent,"F5.Agent.exe");
             var updater=Path.Combine(UpdaterRoot,"bin","F5.Updater.exe");
             if(!KnownAction(AgentTask,agent,"--tray --managed",3,0,"guest")||!KnownAction(WorkerTask,agent,"--worker",3,1,"admin")||

@@ -70,7 +70,7 @@ internal static class DesktopShortcutRepair {
         var cache=new Dictionary<string,(string[] matches,bool complete)>(StringComparer.OrdinalIgnoreCase);
         try{
             foreach(var link in Directory.EnumerateFiles(desktop,"*.lnk",SearchOption.TopDirectoryOnly).Take(500)){
-                if(DateTime.UtcNow>=deadline||!DesktopShell.Idle()){skipped++;break;}
+                if(DateTime.UtcNow>=deadline||!DesktopShell.CommandReady()){skipped++;break;}
                 if(!NoLinks(link)){skipped++;continue;}object? shortcut=null;
                 try{
                     dynamic s=shortcut=((dynamic)shell).CreateShortcut(link);
@@ -79,11 +79,11 @@ internal static class DesktopShortcutRepair {
                     if(File.Exists(old)&&NoLinks(old)){healthy++;continue;}
                     var name=Path.GetFileName(old);if(!TransferSafeName(name)){skipped++;continue;}
                     if(!cache.TryGetValue(name,out var found))cache[name]=found=Find(name);
-                    if(!DesktopShell.Idle()){skipped++;break;}
+                    if(!DesktopShell.CommandReady()){skipped++;break;}
                     var parent=Path.GetFileName(Path.GetDirectoryName(old));
                     var dest=Path.Combine(backup,Path.GetFileName(link));
                     var resolved=Resolve(name,parent??"",found,out var confirmedAbsent);
-                    if(!DesktopShell.Idle()){skipped++;break;}
+                    if(!DesktopShell.CommandReady()){skipped++;break;}
                     if(resolved!=null){
                         File.Copy(link,dest,false);
                         try{string wd=(string)s.WorkingDirectory;s.TargetPath=resolved;if(string.Equals(Environment.ExpandEnvironmentVariables(wd),Path.GetDirectoryName(old),StringComparison.OrdinalIgnoreCase))s.WorkingDirectory=Path.GetDirectoryName(resolved);s.Save();if(!File.Exists(resolved))throw new IOException("Цель исчезла.");}

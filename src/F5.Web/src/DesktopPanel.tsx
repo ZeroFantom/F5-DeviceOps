@@ -112,7 +112,7 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
   finally{setUploading(false);}
  }
  return <section className="panel desk-panel">
-  <div className="section-heading"><h2>Рабочий стол</h2><small>После 2 мин бездействия вне игры · очередь на 20 мин</small></div>
+  <div className="section-heading"><h2>Рабочий стол</h2><small>При доступном рабочем столе · очередь на 20 мин</small></div>
   <div className="desk-progress">{['Настройка','Получатели','Результаты'].map((title,i)=><span key={title} aria-current={i===step?'step':undefined}><b>{i+1}</b>{title}</span>)}
    {!editing&&<button className="secondary" disabled={busy} onClick={()=>{setStep(step===2?0:2);m.setNotice('');}}>{step===2?<><ArrowLeft size={15}/>Новое задание</>:<><History size={15}/>Задания</>}</button>}
   </div>

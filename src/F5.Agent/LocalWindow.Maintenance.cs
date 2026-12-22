@@ -61,7 +61,7 @@ internal sealed partial class LocalWindow {
     async Task DesktopWork(){
         if(exiting)return;
         if(desktopPending!=null){using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 400 or 404 or 409 or 413)desktopPending=null;return;}
-        if(!RemoteReady||remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.Idle()){desktopJobPending=false;return;}
+        if(!RemoteReady||remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.CommandReady()){desktopJobPending=false;return;}
         using var response=await Send(HttpMethod.Get,"desktop/work?shortcuts=1");
         if((int)response.StatusCode==204||!response.IsSuccessStatusCode){desktopJobPending=false;return;}
         var job=await response.Content.ReadFromJsonAsync<DesktopTask>(cancellationToken:lifetime.Token);
@@ -70,7 +70,7 @@ internal sealed partial class LocalWindow {
         desktopJobPending=true;
         // Preempt only on a real delivered job. The server repeats delivered jobs until result or expiry.
         if(guest.ActionRunning){guest.PauseGuestActions();return;}
-        if(!RemoteReady||!DesktopShell.Idle()){desktopJobPending=false;return;}
+        if(!RemoteReady||!DesktopShell.CommandReady()){desktopJobPending=false;return;}
         if(!desktopDone.Add(job.Id)){desktopPending=new(job.Id,false,"Повторное выполнение заблокировано");return;}if(desktopDone.Count>1000)desktopDone.Clear();
         try{
             desktopPending=job.Kind switch{
@@ -95,7 +95,7 @@ internal sealed partial class LocalWindow {
     async Task<DesktopTaskResult> CaptureDesktop(DesktopTask job){
         var source=DesktopShell.Capture(out var skipped);
         var (grid,links)=await Task.Run(()=>DesktopContentTransfer.Capture(source));
-        if(!DesktopShell.Idle())return new(job.Id,false,"ПК занят, эталон не отправлен.");
+        if(!DesktopShell.CommandReady())return new(job.Id,false,"ПК занят, эталон не отправлен.");
         var summary=$"Получено ярлыков · {grid.Icons.Length}. С иконками · {grid.Icons.Count(i=>i.OriginalIconPng!=null)}.";
         if(skipped>0)summary+=$" Неоднозначные или недоступные позиции · {skipped}.";
         return new(job.Id,true,summary,grid,job.Kind=="capture-content"?links:null);
@@ -111,7 +111,7 @@ internal sealed partial class LocalWindow {
         if(job.Content!=null||job.Grid!.Icons.Any(i=>i.Customized))
             summary+=await Task.Run(()=>DesktopContentTransfer.Apply(job,folder));
         if(summary.Length>0)await Task.Delay(1500,lifetime.Token);
-        if(!DesktopShell.Idle())return new(job.Id,false,summary+"ПК занят, позиции не менялись.");
+        if(!DesktopShell.CommandReady())return new(job.Id,false,summary+"ПК занят, позиции не менялись.");
         try{return new(job.Id,true,summary+DesktopShell.Apply(job.Grid!,folder,job.Id));}
         catch(Exception e){return new(job.Id,false,summary+$"Не удалось подтвердить позиции (0x{e.HResult:X8}). Проверьте совпадение имён и свободное место в сетке.");}
     }

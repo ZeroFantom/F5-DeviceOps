@@ -29,7 +29,7 @@ internal static class LightingSetup {
     internal static bool ValidAppId(string id)=>Regex.IsMatch(id,@"\A9426MICRO-STARINTERNATION\.MSICenter_kzh8wxbdkxb8p![A-Za-z0-9.\-]{1,64}\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
 
     // Only explicit settings commands use this path. The mouse SDK never requests focus.
-    internal static bool Interactive()=>Automation.Program.DesktopReady()&&!GuestResources.GameRunning();
+    internal static bool Interactive()=>Automation.Program.DesktopReady();
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     internal static void Activate(IntPtr hwnd,Func<bool> verified){
         if(GetForegroundWindow()!=hwnd&&Interactive()&&verified())SetForegroundWindow(hwnd);
@@ -66,6 +66,7 @@ internal static class LightingSetup {
         if(!window.Ready&&!window.Blocked)await Launch("ghub",Ready,ct);
     }
 
+    const string ElevatedMsi="MSI Center запущен с правами администратора. Для управления подсветкой нужен обычный сеанс Windows без повышения прав.";
     static async Task<string> MsiSession(Func<bool> allowed,CancellationToken ct,string? color=null,string? targetKind=null){
         if(!allowed())return "blocked";
         bool opened=false;
@@ -74,6 +75,7 @@ internal static class LightingSetup {
             return await Launch("msi",allowed,ct);
         }
         var window=await VendorWindow.Wait(GuestAppPilot.FindMsi,Start,allowed,ct);
+        if(window.Elevated)return "elevated";
         if(window.Blocked)return "windows";
         var (pid,hwnd,_)=window;
         if(hwnd==IntPtr.Zero||!allowed())return "missing";
@@ -106,8 +108,8 @@ internal static class LightingSetup {
         var ct=limit.Token;
         // The verified device click updates Windows' last-input clock itself.
         // Retain the live session/game guards.
-        bool Allowed()=>!ct.IsCancellationRequested&&permitted()&&Automation.Program.DesktopReady()&&!GuestResources.GameRunning();
-        if(!Allowed())throw new InvalidOperationException(reason+" Нужен свободный сеанс без запущенной игры.");
+        bool Allowed()=>!ct.IsCancellationRequested&&permitted()&&Automation.Program.DesktopReady();
+        if(!Allowed())throw new InvalidOperationException(reason+" Нужен доступный сеанс Windows.");
         RgbLocal.CheckControllers("msi");
         var result=await MsiSession(Allowed,ct,color,targetKind);
         if(result=="board")return $"MSI Center · MB · {color}. Поля проверены.";
@@ -118,6 +120,7 @@ internal static class LightingSetup {
         if(result=="board-absent")return $"MSI Center · MB · {color}. Вкладка DRAM отсутствует.";
         if(result=="board-incomplete")throw new InvalidOperationException($"MSI Center · MB · {color} применён. Память DRAM не подтверждена.");
         string? navigation=result switch{
+            "elevated"=>ElevatedMsi,
             "empty-tree" or "navigation"=>"В окне MSI Center не найдены элементы навигации.",
             "features" or "module"=>"Не удалось открыть «Функции → Mystic Light». Проверьте установку модуля.",
             "tabs"=>"В Mystic Light после выбора профиля не появились кнопки устройств.",
@@ -146,7 +149,7 @@ internal static class LightingSetup {
         bool Allowed()=>!ct.IsCancellationRequested&&permitted();
         try{
             if(!MaintenanceJobs.LightingSetup(kind)||!Allowed()||!Interactive())
-                return new("declined","Нужен свободный рабочий стол Windows без запущенной игры.");
+                return new("declined","Нужен доступный рабочий стол Windows.");
             var key=kind=="rgb-setup-ghub"?"ghub":"msi";
             RgbLocal.CheckControllers(key);
             if(key=="ghub"){
@@ -156,6 +159,7 @@ internal static class LightingSetup {
             }
             var code=await MsiSession(()=>Allowed()&&Interactive(),ct);
             return code switch{
+                    "elevated"=>new("failed",ElevatedMsi),
                     "ready" or "applied"=>new("completed","Mystic Light включён, перезапись стороннего RGB выключена. Проверьте цвет отдельной командой."),
                     "main"=>new("failed","Не подтверждён главный переключатель Mystic Light. Проверьте модуль в MSI Center."),
                     "overwrite"=>new("failed","Не подтверждена настройка перезаписи стороннего RGB. Проверьте «Настройка Mystic Light»."),

@@ -24,7 +24,7 @@ internal sealed partial class LocalWindow {
     }
     // A server job exposes only its own controls, never the navigation or local admin pages.
     async Task<JobResult> RemoteWebTests(Job job,CancellationToken token){
-        if(!RemoteJob(job)||localBusy||GuestResources.GameRunning())return new("declined","Для проверки нужен свободный ПК.");
+        if(!RemoteJob(job)||localBusy)return new("declined","Для проверки нужен свободный ПК.");
         var result=new TaskCompletionSource<JobResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var body=new StackPanel{Spacing=12,MaxWidth=650};
         var rows=DeviceTests.Names.Select(_=>new ComboBox{ItemsSource=new[]{"Не проверено","Исправно","Неисправно"},SelectedIndex=0,MinWidth=185}).ToArray();
@@ -73,7 +73,7 @@ internal sealed partial class LocalWindow {
         if(peripheralTest!=null||localBusy||serviceJob!=null||guest.ActionRunning||(job==null?active!=null:active?.Id!=job.Id))
             return new("declined","Дождитесь завершения текущего задания на ПК.");
         if(job!=null&&!RemoteReady)return new("declined","Для проверки требуется связь с сервером и открытый сеанс Windows.");
-        if(GuestResources.GameRunning())return new("declined","Закройте игру на ПК и повторите проверку.");
+        if(job==null&&GuestResources.GameRunning())return new("declined","Закройте игру на ПК и повторите проверку.");
         if(job==null)Navigate("Периферия");
         else{
             LockAdmin();
@@ -86,7 +86,7 @@ internal sealed partial class LocalWindow {
                 token.ThrowIfCancellationRequested();
                 if(!RemoteJob(job))return new("declined","Во время запуска проверки сеанс или задание стали недоступны.");
                 if(!IsActive||!IsVisible)return new("declined","Окно F5 Agent не стало активным. Откройте его на ПК и повторите команду.");
-                if(GuestResources.GameRunning())return new("declined","Закройте игру на ПК и повторите проверку.");
+
             }finally{ClearRemotePanel();}
         }
         var epoch=lockEpoch;

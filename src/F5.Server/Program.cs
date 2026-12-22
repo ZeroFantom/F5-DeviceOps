@@ -587,14 +587,14 @@ admin.MapPost("/agents/{id}/recording",(HttpContext ctx,string id,RecordingContr
         return Results.Conflict(new{error="Для воспроизведения обновите станцию."});
     return recordings.Control(id,Secrets.Hash(Bearer(ctx)),req,eligible);
 });
-admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId,req.StudioDialog,req.Startup));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
+admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId,req.StudioDialog,req.Startup,()=>signals.Wake(id,false)));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 admin.MapPost("/agents/{id}/process-view/stop", (string id,LeaseRequest req)=>{live.Stop(id,req.LeaseId);return Results.NoContent();});
 admin.MapPost("/agents/{id}/process-view/startup", (string id,StartupRequest req)=>{
     if(!store.Exists(id))return Results.NotFound();
-    try{live.ChangeStartup(id,req);return Results.NoContent();}
+    try{live.ChangeStartup(id,req);signals.Wake(id,false);return Results.NoContent();}
     catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}
 });
-admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
+admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);signals.Wake(id,false);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 TelemetryEndpoints.MapInventory(admin, store, software, vendorCatalog, hardware);
 admin.MapGet("/agents/{id}/ssh-candidate",IResult (string id,HttpContext ctx)=>{
     var station=store.Views().FirstOrDefault(a=>a.Id==id);

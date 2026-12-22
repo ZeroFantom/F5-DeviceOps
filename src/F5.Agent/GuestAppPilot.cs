@@ -99,7 +99,11 @@ internal static partial class GuestAppPilot
             if(GetWindowThreadProcessId(candidate,out var id)==0)continue;
             try{
                 using var p=Process.GetProcessById(id);
-                if(!Trusted(p,"msi",false))continue;
+                if(!Trusted(p,"msi",false)){
+                    if(!Automation.FreeWindowPolicy.Allowed(p,out var elevated)&&elevated)
+                        return new VendorWindow(0,IntPtr.Zero,true){Elevated=true};
+                    continue;
+                }
                 if(!IsWindowEnabled(h)||found.Ready)return new(0,IntPtr.Zero,true);
                 found=new(id,candidate);
             }catch(Exception e) when(e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception){
