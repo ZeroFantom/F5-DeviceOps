@@ -42,6 +42,14 @@ static partial class Lighting {
         var category=MsiCategory(type);
         return allow.Contains(category)&&(!reserveMemory||BoardOnly.Contains(category));
     }
+    static HashSet<string> MsiTargets(){
+        var config=Path.Combine(Sdk,"msi-targets.txt");
+        return File.Exists(config)
+            ?File.ReadAllLines(config).Select(MsiCategory).Where(x=>x.Length>0&&!x.StartsWith('#')).ToHashSet()
+            :new HashSet<string>(BoardOnly){"DRAM"};
+    }
+    internal static bool MsiMemoryAllowed()=>MsiTargets().Contains("DRAM")&&
+        !F5.AgentInternal.RgbLocal.ReserveMemory(F5.AgentInternal.RgbLocal.Observe());
     static int ZoneCount(string text,bool hasAreaMap=false){
         if(!int.TryParse(text?.Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out var n)||n<0||n>128&&!hasAreaMap)
             throw new InvalidDataException("Mystic Light не вернул корректное число зон.");
@@ -136,7 +144,7 @@ static partial class Lighting {
         if(first?.Batch is not {} batch||api.Style==null||api.Sync==null)
             throw new InvalidOperationException("Плата или SDK не сообщает о поддержке режима.");
         var names=batch.Names;
-        if(names.Length==0)throw new InvalidOperationException($"Нет имён LED для Direct All Sync. Зон платы: {board.Length}.");
+        if(names.Length==0)throw new MissingLedMap($"Имена LED отсутствуют. Разъёмов платы: {board.Length}.");
         if(names.Length>65536||names.Any(n=>NamedArea(n)==null)||
             !board.Select(z=>z.Index).ToHashSet().SetEquals(names.Select(n=>NamedArea(n)!.Value)))
             throw new InvalidOperationException($"SDK вернул неполную карту светодиодов. Зон: {board.Length}, имён: {names.Length}.");
@@ -171,9 +179,7 @@ static partial class Lighting {
                 throw new InvalidOperationException("Mystic Light вернул некорректный список устройств.");
             if(types.Length==0)throw new InvalidOperationException("Mystic Light не обнаружил устройств. Проверьте модуль в MSI Center.");
             var config=Path.Combine(Sdk,"msi-targets.txt");
-            var allow=File.Exists(config)
-                ?File.ReadAllLines(config).Select(MsiCategory).Where(x=>x.Length>0&&!x.StartsWith('#')).ToHashSet()
-                :new HashSet<string>(BoardOnly){"DRAM"};
+            var allow=MsiTargets();
             var reserveMemory=F5.AgentInternal.RgbLocal.ReserveMemory(F5.AgentInternal.RgbLocal.Observe());
             var selected=Enumerable.Range(0,types.Length).Where(i=>TargetAllowed(types[i],reserveMemory,allow)).ToArray();
             if(selected.Length==0){
@@ -269,6 +275,7 @@ static partial class Lighting {
             catch(InvalidOperationException e) when(e.Message.Contains(expected)){return;}
             throw new InvalidOperationException("Unexpected MSI direct capability or area map");
         }
+        MustRejectBatch(supported with{Names=unnamed.Names},"MSI_MB","Имена LED отсутствуют");
         MustRejectBatch(supported,"MSI_MB","карту светодиодов");
         MustRejectBatch(supported with{Sync=null},"MSI_MB","поддержке режима");
         MustRejectBatch(supported,"MSI_DRAM","поддержке режима");

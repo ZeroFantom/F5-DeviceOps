@@ -2,6 +2,7 @@ using System.Diagnostics;
 using F5.Shared;
 
 static partial class Lighting {
+    internal sealed class MissingLedMap(string message):InvalidOperationException(message);
     const int MsiAttemptMilliseconds=10_000;
     static readonly object MsiGate=new();
     sealed record MsiRequest(int Owner,long Started,string Color,bool RepairOnly,bool Direct);
@@ -29,6 +30,7 @@ static partial class Lighting {
                 (normal.Detail.Length>0?" ("+normal.Detail+")":"")+". ";
             var fallback=RunMsiWorker(hex,permitted,repairOnly,true,Stopwatch.StartNew());
             if(fallback.Kind=="success")return reason+fallback.Detail;
+            if(fallback.Kind=="no-map")throw new MissingLedMap(reason+fallback.Detail);
             throw new InvalidOperationException(reason+"Direct All Sync · "+
                 (fallback.Detail.Length>0?fallback.Detail:"нет ответа за 10 с. Проверьте цвет в MSI Center."));
         }
@@ -64,7 +66,7 @@ static partial class Lighting {
                     continue;
                 }
                 if(!child.WaitForExit(Remaining()))return new("timeout");
-                if(child.ExitCode!=0||reply.Kind is not ("success" or "error" or "timeout")||
+                if(child.ExitCode!=0||reply.Kind is not ("success" or "error" or "timeout" or "no-map")||
                     (!authorized&&reply.Kind!="error"))
                     throw new InvalidDataException("Mystic Light · неверный ответ исполнителя.");
                 return reply;
@@ -109,6 +111,7 @@ static partial class Lighting {
                 var result=MsiAttempt(request.Color,Guard,request.RepairOnly,request.Direct);
                 Send(new("success",result));
             }catch(MsiTimeout ex){Send(new("timeout",ex.Message));}
+            catch(MissingLedMap ex){Send(new("no-map",ex.Message));}
             catch(Exception ex){Send(new("error",ex.Message));}
             return 0;
         }catch(Exception){return 2;}

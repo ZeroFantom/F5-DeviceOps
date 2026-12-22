@@ -9,7 +9,7 @@ internal static class LightingSetup {
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd,int command);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr hwnd,uint msg,IntPtr w,IntPtr l);
-    static readonly string[] MsiNames=["MSI Center","MSICenter"];
+    static readonly string[] MsiNames=["MSI Center","MSICenter","DCv2"];
     internal static bool Running(string key){
         using var owner=Process.GetCurrentProcess();
         foreach(var name in key=="ghub"?new[]{"lghub"}:MsiNames){
@@ -90,6 +90,41 @@ internal static class LightingSetup {
             using var app=Process.GetProcessById(pid);
             if(GuestAppPilot.Trusted(app,"msi",true))await ParkMsi(app,hwnd,allowed,ct);
             return;
+        }
+    }
+
+    // Only an explicit remote colour command may bring up the vendor interface.
+    // Background recovery, guest actions and local PIN maintenance stay SDK-only.
+    internal static async Task<string> BoardColor(string color,Func<bool> permitted,string reason){
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        var ct=limit.Token;
+        bool Allowed()=>!ct.IsCancellationRequested&&permitted()&&Idle();
+        if(!Allowed())throw new InvalidOperationException(reason+" Для MSI Center нужен свободный сеанс без гостя и две минуты без ввода.");
+        RgbLocal.CheckControllers("msi");
+        bool opened=GuestAppPilot.Active("msi",out _)==IntPtr.Zero;
+        if(opened&&!await Launch("msi",false,Allowed,ct))
+            throw new InvalidOperationException(reason+" Откройте MSI Center → Mystic Light → MB.");
+        using var app=await GuestAppPilot.WaitForTarget("msi",ct);
+        var hwnd=GuestAppPilot.Active("msi",out var pid);
+        if(app==null||hwnd==IntPtr.Zero||pid!=app.Id||!GuestAppPilot.Trusted(app,"msi",true))
+            throw new InvalidOperationException(reason+" Окно MSI Center не подтверждено.");
+        try{
+            var result=await GuestUiaIsolation.ConfigureLighting(app,hwnd,Allowed,ct,msi:true,color:color);
+            if(result=="board-memory")return $"MSI Center · MB и DRAM · {color}. Поля проверены после применения.";
+            if(result=="board-only")return $"MSI Center · MB · {color}. Память исключена настройками или зарезервирована для FURY CTRL.";
+            if(result=="board-absent")return $"MSI Center · MB · {color}. Вкладка DRAM отсутствует.";
+            if(result=="board-incomplete")throw new InvalidOperationException($"MSI Center · MB · {color} применён. Память DRAM не подтверждена.");
+            throw new InvalidOperationException(reason+(result switch{
+                "main"=>" Включите Mystic Light в MSI Center.",
+                "profile"=>" В Mystic Light выберите профиль, MB и SELECT ALL.",
+                "style"=>" Выберите «Постоянное свечение» в Mystic Light → MB.",
+                "fields"=>" В MSI Center недоступны поля R, G, B или кнопка «Применить».",
+                _=>" MSI Center не подтвердил применение цвета. Проверьте профиль платы."
+            }));
+        }finally{
+            var frame=GetForegroundWindow();
+            if(opened&&frame!=IntPtr.Zero&&Allowed()&&GuestAppPilot.Active("msi",out var current)==hwnd&&current==pid&&GetForegroundWindow()==frame)
+                ShowWindowAsync(frame,7);
         }
     }
 

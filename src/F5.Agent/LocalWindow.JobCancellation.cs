@@ -62,7 +62,8 @@ internal sealed partial class LocalWindow {
             if(LauncherReview.Url(job.Kind) is {} url){
                 Open(url);return new("completed","Открыт официальный источник. Установка не выполнялась.");
             }
-            return await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested));
+            return await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
+                ()=>job.Origin=="admin-api"&&!guest.HasGuestSession&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen));
         }
         catch(OperationCanceledException e) when(control.Requested&&e.CancellationToken==control.Token&&
             job.Kind is "device-test" or "device-test-local" or "inventory"){

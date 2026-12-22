@@ -16,7 +16,7 @@ internal static class GuestUiaIsolation
         internal GuestWindowExplorer.Snapshot ToSnapshot() => new(new IntPtr(Handle), Pid, Kind, Items, Visited, Complete);
     }
     private sealed record Request(string Operation, int Pid, long Started, string Kind,
-        SnapshotWire? Snapshot = null, GuestWindowExplorer.Candidate? Candidate = null);
+        SnapshotWire? Snapshot = null, GuestWindowExplorer.Candidate? Candidate = null,string? Color=null);
     private sealed record Message(string Kind, SnapshotWire? Snapshot = null, GuestActionResult? Result = null);
     private sealed record Permit(bool Allowed);
     internal enum Mode { Guest, Recorder, Recovery }
@@ -25,7 +25,7 @@ internal static class GuestUiaIsolation
     private static bool ModeAllowed(Mode mode, bool guestDesktop, bool recorderDesktop) =>
         mode == Mode.Recorder ? recorderDesktop : guestDesktop;
     private static bool OperationAllowed(Mode mode, string operation) =>
-        mode == Mode.Recovery ? operation is "verify-game" or "update-pilot" or "ghub-settings" or "msi-settings" or "msi-tray" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
+        mode == Mode.Recovery ? operation is "verify-game" or "update-pilot" or "ghub-settings" or "msi-settings" or "msi-tray" or "msi-color" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
     internal sealed class UncertainException(string message,bool unsupported=false) : IOException(message){
         internal bool Unsupported {get;}=unsupported;
     }
@@ -117,11 +117,11 @@ internal static class GuestUiaIsolation
         try { if (!process.HasExited) process.Kill(); } catch { }
     }
 
-    internal static async Task<string> ConfigureLighting(Process target,IntPtr window,Func<bool> allowed,CancellationToken ct,bool msi=false,bool tray=false)
+    internal static async Task<string> ConfigureLighting(Process target,IntPtr window,Func<bool> allowed,CancellationToken ct,bool msi=false,bool tray=false,string? color=null)
     {
         try{
-            var response=await Exchange(new(tray?"msi-tray":msi?"msi-settings":"ghub-settings",target.Id,target.StartTime.ToUniversalTime().Ticks,
-                window.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture)),allowed,ct,TimeSpan.FromSeconds(12),Mode.Recovery);
+            var response=await Exchange(new(color!=null?"msi-color":tray?"msi-tray":msi?"msi-settings":"ghub-settings",target.Id,target.StartTime.ToUniversalTime().Ticks,
+                window.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture),Color:color),allowed,ct,TimeSpan.FromSeconds(12),Mode.Recovery);
             return response.Result?.Message??"uncertain";
         }catch(UncertainException e){return e.Unsupported?"unsupported":"uncertain";}
     }
@@ -279,12 +279,13 @@ internal static class GuestUiaIsolation
                     !ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop()) || !Guard()) return 4;
                 if(mode==Mode.Recovery)
                 {
-                    if(request.Operation is "ghub-settings" or "msi-settings" or "msi-tray"){
+                    if(request.Operation is "ghub-settings" or "msi-settings" or "msi-tray" or "msi-color"){
                         if(request.Snapshot!=null||request.Candidate!=null||request.Pid<=0||request.Started<=0||
                             !long.TryParse(request.Kind,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out long handle)||handle<=0||
                             !Automation.ProcessTree.Update(new(){[parent.Id]=parent.StartTime.ToUniversalTime()}).Contains(self.Id))return 4;
-                        var code=request.Operation is "msi-settings" or "msi-tray"
-                            ?MsiSettings.Configure(request.Pid,request.Started,new IntPtr(handle),Guard,ct,request.Operation=="msi-tray")
+                        if(request.Operation=="msi-color"?!MaintenanceJobs.Valid("rgb-pc",request.Color):request.Color!=null)return 4;
+                        var code=request.Operation is "msi-settings" or "msi-tray" or "msi-color"
+                            ?MsiSettings.Configure(request.Pid,request.Started,new IntPtr(handle),Guard,ct,request.Operation=="msi-tray",request.Color)
                             :GHubSettings.Configure(request.Pid,request.Started,new IntPtr(handle),Guard,ct);
                         LocalTransport.Write(output,new Message("result",Result:new(code is "ready" or "applied",code)),ct).GetAwaiter().GetResult();
                         return 0;
@@ -345,6 +346,8 @@ internal static class GuestUiaIsolation
             OperationAllowed(Mode.Recorder,"select") || OperationAllowed(Mode.Guest,"execute"))
             throw new InvalidOperationException("UIA mode isolation failed");
         GHubSettings.SelfTest();
+        if(!OperationAllowed(Mode.Recovery,"msi-color")||OperationAllowed(Mode.Guest,"msi-color")||
+           OperationAllowed(Mode.Recorder,"msi-color"))throw new InvalidOperationException("MSI color isolation failed");
         if(!OperationAllowed(Mode.Recovery,"msi-settings")||OperationAllowed(Mode.Guest,"msi-settings")||
            OperationAllowed(Mode.Recorder,"msi-settings"))throw new InvalidOperationException("MSI isolation failed");
         if(!OperationAllowed(Mode.Recovery,"ghub-settings")||OperationAllowed(Mode.Guest,"ghub-settings")||

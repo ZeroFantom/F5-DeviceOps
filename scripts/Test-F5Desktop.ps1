@@ -50,7 +50,7 @@ function Read-Controls {
         $title = $window.Current.Name
         if ($title -notmatch '^(MSI Center|(?:Logitech )?G HUB)$') { continue }
         $owner = Get-Process -Id $window.Current.ProcessId -ErrorAction SilentlyContinue
-        if ($owner.ProcessName -notin 'lghub','MSI Center','MSICenter','ApplicationFrameHost') { continue }
+        if ($owner.ProcessName -notin 'lghub','MSI Center','MSICenter','DCv2','ApplicationFrameHost') { continue }
         "UI: $title ($($owner.ProcessName))"
         $found++
         $nodes = $window.FindAll([Windows.Automation.TreeScope]::Descendants,$any)
@@ -80,7 +80,7 @@ function Read-Controls {
 & {
     'F5 Desktop | read-only'
     $session = (Get-Process -Id $PID).SessionId
-    Get-Process -Name 'F5.Agent','F5-DeviceOps-Agent','lghub','lghub_agent','MSI Center','MSICenter','MSI.CentralServer','Mystic_Light_Service','LM Studio' -ErrorAction SilentlyContinue |
+    Get-Process -Name 'F5.Agent','F5-DeviceOps-Agent','lghub','lghub_agent','MSI Center','MSICenter','DCv2','MSI.CentralServer','Mystic_Light_Service','LM Studio' -ErrorAction SilentlyContinue |
         Group-Object ProcessName | ForEach-Object { "Process: $($_.Name) sameSession=$($_.Group.SessionId -contains $session)" }
     try { Read-Model } catch { "AI: probe failed ($($_.Exception.GetType().Name))" }
     if (!$AiOnly) {

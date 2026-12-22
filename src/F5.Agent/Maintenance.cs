@@ -17,9 +17,16 @@ static class Maintenance {
             _=>throw new InvalidOperationException("Неизвестный контроллер")
         };
     }
+    static async Task<string> ApplyBoard(string color,Func<bool>? permitted,Func<bool>? allowUi){
+        try{return await Task.Run(()=>Lighting.Msi(color,permitted));}
+        catch(Lighting.MissingLedMap e) when(allowUi!=null){
+            bool Allowed()=>permitted?.Invoke()==true&&allowUi();
+            return await F5.AgentInternal.LightingSetup.BoardColor(color,Allowed,e.Message);
+        }
+    }
     static readonly string Journal=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","maintenance-jobs");
     /// <summary>Выполняет разрешённую RGB-операцию после сохранения маркера и возвращает прежний результат при повторной доставке.</summary>
-    public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null,Func<bool>? cancelRequested=null) {
+    public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null,Func<bool>? cancelRequested=null,Func<bool>? allowMsiUi=null) {
         if((j.Kind is not ("rgb-pc" or "rgb-mouse")&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
         return await DurableJobJournal.Run(Journal,j.Id,async () =>
         {
@@ -28,7 +35,7 @@ static class Maintenance {
             try {
                 if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; команда не выполнена.");
                 string summary=j.Kind switch {
-                    "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>Task.Run(()=>Lighting.Msi(j.Color!,permitted)),"MysticLight_SDK_x64.dll",permitted),
+                    "rgb-pc"=>await F5.AgentInternal.RgbLocal.Native("msi",()=>ApplyBoard(j.Color!,permitted,allowMsiUi),"MysticLight_SDK_x64.dll",permitted),
                     "rgb-mouse"=>await F5.AgentInternal.RgbLocal.Native("ghub",()=>Lighting.Mouse(j.Color!,permitted),"LogitechLedEnginesWrapper.dll",permitted),
                     "rgb-signal-on"=>await F5.AgentInternal.RgbLocal.Signal("on",0,permitted),
                     "rgb-signal-off"=>await F5.AgentInternal.RgbLocal.Signal("off",0,permitted),

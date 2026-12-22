@@ -6,14 +6,14 @@ using FlaUI.UIA3;
 namespace F5.AgentInternal;
 
 // This runs only inside the time-limited recovery UIA worker.
-internal static class MsiSettings {
+internal static partial class MsiSettings {
     static readonly string[] Master=["Mystic Light","Mystic Light main switch","Включить Mystic Light"];
     static readonly string[] Overwrite=["Стороннее RGB","Third party RGB","Third-party RGB",
         "Функция Mystic light выполняет перезапись стороннего ПО RGB после перезапуска системы",
         "Mystic Light will overwrite third party RGB software after system restart"];
-    static readonly string[] Tab=["Настройка Mystic Light","Настройки Mystic Light","Mystic Light Setting","Mystic Light Settings"];
+    static readonly string[] Tab=["Tab Mystic Light Setting","Настройка Mystic Light","Настройки Mystic Light","Mystic Light Setting","Mystic Light Settings"];
     static bool Named(string? label,string[] names)=>label!=null&&names.Contains(label.ReplaceLineEndings(" ").Trim().TrimEnd('.'),StringComparer.OrdinalIgnoreCase);
-    internal static string Configure(int pid,long started,IntPtr hwnd,Func<bool> allowed,CancellationToken ct,bool tray){
+    internal static string Configure(int pid,long started,IntPtr hwnd,Func<bool> allowed,CancellationToken ct,bool tray,string? color=null){
         try{
             using var app=Process.GetProcessById(pid);
             if(!GuestAppPilot.Trusted(app,"msi",true))return "unsupported";
@@ -29,6 +29,7 @@ internal static class MsiSettings {
                 if(e.Properties.ProcessId.ValueOrDefault!=pid||!e.IsEnabled||e.IsOffscreen||e.Properties.IsPassword.ValueOrDefault||
                    toggle!=e.Patterns.Toggle.IsSupported)return false;
                 if(!toggle&&!e.Patterns.SelectionItem.IsSupported&&!e.Patterns.Invoke.IsSupported)return false;
+                if(labels==Master&&e.Properties.AutomationId.ValueOrDefault=="cb_MysticLight_OnOff"&&Named(e.Name,["Global switch"]))return true;
                 var text=e.Properties.LabeledBy.ValueOrDefault;
                 return Named(e.Name,labels)||text!=null&&text.Properties.ProcessId.ValueOrDefault==pid&&Named(text.Name,labels);
             }
@@ -77,6 +78,19 @@ internal static class MsiSettings {
             if(Find(Master,true)==null){
                 Navigate(["Функции","Features"]);
                 Navigate(["Mystic Light"]);
+            }
+            if(color!=null){
+                if(Find(Master,true)?.Patterns.Toggle.Pattern.ToggleState.Value!=ToggleState.On)return "main";
+                if(Find(["Switch motherboard setting"],true)==null&&Find(Tab,false)?.Patterns.SelectionItem.Pattern.IsSelected.Value==true)
+                    Navigate(["Profile 1","Профиль 1"]);
+                var result=ApplyColor(root,pid,color,Guard);
+                if(result!="applied")return result;
+                if(!Lighting.MsiMemoryAllowed())return "board-only";
+                try{
+                    return ApplyColor(root,pid,color,Guard,true) switch{
+                        "applied"=>"board-memory","absent"=>"board-absent",_=>"board-incomplete"
+                    };
+                }catch{return "board-incomplete";}
             }
             if(!Set(Master,ToggleState.On))return "main";
             if(Find(Overwrite,true)==null)Navigate(Tab);
