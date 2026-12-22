@@ -172,6 +172,9 @@ with tempfile.TemporaryDirectory() as temp:
                             result={'id':'job-'+pc['id'],'success':True,'message':'Лимит установлен'}
                             pc['latest']['sample']['stationNetwork'].update(result=result,uploadLimitMbps=120)
                             return route.fulfill(json={'id':result['id'],'expires':expires})
+                if path=='admin/langame/access' and method=='POST':
+                    assert route.request.post_data_json=={'login':'fixture','password':'example'}
+                    return route.fulfill(json={'roles':['ROLE_OPERATOR'],'routes':[dict(method='GET',path='/clients/monitoring',name='monitor',conditions=['club'],context=True)]})
                 if path in ['admin/agents/'+pcid+'/recording','admin/recordings'] and method=='POST':
                     req=route.request.post_data_json
                     frame={'id':'e'*32,'phase':'stopped','application':'Несколько окон','steps':[
@@ -1685,6 +1688,17 @@ with tempfile.TemporaryDirectory() as temp:
                     for obsolete in ['Пакеты и сценарии','Гостевые сценарии','Линейный редактор']:
                         expect(page.get_by_role('tab',name=obsolete,exact=True)).to_have_count(0)
                 if link=='Администраторы':
+                    page.get_by_role('tab',name='LANGAME',exact=True).click()
+                    page.get_by_label('Логин LANGAME',exact=True).fill('fixture')
+                    page.get_by_label('Пароль LANGAME',exact=True).fill('example')
+                    page.get_by_role('button',name='Войти и проверить права').click()
+                    expect(page.locator('.lg-access')).to_contain_text('ROLE_OPERATOR')
+                    expect(page.locator('.lg-methods')).to_contain_text('/clients/monitoring')
+                    expect(page.locator('.lg-methods')).to_contain_text('Проверка контекста')
+                    page.get_by_role('searchbox',name='Поиск методов LANGAME').fill('delete')
+                    expect(page.locator('.lg-methods')).to_contain_text('Методы не найдены')
+                    page.get_by_role('button',name='Сменить аккаунт',exact=True).click()
+                    expect(page.get_by_label('Пароль LANGAME',exact=True)).to_have_value('')
                     for child in ['Локальный аккаунт','Приглашения Telegram','Мой профиль','Сотрудники']:
                         item=page.get_by_role('tab',name=child,exact=True)
                         item.click()

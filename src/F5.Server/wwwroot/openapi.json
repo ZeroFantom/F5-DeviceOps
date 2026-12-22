@@ -6602,6 +6602,118 @@
         }
       }
     },
+    "/api/v1/admin/langame/access": {
+      "post": {
+        "summary": "Проверить права учётной записи LANGAME",
+        "description": "Разовый вход на cc.f5center.com и чтение доступных методов. Роли из JWT приводятся для справки. Токены не сохраняются.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "login",
+                  "password"
+                ],
+                "properties": {
+                  "login": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Список методов и условий",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "roles",
+                    "routes"
+                  ],
+                  "properties": {
+                    "roles": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "routes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "method",
+                          "path",
+                          "name",
+                          "context",
+                          "conditions"
+                        ],
+                        "properties": {
+                          "method": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "context": {
+                            "type": "boolean"
+                          },
+                          "conditions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Проверьте поля"
+          },
+          "401": {
+            "description": "Нужна авторизация F5"
+          },
+          "403": {
+            "description": "LANGAME отклонил запрос"
+          },
+          "500": {
+            "description": "Ошибка сервера"
+          },
+          "502": {
+            "description": "Не удалось получить ответ LANGAME"
+          },
+          "504": {
+            "description": "Время ожидания истекло"
+          }
+        }
+      }
+    },
     "/api/v1/admin/accounts/me": {
       "get": {
         "summary": "Профиль текущей сессии",
