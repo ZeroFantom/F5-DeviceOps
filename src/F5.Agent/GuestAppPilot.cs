@@ -84,19 +84,27 @@ internal static partial class GuestAppPilot
         return hwnd!=IntPtr.Zero&&GetWindowThreadProcessId(hwnd,out var owner)!=0&&owner==pid&&
             IsWindowEnabled(hwnd)&&GetWindow(hwnd,4)==IntPtr.Zero&&GetWindowText(hwnd,title,title.Capacity)>0&&Title("msi",title.ToString());
     }
-    internal static IntPtr FindMsi(out int pid){
-        var active=Active("msi",out pid);
-        if(active!=IntPtr.Zero)return active;
-        var found=IntPtr.Zero;
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd,out ClientBounds bounds);
+    [StructLayout(LayoutKind.Sequential)] struct ClientBounds { public int Left,Top,Right,Bottom; }
+    internal static VendorWindow FindMsi(){
+        VendorWindow found=default;
         var seen=new HashSet<IntPtr>();
         foreach(var title in new[]{"MSI Center","DCv2"})
         for(var h=FindWindowEx(IntPtr.Zero,IntPtr.Zero,null,title);h!=IntPtr.Zero;h=FindWindowEx(IntPtr.Zero,h,null,title)){
-            if(!seen.Add(h)||seen.Count>32)throw new InvalidOperationException("Список окон MSI Center изменился.");
-            if(!IsWindowVisible(h)||GetWindowThreadProcessId(h,out var id)==0||!MsiWindow(h,id))continue;
-            using var p=Process.GetProcessById(id);
-            if(!Trusted(p,"msi",true))continue;
-            if(found!=IntPtr.Zero)throw new InvalidOperationException("Открыто несколько окон MSI Center.");
-            found=h;pid=id;
+            if(!seen.Add(h)||seen.Count>32)return new(0,IntPtr.Zero,true);
+            if(!IsWindowVisible(h)||GetWindow(h,4)!=IntPtr.Zero||
+               !IsIconic(h)&&(!GetClientRect(h,out var size)||size.Right<480||size.Bottom<300))continue;
+            var view=MsiContent(h);
+            var candidate=view==IntPtr.Zero?h:view;
+            if(GetWindowThreadProcessId(candidate,out var id)==0)continue;
+            try{
+                using var p=Process.GetProcessById(id);
+                if(!Trusted(p,"msi",false))continue;
+                if(!IsWindowEnabled(h)||found.Ready)return new(0,IntPtr.Zero,true);
+                found=new(id,candidate);
+            }catch(Exception e) when(e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception){
+                // Splash or worker exited during enumeration. Re-read on the next poll.
+            }
         }
         return found;
     }

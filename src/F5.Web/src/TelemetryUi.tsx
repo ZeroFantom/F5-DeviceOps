@@ -7,7 +7,7 @@ import {readAdmin,ApiError,messageOf} from './api';
 import type {Session} from './api';
 import {useRealtime} from './Realtime';
 export interface PageProps {session:Session;onExpire:()=>void}
-export interface Station extends StationOs {id:string;name:string;club:string;online:boolean;serviceOnline:boolean;automationReady?:boolean;automationStatus?:string|null;launcherWorkflowReady?:boolean;desktopAppsReady?:boolean;launcherOpenReady?:boolean}
+export interface Station extends StationOs {id:string;name:string;club:string;online:boolean;serviceOnline:boolean;automationReady?:boolean;automationStatus?:string|null;launcherWorkflowReady?:boolean;desktopAppsReady?:boolean;launcherOpenReady?:boolean;appsStatus?:string|null}
 export function useResource<T>(path:string|null,{session,onExpire}:PageProps,interval=0){
  const {subscribe}=useRealtime();
  const [result,setResult]=useState<{path:string;data:T}|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[epoch,setEpoch]=useState(0);

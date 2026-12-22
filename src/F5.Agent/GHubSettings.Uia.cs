@@ -203,7 +203,7 @@ internal static partial class GHubSettings
             using var app=Process.GetProcessById(pid);
             void Guard(){
                 ct.ThrowIfCancellationRequested();
-                if(!allowed()||!Idle()||!ProcessMatches(app,self.SessionId)||app.StartTime.ToUniversalTime().Ticks!=started||
+                if(!allowed()||!LightingSetup.Interactive()||!ProcessMatches(app,self.SessionId)||app.StartTime.ToUniversalTime().Ticks!=started||
                     !MainWindow(hwnd,pid)||!IsWindowVisible(hwnd))throw new OperationCanceledException();
             }
             Guard();

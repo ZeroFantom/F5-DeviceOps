@@ -15,7 +15,23 @@ internal static class RgbLocal {
         }).ToArray());
     }
     internal static bool OpenRgbExclusive(){var w=Observe();if(!Seen(w,"openrgb"))return false;try{foreach(var key in Names.Keys.Where(k=>k!="openrgb"))foreach(var name in Names[key]){var ps=Process.GetProcessesByName(name);try{if(ps.Length!=0)return false;}finally{foreach(var p in ps)p.Dispose();}}return true;}catch{return false;}}
-    internal static async Task<RgbWatch> ObserveWithSdk(){var w=Observe() with{Sdks=RgbSdkProvisioning.Report(),SetupAvailable=true};if(!Seen(w,"openrgb"))return w;try{var devices=await OpenRgbSdk.List();var observed=w with{OpenRgb=devices.Select(x=>x.Public with{Target=devices.Count(d=>d.Identity==x.Identity)==1?OpenRgbSdk.Target(x.Identity):null}).ToArray()};return RgbControllers.Valid(observed,DateTimeOffset.UtcNow)?observed:w;}catch{return w;}}
+    static readonly SemaphoreSlim sdkReader=new(1,1);
+    static async Task<RgbSdkReport[]?> ReadSdk(){
+        if(!await sdkReader.WaitAsync(0))return null;
+        try{
+            var work=Task.Run(()=>{
+                try{return RgbSdkProvisioning.Report();}
+                catch(Exception e) when(e is not OutOfMemoryException){return null;}
+                finally{sdkReader.Release();}
+            });
+            return await work.WaitAsync(TimeSpan.FromSeconds(4));
+        }catch(TimeoutException){return null;}
+    }
+    internal static async Task<RgbWatch> ObserveWithSdk(){
+        // A locked DLL or an unavailable SDK must not erase the process sample.
+        var w=Observe() with{Sdks=await ReadSdk(),SetupAvailable=true};
+        if(!Seen(w,"openrgb"))return w;
+        try{var devices=await OpenRgbSdk.List();var observed=w with{OpenRgb=devices.Select(x=>x.Public with{Target=devices.Count(d=>d.Identity==x.Identity)==1?OpenRgbSdk.Target(x.Identity):null}).ToArray()};return RgbControllers.Valid(observed,DateTimeOffset.UtcNow)?observed:w;}catch{return w;}}
     static bool Seen(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="observed");
     static bool Clear(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="not-observed");
     // FURY CTRL owns DRAM, not the mouse, motherboard or graphics card.

@@ -91,3 +91,45 @@
  .software-recovery .repair-row summary small{display:none}
  .software-recovery .repair-state{font-size:12px}
 }
+
+.software-inventory[data-launchers=true]{container:clients / inline-size;min-width:0}
+.software-inventory[data-launchers=true] .record-table.table-scroll{max-height:none}
+.software-inventory .client-tools{grid-template-columns:repeat(4,max-content)}
+.software-fold>summary::after{display:none}
+.software-inventory .client-tools button{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.software-inventory .client-note{display:block;color:var(--muted);font-weight:400;margin-top:3px}
+.software-inventory .record-grid .client-tools{grid-template-columns:repeat(2,minmax(0,1fr))}
+.software-inventory .record-grid .record-value:has(.client-tools){width:100%}
+.software-inventory[data-launchers=true] .record-table:not(.record-grid) table{min-width:0}
+.software-inventory[data-launchers=true] .record-table:not(.record-grid) tr td:last-child{width:1%}
+.client-readiness,.software-fold>summary{display:flex;align-items:center;gap:9px;font-size:13px}
+.client-readiness{color:var(--f5-warn)}
+.client-readiness[data-open=true]{color:var(--muted)}
+.client-readiness svg{flex:none}
+.software-fold{border:1px solid var(--line);border-radius:12px;background:var(--inset);min-width:0}
+.software-fold>summary{cursor:pointer;list-style:none;padding:14px 16px;font-weight:600}
+.software-fold>summary::-webkit-details-marker{display:none}
+.software-fold>summary svg:first-child{color:var(--accent)}
+.software-fold>summary svg:last-child{margin-left:auto;color:var(--muted)}
+.software-fold[open]>summary svg:last-child{transform:rotate(180deg)}
+.client-review,.inventory-guide{display:grid;padding:2px 16px 16px;gap:12px}
+.client-review{grid-template-columns:minmax(180px,300px) minmax(0,1fr);align-items:start}
+.client-review>small{align-self:center;color:var(--muted)}
+.inventory-guide>div:not(.worker-status){display:grid;grid-template-columns:minmax(150px,22%) 1fr;border-top:1px solid var(--line);padding-top:12px;font-size:13px;gap:8px;overflow-wrap:anywhere}
+.inventory-guide span{color:var(--muted)}
+@container clients (max-width:1020px){
+ .software-inventory .client-tools{grid-template-columns:repeat(2,minmax(120px,1fr))}
+}
+@container clients (max-width:760px){
+ .software-inventory .record-table:not(.record-grid) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .software-inventory .record-table:not(.record-grid) :is(table,tbody){display:grid;gap:8px}
+ .software-inventory .record-table:not(.record-grid) tbody tr{background:var(--inset);border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;grid-template-columns:1fr auto;align-items:center;gap:8px}
+ .software-inventory[data-launchers=true] .record-table.table-scroll:not(.record-grid) tbody tr td{border:0;padding:0;min-width:0;background:none;width:auto;overflow-wrap:anywhere}
+ .software-inventory .record-table:not(.record-grid) tr td:nth-child(2n){text-align:right}
+ .software-inventory .record-table:not(.record-grid) tr td:nth-child(3)::before{content:"Версия · ";color:var(--muted)}
+ .software-inventory .record-table:not(.record-grid) tr td:last-child{grid-column:1/-1}
+ .software-inventory .client-tools{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:700px){
+ .client-review,.inventory-guide>div:not(.worker-status){grid-template-columns:minmax(0,1fr)}
+}

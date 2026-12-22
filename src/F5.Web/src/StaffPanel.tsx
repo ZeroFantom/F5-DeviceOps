@@ -1,7 +1,6 @@
-import {LangamePanel} from './LangamePanel';
 import {adminPasswordBounds,adminPasswordHint} from './FormValidation';
 import {WorkspaceTabs,WorkspaceTabPanel} from './WorkspaceUi';
-import {ContactRound,KeyRound,UserRoundPlus,Send,UserRoundCog} from 'lucide-react';
+import {ContactRound,UserRoundPlus,Send,UserRoundCog} from 'lucide-react';
 import {useEffect,useState,useRef} from 'react';
 import type {FormEvent} from 'react';
 import {readAdmin,writeAdmin,deleteAdmin,ApiError,messageOf} from './api';
@@ -23,7 +22,7 @@ export function StaffPanel({session,onExpire}:Props){
  const [requested,setRequested]=useState(tabFromHash);
  useEffect(()=>{const update=()=>{setRequested(tabFromHash());setReset(null);setNotice('');};window.addEventListener('hashchange',update);return()=>window.removeEventListener('hashchange',update);},[]);
  const bot=bots.length===1?bots[0]:null,isOwner=me?.personal===true&&me.owner===true;
- const tabs=[['list','Сотрудники',ContactRound],['langame','LANGAME',KeyRound],...isOwner?([['create','Локальный аккаунт',UserRoundPlus],['invite','Приглашения Telegram',Send]] as const):[],...me?.personal?([['profile','Мой профиль',UserRoundCog]] as const):[]] as const;
+ const tabs=[['list','Сотрудники',ContactRound],...isOwner?([['create','Локальный аккаунт',UserRoundPlus],['invite','Приглашения Telegram',Send]] as const):[],...me?.personal?([['profile','Мой профиль',UserRoundCog]] as const):[]] as const;
  const tab=tabs.find(([id])=>id===requested)?.[0]??'list';
  async function refresh(signal?:AbortSignal){const [a,b,p]=await Promise.all([readAdmin<Account[]>('/accounts',session,signal),readAdmin<Bot[]>('/telegram',session,signal),readAdmin<Profile>('/accounts/me',session,signal)]);if(signal?.aborted)return;setAccounts(a);setBots(b);setMe(p);if(p.personal&&p.owner){const pending=await readAdmin<Invitation[]>(invitePath,session,signal);if(!signal?.aborted)setInvitations(pending);}else{setInvitations([]);setChallenge(null);}}
  useEffect(()=>{const c=new AbortController();void refresh(c.signal).catch(e=>{if(!c.signal.aborted){if(e instanceof ApiError&&e.status===401)onExpire();else setError(messageOf(e));}}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[session,onExpire]);
@@ -49,7 +48,6 @@ export function StaffPanel({session,onExpire}:Props){
  <WorkspaceTabs id="staff" label="Администраторы" tabs={tabs} value={tab} onChange={v=>{if(!busy)location.hash=v==='list'?'staff':'staff?tab='+v;}}/>
  {error&&<p role="alert" className="feedback error">{error}</p>}{notice&&<p role="status" className="online">{notice}</p>}
  <WorkspaceTabPanel id="staff" value={tab}><div className="settings-stack">
- {tab==='langame'&&<LangamePanel session={session} onExpire={onExpire}/>}
  {tab==='list'&&<section className="panel"><div className="section-heading"><div><h2>Администраторы клуба</h2><p>Личные аккаунты, доступ и подтверждённая привязка Telegram.</p></div></div>
  {!loading&&!isOwner&&<p>Управление персоналом доступно только старшему администратору. Рабочие права администраторов равны.</p>}
  {loading?<p role="status">Загрузка…</p>:accounts.length===0?<p>Аккаунтов нет.</p>:<div className="account-list staff-cards">{accounts.map(a=><article className="settings-card" key={a.id}><div className="section-heading">

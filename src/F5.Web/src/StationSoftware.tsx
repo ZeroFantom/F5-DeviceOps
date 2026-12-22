@@ -1,5 +1,6 @@
-import {appReady,appHelp,appCommands} from './DesktopApps';
-import {Play,Globe,Download,BookOpen,History,FileCheck2,Gamepad2} from 'lucide-react';
+import {useSoftwareScan,type ScanSource} from './SoftwareScan';
+import {appReady,launcherStatus,appHelp,appCommands} from './DesktopApps';
+import {Wrench,ClipboardCheck,Info,ChevronDown,Play,Globe,Download,BookOpen,History,FileCheck2,Gamepad2} from 'lucide-react';
 import {WorkerStatus,workerReason} from './StationReadiness';
 import {DataTable} from './DataTable';
 import {Sections} from './Timeline';
@@ -17,7 +18,12 @@ interface Assessment {key:string;state:string;label:string;available?:string|nul
 interface Game {name:string;launcher:string;drive?:string|null;productId?:string|null;buildVersion?:string|null}
 interface GameDiagnostic {key:string;name:string;state:string;label:string;evidence:string[];next:string}
 interface AntiCheat {key:string;state:string}
-interface GameMaintenance {mode:string;windowUntil?:string|null;activity:string;ready:boolean;sessionState:string;reviewPending?:boolean}
+const maintenanceReasons:Record<string,string>={
+ service:'Нет связи со службой F5',agent:'Агент не в сети',unsupported:'Обновите агент для проверки игр',
+ busy:'ПК выполняет другое задание',unknown:'Ожидаем данные об активности ПК',idle:'Нужно две минуты бездействия на ПК',
+ review:'Ожидает подтверждения',game:'На ПК запущена игра'
+};
+interface GameMaintenance {reason?:string|null;mode:string;windowUntil?:string|null;activity:string;ready:boolean;sessionState:string;reviewPending?:boolean}
 interface RecoveryReview {outcome:string;note:string;actor:string;at:string}
 interface RecoveryJob {id:string;kind:string;state:string;created:string;updated?:string|null;result?:string|null;gameMaintenanceWindowId?:string|null;gameDeliveredAt?:string|null;gameReview?:RecoveryReview|null}
 const recoveryGames:Record<string,string>={'game-update-pubg':'PUBG: BATTLEGROUNDS · обновление','game-update-phasmophobia':'Phasmophobia · обновление','game-recovery-pubg':'PUBG: BATTLEGROUNDS','game-recovery-phasmophobia':'Phasmophobia','game-recovery-warzone':'Warzone','game-recovery-fortnite':'Fortnite','game-recovery-roblox':'Roblox'};
@@ -64,7 +70,7 @@ function RecoveryHistory({jobs,busy,onReview}:{jobs:RecoveryJob[];busy:boolean;o
  </>;
 }
 interface RepairGuide {key:string;name:string;steps:string;sourceUrl:string}
-interface SoftwareView {sample:{at:string;components:Component[];launchers?:Component[]|null;additionalLaunchers?:Component[]|null;antiCheats?:AntiCheat[]|null;games:Game[];notes:string[]}|null;assessments:Assessment[];gameDiagnostics:GameDiagnostic[];repairGuides?:RepairGuide[];repairPreconditions?:string;repairCompletion?:string}
+interface SoftwareView {sample:{at:string;scanJobId?:string|null;components:Component[];launchers?:Component[]|null;additionalLaunchers?:Component[]|null;antiCheats?:AntiCheat[]|null;games:Game[];notes:string[]}|null;assessments:Assessment[];gameDiagnostics:GameDiagnostic[];repairGuides?:RepairGuide[];repairPreconditions?:string;repairCompletion?:string}
 
 function RepairInstructions({view,installed}:{view:SoftwareView;installed:Component[]}){
  const [choice,choose]=useState('');
@@ -91,8 +97,8 @@ const steamGames=[
  {key:'phasmophobia',name:'Phasmophobia',app:'739630'}
 ];
 const diagnosticStates:Record<string,string>={manifest:'Найдена',candidate:'Уточнить', 'not-detected':'Не найдена',unknown:'Нет данных'};
-function GameChecks({view,fresh,stamp,ready,run}:{
- view:SoftwareView;fresh:boolean;stamp:number;ready:boolean;run:(key:string,name:string,action:'repair'|'update')=>void;
+function GameChecks({view,fresh,age,ready,run}:{
+ view:SoftwareView;fresh:boolean;age:number;ready:boolean;run:(key:string,name:string,action:'repair'|'update')=>void;
 }){
  const games=view.sample?.games||[];
  const details=new Map(view.gameDiagnostics.map(item=>[item.key,item]));
@@ -105,7 +111,7 @@ function GameChecks({view,fresh,stamp,ready,run}:{
    const sources=fresh&&info?Array.from(new Set(info.evidence.map(e=>e.split(' · ').slice(1).join(' · ')||e))):[];
    const canCheck=state==='manifest'&&info?.evidence.some(e=>e.split(' · ')[1]==='Steam');
    const hasVersion=steam&&games.filter(x=>x.launcher==='Steam'&&x.productId===steam.app&&!!x.buildVersion).length===1;
-   const outdated=!fresh||Date.now()-stamp>180000;
+   const outdated=!fresh||age>180000;
    return <div key={g.key} className="repair-row">
     <details>
      <summary>
@@ -159,7 +165,7 @@ function ManualLauncherMaintenance({pc,launcher,...props}:PageProps&{pc:Station;
  <p>Сохраняется только последняя сверка. ПК остаётся доступным для других задач. Проверьте запуск до возвращения гостей.</p>
  </div>;
 }
-export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
+export function StationSoftware({pc,...props}:PageProps&{pc:Station&ScanSource}){
  const path='/agents/'+encodeURIComponent(pc.id)+'/software',resource=useResource<SoftwareView>(path,props,15000),m=useMutation(props);
  const maintenance=useResource<GameMaintenance>('/agents/'+encodeURIComponent(pc.id)+'/game-maintenance',props,15000);
  const readiness=maintenance.error?null:maintenance.data;
@@ -167,13 +173,16 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  const [section,setSection]=useState('Лаунчеры');
  const [query,setQuery]=useState(''),[filter,setFilter]=useState('all'),[page,setPage]=useState(0),[manualLauncher,setManualLauncher]=useState('');
  const view=resource.error?null:resource.data,sample=view?.sample,stamp=Date.parse(sample?.at||'');
- const fresh=!!sample&&Number.isFinite(stamp)&&stamp<=Date.now()+60000&&Date.now()-stamp<=3600000;
+ const scanStatus=useSoftwareScan(pc,sample,resource.refresh);
+ const lastSeen=pc.serviceOnline?Date.parse(pc.serviceLastSeen||''):NaN;
+ const age=(Number.isFinite(lastSeen)?lastSeen:Date.now())-stamp;
+ const fresh=!!sample&&age>=-60000&&age<=3600000;
  const components=sample?.components||[],launchers=[...(sample?.launchers||[]),...(sample?.additionalLaunchers||[])],games=sample?.games||[];
  const assessments=new Map((view?.assessments||[]).map(a=>[a.key,a]));
  const filtered=games.filter(g=>(filter==='all'||g.launcher===filter)&&[g.name,g.launcher,g.drive||'',g.productId||'',g.buildVersion||''].some(x=>x.toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru'))));
  const size=12,current=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1));
  function clientLocated(c:Component){return fresh&&c.state==='installed'&&['C:','D:'].includes(c.installDrive||'');}
- function canUpdate(c:Component){return !workerReason(pc)&&pc.launcherWorkflowReady===true&&Date.now()-stamp<=180000&&clientLocated(c)&&!!c.version;}
+ function canUpdate(c:Component){return !workerReason(pc)&&pc.launcherWorkflowReady===true&&age<=180000&&clientLocated(c)&&!!c.version;}
  async function updateLauncher(c:Component){
   if(!canUpdate(c)||m.busy||!window.confirm('Обслужить клиент '+(names[c.key]||c.key)+' на '+pc.name+'? Порядок: CLI → FlaUI до трёх попыток → утверждённая переустановка. Вход в аккаунт лаунчера не выполняется.'))return;
   await m.run(async()=>{
@@ -184,11 +193,12 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
   });
  }
  async function scan(){
-  if(!pc.serviceOnline||m.busy||!window.confirm('Запросить инвентаризацию ПО на '+pc.name+'? Проверка не устанавливает обновления.'))return;
+  if(!pc.serviceOnline||scanStatus.busy||m.busy||!window.confirm('Запросить инвентаризацию ПО на '+pc.name+'? Проверка не устанавливает обновления.'))return;
   await m.run(async()=>{const result=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind:'update-software-scan',confirmInstallation:true});
    const row=result.find(x=>x.id===pc.id);
    if(row?.status!=='queued'){m.setError('Проверка не поставлена в очередь: '+(row?.status||'нет подтверждения'));return;}
-   m.setNotice('Проверка поставлена в очередь. Результат появится после нового отчёта службы.');resource.refresh();
+   if(!row.jobId)throw Error('Сервер не вернул номер проверки.');
+   scanStatus.request(row.jobId);
   });
  }
  async function recovery(game:string,name:string,action:'repair'|'update'='repair'){
@@ -218,29 +228,29 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
   const located=clientLocated(c);
   const native=c.key==='steam'||c.key==='riot'||c.key==='tlauncher';
   const client=names[c.key]||c.key;
-  return <div className="toolbar app-actions">
+  const updateIssue=!pc.desktopAppsReady?launcherStatus(pc):!located?'Для обновления нужна свежая опись с единственным путём клиента.':!native&&!c.version?'Не удалось определить версию.':'';
+  return <div className="client-tools">
     <button type="button" aria-label={'Открыть '+client} disabled={!enabled||c.installDrive==="ambiguous"} onClick={()=>void desktopApp('app-open-'+c.key)}><Play size={15}/>Открыть</button>
-    <button type="button" className="secondary" aria-label={'Обновить у издателя · '+client} disabled={!enabled||!pc.desktopAppsReady||!located||!native&&!c.version} onClick={()=>void desktopApp('app-refresh-'+c.key)}><Download size={15}/>{c.key==='tlauncher'?'Инструкция':'Обновить'}</button>
+    <button type="button" className="secondary" title={updateIssue||undefined} aria-label={'Обновить у издателя · '+client} disabled={!enabled||!pc.desktopAppsReady||!located||!native&&!c.version} onClick={()=>void desktopApp('app-refresh-'+c.key)}><Download size={15}/>{c.key==='tlauncher'?'Инструкция':'Обновить'}</button>
     <button type="button" className="secondary" aria-label={'Сайт издателя · '+client} disabled={!enabled} onClick={()=>void desktopApp('app-site-'+c.key)}><Globe size={15}/>Сайт</button>
-    {!located&&<small>{c.installDrive==='ambiguous'?'Найдено несколько копий.':'Путь проверит агент при запуске. Для обновления нужна свежая опись ПО.'}</small>}
-    {located&&!c.version&&<small>Версия неизвестна. Профиль клуба требует номер сборки.</small>}
+    <button type="button" className="secondary" aria-label={'Обслужить клиент · '+client}
+      title={!canUpdate(c)?'Нужны версия клиента, подтверждённый путь и допуск к обслуживанию.':undefined}
+      disabled={m.busy||!canUpdate(c)} onClick={()=>void updateLauncher(c)}><Wrench size={15}/>Профиль клуба</button>
   </div>;
  }
  function inventory(items:Component[],launcher=false){
   const basic=launcher?['Лаунчер','Состояние','Версия','Диск','Действия']:['Программа','Состояние','Версия','Обновление'];
   const columns=[...basic,...(launcher?['Путь клиента']:[]),'Обнаружение','Активность','Версия для сравнения'];
-  return <div className="software-inventory"><DataTable key={basic[0]} columns={columns} listColumns={basic.length}>
+  return <div className="software-inventory" data-launchers={launcher}><DataTable key={basic[0]} columns={columns} listColumns={basic.length}>
    {items.map(c=>{
     const a=assessments.get(c.key),client=names[c.key]||c.key;
     const label=fresh&&!a?.stale?a?.label:null;
     return <tr key={c.key}>
-     <td><h4>{client}</h4></td>
+     <td><h4>{client}</h4>{launcher&&!clientLocated(c)&&<small className="client-note">{c.installDrive==='ambiguous'?'Несколько копий':'Путь проверит агент'}</small>}</td>
      <td><span className="install-state" data-installed={fresh&&c.state==='installed'}>{fresh?(states[c.state]||'Нет данных'):'Отчёт устарел'}</span></td>
      <td>{c.version||'—'}</td>
      {launcher?<td>{c.installDrive==='ambiguous'?'Несколько копий':c.installDrive==='unknown'?'—':c.installDrive||'—'}</td>:<td>{label||'—'}</td>}
-     {launcher&&<td><div className="client-tools">{launcherControls(c)}
-      <button type="button" className="secondary" aria-label={'Обслужить клиент · '+client} disabled={m.busy||!canUpdate(c)} onClick={()=>void updateLauncher(c)}>Профиль клуба</button>
-     </div></td>}
+     {launcher&&<td>{launcherControls(c)}</td>}
      {launcher&&<td><span className="client-path">{c.installPath||'Путь не определён'}</span></td>}
      <td>{c.evidence||'—'}</td><td>{c.activity||'—'}</td>
      <td>{a?.available?a.available+' · '+(sources[a.source||'']||'Источник неизвестен'):launcher&&label||'—'}</td>
@@ -250,19 +260,23 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  }
  return <div className="settings-stack"><div className="section-heading"><div><h3>Программы и игры</h3>
   <small>{sample?(fresh?'Сведения на ':'Последний отчёт · ')+date(sample.at):'Ожидаем отчёт службы'}{!pc.serviceOnline?' · Нет связи':''}</small></div>
-  <button type="button" className="secondary" disabled={!pc.serviceOnline||m.busy} onClick={()=>void scan()}>Проверить ПО</button></div>
- <Feedback error={resource.error||m.error} notice={m.notice}/>
+  <button type="button" className="secondary" disabled={!pc.serviceOnline||m.busy||scanStatus.busy} onClick={()=>void scan()}>Проверить ПО</button></div>
+ <Feedback error={resource.error||m.error||(!m.notice?scanStatus.error:undefined)} notice={m.notice||(!m.error?scanStatus.notice:undefined)}/>
  {!view?<p role="status">{resource.loading?'Чтение отчёта…':'Отчёт недоступен.'}</p>:!sample?<p>После проверки службой здесь появится список программ.</p>:<>
  <Sections label="Установленное ПО" value={section} onChange={setSection} items={['Лаунчеры','Программы','Игры','Античиты','Восстановление']}/>
  {section==='Программы'&&inventory(components)}
  {section==='Лаунчеры'&&<>
-   <p role="status">{!pc.serviceOnline?'Нет связи со службой F5.':!pc.online?'Агент не в сети.':pc.desktopAppsReady?'Открытие приложений доступно.':pc.launcherOpenReady?'Можно открыть лаунчер или сайт. Для обновления дождитесь готовности Worker.':pc.automationStatus==='occupied'?'Станция занята. Завершите игру или активное действие агента.':'Запустите установленный агент без повышения прав в разблокированном локальном сеансе Windows.'}</p>
+   {!pc.desktopAppsReady&&<div className="client-readiness" role="status" data-open={!!pc.launcherOpenReady}><Info size={16}/>{launcherStatus(pc)}</div>}
   {launchers.length?inventory(launchers,true):<p>Служба ещё не передала список лаунчеров.</p>}
-  <details><summary>Условия обслуживания</summary>
-   <WorkerStatus pc={pc}/>
-   <p>Для профиля клуба нужны одна копия клиента на C: или D:, известная версия и допуск станции.</p>
-  </details>
- <details><summary>Ручная сверка обслуживания лаунчера</summary><label>Лаунчер<select value={manualLauncher} onChange={e=>setManualLauncher(e.target.value)}><option value="">Выберите лаунчер</option>{launchers.map(x=><option key={x.key} value={x.key}>{names[x.key]||x.key}</option>)}</select></label>{manualLauncher&&<ManualLauncherMaintenance key={pc.id+":"+manualLauncher} launcher={manualLauncher} pc={pc} {...props}/>}</details>
+   <details className="software-fold">
+    <summary><ClipboardCheck size={17}/>Сверка версий<ChevronDown size={16}/></summary>
+    <div className="client-review">
+     <SelectField label="Лаунчер" value={manualLauncher} onChange={setManualLauncher}
+      options={[{value:'',label:'Выберите лаунчер'},...launchers.map(x=>({value:x.key,label:names[x.key]||x.key}))]}/>
+     {manualLauncher?<ManualLauncherMaintenance key={pc.id+":"+manualLauncher} launcher={manualLauncher} pc={pc} {...props}/>:
+      <small>Выберите клиент, чтобы сравнить версии до и после ручного обновления.</small>}
+    </div>
+   </details>
  </>}
  {section==='Античиты'&&<>
   <h3>Античиты</h3>
@@ -274,11 +288,11 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
   <header>
    <h3><Gamepad2 size={18} aria-hidden="true"/>Проверка игр</h3>
    <span className="repair-state" role="status" data-state={readiness?.ready?'ready':'waiting'}>
-    {maintenance.error||(!readiness?'Проверяем станцию…':readiness.ready?'Можно запускать проверку':readiness.activity==='game-observed'?'На ПК запущена игра':readiness.reviewPending?'Ожидает подтверждения':readiness.activity==='unknown'?'Нет свежих данных от агента':'Нужен свободный ПК без гостя и две минуты бездействия')}
+    {maintenance.error||(!readiness?'Проверяем станцию…':readiness.ready?'Можно запускать проверку':readiness.activity==='game-observed'?'На ПК запущена игра':readiness.reviewPending?'Ожидает подтверждения':readiness.activity==='unknown'?maintenanceReasons[readiness.reason||'unknown']:maintenanceReasons[readiness.reason||'idle']||'Ожидаем готовность ПК')}
    </span>
   </header>
   {readiness?.reviewPending&&<small role="status">Новые восстановления заблокированы до проверки результата предыдущего задания.</small>}
-  <GameChecks view={view} fresh={fresh} stamp={stamp} ready={!!readiness?.ready&&!readiness.reviewPending&&!m.busy}
+  <GameChecks view={view} fresh={fresh} age={age} ready={!!readiness?.ready&&!readiness.reviewPending&&!m.busy}
    run={(key,name,action)=>void recovery(key,name,action)}/>
   <small>Закройте игру. Подтвердите проверку на ПК. Steam может заменить файлы. Обновление доступно на пилотных ПК.</small>
   <section className="repair-history">
@@ -295,6 +309,16 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station}){
  {!filtered.length?<p>Нет подходящих записей.</p>:<DataTable paged columns={["Игра", "Источник обнаружения", "Диск", "ID лаунчера", "Локальная сборка"]}>{filtered.slice(current*size,(current+1)*size).map((g,i)=><tr key={current*size+i}><td>{g.name}</td><td>{g.launcher}</td><td>{g.drive||'—'}</td><td>{g.productId||'—'}</td><td>{g.buildVersion||'Не определена'}</td></tr>)}</DataTable>}
  <Pagination total={filtered.length} page={current} size={size} onPage={setPage} label="Страницы каталога игр"/>
  </>}
- {sample.notes.length>0&&<details><summary>Ограничения инвентаризации</summary>{sample.notes.map((n,i)=><p key={i}>{n}</p>)}</details>}
+ {(sample.notes.length>0||section==='Лаунчеры')&&<details className="software-fold">
+  <summary><Info size={17}/>{section==='Лаунчеры'?'Обслуживание и опись':'Как работает опись'}<ChevronDown size={16}/></summary>
+  <div className="inventory-guide">
+   {section==='Лаунчеры'&&<><WorkerStatus pc={pc}/>
+   <div><strong>Профиль клуба</strong><span>Нужны допуск станции, одна копия клиента на C: или D:, известная версия и опись не старше трёх минут.</span></div></>}
+   {sample.notes.map((note,i)=>{
+    const parts=note.match(/^([^:]{1,48}):\s+(.+)$/);
+    return <div key={i}><strong>{parts?.[1]||(/MSI Center/i.test(note)?'MSI Center':'Опись ПО')}</strong><span>{parts?.[2]||note}</span></div>;
+   })}
+  </div>
+ </details>}
  </>}</div>;
 }

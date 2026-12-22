@@ -37,6 +37,17 @@ internal sealed partial class LocalWindow {
 
     DateTimeOffset checkColorsAfter;
     Task<RgbWatch>? rgbProbe;DateTimeOffset nextRgbProbe;Task<UsageSample?>? usageProbe;
+    string? lastRgbRefresh;
+    bool refreshRgb;
+    void StartRgbProbe(){
+        if(rgbProbe!=null){refreshRgb=true;return;}
+        refreshRgb=false;
+        nextRgbProbe=DateTimeOffset.UtcNow.AddSeconds(15);
+        rgbProbe=Task.Run(RgbLocal.ObserveWithSdk);
+        _=rgbProbe.ContinueWith(_=>Dispatcher.UIThread.Post(async()=>{
+            if(!exiting)await Tick();
+        }),TaskScheduler.Default);
+    }
     async Task<ProcessReport> InspectStudio(string lease,string dialog,CancellationToken ct){
         bool application=dialog=="application";
         bool Allowed()=>RemoteReady&&!localBusy&&!GuestResources.GameRunning()&&
@@ -81,10 +92,18 @@ internal sealed partial class LocalWindow {
         if(rgbProbe is {IsCompleted:true}){
             try{rgbWatch=(await rgbProbe) with{Recovery=rgbRecovery.Report,GhubSettings=hubStatus};rgbWatchLabel.Text="Наблюдение RGB: "+string.Join(" · ",rgbWatch.Processes.Select(p=>p.Key+": "+(p.State=="observed"?"процесс обнаружен":p.State=="not-observed"?"не обнаружен":"неизвестно")));}catch(Exception e){WriteLog("RGB observation: "+e.GetType().Name);}finally{rgbProbe=null;}
         }
-        if(rgbProbe==null&&(rgbWatch==null||DateTimeOffset.UtcNow-rgbWatch.At>=TimeSpan.FromSeconds(30))&&DateTimeOffset.UtcNow>=nextRgbProbe){nextRgbProbe=DateTimeOffset.UtcNow.AddSeconds(15);rgbProbe=Task.Run(RgbLocal.ObserveWithSdk);}
+        if(rgbProbe==null&&(refreshRgb||DateTimeOffset.UtcNow>=nextRgbProbe&&
+            (rgbWatch==null||DateTimeOffset.UtcNow-rgbWatch.At>=TimeSpan.FromSeconds(30))))StartRgbProbe();
         if(aiProbe is {IsCompleted:true}){if(aiProbe.IsCompletedSuccessfully)aiRuntime=aiProbe.Result;else _=aiProbe.Exception;aiProbe=null;}
         if(aiProbe==null&&DateTimeOffset.UtcNow>=nextAiProbe){nextAiProbe=DateTimeOffset.UtcNow.AddSeconds(30);aiProbe=guest.ObserveRuntime(lifetime.Token);}
-        UsageSample? usage=null;if(usageProbe is {IsCompleted:true}){try{usage=await usageProbe;if(Unlocked&&IsVisible){usageChart.Record(usage);usageLabel.Text=usage==null?"Нет свежих замеров игр и лаунчеров":usage.Resources is {Length:>0} r?"Наблюдаемые приложения: "+r.Length+" · "+DateTime.Now.ToString("HH:mm:ss"):"Нет наблюдаемых игр или лаунчеров";}else{usageChart.Record(null);usageLabel.Text="Нет свежих замеров игр и лаунчеров";}}catch(Exception e){usageChart.Record(null);usageLabel.Text="Замеры недоступны";WriteLog("Usage: "+e.GetType().Name);}finally{usageProbe=null;}}if(usageProbe==null)usageProbe=Task.Run(usageCollector.Collect);AudioEndpointReport? audioReport=null;if(audioStatusProbe is {IsCompleted:true}){try{var sample=await audioStatusProbe;if(audioStatusEnabled)audioReport=sample;}catch(Exception e){WriteLog("Audio status: "+e.GetType().Name);}finally{audioStatusProbe=null;}}if(audioStatusEnabled&&audioStatusProbe==null)audioStatusProbe=ReadEndpointStatus();var heartbeatSession=adminSession;var heartbeatRgb=rgbWatch;bool full=snapshot!=null&&(!delta||!ReferenceEquals(snapshot,sent)||heartbeatRgb?.At!=rgbSent||(aiRuntime?.At??default)!=aiSent||DateTimeOffset.UtcNow-sentAt>TimeSpan.FromMinutes(5));heartbeatPending=true;using var resp=await Send(HttpMethod.Post,"heartbeat",new Heartbeat(full?snapshot! with{AgentVersion=ReleaseVersion.Current,MaintenanceAllowed=false,Elevated=false,GameRecoveryReady=true,TargetGameUpdateReady=true,Rgb=heartbeatRgb,Ai=aiRuntime,PeripheralHealthReady=true}:null,heartbeatSession,PinProtection:true,StationTools:true,Usage:usage,AudioStatus:audioReport,RemoteCommands:true,RecordingDeclined:recordingDeclined));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:lifetime.Token)??throw new InvalidDataException("Empty heartbeat response");if(exiting)return;heartbeatPending=false;
+        UsageSample? usage=null;if(usageProbe is {IsCompleted:true}){try{usage=await usageProbe;if(Unlocked&&IsVisible){usageChart.Record(usage);usageLabel.Text=usage==null?"Нет свежих замеров игр и лаунчеров":usage.Resources is {Length:>0} r?"Наблюдаемые приложения: "+r.Length+" · "+DateTime.Now.ToString("HH:mm:ss"):"Нет наблюдаемых игр или лаунчеров";}else{usageChart.Record(null);usageLabel.Text="Нет свежих замеров игр и лаунчеров";}}catch(Exception e){usageChart.Record(null);usageLabel.Text="Замеры недоступны";WriteLog("Usage: "+e.GetType().Name);}finally{usageProbe=null;}}if(usageProbe==null)usageProbe=Task.Run(usageCollector.Collect);AudioEndpointReport? audioReport=null;if(audioStatusProbe is {IsCompleted:true}){try{var sample=await audioStatusProbe;if(audioStatusEnabled)audioReport=sample;}catch(Exception e){WriteLog("Audio status: "+e.GetType().Name);}finally{audioStatusProbe=null;}}if(audioStatusEnabled&&audioStatusProbe==null)audioStatusProbe=ReadEndpointStatus();var heartbeatSession=adminSession;var heartbeatRgb=rgbWatch;
+        // A slow WMI inventory should not hold back the first RGB and AI reports.
+        var current=snapshot??(heartbeatRgb!=null?new Snapshot(Environment.MachineName,Environment.OSVersion.VersionString,[],"Идёт проверка устройств."):null);
+        bool full=current!=null&&(!delta||!ReferenceEquals(snapshot,sent)||heartbeatRgb?.At!=rgbSent||(aiRuntime?.At??default)!=aiSent||DateTimeOffset.UtcNow-sentAt>TimeSpan.FromMinutes(5));heartbeatPending=true;using var resp=await Send(HttpMethod.Post,"heartbeat",new Heartbeat(full?current! with{AgentVersion=ReleaseVersion.Current,MaintenanceAllowed=false,Elevated=false,GameRecoveryReady=true,TargetGameUpdateReady=true,Rgb=heartbeatRgb,Ai=aiRuntime,PeripheralHealthReady=true}:null,heartbeatSession,PinProtection:true,StationTools:true,Usage:usage,AudioStatus:audioReport,RemoteCommands:true,RecordingDeclined:recordingDeclined));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:lifetime.Token)??throw new InvalidDataException("Empty heartbeat response");if(exiting)return;heartbeatPending=false;
+        if(data.RgbRefresh is {} refresh&&refresh!=lastRgbRefresh){
+            lastRgbRefresh=refresh;
+            StartRgbProbe();
+        }
         guest.UpdateRegion(data);
         if(work is {IsCompleted:false})jobControl?.Observe(data);
         UpdateNetworkBadges(data.NetworkBadges);

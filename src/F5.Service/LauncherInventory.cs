@@ -5,7 +5,7 @@ using F5.Shared;
 
 // Read-only bounded discovery; no launcher is started, no game is updated.
 static class LauncherInventory {
-    record Entry(string Name,string? Version,string? Location);
+    record Entry(string Name,string? Location,string? Icon);
     static string? Short(string? s)=>string.IsNullOrWhiteSpace(s)?null:s.Trim()[..Math.Min(s.Trim().Length,256)];
     static bool Local(string? p)=>p!=null&&Regex.IsMatch(p,@"\A[CD]:\\",RegexOptions.IgnoreCase);
     static bool SafeFile(string p)=>LauncherLocation.ClientPath(p)&&SoftwareInventory.LocalPath(p,false)&&
@@ -15,8 +15,42 @@ static class LauncherInventory {
         @"C:\Games",@"D:\Games",@"C:\Игры",@"D:\Игры",@"D:\Game",@"D:\Programs",@"D:\Программы",
         @"C:\Launchers",@"D:\Launchers",@"D:\Лаунчеры",@"D:\Games\Launchers",@"D:\Игры\Лаунчеры"
     ];
-    static List<Entry> Entries(){var entries=new List<Entry>();foreach(var view in new[]{RegistryView.Registry32,RegistryView.Registry64}){try{using var h=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,view);using var k=h.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");if(k==null)continue;foreach(var n in k.GetSubKeyNames().Take(10000)){using var x=k.OpenSubKey(n);if(x?.GetValue("DisplayName") is string name)entries.Add(new(name,Short(x.GetValue("DisplayVersion") as string),x.GetValue("InstallLocation") as string));}}catch{}}// Inspect loaded Windows user hives, not arbitrary profile files or private account data.
-        try{using var users=RegistryKey.OpenBaseKey(RegistryHive.Users,RegistryView.Registry64);foreach(var sid in users.GetSubKeyNames().Where(n=>Regex.IsMatch(n,@"\AS-1-5-21-(?:\d+-){3}\d+\z")).Take(64)){using var uninstall=users.OpenSubKey(sid+@"\Software\Microsoft\Windows\CurrentVersion\Uninstall");if(uninstall==null)continue;foreach(var n in uninstall.GetSubKeyNames().Take(1000)){using var x=uninstall.OpenSubKey(n);if(x?.GetValue("DisplayName") is string name)entries.Add(new(name,Short(x.GetValue("DisplayVersion") as string),x.GetValue("InstallLocation") as string));}}}catch{}return entries;}
+    static List<Entry> Entries(){
+        var entries=new List<Entry>();
+        bool Unavailable(Exception ex)=>ex is IOException or UnauthorizedAccessException or System.Security.SecurityException;
+        void Read(RegistryKey hive,string prefix,int limit){
+            try{
+                using var uninstall=hive.OpenSubKey(prefix+@"Software\Microsoft\Windows\CurrentVersion\Uninstall");
+                if(uninstall==null)return;
+                foreach(var n in uninstall.GetSubKeyNames().Take(limit)){
+                    try{
+                        using var x=uninstall.OpenSubKey(n);
+                        if(x?.GetValue("DisplayName") is string name)
+                            entries.Add(new(name,x.GetValue("InstallLocation") as string,x.GetValue("DisplayIcon") as string));
+                    }catch(Exception e) when(Unavailable(e)){}
+                }
+            }catch(Exception e) when(Unavailable(e)){}
+        }
+        foreach(var view in new[]{RegistryView.Registry32,RegistryView.Registry64}){
+            using var h=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,view);
+            Read(h,"",10000);
+        }
+        try{
+            using var users=RegistryKey.OpenBaseKey(RegistryHive.Users,RegistryView.Registry64);
+            foreach(var sid in users.GetSubKeyNames().Where(n=>Regex.IsMatch(n,@"\AS-1-5-21-(?:\d+-){3}\d+\z")).Take(64))
+                Read(users,sid+"\\",1000);
+        }catch(Exception e) when(Unavailable(e)){}
+        return entries;
+    }
+    // A DisplayIcon may name a signed client even when InstallLocation is blank.
+    // Accept one exact vendor executable and an optional icon index, never arguments.
+    static string? IconPath(string key,string? icon){
+        if(icon==null||icon.Length>280)return null;
+        var path=Regex.Replace(icon.Trim(),@",\s*-?[0-9]{1,6}\z","").Trim();
+        if(path.Length>1&&path[0]=='"'&&path[^1]=='"')path=path[1..^1];
+        return LauncherLocation.ClientPath(path)&&LauncherWorkflow.Find(key)!.ClientFiles.Contains(
+            path[(path.LastIndexOf('\\')+1)..],StringComparer.OrdinalIgnoreCase)?path:null;
+    }
     // Vendor setup may register only an executable under App Paths, particularly
     // after a library has been moved off the system drive.
     static IEnumerable<string> RegisteredFiles(string key){
@@ -42,6 +76,9 @@ static class LauncherInventory {
         return Local(paths[0])?paths[0][..2].ToUpperInvariant():"unknown";
     }
     internal static void SelfTest(){
+        if(IconPath("epic","\"D:\\Games\\EpicGamesLauncher.exe\",0")!=@"D:\Games\EpicGamesLauncher.exe"||
+           IconPath("steam",@"D:\Games\steam.exe -silent")!=null||IconPath("steam",@"C:\Games\other.exe")!=null||
+           IconPath("steam",@"\\nas\share\steam.exe")!=null)throw new Exception("Launcher icon evidence");
         if(ObservedDrive([@"C:\Steam\steam.exe"])!="C:"||ObservedDrive([@"D:\Steam\steam.exe"])!="D:"||
             ObservedDrive([])!="unknown"||ObservedDrive([@"C:\Steam\steam.exe",@"D:\Steam\steam.exe"])!="ambiguous"||
             ObservedDrive([@"C:\Steam\steam.exe",@"C:\Other\steam.exe"])!="ambiguous"||ObservedDrive([@"C:\Steam\steam.exe"],true)!="ambiguous"||
@@ -62,6 +99,7 @@ static class LauncherInventory {
             // The approved profile can identify a custom installation outside the usual roots.
             // A second independent installation still makes the choice ambiguous.
             var candidates=roots.SelectMany(r=>relative.Select(p=>Path.Combine(r,p))).Concat(RegisteredFiles(key))
+                .Concat(matches.Select(x=>IconPath(key,x.Icon)).OfType<string>())
                 .Concat(matches.Where(x=>Local(x.Location)).SelectMany(x=>localFiles.Select(p=>Path.Combine(x.Location!,p))));
             if(profile?.Key==key&&LauncherWorkflow.Valid(profile))candidates=candidates.Append(profile.ClientPath);
             var paths=candidates.Distinct(StringComparer.OrdinalIgnoreCase).Where(SafeFile).Take(21).ToArray();
@@ -94,11 +132,11 @@ static class LauncherInventory {
             if(key=="tlauncher"){version=null;evidence+="; версия Java-клиента не подтверждена";}
             result.Add(new(key,matches.Length>0||paths.Length>0?"installed":"not-detected",version,null,null,evidence,drive,LauncherLocation.PublicPath(drive,f)?f:null));}
         Find("steam",["Steam"],[@"Steam\steam.exe",@"SteamLibrary\steam.exe"],["steam.exe"]);
-        Find("epic",["Epic Games Launcher","Epic Games Launcher Preview"],[@"Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",@"Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe"],[@"Portal\Binaries\Win64\EpicGamesLauncher.exe",@"Portal\Binaries\Win32\EpicGamesLauncher.exe",@"Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",@"Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe"]);
+        Find("epic",["Epic Games Launcher","Epic Games Launcher Preview"],[@"Epic Games Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",@"Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",@"Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe"],[@"Portal\Binaries\Win64\EpicGamesLauncher.exe",@"Portal\Binaries\Win32\EpicGamesLauncher.exe",@"Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",@"Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe"]);
         Find("riot",["Riot Client"],[@"Riot Games\Riot Client\RiotClientServices.exe"],["RiotClientServices.exe"]);
         Find("battlenet",["Battle.net","Battle.net Desktop App"],[@"Battle.net\Battle.net.exe"],["Battle.net.exe"]);
         Find("tlauncher",["TLauncher"],[@"TLauncher\TLauncher.exe"],["TLauncher.exe"]);
-        Find("ea-app",["EA app"],[@"Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe"],["EADesktop.exe",@"EA Desktop\EADesktop.exe"]);
+        Find("ea-app",["EA app"],[@"Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe",@"Electronic Arts\EA Desktop\EADesktop.exe",@"EA Desktop\EA Desktop\EADesktop.exe"],["EADesktop.exe",@"EA Desktop\EADesktop.exe"]);
         Find("ubisoft",["Ubisoft Connect","Uplay"],[@"Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe"],["UbisoftConnect.exe"]);
         Find("gog",["GOG GALAXY","GOG Galaxy 2.0"],[@"GOG Galaxy\GalaxyClient.exe"],["GalaxyClient.exe"]);
         return result.ToArray();

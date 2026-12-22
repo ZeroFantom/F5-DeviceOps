@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.26','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.27','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.26','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.27','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -172,9 +172,6 @@ with tempfile.TemporaryDirectory() as temp:
                             result={'id':'job-'+pc['id'],'success':True,'message':'Лимит установлен'}
                             pc['latest']['sample']['stationNetwork'].update(result=result,uploadLimitMbps=120)
                             return route.fulfill(json={'id':result['id'],'expires':expires})
-                if path=='admin/langame/access' and method=='POST':
-                    assert route.request.post_data_json=={'login':'fixture','password':'example'}
-                    return route.fulfill(json={'roles':['ROLE_OPERATOR'],'routes':[dict(method='GET',path='/clients/monitoring',name='monitor',conditions=['club'],context=True)]})
                 if path in ['admin/agents/'+pcid+'/recording','admin/recordings'] and method=='POST':
                     req=route.request.post_data_json
                     frame={'id':'e'*32,'phase':'stopped','application':'Несколько окон','steps':[
@@ -393,6 +390,8 @@ with tempfile.TemporaryDirectory() as temp:
                         station['browserModes']=[{**b,'state':('forced' if mode=='force' else 'normal') if target in ('all',b['key']) else b['state']} for b in station['browserModes']]
                     commands.append(payload)
                     job='b'*32 if len(commands)==1 else f'{len(commands):032x}'
+                    if payload['kind']=='update-software-scan':
+                        fixtures['admin/agents/'+pcid+'/software']['sample']['scanJobId']=job
                     if len(commands)>1:
                         station['jobs']=[dict(id=job,kind=payload['kind'],state='completed',created=now)]
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':job}])
@@ -582,6 +581,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate('delete navigator.clipboard; delete window.savedSSH')
             fixtures[ssh_path]=old_ssh
             page.get_by_role('tab',name='Подсветка',exact=True).click()
+            lighting=page.locator('.station-light')
+            lighting.get_by_role('button',name='Мышь · G HUB',exact=True).wait_for()
+            expect(lighting.locator('.sdk-status')).to_be_hidden()
+            for width in (360,768,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert lighting.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+            lighting.locator('summary').click()
             page.get_by_text('Logitech G HUB 2026.1.1 · установлен').wait_for()
             page.get_by_text('Профиль 9.00',exact=True).wait_for()
             hub=page.locator('.hub-lighting-check')
@@ -617,6 +623,13 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.get_by_role('button',name='MSI Center · Материнская плата · MB',exact=True)).to_be_enabled()
             assert commands.pop()['kind']=='rgb-msi-board'
             msi_process['state']='observed'
+            station['snapshot']['rgb']['at']=(datetime.now(timezone.utc)-timedelta(minutes=20)).isoformat()
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(hub).to_contain_text('Нет свежей проверки',timeout=10000)
+            expect(hub).not_to_contain_text('Игровая подсветка Да')
+            expect(lighting.get_by_role('button',name='Мышь · G HUB')).to_be_enabled()
+            expect(lighting.get_by_role('button',name='Цвет #38D6FF')).to_be_enabled()
+            station['snapshot']['rgb']['at']=now
             page.get_by_role('tab',name='Сеть',exact=True).click()
             timeline=page.get_by_role('slider',name=re.compile('История трафика'))
             timeline.wait_for()
@@ -834,7 +847,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.26'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.27'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -845,6 +858,28 @@ with tempfile.TemporaryDirectory() as temp:
             toast.click()
             page.locator('.compact-station-picker summary').click()
             expect(page.get_by_role('checkbox',name=re.compile('LAB-Service'))).to_be_disabled(timeout=8000)
+            # A single mouse move can cross several cards. The final disabled card stays untouched.
+            cards=page.locator('.compact-station-picker .station-option')
+            expect(cards).to_have_count(4)
+            for i in [0,2]:
+                cards.nth(i).scroll_into_view_if_needed()
+            start=cards.first.bounding_box()
+            end=cards.last.bounding_box()
+            assert abs(start['y']-end['y'])<3
+            def sweep(reverse=False):
+                a,b=(end,start) if reverse else (start,end)
+                page.mouse.move(a['x']+a['width']/2,a['y']+16)
+                page.mouse.down()
+                page.mouse.move(b['x']+b['width']/2,b['y']+16,steps=1)
+                page.mouse.up()
+            sweep()
+            expect(cards.locator('[aria-checked=true]')).to_have_count(0)
+            sweep()
+            expect(cards.locator('[aria-checked=true]')).to_have_count(3)
+            expect(cards.last.get_by_role('checkbox')).not_to_be_checked()
+            cards.first.get_by_role('checkbox').press('Space')
+            expect(cards.first.get_by_role('checkbox')).not_to_be_checked()
+            cards.first.get_by_role('checkbox').press('Space')
             for name in ('LAB-Legacy','LAB-Live'):
                 page.get_by_role('checkbox',name=re.compile(name)).check()
             page.locator('.compact-station-picker summary').click()
@@ -1254,6 +1289,12 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('heading',name='GOG GALAXY',exact=True).wait_for()
             assert page.get_by_role('button',name='Обслужить клиент · Steam',exact=True).is_disabled()
             inventory=page.locator('.software-inventory')
+            for width in (360,768,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert inventory.locator('.record-table').evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+            page.get_by_text('Сверка версий',exact=True).click()
+            expect(page.get_by_role('combobox',name='Лаунчер',exact=True)).to_be_visible()
+            page.get_by_text('Сверка версий',exact=True).click()
             inventory.get_by_role('button',name='Карточки',exact=True).click()
             inventory.get_by_text(r'D:\Steam\steam.exe',exact=True).wait_for()
             expect(inventory.get_by_role('button',name='Обновить у издателя · Steam',exact=True)).to_be_enabled()
@@ -1288,7 +1329,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('cell',name='Counter-Strike 2',exact=True).wait_for()
             assert page.get_by_role('cell',name='Fortnite',exact=True).count()==0
             page.get_by_role('button',name='Проверить ПО',exact=True).click()
-            page.get_by_text(re.compile('Проверка поставлена в очередь')).wait_for()
+            page.get_by_text(re.compile('Опись ПО обновлена')).wait_for()
             assert commands[-1]['kind']=='update-software-scan'
             page.get_by_role('tab',name='Автозагрузка',exact=True).click()
             startup=page.get_by_role('switch',name='Автозагрузка · Fixture Tool')
@@ -1744,17 +1785,8 @@ with tempfile.TemporaryDirectory() as temp:
                     for obsolete in ['Пакеты и сценарии','Гостевые сценарии','Линейный редактор']:
                         expect(page.get_by_role('tab',name=obsolete,exact=True)).to_have_count(0)
                 if link=='Администраторы':
-                    page.get_by_role('tab',name='LANGAME',exact=True).click()
-                    page.get_by_label('Логин LANGAME',exact=True).fill('fixture')
-                    page.get_by_label('Пароль LANGAME',exact=True).fill('example')
-                    page.get_by_role('button',name='Войти и проверить права').click()
-                    expect(page.locator('.lg-access')).to_contain_text('ROLE_OPERATOR')
-                    expect(page.locator('.lg-methods')).to_contain_text('/clients/monitoring')
-                    expect(page.locator('.lg-methods')).to_contain_text('Проверка контекста')
-                    page.get_by_role('searchbox',name='Поиск методов LANGAME').fill('delete')
-                    expect(page.locator('.lg-methods')).to_contain_text('Методы не найдены')
-                    page.get_by_role('button',name='Сменить аккаунт',exact=True).click()
-                    expect(page.get_by_label('Пароль LANGAME',exact=True)).to_have_value('')
+                    expect(page.get_by_role('tab',name='LANGAME',exact=True)).to_have_count(0)
+                    expect(page.get_by_label('Пароль LANGAME',exact=True)).to_have_count(0)
                     for child in ['Локальный аккаунт','Приглашения Telegram','Мой профиль','Сотрудники']:
                         item=page.get_by_role('tab',name=child,exact=True)
                         item.click()

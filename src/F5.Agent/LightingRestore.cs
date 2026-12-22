@@ -106,7 +106,7 @@ internal sealed partial class LocalWindow {
     }
     async Task RestoreLighting(RgbTargets? colors){
         bool Ready()=>RemoteReady&&active==null&&serviceJob==null&&!guest.ActionRunning&&!testing&&!InteractionOpen&&
-            !automationOpen&&!desktopJobPending&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
+            !automationOpen&&!desktopJobPending&&Automation.Program.DesktopReady()&&!GuestResources.GameRunning();
         if(!Ready())return;
         localBusy=true;
         try{

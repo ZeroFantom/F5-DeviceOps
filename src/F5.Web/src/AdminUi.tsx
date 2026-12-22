@@ -3,7 +3,7 @@ import './station-jobs.css';
 export {Pagination};
 import {stationAvailable} from './TelemetryUi';
 import {linuxLabel} from './LinuxStation';
-import {useId,useRef,useState} from 'react';
+import {useId,useRef,useState,type PointerEvent} from 'react';
 import * as Checkbox from '@radix-ui/react-checkbox';
 import {ApiError,messageOf} from './api';
 import type {PageProps,Station} from './TelemetryUi';
@@ -36,6 +36,39 @@ export function StationPicker<T extends Station>({stations,selected,onChange,dis
   if(disabled||full||!allowed.has(id)||picked.has(id))return;
   onChange([...selected,id]);setPage(Math.floor(rows.findIndex(s=>s.id===id)/size));
  }
+ // One direction per gesture, even when crossing a checked card or backtracking.
+ const sweep=useRef<{pointer:number;add:boolean;ids:Set<string>;x:number;y:number}|null>(null);
+ function paint(e:PointerEvent<HTMLDivElement>){
+  const stroke=sweep.current;
+  if(!stroke||stroke.pointer!==e.pointerId||disabled)return;
+  const dx=e.clientX-stroke.x,dy=e.clientY-stroke.y;
+  // Sparse mouse events can jump over several cards in one frame.
+  const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/12));
+  let changed=false;
+  for(let i=1;i<=steps;i++){
+   const el=document.elementFromPoint(stroke.x+dx*i/steps,stroke.y+dy*i/steps)?.closest<HTMLElement>('[data-station-id]');
+   const id=el?.dataset.stationId;
+   if(!el||!id||!e.currentTarget.contains(el))continue;
+   if(stroke.add){
+    if(allowed.has(id)&&!stroke.ids.has(id)&&stroke.ids.size<max){stroke.ids.add(id);changed=true;}
+   }else if(stroke.ids.delete(id))changed=true;
+  }
+  stroke.x=e.clientX;stroke.y=e.clientY;
+  if(changed)onChange([...stroke.ids]);
+ }
+ function startSweep(e:PointerEvent<HTMLDivElement>){
+  if(e.pointerType!=='mouse'||e.button!==0||!e.isPrimary||disabled)return;
+  const card=(e.target as Element).closest<HTMLElement>('[data-station-id]');
+  const id=card?.dataset.stationId;
+  if(!card||!id||!picked.has(id)&&(full||!allowed.has(id)))return;
+  e.preventDefault();
+  card.querySelector('button')?.focus({preventScroll:true});
+  // Capturing on the grid keeps mouseup outside it safe and prevents a second
+  // native label click. Touch, keyboard and assistive clicks stay with Radix.
+  e.currentTarget.setPointerCapture(e.pointerId);
+  sweep.current={pointer:e.pointerId,add:!picked.has(id),ids:new Set(selected),x:e.clientX,y:e.clientY};
+  paint(e);
+ }
  return <div className="station-picker">
   <div className="toolbar">
    {(stations.length>size||query)&&<input type="search" aria-label="Фильтр по имени ПК" placeholder="Найти в списке ПК…" disabled={disabled} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>}
@@ -47,12 +80,16 @@ export function StationPicker<T extends Station>({stations,selected,onChange,dis
    <button type="button" className="secondary" disabled={disabled} onClick={()=>onChange(remaining)}>Оставить доступные</button>
   </div>}
   <BlockReason reason={!rows.length?(query?'По фильтру нет ПК.':'Нет доступных ПК.'):full?'Достигнут лимит выбора. Снимите отметку с одного ПК, чтобы выбрать другой.':null}/>
-  <div className="station-options">{visible.map(s=>{
+  <div className="station-options" onPointerDown={startSweep}
+   onPointerMove={e=>{if(e.buttons&1)paint(e);}}
+   onPointerUp={e=>{if(sweep.current?.pointer===e.pointerId){paint(e);sweep.current=null;}}}
+   onLostPointerCapture={()=>{sweep.current=null;}} onPointerCancel={()=>{sweep.current=null;}}>
+   {visible.map(s=>{
    const checked=picked.has(s.id),ok=allowed.has(s.id),job=jobs.get(s.id);
    const status=job==='queued'?'В очереди':job==='delivered'?'Выполняется':null;
    const detail=!stationAvailable(s)?(status?'Нет связи · '+status:'Нет связи'):status?status:
     !ok?blockedReason?.(s)||'Недоступно':linuxLabel(s)??(s.online&&s.serviceOnline?'В сети':s.online?'Только Agent':'Только Service');
-   return <div className="check-label station-option" data-available={ok||!!job} data-job={job} data-selected={checked} key={s.id}>
+   return <div className="check-label station-option" data-station-id={s.id} data-available={ok||!!job} data-job={job} data-selected={checked} key={s.id}>
     <Checkbox.Root id={prefix+s.id} className="f5-checkbox" checked={checked} disabled={disabled||(!checked&&(full||!ok))}
      onCheckedChange={v=>v===true?add(s.id):onChange(selected.filter(id=>id!==s.id))}>
      <Checkbox.Indicator><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="m3 8 3 3 7-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg></Checkbox.Indicator>

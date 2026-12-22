@@ -1,0 +1,47 @@
+.station-light{container:lighting / inline-size;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.station-light :is(h3,h4){margin:0}
+.station-light h3,.light-report,.hub-actions,.light-remember,.light-remember>span{
+ display:flex;align-items:center;gap:9px;flex-wrap:wrap
+}
+.station-light>header{margin:0;gap:10px;flex-wrap:wrap}
+.station-light h3 svg{color:var(--accent)}
+.light-report small,.station-light .light-warning{color:var(--f5-warn)}
+.light-report small[data-live=true]{color:#71dfbd}
+.station-light .rgb-picker{display:flex;align-items:center;justify-content:space-between;gap:14px 28px;margin:0;padding:14px 18px;flex-wrap:wrap}
+.station-light .rgb-main{flex:1 1 235px;gap:8px;align-items:end}
+.station-light .rgb-preview{display:none}
+.station-light .rgb-native input[type=color]{width:116px;height:40px}
+.station-light .rgb-hex{min-width:94px;max-width:132px}
+.station-light .rgb-hex input{height:40px;font-size:15px;letter-spacing:.04em}
+.station-light .rgb-presets{display:grid;grid-template-columns:repeat(11,1fr);flex:1 1 462px;gap:4px;max-width:670px;justify-items:center}
+.station-light .rgb-swatch{display:grid;place-items:center;max-width:100%;width:40px;height:40px;padding:3px;border-radius:50%}
+.station-light .rgb-swatch svg{width:100%;height:auto;border-radius:50%}
+.light-devices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.light-devices article{min-width:0;display:grid;grid-template-columns:minmax(98px,30%) minmax(0,1fr);align-items:center;gap:10px 18px;padding:18px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(115deg,#ab8fff10,transparent 58%),var(--inset)}
+.light-devices article+article{background:linear-gradient(115deg,#48cfbf0e,transparent 58%),var(--inset)}
+.light-devices article>.policy-device{width:100%;height:auto;max-height:172px;grid-row:1/4;align-self:center}
+.light-devices h4{font-size:17px;margin-bottom:3px}
+.light-devices article>button{width:100%;justify-content:center;min-height:40px}
+.light-devices .light-note{grid-column:1/-1;line-height:1.55;border-top:1px solid var(--line);padding-top:10px}
+.light-mouse{display:grid;gap:6px}
+.light-mouse span{display:flex;align-items:center;min-height:41px;gap:8px;font-size:13px;font-weight:600}
+.light-mouse span:before{content:'';width:7px;height:7px;background:var(--accent);border-radius:50%}
+.hub-actions,.light-remember{padding:0 3px;font-size:13px}
+.hub-actions strong{margin-right:auto}
+.light-remember button{margin-left:auto}
+.light-diagnostics{display:grid;min-width:0;padding:4px 16px 16px;gap:12px}
+.light-diagnostics :is(.worker-status,.sdk-status,.hub-lighting-check){margin:0;min-width:0}
+@container lighting (max-width:840px){
+ .light-devices{grid-template-columns:minmax(0,1fr)}
+ .station-light .rgb-presets{max-width:none}
+}
+@container lighting (max-width:510px){
+ .station-light .rgb-presets{grid-template-columns:repeat(6,1fr)}
+ .station-light .rgb-picker,.light-devices article{padding:12px}
+ .light-devices article{grid-template-columns:72px minmax(0,1fr);gap:10px}
+ .light-devices article>.policy-device{grid-row:1}
+ .light-devices article>:is(button,.ui-select-field,.light-mouse){grid-column:1/-1}
+ .light-mouse{display:none}
+ .hub-actions{display:grid}
+ .light-report{justify-content:space-between;width:100%}
+}

@@ -1,9 +1,0 @@
-.lg-access,.lg-access .settings-form,.lg-access label,.lg-capabilities>div,.lg-methods>div>div{display:grid;gap:8px;min-width:0}
-.lg-access{grid-template-columns:minmax(0,1fr);gap:14px;overflow-wrap:anywhere}
-.lg-fields,.lg-capabilities{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:10px;align-items:end}
-.lg-access button,.lg-access input{min-height:38px;min-width:0}
-.lg-methods{max-height:48vh;overflow:auto}
-.lg-methods>div{display:grid;grid-template-columns:6em minmax(0,1fr) minmax(0,1fr);gap:12px;padding:12px 6px;border-bottom:1px solid var(--f5-border,#373e50)}
-.lg-methods strong{color:var(--f5-accent)}
-.lg-access textarea[hidden]{display:none}
-@media(max-width:680px){.lg-methods>div{grid-template-columns:5em minmax(0,1fr)}.lg-methods>div>small{grid-column:2}}

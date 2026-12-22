@@ -67,6 +67,32 @@ internal sealed class DesktopShell:IDisposable {
         var i=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
         return GetLastInputInfo(ref i)&&unchecked((uint)Environment.TickCount-i.Time)>=120_000&&!GuestResources.GameRunning();
     }
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    internal static bool Available=>GetShellWindow()!=IntPtr.Zero;
+
+    // Use Explorer's desktop view, not a new elevated Shell.Application instance.
+    // Callers supply only a verified executable or a built-in publisher URL.
+    internal static bool OpenAsDesktopUser(string target,Func<bool> allowed){
+        if(!Available||!allowed())return false;
+        object? windows=null,desktop=null,document=null,shell=null;
+        try{
+            var cls=Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"),true)!;
+            windows=Activator.CreateInstance(cls)!;
+            object location=0,root=Type.Missing;
+            int hwnd;
+            desktop=((dynamic)windows).FindWindowSW(ref location,ref root,8,out hwnd,1);
+            document=((dynamic)desktop).Document;
+            shell=((dynamic)document).Application;
+            if(!allowed()||!Automation.Program.DesktopReady())return false;
+            ((dynamic)shell).ShellExecute(target,"",Path.IsPathFullyQualified(target)?Path.GetDirectoryName(target):Environment.SystemDirectory,"open",1);
+            return true;
+        }catch{return false;}
+        finally{
+            foreach(var value in new[]{shell,document,desktop,windows})
+                if(value!=null&&Marshal.IsComObject(value))Marshal.ReleaseComObject(value);
+        }
+    }
+
     int skipped;
     DesktopShell(bool capture=false){
         try{

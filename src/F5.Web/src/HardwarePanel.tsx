@@ -139,9 +139,9 @@ function PreparationOverview({sample,id,canRecheck,onRecheck,notice,...props}:Pa
    </dl>
    {(missing||stopped||policyFailed&&latest===original)&&<p className="prep-warning">{missing?
     original?.sshSetupIssue==='firewall'?
-     'Проверьте профили Domain, Private и Public. Перед включением убедитесь, что сохранятся доступ к ПК и связь с F5. Затем повторите настройку OpenSSH в обслуживании станции.':
+     'Проверьте доступ к правилам брандмауэра Windows и повторите настройку OpenSSH в обслуживании станции. Включать профили не требуется.':
     original?.sshSetupIssue==='conflict'?
-     'При установке F5 обнаружил следы OpenSSH. Проверьте папку C:\\ProgramData\\ssh, файлы sshd.exe и правила SSH. Не удаляйте ключи. Для повторной установки откройте «Обслуживание станции → Игровой ПК → Повторить настройку OpenSSH» в обновлённом Agent. Нужны все три профиля брандмауэра.':
+     'При установке F5 обнаружил следы OpenSSH. Проверьте папку C:\\ProgramData\\ssh, файлы sshd.exe и правила SSH. Не удаляйте ключи. Для повторной установки откройте «Обслуживание станции → Игровой ПК → Повторить настройку OpenSSH» в обновлённом Agent.':
      'Проверьте установку OpenSSH Server в Windows. Состояние ключей проверяется отдельно.':
     stopped?'Проверьте запуск службы OpenSSH Server в Windows.':'Проверьте применение политики OpenSSH при установке и результат входа.'}</p>}
   </>}

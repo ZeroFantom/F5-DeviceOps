@@ -130,6 +130,8 @@ internal sealed partial class LocalWindow {
             automationProgress=null;automationProgressId=null;automationProgressTray=false;
         }
         if(!visible||job==null||automationOpen)return;
+        // An update already has its own vendor window. Do not steal its focus to show a progress sheet.
+        if(job.Kind=="update-ghub"&&(!IsVisible||WindowState==WindowState.Minimized))return;
         if(automationProgress==null){
             if(InteractionOpen||!CanUseAutomation()||!Automation.Program.DesktopReady())return;
             automationProgressId=job.Id;
@@ -158,15 +160,20 @@ internal sealed partial class LocalWindow {
     }
 
     string? hubLaunchId;
+    // ShowAutomationProgress runs before LaunchRequestedAutomation. The top sheet
+    // of this exact job may stay visible, but never dismiss another interaction.
+    bool CanPrepareHub(string id)=>!exiting&&serviceJob is {Kind:"update-ghub",State:"delivered",CancelRequested:false} job&&
+        job.Id==id&&CanUseAutomation()&&VendorWindow.CanOpen(InteractionOpen,id,automationProgressId,
+            automationProgress?.Parent is StackPanel panel&&interactionLayer.Current(panel));
     async Task PrepareHub(string id){
-        bool Allowed()=>!exiting&&serviceJob?.Id==id&&serviceJob.CancelRequested==false&&CanUseAutomation()&&!InteractionOpen;
+        bool Allowed()=>!lifetime.IsCancellationRequested&&Dispatcher.UIThread.Invoke(()=>CanPrepareHub(id));
         try{await Task.Run(()=>LightingSetup.StartHubForUpdate(Allowed,lifetime.Token));}
         catch(Exception e) when(e is not OutOfMemoryException){Debug.WriteLine("G HUB startup: "+e.GetType().Name);}
     }
     void LaunchRequestedAutomation(PollResponse? data){
         if(data==null)return;
         if(data.ServiceJob is {State:"delivered",Kind:"update-ghub",CancelRequested:false} hub&&
-            hub.Id!=hubLaunchId&&!AgentJobControl.Matches(hub,data)&&CanUseAutomation()&&!InteractionOpen){
+            hub.Id!=hubLaunchId&&!AgentJobControl.Matches(hub,data)&&CanPrepareHub(hub.Id)){
             hubLaunchId=hub.Id;
             _=PrepareHub(hub.Id);
         }

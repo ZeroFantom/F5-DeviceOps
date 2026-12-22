@@ -16,7 +16,7 @@ function Get-FolderState([string]$Path) {
 function Test-F5Plan([string]$Folder,[bool]$Conflict,[bool]$Firewall,[bool]$EmptyFix) {
     if ($Conflict) { return 'STOP: other SSH installation, marker, rule or listener' }
     if ($Folder -ne 'missing' -and -not ($Folder -eq 'empty' -and $EmptyFix)) { return "STOP: conflict ($Folder)" }
-    if (-not $Firewall) { return 'STOP: firewall' }
+    if (-not $Firewall) { return 'PASS: profiles off, port 22 may be reachable. SSH requires F5 server address and key.' }
     return 'PASS: ready for Windows capability check only'
 }
 
@@ -35,7 +35,7 @@ function Test-EmptyFolderRecovery {
         [IO.File]::WriteAllText($dummy,'test')
         if ((Get-FolderState $dir) -ne 'server-data') { throw 'server-data check' }
         if ((Test-F5Plan 'server-data' $false $true $true) -notlike 'STOP*') { throw 'data guard' }
-        if ((Test-F5Plan 'empty' $false $false $true) -ne 'STOP: firewall') { throw 'firewall guard' }
+        if ((Test-F5Plan 'empty' $false $false $true) -notlike 'PASS*') { throw 'firewall guard' }
         if ((Test-F5Plan 'empty' $false $true $true) -notlike 'PASS*') { throw 'empty fix' }
         if ((Test-F5Plan 'empty' $true $true $true) -notlike 'STOP*') { throw 'conflict guard' }
         if ((Test-F5Plan 'empty' $false $true $false) -notlike 'STOP*') { throw 'old behavior' }
@@ -49,7 +49,7 @@ function Test-EmptyFolderRecovery {
 }
 
 function Get-F5Diagnostics {
-    'F5 SSH | 1.1.25 | simulation only'
+    'F5 SSH | 1.1.27 | simulation only'
     Test-EmptyFolderRecovery
     if ($SelfTest) { return }
     if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Use Windows PowerShell x64' }
@@ -83,9 +83,8 @@ function Get-F5Diagnostics {
     }
     $firewall = $profiles.Count -eq 3 -and @($profiles | Where-Object { $_.Enabled -ne 'True' }).Count -eq 0
     $conflict = $service -or $marker -or $exe -or $rules.Count -gt 0
-    "Current checks: $(Test-F5Plan $folder $conflict $firewall $false)"
-    "Empty folder fix: $(Test-F5Plan $folder ($conflict -or $busy) $firewall $true)"
-    "If all profiles enabled: $(Test-F5Plan $folder ($conflict -or $busy) $true $true)"
+    "Current checks: $(Test-F5Plan $folder ($conflict -or $busy) $firewall $true)"
+    if ($profiles.Count -ne 3) { throw "Firewall policy store unavailable" }
     $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server~~~~0.0.1.0'
     "OpenSSH capability: $($cap.State)"
     'No installation or network changes. Admin account, downloads and SSH login not tested.'

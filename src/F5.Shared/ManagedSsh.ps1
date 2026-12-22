@@ -73,9 +73,10 @@ function FinishEmptySsh($path,$backup){
     if(-not (Test-Path -LiteralPath $path)){[IO.Directory]::Move($backup,$path)}
     elseif(EmptySshFolder $backup){[IO.Directory]::Delete($backup,$false)}
 }
-function ActiveFirewall{
+function FirewallStoreReady{
     $profiles=@(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop)
-    return $profiles.Count -eq 3 -and @($profiles|Where-Object {$_.Enabled -ne 'True'}).Count -eq 0
+    # Profile state controls TCP reachability, not OpenSSH authentication.
+    return $profiles.Count -eq 3 -and @($profiles|Where-Object {$_.Enabled -notin @('True','False')}).Count -eq 0
 }
 function Guard{
     if(-not (Get-NetFirewallRule -Name $guard -ErrorAction SilentlyContinue)){New-NetFirewallRule -Name $guard -DisplayName 'F5 SSH configuration guard' -Direction Inbound -Action Block -Protocol TCP -LocalPort 22 -Profile Any | Out-Null}
@@ -86,6 +87,24 @@ function DisableDefaults{
 }
 function ConfigLines($p,$ip){
     return @('Port 22','PubkeyAuthentication yes','PasswordAuthentication no','AuthenticationMethods publickey','PermitEmptyPasswords no','AllowTcpForwarding no','AllowAgentForwarding no','GatewayPorts no',('AllowUsers '+$p.adminUser+'@'+$ip),'AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys','Subsystem sftp sftp-server.exe')
+}
+function StageConfig($p,$ip){
+    # The installer can start sshd before returning. Do not rely on the install
+    # guard when profiles are off. No login key exists until the service is stopped.
+    New-Item -ItemType Directory -Path $ssh -ErrorAction Stop | Out-Null
+    NoLink $ssh
+    ProtectDirectory $ssh
+    if(-not (EmptySshFolder $ssh)){throw 'Unexpected SSH data'}
+    $file=Join-Path $ssh 'sshd_config'
+    [IO.File]::WriteAllLines($file,[string[]](ConfigLines $p $ip),[Text.UTF8Encoding]::new($false))
+    ProtectFile $file
+}
+function StagedConfig($p,$ip){
+    NoLink $ssh
+    $file=Join-Path $ssh 'sshd_config'
+    NoLink $file
+    return (TrustedPath $ssh) -and (TrustedPath $file) -and
+        [IO.File]::ReadAllText($file) -ceq (((ConfigLines $p $ip) -join [Environment]::NewLine)+[Environment]::NewLine)
 }
 function WriteConfig($p,$ip,$bin){
     $cfg=Join-Path $ssh 'sshd_config'
@@ -122,7 +141,7 @@ function CanResume($m,$ip){
     if([IO.File]::ReadAllText($cfg) -cne (((ConfigLines $m.profile $ip) -join [Environment]::NewLine)+[Environment]::NewLine)){return $false}
     if([IO.File]::ReadAllText($keys) -cne ('from="'+$ip+'" '+$m.profile.publicKey+[Environment]::NewLine)){return $false}
     if(-not (LocalAdmin $m.profile.adminUser)){return $false}
-    if(-not (ActiveFirewall)){return $false}
+    if(-not (FirewallStoreReady)){return $false}
     $rules=@(Get-NetFirewallRule -PolicyStore ActiveStore -Direction Inbound -Enabled True -ErrorAction Stop)
     if(@($rules|Where-Object {$_.Name -in @($guard,'sshd','OpenSSH-Server-In-TCP')}).Count){return $false}
     $allowed=@($rules|Where-Object {$_.Name -eq $rule -and $_.Action -eq 'Allow'})
@@ -184,7 +203,7 @@ $bin=Join-Path $env:SystemRoot 'System32\OpenSSH'
 $msiBin=Join-Path $env:ProgramFiles 'OpenSSH'
 foreach($dir in @($bin,$msiBin)){if(Test-Path -LiteralPath (Join-Path $dir 'sshd.exe')){exit 28}}
 try{
-    if(-not (ActiveFirewall)){exit 38}
+    if(-not (FirewallStoreReady)){exit 38}
     Guard
     $block=Get-NetFirewallRule -Name $guard -PolicyStore ActiveStore -ErrorAction Stop
     if($block.Enabled -ne 'True' -or $block.Direction -ne 'Inbound' -or $block.Action -ne 'Block'){exit 38}
@@ -207,7 +226,10 @@ try{
             $failure=31
         }
         if(Test-Path -LiteralPath $ssh){$failure=28;throw 'SSH folder appeared'}
+        $failure=28
+        StageConfig $p $ip
         $attempted=$true
+        $failure=31
         $result=Add-WindowsCapability -Online -Name $cap -ErrorAction Stop
         if($result.RestartNeeded){$failure=32;throw 'Restart required'}
         $state=(Get-WindowsCapability -Online -Name $cap).State
@@ -215,7 +237,17 @@ try{
         if($state -ne 'Installed'){throw 'Capability unavailable'}
     }catch{
         if($failure -in @(28,32)){throw}
-        if(-not $p.allowPreviewMsi -or (Get-Service sshd -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $ssh) -or (Test-Path -LiteralPath (Join-Path $bin 'sshd.exe'))){throw}
+        if(-not $p.allowPreviewMsi -or (Get-Service sshd -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath (Join-Path $bin 'sshd.exe'))){throw}
+        if(-not $attempted){
+            $failure=28
+            if($stageEmpty){
+                $backup=$ssh+'.f5-empty-'+[guid]::NewGuid().ToString('N')
+                StageEmptySsh $ssh $backup
+            }
+            StageConfig $p $ip
+            $attempted=$true
+        }
+        if(-not (StagedConfig $p $ip) -or [IO.Directory]::GetFileSystemEntries($ssh).Length -ne 1){$failure=28;throw 'Unexpected SSH data'}
         $failure=33
         $tmp=Join-Path $r.root ('openssh-'+[guid]::NewGuid().ToString('N')+'.msi')
         try{
@@ -242,12 +274,8 @@ try{
     DisableDefaults
     $failure=37
     NoLink $bin
-    if(-not (Test-Path -LiteralPath $ssh)){New-Item -ItemType Directory -Path $ssh | Out-Null}
-    NoLink $ssh
+    if(-not (StagedConfig $p $ip)){$failure=28;throw 'Unexpected server configuration'}
     if(Test-Path -LiteralPath (Join-Path $ssh 'administrators_authorized_keys')){$failure=28;throw 'Unexpected authorized keys'}
-    $cfg=Join-Path $ssh 'sshd_config'
-    NoLink $cfg
-    if((Test-Path -LiteralPath $cfg) -and (Digest $cfg) -ne (Digest (Join-Path $bin 'sshd_config_default'))){$failure=28;throw 'Unexpected server configuration'}
     ProtectDirectory $ssh
     WriteConfig $p $ip $bin
     $pub=Join-Path $ssh 'ssh_host_ed25519_key.pub'
@@ -268,8 +296,14 @@ try{
         # Only undo the guard created by this invocation before any server exists.
         elseif(-not $attempted){Remove-NetFirewallRule -Name $guard}
         elseif($failure -notin @(28,32) -and -not (Get-Service sshd -ErrorAction SilentlyContinue) -and
-               (-not (Test-Path -LiteralPath $ssh) -or ($stageEmpty -and (EmptySshFolder $ssh))) -and -not (Test-Path -LiteralPath (Join-Path $bin 'sshd.exe')) -and
-               -not (Test-Path -LiteralPath (Join-Path $msiBin 'sshd.exe'))){Remove-NetFirewallRule -Name $guard}
+               -not (Test-Path -LiteralPath (Join-Path $bin 'sshd.exe')) -and
+               -not (Test-Path -LiteralPath (Join-Path $msiBin 'sshd.exe'))){
+            if((StagedConfig $p $ip) -and [IO.Directory]::GetFileSystemEntries($ssh).Length -eq 1){
+                [IO.File]::Delete((Join-Path $ssh 'sshd_config'))
+                [IO.Directory]::Delete($ssh,$false)
+                Remove-NetFirewallRule -Name $guard
+            }
+        }
     }
     catch{exit 36}
     exit $failure
