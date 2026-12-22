@@ -1673,7 +1673,7 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures['admin/lan']['hosts']=[
                 dict(ip='192.168.9.2',hostname=None,nameSource='none',deviceModel='MikroTik SwOS',deviceType='switch',
                      typeSource='http-fingerprint',reachable=True,ports=['HTTP'],checkedAt=now,lastSeen=now),
-                dict(ip='192.168.9.51',hostname=None,nameSource='none',deviceModel='Tiandy',deviceType='unknown',
+                dict(ip='192.168.9.51',hostname=None,nameSource='none',deviceModel='Tiandy',deviceType='video-device',
                      typeSource='neighbor',reachable=True,ports=['HTTP'],checkedAt=now,lastSeen=now)]
             for link in ['Мониторинг','Сеть','Аналитика','Развёртывание F5','Сценарии','Гости','Telegram','Администраторы','Документация API']:
                 if link=='Администраторы':
@@ -1710,6 +1710,7 @@ with tempfile.TemporaryDirectory() as temp:
                     expect(lan).not_to_contain_text('unknown')
                     search=lan.get_by_role('searchbox',name='Поиск устройств')
                     search.fill('tian')
+                    expect(lan).to_contain_text('Видеонаблюдение · вероятно')
                     expect(lan.locator('tbody tr')).to_have_count(1)
                     search.fill('')
                     lan.get_by_role('button',name='Карточки',exact=True).click()

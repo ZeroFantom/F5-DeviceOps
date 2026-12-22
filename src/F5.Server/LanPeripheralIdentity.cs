@@ -24,13 +24,19 @@ internal static class LanPeripheralIdentity {
     // use exact IPs, fetch linked scripts or interpret the label as a host name.
     static Identity? Branding(string html,string title){
         bool Contains(string text,string pattern)=>Regex.IsMatch(text,pattern,RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(80));
-        bool swos=Contains(title,@"\bMikroTik\s+SwOS\b")||Contains(html,@"<(?:h[1-3]|b|strong)\b[^>]{0,80}>\s*MikroTik\s+SwOS\b");
+        if(Has(html,"MikroTik")&&Has(html,"SwOS"))html=WebUtility.HtmlDecode(html);
+        bool swos=Contains(title,@"\bMikroTik\s+SwOS\b")||Contains(html,@"<(?:h[1-3]|b|strong|div|span|td)\b[^>]{0,80}>\s*MikroTik\s+SwOS\b");
         if(swos)return new("switch","MikroTik SwOS","http-fingerprint");
-        string[] brands=["MikroTik","TP-Link","Hikvision","Tiandy"];
+        if(Has(html,"ASUS router account")||Contains(title,@"\bASUS\b.*\b(?:Router|RT-AX)\b")){
+            var model=Regex.Match(html,@"\bRT-(?:AX|AC|BE)[0-9]{2,5}[A-Z0-9-]{0,8}\b",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(80));
+            return new("network-device",model.Success?"ASUS "+model.Value.ToUpperInvariant():"ASUS Router","http-fingerprint");
+        }
+        string[] brands=["MikroTik","TP-Link","Hikvision","Tiandy","HiWatch"];
         bool Visible(string name){
             var brand=name=="TP-Link"?@"TP[- ]?LINK":name;
             if(Contains(title,@"\b"+brand+@"\b"))return true;
             if(name=="TP-Link"&&(Has(html,"普联技术有限公司")||Has(html,"普聯技術有限公司")))return true;
+            if(name is "HiWatch" or "Tiandy"&&Contains(html,@"\b(?:class|id)\s*=\s*['""][^'""<>]{0,80}\b"+brand+@"(?:[-_]?logo)?\b"))return true;
             if(name=="Hikvision"&&Has(html,"Hikvision Digital Technology Co."))return true;
             if(!Has(html,name)&&!(name=="TP-Link"&&Has(html,"tplink")))return false;
             return Contains(html,"<(?:img|meta)\\b[^>]{0,400}(?:alt|src|content|title)\\s*=\\s*['\"][^'\"<>]{0,130}(?<![a-z0-9])"+brand+"(?![a-z0-9])")||
@@ -38,7 +44,7 @@ internal static class LanPeripheralIdentity {
                 Contains(html,@"<(?:h[1-3]|b|strong|div|span)\b[^>]{0,80}>\s*"+brand+@"\s*<");
         }
         var matched=brands.Where(Visible).ToArray();
-        return matched.Length==1?new(matched[0] is "Tiandy" or "Hikvision"?"video-device":"network-device",matched[0],"http-fingerprint"):null;
+        return matched.Length==1?new(matched[0] is "Tiandy" or "Hikvision" or "HiWatch"?"video-device":"network-device",matched[0],"http-fingerprint"):null;
     }
     static Identity? PublicLabel(string value){
         // Some switches put their name in the HTTP challenge, not the HTML.
@@ -72,14 +78,47 @@ internal static class LanPeripheralIdentity {
         bool named=Regex.IsMatch(label,@"\A(?:printer|print|brother|laserjet|epson|canon|kyocera|ricoh|xerox|pantum)(?:[0-9_-]|$)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
         return count>=2||count>=1&&named?new("printer-candidate","Сетевой принтер (предположительно)","print-ports"):null;
     }
+    // A neighbor prefix can suggest a broad category, never an exact model or a PC.
+    static Identity Neighbor(string brand,string baseType,bool web)=>
+        new(web&&baseType=="unknown"?brand switch{
+            "Tiandy" or "Hikvision"=>"video-device",
+            "MikroTik" or "TP-Link"=>"network-device",
+            _=>baseType
+        }:baseType,brand,"neighbor");
+    static string Decode(byte[] body,string? charset){
+        if(charset?.Trim('"','\'').ToLowerInvariant() is "gb2312" or "gbk" or "gb18030"||
+            body.AsSpan().IndexOf(Convert.FromHexString("C6D5C1AABCBCCAF5D3D0CFDEB9ABCBBE"))>=0)
+            return CodePagesEncodingProvider.Instance.GetEncoding(936)!.GetString(body);
+        return Encoding.UTF8.GetString(body);
+    }
+    // Only known landing pages on the original origin. Never forward a query or credentials.
+    static string? Landing(Uri origin,string? value){
+        if(!Uri.TryCreate(origin,value,out var target)||target.Scheme!=origin.Scheme||target.Host!=origin.Host||
+            target.Port!=origin.Port||target.UserInfo.Length!=0)return null;
+        if(target.AbsolutePath=="/doc/page/login.asp"&&(target.Query.Length==0||
+            target.Query.Length is >2 and <=22&&target.Query.StartsWith("?_")&&target.Query.Skip(2).All(char.IsAsciiDigit)))
+            return target.AbsolutePath;
+        if(target.Query.Length!=0)return null;
+        return target.AbsolutePath is "/index.html" or "/Main_Login.asp"?target.AbsolutePath:null;
+    }
+    static string? LandingFromHtml(Uri origin,string html){
+        try{
+            var match=Regex.Match(html,@"(?:\b(?:window\.|top\.)?location(?:\.href)?\s*=\s*['""]|\burl\s*=\s*['""]?)(/?(?:index\.html|Main_Login\.asp|doc/page/login\.asp(?:\?_)?))['""]",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(80));
+            return match.Success?Landing(origin,match.Groups[1].Value.Split('?')[0]):null;
+        }catch(RegexMatchTimeoutException){return null;}
+    }
     static async Task<Identity?> Get(IPAddress ip,string path,CancellationToken stop){
-        if(!Private(ip)||path is not ("/" or "/general/status.html"))return null;
+        if(!Private(ip)||path is not ("/" or "/general/status.html" or "/doc/page/login.asp" or "/index.html" or "/Main_Login.asp"))return null;
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(stop);limit.CancelAfter(TimeSpan.FromMilliseconds(1300));
         try{
             using var request=new HttpRequestMessage(HttpMethod.Get,new UriBuilder("http",ip.ToString(),80,path).Uri);
             request.Headers.Accept.ParseAdd("text/html");request.Headers.ConnectionClose=true;
             using var response=await Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,limit.Token);
-            bool challenge=path=="/"&&response.StatusCode==HttpStatusCode.Unauthorized;
+            var origin=request.RequestUri!;
+            if(path=="/"&&(int)response.StatusCode is 301 or 302 or 303 or 307 or 308&&
+                Landing(origin,response.Headers.Location?.OriginalString) is {} next)
+                return await Get(ip,next,limit.Token);
+            bool challenge=path!="/general/status.html"&&response.StatusCode==HttpStatusCode.Unauthorized;
             if(challenge&&response.Headers.TryGetValues("WWW-Authenticate",out var values)&&
                 PublicLabel(string.Join(" ",values)) is {} product)return product;
             if(!response.IsSuccessStatusCode&&!challenge||response.Content.Headers.ContentLength>MaxBody)return null;
@@ -88,8 +127,11 @@ internal static class LanPeripheralIdentity {
             await using var stream=await response.Content.ReadAsStreamAsync(limit.Token);
             using var buffer=new MemoryStream();var chunk=new byte[4096];int read;
             while((read=await stream.ReadAsync(chunk.AsMemory(),limit.Token))>0){if(buffer.Length+read>MaxBody)return null;buffer.Write(chunk,0,read);}
-            // GT1001 declares GB2312, but the fingerprint tokens are ASCII. No HTML execution.
-            return Html(Encoding.UTF8.GetString(buffer.ToArray()),path!="/");
+            var html=Decode(buffer.ToArray(),response.Content.Headers.ContentType?.CharSet);
+            var identity=Html(html,path=="/general/status.html");
+            if(identity==null&&path=="/"&&!challenge&&LandingFromHtml(origin,html) is {} landing)
+                return await Get(ip,landing,limit.Token);
+            return identity;
         }catch(OperationCanceledException) when(!stop.IsCancellationRequested){return null;}
         catch(HttpRequestException){return null;}catch(IOException){return null;}
     }
@@ -103,12 +145,27 @@ internal static class LanPeripheralIdentity {
         }
         var printer=Ports(hostname,ports,baseType);
         if(printer!=null||baseType is not ("unknown" or "infrastructure"))return printer;
-        return LanVendor.CachedBrand(ip) is {} brand?new(baseType,brand,"neighbor"):null;
+        return LanVendor.CachedBrand(ip) is {} brand?Neighbor(brand,baseType,ports.Contains("HTTP")||ports.Contains("HTTPS")):null;
     }
     internal static void SelfTest(){
         // Sanitized signature from the supplied device page, no password or external links.
         const string relay="<html><head><title>GT1001 Login</title></head><body>GKIoT<h3>GT1001 Ethernet to TTL</h3><form method='post' action='state'><input type='password'></form></body></html>";
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("LAN peripheral identity contract failed");}
+        Assert(Neighbor("Tiandy","unknown",true).Type=="video-device"&&Neighbor("MikroTik","unknown",true).Type=="network-device");
+        Assert(Neighbor("Tiandy","unknown",false).Type=="unknown"&&Neighbor("TP-Link","infrastructure",true).Type=="infrastructure");
+        var origin=new Uri("http://192.168.1.5/");
+        Assert(Landing(origin,"index.html")=="/index.html"&&Landing(origin,"/Main_Login.asp")=="/Main_Login.asp");
+        Assert(Landing(origin,"//example.org/index.html")==null&&Landing(origin,"http://192.168.1.5:81/index.html")==null&&
+            Landing(origin,"/index.html?next=1")==null&&Landing(origin,"/other")==null&&Landing(origin,null)==null);
+        Assert(LandingFromHtml(origin,"<script>top.location.href='/Main_Login.asp';</script>")=="/Main_Login.asp");
+        Assert(Landing(origin,"/doc/page/login.asp?_123456")=="/doc/page/login.asp");
+        Assert(LandingFromHtml(origin,"location.href='/doc/page/login.asp?_'+Date.now()")=="/doc/page/login.asp");
+        Assert(Html("<img alt='HiWatch' src='logo.png'>",false) is {Type:"video-device",Model:"HiWatch"});
+        Assert(Html("<div class='tiandy-logo'></div>",false)?.Model=="Tiandy");
+        Assert(Html("<div>MikroTik&nbsp;SwOS</div>",false)?.Type=="switch");
+        Assert(Html("<div>RT-AX82U</div>Sign in with your ASUS router account",false)?.Model=="ASUS RT-AX82U");
+        Assert(Html("<title>Login</title>RT-AX82U",false)==null);
+        Assert(Html(Decode(Convert.FromHexString("C6D5C1AABCBCCAF5D3D0CFDEB9ABCBBE"),null),false)?.Model=="TP-Link");
         Assert(Html("<title>MikroTik SwOS</title>",false)?.Type=="switch");
         Assert(PublicLabel("Basic realm=\"MikroTik SwOS\"")?.Model=="MikroTik SwOS"&&PublicLabel("Basic realm=\"Admin\"")==null);
         Assert(Html("<title>Login</title><div>©Hikvision Digital Technology Co., Ltd.</div>",false)?.Model=="Hikvision");

@@ -38,7 +38,9 @@ function reported(value?:string|null){
 }
 
 function identity(h:Host){
- const [type,Icon]=deviceTypes.get(h.deviceType)??['Не определён',Network];
+ const [category,Icon]=deviceTypes.get(h.deviceType)??['Не определён',Network];
+ const inferred=h.typeSource==='neighbor'&&['video-device','network-device'].includes(h.deviceType);
+ const type=inferred?category+' · вероятно':category;
  const label=h.label?.trim(),station=reported(h.stationName),hostname=reported(h.hostname);
  const model=reported(h.deviceModel),typeSource=typeSources.get(h.typeSource||'');
  const name=label||station||hostname||model||(deviceTypes.has(h.deviceType)?type:'Устройство сети');
