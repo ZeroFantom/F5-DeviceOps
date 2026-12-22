@@ -5,7 +5,7 @@ using F5.Shared;
 namespace F5.AgentInternal;
 internal static class RgbLocal {
     static readonly Dictionary<string,string[]> Names=new(){
-        ["ghub"]=["lghub","lghub_agent"],["msi"]=["MSI Center","MSICenter","DCv2","MSI.CentralServer","Mystic_Light_Service"],["signalrgb"]=["SignalRgb","SignalRgbLauncher"],["fury-ctrl"]=["FURY CTRL","Kingston FURY CTRL","FURYCTRL","KingstonFURYCTRL"],["openrgb"]=["OpenRGB"]};
+        ["ghub"]=["lghub","lghub_agent","lghub_system_tray"],["msi"]=["MSI Center","MSICenter","DCv2","MSI.CentralServer","Mystic_Light_Service"],["signalrgb"]=["SignalRgb","SignalRgbLauncher"],["fury-ctrl"]=["FURY CTRL","Kingston FURY CTRL","FURYCTRL","KingstonFURYCTRL"],["openrgb"]=["OpenRGB"]};
     internal static RgbWatch Observe(){
         using var self=Process.GetCurrentProcess();int session=self.SessionId;
         // MSI Center commonly leaves only its Windows services in session 0.

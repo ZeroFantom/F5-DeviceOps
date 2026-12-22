@@ -43,6 +43,7 @@ internal static class LightingSetup {
     static bool Idle()=>GuestUiAutomation.GuestDesktop()&&DesktopShell.Idle();
     static async Task<bool> Launch(string key,bool background,Func<bool> allowed,CancellationToken ct,bool explicitRequest=false){
         var hub=key=="ghub";
+        if(hub&&background)return false;
         var file=new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86}
             .Select(root=>Path.Combine(Environment.GetFolderPath(root),hub?@"LGHUB\lghub.exe":@"MSI\MSI Center\MSI Center.exe"))
             .FirstOrDefault(path=>Path.IsPathFullyQualified(path)&&File.Exists(path));
@@ -59,7 +60,7 @@ internal static class LightingSetup {
             UseShellExecute=file==null,WorkingDirectory=file==null?Environment.SystemDirectory:Path.GetDirectoryName(file)!,
             WindowStyle=background?ProcessWindowStyle.Minimized:ProcessWindowStyle.Normal
         };
-        if(hub&&background)start.ArgumentList.Add("--background");
+
         using var child=Process.Start(start);
         return file==null||child!=null;
     }
@@ -68,7 +69,7 @@ internal static class LightingSetup {
     internal static async Task StartHubForUpdate(Func<bool> allowed,CancellationToken ct){
         bool Ready()=>allowed()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
         if(!Ready()||Running("ghub"))return;
-        if(!await Launch("ghub",true,Ready,ct,true))return;
+        if(!await Launch("ghub",false,Ready,ct,true))return;
         for(int i=0;i<40&&Ready()&&!Running("ghub");i++)await Task.Delay(250,ct);
     }
 
@@ -91,8 +92,8 @@ internal static class LightingSetup {
     }
 
     internal static async Task StartMissing(string key,Func<bool> allowed,CancellationToken ct){
-        if(!allowed()||Running(key)||!Idle())return;
-        if(!await Launch(key,true,allowed,ct)||key=="ghub")return;
+        if(key!="msi"||!allowed()||Running(key)||!Idle())return;
+        if(!await Launch(key,true,allowed,ct))return;
         for(var i=0;i<32&&allowed();i++){
             await Task.Delay(250,ct);
             var hwnd=GuestAppPilot.Active("msi",out var pid);
@@ -168,7 +169,7 @@ internal static class LightingSetup {
         if(result=="board-absent")return $"MSI Center · MB · {color}. Вкладка DRAM отсутствует.";
         if(result=="board-incomplete")throw new InvalidOperationException($"MSI Center · MB · {color} применён. Память DRAM не подтверждена.");
         string? navigation=result switch{
-            "empty-tree" when MaintenanceJobs.MsiBackground(targetKind)=>"Windows не показывает элементы свёрнутого окна. Оставьте MSI Center развёрнутым на другом виртуальном рабочем столе или выберите видимый режим.",
+            "empty-tree" when MaintenanceJobs.MsiBackground(targetKind)=>"MSI Center работает, но в трее нет доступных элементов Mystic Light. Фоновая команда не выполнена.",
             "empty-tree" or "navigation"=>"В окне MSI Center не найдены элементы навигации.",
             "features" or "module"=>"Не удалось открыть «Функции → Mystic Light». Проверьте установку модуля.",
             "tabs"=>"В Mystic Light после выбора профиля не появились кнопки устройств.",
@@ -177,7 +178,7 @@ internal static class LightingSetup {
         if(navigation!=null)throw new InvalidOperationException(navigation);
         if(MaintenanceJobs.MsiBackground(targetKind)&&result is not ("board-locked" or "memory-locked" or "absent"))
             throw new InvalidOperationException(result switch{
-                "background-missing"=>"Фоновый режим требует запущенный MSI Center. Запустите и сверните приложение.",
+                "background-missing"=>"Окно MSI Center недоступно. Фоновая команда не открывает интерфейс.",
                 "background-visible"=>"Сверните MSI Center или отправьте его в трей перед фоновой командой.",
                 _=>$"MSI Center не подтвердил фоновую операцию ({result}). Проверьте профиль и попробуйте видимый режим."
             });
@@ -209,7 +210,7 @@ internal static class LightingSetup {
             if(key=="ghub"){
                 var state=GHubPreferences.Check(()=>Allowed()&&Idle());
                 if(!running){
-                    if(!await Launch(key,true,Allowed,ct))return new("failed","Не найден подписанный G HUB.");
+                    if(!await Launch(key,false,Allowed,ct))return new("failed","Не найден подписанный G HUB.");
                     for(int i=0;i<40&&!Running(key);i++)await Task.Delay(250,ct);
                     if(!Running(key))return new("failed","Запуск G HUB не подтверждён.");
                     await Task.Delay(10000,ct);

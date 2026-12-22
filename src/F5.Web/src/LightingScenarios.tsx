@@ -6,7 +6,7 @@ import {writeAdmin} from './api';
 import {linuxMode} from './LinuxStation';
 
 const scenarios=[
- {name:'G HUB',kind:'rgb-setup-ghub',icon:Mouse,summary:'Включить управление подсветкой и снять постоянный профиль.'},
+ {name:'G HUB',kind:'rgb-setup-ghub',icon:Mouse,summary:'Включить управление подсветкой и снять постоянный профиль. Может открыться окно G HUB.'},
  {name:'MSI Center',kind:'rgb-setup-msi',icon:Monitor,summary:'Включить Mystic Light и отключить перезапись стороннего RGB после перезагрузки.'}
 ];
 interface Target extends Station {

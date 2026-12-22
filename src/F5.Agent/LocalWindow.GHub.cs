@@ -4,7 +4,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class LocalWindow {
     GHubLightingStatus? hubStatus;
-    DateTimeOffset checkHubAfter,openHubAfter;
+    DateTimeOffset checkHubAfter;
 
     void HubStatus(string? code,TimeSpan interval){
         var now=DateTimeOffset.UtcNow;
@@ -17,24 +17,21 @@ internal sealed partial class LocalWindow {
     }
 
     DateTimeOffset checkVendorsAfter;
-    readonly Dictionary<string,DateTimeOffset> retryVendor=new();
+    DateTimeOffset retryMsiAfter;
     async Task CheckLightingApps(PollResponse? data){
         bool Allowed()=>RemoteReady&&!exiting&&active==null&&serviceJob==null&&!guest.HasGuestSession&&!guest.ActionRunning&&
             !testing&&!desktopJobPending&&!remoteJobPending&&transfers?.Working!=true&&work==null&&replay is not {IsCompleted:false};
         if(data is not {Job:null,Inspection:null,Recording:null,ServiceJob:null}||localBusy||!Allowed()||
            DateTimeOffset.UtcNow<checkVendorsAfter||rgbRecovery.Armed)return;
         checkVendorsAfter=DateTimeOffset.UtcNow.AddSeconds(45);
-        if(!DesktopShell.Idle()||!GuestUiAutomation.GuestDesktop())return;
+        if(DateTimeOffset.UtcNow<retryMsiAfter||!DesktopShell.Idle()||!GuestUiAutomation.GuestDesktop())return;
         localBusy=true;
         try{
-            foreach(var key in new[]{"ghub","msi"}){
-                try{
-                    if(!Allowed()||DateTimeOffset.UtcNow<retryVendor.GetValueOrDefault(key)||LightingSetup.Running(key))continue;
-                    retryVendor[key]=DateTimeOffset.UtcNow.AddMinutes(10);
-                    await Task.Run(()=>LightingSetup.StartMissing(key,Allowed,lifetime.Token));
-                }catch(Exception e) when(e is not OutOfMemoryException){if(!exiting)WriteLog("RGB · "+key+" · "+e.GetType().Name);}
-            }
-        }finally{localBusy=false;}
+            if(LightingSetup.Running("msi"))return;
+            retryMsiAfter=DateTimeOffset.UtcNow.AddMinutes(10);
+            await Task.Run(()=>LightingSetup.StartMissing("msi",Allowed,lifetime.Token));
+        }catch(Exception e) when(e is not OutOfMemoryException){if(!exiting)WriteLog("RGB · msi · "+e.GetType().Name);}
+        finally{localBusy=false;}
     }
 
     async Task ApplyGHubDefaults(PollResponse? data){
@@ -61,14 +58,9 @@ internal sealed partial class LocalWindow {
             if(state==GHubPreferences.State.Matches)result="ready";
             else if(state==GHubPreferences.State.Applied)result="applied";
             else if(!running)result="not-running";
-            else{
-                // Only bring up a tray-only window on a confirmed mismatch, at most
-                // once per hour. Never compete with a running G HUB for settings.db.
-                bool open=state==GHubPreferences.State.Different&&DateTimeOffset.UtcNow>=openHubAfter;
-                if(open)openHubAfter=DateTimeOffset.UtcNow.AddHours(1);
-                var outcome=await GHubSettings.ApplyAsync(Allowed,cancel.Token,open);
-                result=outcome.Code;
-            }
+            // The tray process can outlive the UI. Even --background can activate G HUB.
+            // Keep the periodic check independent of the window and of the interactive workflow.
+            else result=state==GHubPreferences.State.Different?"waiting":"hidden";
             if(result=="applied"){
                 Lighting.ReleaseMouse();
                 checkColorsAfter=default;
