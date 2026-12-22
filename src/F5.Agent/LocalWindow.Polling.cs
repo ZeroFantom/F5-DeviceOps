@@ -117,6 +117,8 @@ internal sealed partial class LocalWindow {
             var after=rgbRecovery.Report;if(after!=before){rgbRecoveryLabel.Text=after==null?"Автовосстановление выключено":"Watchdog: "+after.Controller+" · "+after.State+" · попытки "+after.Attempts+"/2";rgbWatch=null;}
         }
         if(exiting)return;
+        await CheckLightingApps(data);
+        if(exiting)return;
         await ApplyGHubDefaults(data);
         if(exiting)return;
         if(data is {DesiredRgb:{} colors,Job:null,Inspection:null}&&RemoteReady&&
@@ -134,6 +136,7 @@ internal sealed partial class LocalWindow {
         }
         if(data?.Inspection is {} lease){var canClose=RemoteReady&&!guest.ActionRunning&&!localBusy&&active==null&&serviceJob==null&&data.Job==null;var ct=lifetime.Token;var report=lease.StudioDialog is {} dialog
                 ?await InspectStudio(lease.Id,dialog,ct)
+                :lease.Startup?await Task.Run(()=>StartupInspection.Read(lease,()=>canClose&&RemoteReady&&!guest.ActionRunning&&!ct.IsCancellationRequested))
                 :await Task.Run(()=>LiveInspection.Read(lease,canClose,ct));using var r=await Send(HttpMethod.Post,"process-view",report);}
         if(exiting)return;
         if(active==null&&data?.Job is {} j&&(!guest.ActionRunning||j.Kind=="inventory"||AgentJobControl.Matches(j,data))){

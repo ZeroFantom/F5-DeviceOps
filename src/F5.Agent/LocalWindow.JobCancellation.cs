@@ -43,6 +43,13 @@ internal sealed partial class LocalWindow {
             }
             if(job.Kind=="inventory")return await RemoteInventory(control.Token);
             if(!RemoteJob(job))return new("declined","Рабочий стол Windows недоступен или станция занята.");
+            if(MaintenanceJobs.LightingSetup(job.Kind)){
+                bool Allowed()=>RemoteJob(job)&&!guest.HasGuestSession&&!localBusy&&!testing&&!desktopJobPending&&
+                    DateTimeOffset.UtcNow<job.Created.AddMinutes(3);
+                var outcome=await Task.Run(()=>LightingSetup.Run(job.Kind,Allowed,control.Token));
+                if(outcome.State=="completed"){checkHubAfter=default;checkColorsAfter=default;}
+                return outcome;
+            }
             if(job.Kind=="device-test-local")return await RunPeripheralHealth(job,control.Token);
             if(job.Kind=="device-test")return await RemoteWebTests(job,control.Token);
             if(job.Kind=="agent-fullscreen"){

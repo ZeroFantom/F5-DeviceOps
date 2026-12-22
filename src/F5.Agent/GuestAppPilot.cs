@@ -67,7 +67,7 @@ internal static partial class GuestAppPilot
         return child!=IntPtr.Zero&&GetWindowThreadProcessId(child,out var owner)!=0&&owner==pid;
     }
 
-    static IntPtr Active(string kind,out int pid)
+    internal static IntPtr Active(string kind,out int pid)
     {
         pid=0;
         var frame=GetForegroundWindow();
@@ -87,7 +87,7 @@ internal static partial class GuestAppPilot
             Same(path,Path.Combine(root,"Steam","bin","cef","cef.win7","steamwebhelper.exe")),
         _=>false};
 
-    static bool Trusted(Process target,string kind,bool verifySignature)
+    internal static bool Trusted(Process target,string kind,bool verifySignature)
     {
         if(!Supports(kind)||!Automation.FreeWindowPolicy.Allowed(target))return false;
         using var handle=OpenProcess(0x1000,false,target.Id);
@@ -151,7 +151,7 @@ internal static partial class GuestAppPilot
     [StructLayout(LayoutKind.Sequential)] struct ProviderCertHeader { public int Size; public IntPtr Certificate; }
 
     // Offline trust checks run only in the time-limited UIA worker.
-    static bool Signed(string path,string kind)
+    internal static bool Signed(string path,string kind)
     {
         using var locked=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
         var verify=new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");

@@ -51,9 +51,12 @@ public record StudioWindow(string Dialog,int Pid,StudioControl[] Controls,string
         return Application==null&&Controls.All(c=>c!=null&&GuestScenarioCatalog.Canonical(Dialog,c.Kind,c.Name)!=null);
     }
 }
-public record ProcessLease(string Id,ProcessClose? Close,string? StudioDialog=null);
-public record ProcessReport(string LeaseId,LiveProcess[] Processes,string? RequestId=null,string? Result=null,StudioWindow? Window=null);
-public record LeaseRequest(string LeaseId,string? StudioDialog=null);
+public record StartupItem(string Id,string Source,string Name,bool? Enabled);
+public record StartupChange(string RequestId,string Id,bool Enabled);
+public record StartupRequest(string LeaseId,string Id,bool Enabled);
+public record ProcessLease(string Id,ProcessClose? Close,string? StudioDialog=null,bool Startup=false,StartupChange? Change=null);
+public record ProcessReport(string LeaseId,LiveProcess[] Processes,string? RequestId=null,string? Result=null,StudioWindow? Window=null,StartupItem[]? Startup=null);
+public record LeaseRequest(string LeaseId,string? StudioDialog=null,bool Startup=false);
 public record CloseRequest(string LeaseId,int Pid,string StartedUtcTicks);
 
 public record AntiCheatObservation(string Key,string State);

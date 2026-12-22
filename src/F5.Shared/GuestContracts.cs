@@ -31,13 +31,16 @@ public sealed record AiTuningRequest(bool Confirm,string? Expected=null,bool? Au
 
 // Aggregate inference metrics only. Never include conversation, prompt, answer or local file paths.
 public sealed record AiInference(DateTimeOffset At,string Profile,int? PromptTokens,int? CompletionTokens,int DurationMs);
-public sealed record AiRuntime(DateTimeOffset At,string State,string? Profile=null,AiInference? Last=null,AiInference[]? Recent=null,AiPreparation? Preparation=null);
+public sealed record AiRuntime(DateTimeOffset At,string State,string? Profile=null,AiInference? Last=null,AiInference[]? Recent=null,AiPreparation? Preparation=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? ProbeIssue=null);
 public sealed record AiPreparation(DateTimeOffset At,string Profile,string State);
 public static class AiRuntimePolicy {
     public static bool Profile(string? p)=>p is "gaming" or "economy" or "standard" or "balanced" or "enhanced";
     public static bool Valid(AiRuntime? r,DateTimeOffset now){
         if(r==null)return true;
         if(r.At==default||r.At>now.AddMinutes(2)||r.State is not ("disabled" or "unloaded" or "loaded" or "busy" or "unknown"))return false;
+        if(r.ProbeIssue!=null&&(r.State!="unknown"||r.ProbeIssue is not ("cli-missing" or "profile-unknown" or "timeout" or "invalid-response" or "probe-failed")))return false;
         if(r.State=="loaded"?!Profile(r.Profile):r.Profile!=null)return false;
         if(r.Preparation is {} p&&(p.At==default||p.At>r.At||p.Profile is not ("balanced" or "enhanced")||p.State is not ("checking" or "ready" or "downloading" or "waiting-slot" or "cache-transfer" or "cache-failed" or "blocked" or "failed" or "cancelled")))return false;
         return (r.Last==null||ValidInference(r.Last,r.At))&&(r.Recent==null||r.Recent.Length<=16&&r.Recent.All(x=>x!=null&&ValidInference(x,r.At))&&r.Recent.Select(x=>x.At).Distinct().Count()==r.Recent.Length);

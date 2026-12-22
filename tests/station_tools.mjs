@@ -21,7 +21,7 @@ const tx=(p,op,body={},code=200,session=p.session)=>call('agent/'+p.id+'/transfe
 try{
  const a=await create('Layout-A','LAB'),b=await create('Layout-B','LAB'),c=await create('Layout-C','LAB'),d=await create('Layout-D','LAB');
  // Readiness is rechecked at dispatch. A stale service must never receive the queued installer.
- const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.1.25',...body});
+ const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.1.26',...body});
  const station=async p=>(await call('admin/agents')).find(row=>row.id===p.id);
  // Client preflight must not disclose raw digests to the dashboard or mask a local conflict.
  const network={combinedNetworkReady:true,clubNetworkInstallers:true,fixesReady:true,apexNetworkReady:true,warpFallbackReady:true};
@@ -191,7 +191,7 @@ try{
  // A different station receives the same approved plan. A web stop invalidates its next permit.
  const receiver=await create('Playback-E','LAB'),lease=randomBytes(16).toString('hex');
  const target='admin/agents/'+receiver.id+'/recording',rxPlay='agent/'+receiver.id+'/recording/play';
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.25',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.26',automationStatus:'on-demand'});
  const other=await call(target,'POST',key,{leaseId:lease,command:'play',key:save.key,revision:1});
  const waiting={...step,id:other.frame.id};
  const permit=await call(rxPlay,'POST',receiver.token,waiting);
@@ -223,7 +223,7 @@ try{
  const flow=await call(list,'POST',key,mixed);
  assert.equal(flow.target,'free');
  assert.deepEqual(flow.steps.map(x=>[x.application,x.windowIndex]),[['explorer',1],['Example',1],['Example',2]]);
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.25',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.26',automationStatus:'on-demand'});
  const multi=await call(target,'POST',key,{leaseId:lease,command:'play',key:mixed.key,revision:1});
  const multiPlay=state=>({id:multi.frame.id,state,completed:0});
  assert.deepEqual((await call(rxPlay,'POST',receiver.token,multiPlay('waiting'))).steps,flow.steps);
@@ -270,6 +270,20 @@ try{
  await hubSettings('waiting');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'waiting');
  await hubSettings('applied');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'applied');
  console.log('PASS: G HUB preference state, changed report without process scan, invalid and future state rejection');
+ const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.1.26',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
+ await lampReport(false);
+ assert.equal((await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'rgb-setup-msi'}))[0].status,'old-agent');
+ await lampReport(true);
+ for(const kind of ['rgb-setup-msi','rgb-setup-ghub']){
+   await call('admin/jobs/batch','POST',key,{agentIds:[a.id,b.id],kind},400);
+   await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind,color:'#000000'},400);
+   const [accepted]=await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind});
+   assert.equal(accepted.status,'queued');
+   const {job}=await lampReport(true);
+   assert.equal(job.kind,kind);
+   await call('agent/'+a.id+'/jobs/'+job.id+'/result','POST',a.token,{state:'completed',summary:'Fixture only'});
+ }
+ console.log('PASS: built-in lighting workflows require support and one target, no custom arguments');
  const recovery={persistent:false,controller:'openrgb',state:'armed',attempts:0,at:rgbAt};await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,recovery:{...recovery,attempts:3}}},adminSession:a.session,pinProtection:true,stationTools:true},400);await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,recovery}},adminSession:a.session,pinProtection:true,stationTools:true});
  const sdkView=(await call(view)).rgbRecommendations;assert.equal(Date.parse(sdkView.recovery.at),Date.parse(recovery.at));assert.deepEqual({...sdkView.recovery,at:recovery.at},recovery);assert.deepEqual(sdkView.openRgb,sdkDevices.map(d=>({...d,target:null})));assert(sdkView.controllers.find(x=>x.key==='openrgb').recommendation.includes('SDK'));
  await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,at:new Date(Date.now()-120000).toISOString()}},adminSession:a.session,pinProtection:true,stationTools:true});
@@ -287,7 +301,7 @@ try{
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true,stationTools:true});
  // Disallow capture on versions that still send entire files and unfiltered previews.
  await call('admin/desktop/capture','POST',key,{sourceId:a.id},409);
- const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.1.25'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.1.26'},pinProtection:true,stationTools:true,remoteCommands:true});
  for(const p of [a,b,c])await modernDesktop(p);
  const unknown='0'.repeat(32);
  await call('admin/desktop/capture','POST',a.token,{sourceId:a.id},401);
@@ -407,6 +421,28 @@ try{
  await result(a,{id:atSource.id,success:true,summary:'ok'});
  console.log('PASS: shortcut-only desktop, screenshot rejection, atomic validation and ordered wallpaper rollout');
  const studio='admin/agents/'+a.id+'/process-view',leaseId='f'.repeat(32);
+ const startup={leaseId,startup:true};
+ const entry={id:'a'.repeat(64),name:'Example',source:'run',enabled:true};
+ const request={leaseId,id:entry.id,enabled:false};
+ const liveReport=(body,status=204)=>call('agent/'+a.id+'/process-view','POST',a.token,{leaseId,processes:[],...body},status);
+ await call(studio,'POST',key,startup);
+ await call(studio+'/startup','POST',key,request,409);
+ await liveReport({startup:[entry,entry]},409);
+ await liveReport({startup:[entry]});
+ await call(studio+'/startup','POST',key,{...request,enabled:true},409);
+ await call(studio+'/startup','POST',key,request,204);
+ await call(studio+'/startup','POST',key,request,409);
+ const pollStartup=async()=> (await call('agent/'+a.id+'/heartbeat','POST',a.token,{pinProtection:true,stationTools:true})).inspection;
+ const action=await pollStartup();
+ assert.equal(action.startup,true);
+ assert.equal(action.change.id,entry.id);
+ assert.equal(action.change.enabled,false);
+ assert.equal((await pollStartup()).change,null);
+ await liveReport({startup:[{...entry,id:'b'.repeat(64),enabled:false}],requestId:action.change.requestId,result:'ok'});
+ const updated=await call(studio,'POST',key,startup);
+ assert.equal(updated.startup[0].enabled,false);
+ assert.equal(updated.pending,false);
+ await call(studio+'/stop','POST',key,{leaseId},204);
  const inspect={leaseId,studioDialog:'sound'};
  await call(studio,'POST',key,inspect);
  assert.equal((await call('agent/'+a.id+'/heartbeat','POST',a.token,{pinProtection:true,stationTools:true})).inspection.studioDialog,'sound');

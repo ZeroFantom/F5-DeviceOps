@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.25",
-    "description": "REST API 1.1.25: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.26",
+    "description": "REST API 1.1.26: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -2033,6 +2033,49 @@
     "/api/v1/admin/agents/{id}/process-view/stop": {
       "post": {
         "summary": "Закрыть просмотр процессов",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "204": {
+            "description": "Принято"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Конфликт"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/admin/agents/{id}/process-view/startup": {
+      "post": {
+        "summary": "Изменить состояние существующей записи автозагрузки текущего пользователя",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["leaseId", "id", "enabled"],
+                "properties": {
+                  "leaseId": {"type": "string"},
+                  "id": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
+                  "enabled": {"type": "boolean"}
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "OK"
@@ -30625,6 +30668,15 @@
           "id": {
             "type": "string"
           },
+          "startup": {"type": "boolean"},
+          "change": {
+            "type": ["object", "null"],
+            "properties": {
+              "requestId": {"type": "string"},
+              "id": {"type": "string"},
+              "enabled": {"type": "boolean"}
+            }
+          },
           "close": {
             "anyOf": [
               {
@@ -30713,6 +30765,10 @@
                 "type": "null"
               }
             ]
+          },
+          "setupAvailable": {
+            "type": "boolean",
+            "description": "Windows Agent поддерживает сценарии rgb-setup-ghub и rgb-setup-msi через jobs/batch для одного ПК."
           },
           "ghubSettings": {
             "type": [
@@ -30865,6 +30921,10 @@
               "busy",
               "unknown"
             ]
+          },
+          "probeIssue": {
+            "type": ["string", "null"],
+            "enum": ["cli-missing", "profile-unknown", "timeout", "invalid-response", "probe-failed", null]
           },
           "profile": {
             "anyOf": [

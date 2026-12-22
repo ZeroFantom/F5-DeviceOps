@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': expires, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.25','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.26','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.25','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.26','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -214,6 +214,15 @@ with tempfile.TemporaryDirectory() as temp:
                                startedUtcTicks=ticks,canClose=True),
                           dict(pid=4,name='System',memoryBytes=1248576,startedUtcTicks='1234',canClose=False)]
                     return route.fulfill(json={'at':at.isoformat(),'processes':rows,'result':None,'pending':bool(process_closes)})
+                if path == 'admin/agents/'+pcid+'/process-view/startup' and method=='POST':
+                    payload=route.request.post_data_json
+                    assert payload=={'id':'a'*64,'enabled':False,'leaseId':state['startup_lease']}
+                    state['startup_off']=True
+                    return route.fulfill(status=204)
+                if path == 'admin/agents/'+pcid+'/process-view' and method=='POST' and route.request.post_data_json.get('startup'):
+                    state['startup_lease']=route.request.post_data_json['leaseId']
+                    return route.fulfill(json={'at':datetime.now(timezone.utc).isoformat(),'processes':[],'pending':False,
+                        'startup':[{'id':'a'*64,'name':'Fixture Tool','source':'run','enabled':not state.get('startup_off')}]})
                 if path == 'admin/agents/'+pcid+'/process-view' and method=='POST':
                     assert route.request.post_data_json['studioDialog']=='application'
                     if fixtures.get('studio-error'):
@@ -373,7 +382,7 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('agent-fullscreen','restart-firmware','rgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
                     if payload['kind']=='rgb-pc': assert payload['color']=='#38d6ff'
                     if payload['kind']=='update-rgb-sdk': assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
@@ -816,7 +825,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.25'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.26'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1262,6 +1271,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Проверить ПО',exact=True).click()
             page.get_by_text(re.compile('Проверка поставлена в очередь')).wait_for()
             assert commands[-1]['kind']=='update-software-scan'
+            page.get_by_role('tab',name='Автозагрузка',exact=True).click()
+            startup=page.get_by_role('switch',name='Автозагрузка · Fixture Tool')
+            expect(startup).to_be_checked()
+            startup.click()
+            expect(startup).not_to_be_checked(timeout=7000)
             page.get_by_role('tab',name='Гостевой AI',exact=True).click()
             ai_switch=page.get_by_role('switch',name='Гостевой AI',exact=True)
             ai_switch.wait_for()
@@ -1280,7 +1294,9 @@ with tempfile.TemporaryDirectory() as temp:
                 control=page.get_by_role('switch',name=title,exact=True)
                 control.click()
                 expect(control).to_be_checked()
+            fixtures['admin/guest-support/'+pcid+'/ai-profile']['runtime']={'at':now,'state':'unknown','probeIssue':'cli-missing'}
             page.get_by_role('tab',name='Модель и ресурсы').click()
+            page.get_by_text('Не найден lms.exe',exact=False).wait_for()
             expect(page.get_by_role('switch',name='Автоподбор профиля')).to_be_checked()
             station['jobs']=[]
             nav.get_by_role('link',name='AI',exact=True).click()
@@ -1857,6 +1873,15 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures['admin/lan']['hosts']=[]
             expect(page.get_by_role('tab',name='Приёмка',exact=True)).to_have_count(0)
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Сценарии',exact=True).click()
+            fixtures['admin/agents']=[{**station,'automationStatus':'on-demand'}]
+            for app,key in [('G HUB','ghub'),('MSI Center','msi')]:
+                fixtures['admin/agents']=[{**station,'online':True,'jobs':[],'policyRgbReady':True,'snapshot':{'rgb':{'setupAvailable':True}}}]
+                page.get_by_role('button',name='Настроить '+app,exact=True).click()
+                page.get_by_role('combobox',name='ПК для настройки').click()
+                page.get_by_role('option',name=re.compile('^LAB-01')).click()
+                with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                    page.get_by_role('button',name='Запустить настройку '+app,exact=True).click()
+                assert commands[-1]['kind']=='rgb-setup-'+key and commands[-1]['color'] is None
             fixtures['admin/agents']=[{**station,'automationStatus':'on-demand'}]
             page.get_by_role('button',name='Записать сценарий').click()
             source=page.get_by_role('combobox',name='Источник',exact=True)

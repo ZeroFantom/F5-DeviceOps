@@ -145,7 +145,7 @@ internal static partial class GHubSettings
                         for(int i=0;i<10&&!IsWindowVisible(hwnd);i++)await Task.Delay(80,ct).ConfigureAwait(false);
                         if(!IsWindowVisible(hwnd))return Report("hidden");
                         if(!Guard())return Report("blocked");
-                        var code=await GuestUiaIsolation.ConfigureGHub(app,hwnd,Guard,ct).ConfigureAwait(false);
+                        var code=await GuestUiaIsolation.ConfigureLighting(app,hwnd,Guard,ct).ConfigureAwait(false);
                         return Report(code);
                     }finally{
                         if((reveal||requested)&&SameWindow()&&IsWindowVisible(hwnd)&&Idle())ShowWindowAsync(hwnd,Hide);

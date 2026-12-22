@@ -25,7 +25,7 @@ internal static class GuestUiaIsolation
     private static bool ModeAllowed(Mode mode, bool guestDesktop, bool recorderDesktop) =>
         mode == Mode.Recorder ? recorderDesktop : guestDesktop;
     private static bool OperationAllowed(Mode mode, string operation) =>
-        mode == Mode.Recovery ? operation is "verify-game" or "update-pilot" or "ghub-settings" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
+        mode == Mode.Recovery ? operation is "verify-game" or "update-pilot" or "ghub-settings" or "msi-settings" or "msi-tray" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
     internal sealed class UncertainException(string message,bool unsupported=false) : IOException(message){
         internal bool Unsupported {get;}=unsupported;
     }
@@ -117,10 +117,10 @@ internal static class GuestUiaIsolation
         try { if (!process.HasExited) process.Kill(); } catch { }
     }
 
-    internal static async Task<string> ConfigureGHub(Process target,IntPtr window,Func<bool> allowed,CancellationToken ct)
+    internal static async Task<string> ConfigureLighting(Process target,IntPtr window,Func<bool> allowed,CancellationToken ct,bool msi=false,bool tray=false)
     {
         try{
-            var response=await Exchange(new("ghub-settings",target.Id,target.StartTime.ToUniversalTime().Ticks,
+            var response=await Exchange(new(tray?"msi-tray":msi?"msi-settings":"ghub-settings",target.Id,target.StartTime.ToUniversalTime().Ticks,
                 window.ToInt64().ToString(System.Globalization.CultureInfo.InvariantCulture)),allowed,ct,TimeSpan.FromSeconds(12),Mode.Recovery);
             return response.Result?.Message??"uncertain";
         }catch(UncertainException e){return e.Unsupported?"unsupported":"uncertain";}
@@ -279,11 +279,13 @@ internal static class GuestUiaIsolation
                     !ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop()) || !Guard()) return 4;
                 if(mode==Mode.Recovery)
                 {
-                    if(request.Operation=="ghub-settings"){
+                    if(request.Operation is "ghub-settings" or "msi-settings" or "msi-tray"){
                         if(request.Snapshot!=null||request.Candidate!=null||request.Pid<=0||request.Started<=0||
                             !long.TryParse(request.Kind,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out long handle)||handle<=0||
                             !Automation.ProcessTree.Update(new(){[parent.Id]=parent.StartTime.ToUniversalTime()}).Contains(self.Id))return 4;
-                        var code=GHubSettings.Configure(request.Pid,request.Started,new IntPtr(handle),Guard,ct);
+                        var code=request.Operation is "msi-settings" or "msi-tray"
+                            ?MsiSettings.Configure(request.Pid,request.Started,new IntPtr(handle),Guard,ct,request.Operation=="msi-tray")
+                            :GHubSettings.Configure(request.Pid,request.Started,new IntPtr(handle),Guard,ct);
                         LocalTransport.Write(output,new Message("result",Result:new(code is "ready" or "applied",code)),ct).GetAwaiter().GetResult();
                         return 0;
                     }
@@ -343,6 +345,8 @@ internal static class GuestUiaIsolation
             OperationAllowed(Mode.Recorder,"select") || OperationAllowed(Mode.Guest,"execute"))
             throw new InvalidOperationException("UIA mode isolation failed");
         GHubSettings.SelfTest();
+        if(!OperationAllowed(Mode.Recovery,"msi-settings")||OperationAllowed(Mode.Guest,"msi-settings")||
+           OperationAllowed(Mode.Recorder,"msi-settings"))throw new InvalidOperationException("MSI isolation failed");
         if(!OperationAllowed(Mode.Recovery,"ghub-settings")||OperationAllowed(Mode.Guest,"ghub-settings")||
            OperationAllowed(Mode.Recorder,"ghub-settings"))throw new InvalidOperationException("G HUB isolation failed");
         SteamUpdatePilot.SelfTest();

@@ -16,6 +16,27 @@ internal sealed partial class LocalWindow {
         if(rgbWatch!=null){rgbWatch=rgbWatch with{GhubSettings=hubStatus};rgbSent=default;}
     }
 
+    DateTimeOffset checkVendorsAfter;
+    readonly Dictionary<string,DateTimeOffset> retryVendor=new();
+    async Task CheckLightingApps(PollResponse? data){
+        bool Allowed()=>RemoteReady&&!exiting&&active==null&&serviceJob==null&&!guest.HasGuestSession&&!guest.ActionRunning&&
+            !testing&&!desktopJobPending&&!remoteJobPending&&transfers?.Working!=true&&work==null&&replay is not {IsCompleted:false};
+        if(data is not {Job:null,Inspection:null,Recording:null,ServiceJob:null}||localBusy||!Allowed()||
+           DateTimeOffset.UtcNow<checkVendorsAfter||rgbRecovery.Armed)return;
+        checkVendorsAfter=DateTimeOffset.UtcNow.AddSeconds(45);
+        if(!DesktopShell.Idle()||!GuestUiAutomation.GuestDesktop())return;
+        localBusy=true;
+        try{
+            foreach(var key in new[]{"ghub","msi"}){
+                try{
+                    if(!Allowed()||DateTimeOffset.UtcNow<retryVendor.GetValueOrDefault(key)||LightingSetup.Running(key))continue;
+                    retryVendor[key]=DateTimeOffset.UtcNow.AddMinutes(10);
+                    await Task.Run(()=>LightingSetup.StartMissing(key,Allowed,lifetime.Token));
+                }catch(Exception e) when(e is not OutOfMemoryException){if(!exiting)WriteLog("RGB · "+key+" · "+e.GetType().Name);}
+            }
+        }finally{localBusy=false;}
+    }
+
     async Task ApplyGHubDefaults(PollResponse? data){
         if(data is not {Job:null,Inspection:null,Recording:null,ServiceJob:null}||!RemoteReady||
            localBusy||replay is {IsCompleted:false}||active!=null||work!=null||testing||desktopJobPending||transfers?.Working==true||

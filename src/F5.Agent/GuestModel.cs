@@ -32,12 +32,26 @@ internal sealed class GuestModel {
     }
     static Task<string> Lms(string[] args,TimeSpan timeout,CancellationToken ct)=>Run(Cli()??throw new IOException("LM Studio CLI не обнаружен. Требуется первый запуск LM Studio."),args,timeout,ct);
     public async Task Prepare(Action<string> status,CancellationToken ct){
-        await gate.WaitAsync(ct);try{if(prepared)return;
+        await gate.WaitAsync(ct);try{
+            if(prepared&&Cli()!=null)return;
+            prepared=false;
             if(Cli()==null){
-                status("Установка LM Studio…");var winget=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Microsoft","WindowsApps","winget.exe");
-                if(!File.Exists(winget))throw new IOException("WinGet недоступен. Сообщите администратору.");
-                await Run(winget,["install","--id","ElementLabs.LMStudio","--exact","--source","winget","--scope","user","--silent","--disable-interactivity","--accept-package-agreements","--accept-source-agreements"],TimeSpan.FromMinutes(20),ct);
-                if(Cli()==null){var app=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","LM Studio","LM Studio.exe");ct.ThrowIfCancellationRequested();if(File.Exists(app))Process.Start(new ProcessStartInfo(app){UseShellExecute=true});for(var i=0;i<20&&Cli()==null;i++)await Task.Delay(1000,ct);}
+                var local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                var app=Path.Combine(local,"Programs","LM Studio","LM Studio.exe");
+                if(!File.Exists(app)){
+                    status("Установка LM Studio…");
+                    var winget=Path.Combine(local,"Microsoft","WindowsApps","winget.exe");
+                    if(!File.Exists(winget))throw new IOException("WinGet недоступен. Сообщите администратору.");
+                    try{
+                        await Run(winget,["install","--id","ElementLabs.LMStudio","--exact","--source","winget","--scope","user","--silent","--disable-interactivity","--accept-package-agreements","--accept-source-agreements"],TimeSpan.FromMinutes(20),ct);
+                    }catch(IOException) when(File.Exists(app)||Cli()!=null){ /* Existing installation, first run pending. */ }
+                }
+                if(Cli()==null&&File.Exists(app)){
+                    ct.ThrowIfCancellationRequested();
+                    status("Первый запуск LM Studio…");
+                    using var launch=Process.Start(new ProcessStartInfo(app){UseShellExecute=true,WindowStyle=ProcessWindowStyle.Minimized});
+                    for(var i=0;i<30&&Cli()==null;i++)await Task.Delay(1000,ct);
+                }
             }
             status("Проверка локальной модели…");var models=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
             if(!models.Contains(Name,StringComparison.OrdinalIgnoreCase)){status("Загрузка модели · около 1 ГБ…");await Lms(["get",Download,"--gguf"],TimeSpan.FromMinutes(40),ct);}
@@ -54,17 +68,20 @@ internal sealed class GuestModel {
         JsonValueKind.Object=>element.EnumerateObject().Any(x=>HasIdentifier(x.Value)),
         _=>false};
     internal async Task<AiRuntime> Observe(bool enabled,bool busy,CancellationToken ct){
-        AiRuntime Report(string state,string? profile=null){lock(metricsGate)return new(DateTimeOffset.UtcNow,state,profile,lastInference,recent.ToArray(),preparationReport);}
+        AiRuntime Report(string state,string? profile=null,string? issue=null){lock(metricsGate)return new(DateTimeOffset.UtcNow,state,profile,lastInference,recent.ToArray(),preparationReport,issue);}
         if(busy||!await gate.WaitAsync(0,ct))return Report("busy");
         try{
             if(!enabled&&!mayBeLoaded)return Report("disabled");
-            if(Cli()==null)return Report("unknown");
+            if(Cli()==null)return Report("unknown",issue:"cli-missing");
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(5));
             if(!await Loaded(timeout.Token)){mayBeLoaded=false;loadedProfile=null;return Report("unloaded");}
             mayBeLoaded=true;
-            return loadedProfile is {} actual?Report("loaded",ProfileKey(actual)):Report("unknown");
+            return loadedProfile is {} actual?Report("loaded",ProfileKey(actual)):Report("unknown",issue:"profile-unknown");
         }catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
-        catch{return Report("unknown");}
+        catch(OperationCanceledException){return Report("unknown",issue:"timeout");}
+        catch(TimeoutException){return Report("unknown",issue:"timeout");}
+        catch(JsonException){return Report("unknown",issue:"invalid-response");}
+        catch{return Report("unknown",issue:"probe-failed");}
         finally{gate.Release();}
     }
     static int? Usage(JsonElement root,string key,int max)=>root.ValueKind==JsonValueKind.Object&&root.TryGetProperty(key,out var v)&&v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out var n)&&n>=0&&n<=max?n:null;

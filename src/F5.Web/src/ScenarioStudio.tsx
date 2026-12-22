@@ -1,3 +1,4 @@
+import {LightingScenarios} from './LightingScenarios';
 import {RecordingPanel,type SavedRecording} from './RecordingPanel';
 import {ArrowUpRight,ArrowLeft,ChevronRight,Workflow,CircleDot,ChevronDown,Search,Plus,Library,AppWindow,GitBranch,ScanSearch,FileCheck2,Package,type LucideIcon} from 'lucide-react';
 import {DataTable} from './DataTable';
@@ -288,13 +289,14 @@ export function ScenarioStudio(props:PageProps){
    <StudioMenu title="Публикации" icon={Library} options={publicationOptions} open={open}/>
   </div>
   <Feedback error={error}/>
-  <DataTable key={filter} listOnly columns={['Сценарий','Приложение','Тип','Шаги','Изменён']}>
+  <LightingScenarios {...props} filter={filter}/>
+  {rows.length>0&&<DataTable key={filter} listOnly columns={['Сценарий','Приложение','Тип','Шаги','Изменён']}>
    {rows.map(x=><tr key={x.type+x.key}>
     <td><button className="secondary studio-link" onClick={x.show}><Workflow size={16}/>{x.name}<ChevronRight size={14}/></button></td>
     <td>{x.app}</td><td>{x.type}</td><td>{x.steps}</td><td>{date(x.updated)}</td>
    </tr>)}
-  </DataTable>
-  {!rows.length&&!error&&<div className="rec-empty"><Workflow size={30}/><b>{recorded.loading?'Загрузка…':filter?'Совпадений нет':'Сценариев пока нет'}</b><span>Запишите действия на ПК или начните с шаблона системного окна.</span></div>}
+  </DataTable>}
+  {!rows.length&&!error&&!filter&&<div className="rec-empty"><Workflow size={30}/><b>{recorded.loading?'Загрузка…':'Нет пользовательских сценариев'}</b><span>Запишите действия на ПК или начните с шаблона системного окна.</span></div>}
  </section>;
 }
 

@@ -572,6 +572,11 @@ sealed partial class Store {
     /// <param name="color">Дополнительный параметр поддерживаемой операции, в том числе цвет или ID резервной копии.</param>
     /// <returns>Новое задание, отказ с пустым ID либо null для неизвестной станции.</returns>
     public Job? Queue(string id,string kind,string? color=null,string? origin=null,string? actor=null,bool urgentRestart=false,string? restartReason=null,bool silentRestart=false,BrowserChange[]? browserChanges=null) { lock(gate) { var a=records.Find(a=>a.Id==id); if(a==null)return null; a=ExpiredCopy(a); if(PendingConflict(a,kind)||RecordingActive?.Invoke(id)==true)return new("",kind,DateTimeOffset.UtcNow,"busy"); if(kind==BrowserModes.OverrideCommand&&(origin!="admin-api"||!ServiceOnline(a)||!BrowserModes.CanOverride(a.BrowserModes,browserChanges)))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
+        if(MaintenanceJobs.LightingSetup(kind)){
+            if(origin!="admin-api"||color!=null||LinuxStation(a)||!PolicyRgbReady(a))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
+            if(a.Snapshot?.Rgb?.SetupAvailable!=true)return new("",kind,DateTimeOffset.UtcNow,"old-agent");
+            if(a.LastSeen is not {} last||DateTimeOffset.UtcNow-last>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");
+        }
         if(LinuxStation(a)&&kind.StartsWith("rgb-",StringComparison.Ordinal)){
             if(kind is not ("rgb-pc" or "rgb-mouse")||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
                 return new("",kind,DateTimeOffset.UtcNow,"not-ready");

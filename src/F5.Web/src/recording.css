@@ -105,3 +105,10 @@
 }
 @media(max-width:900px){.recorder{grid-template-columns:minmax(0,1fr)}.recorder aside{grid-row:1}}
 @media(max-width:600px){.rec-tools button.secondary{width:42px;min-height:42px}.studio-flow .toolbar>button{flex:auto}}
+.lighting-scenarios{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;align-items:start}
+.lighting-scenarios .settings-card{min-width:0;display:grid;gap:12px}
+.lighting-scenarios .settings-card>button{justify-content:start;padding:4px;background:none;border:0;text-align:left;color:var(--accent)}
+.lighting-scenarios .settings-card>button svg:last-child{margin-left:auto}
+.lighting-scenarios button[aria-expanded=true] svg:last-child{transform:rotate(90deg)}
+.lighting-scenarios small{color:var(--muted);line-height:1.55}
+.lighting-scenarios .settings-form{min-width:0;grid-template-columns:minmax(0,1fr)}
