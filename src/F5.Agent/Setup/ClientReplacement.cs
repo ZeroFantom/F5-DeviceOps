@@ -213,19 +213,21 @@ sealed partial class SetupForm {
             var agent=Path.Combine(Agent,"F5.Agent.exe");
             var updater=Path.Combine(UpdaterRoot,"bin","F5.Updater.exe");
             if(!KnownAction(AgentTask,agent,"--tray --managed",3,0,"guest")||!KnownAction(WorkerTask,agent,"--worker",3,1,"admin")||
-               !KnownAction(UpdaterTask,updater,"",5,1,"SYSTEM")||KnownAction(AgentTask,agent,"--tray --managed",3,1,"guest")||
+               !KnownAction(UpdaterTask,updater,"",5,1,"S-1-5-18")||KnownAction(AgentTask,agent,"--tray --managed",3,1,"guest")||
                KnownAction(WorkerTask,agent,"--setup",3,1,"admin")||KnownAction(AgentTask,updater,"--tray --managed",3,0,"guest")||
                KnownAction(UpdaterTask,updater,"--other",5,1,"SYSTEM")||KnownAction(UpdaterTask,updater,"",5,1,"guest"))
                 throw new Exception("Client replacement task identity");
-            var systemSid=new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid,null);
-            var localizedSystem=systemSid.Translate(typeof(System.Security.Principal.NTAccount)).Value;
-            if(!KnownAction(UpdaterTask,updater,"",5,1,systemSid.Value)||
-               !KnownAction(UpdaterTask,updater,"",5,1,localizedSystem)||
-               !KnownAction(UpdaterTask,"\""+updater+"\"","",5,1,localizedSystem)||
-               KnownAction(UpdaterTask,updater,"",5,1,"S-1-5-19")||
-               KnownAction(UpdaterTask,updater,"",3,1,localizedSystem)||
-               KnownAction(UpdaterTask,updater,"--other",5,1,localizedSystem))
-                throw new Exception("Localized SYSTEM task identity");
+            if(OperatingSystem.IsWindows()){
+                var systemSid=new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.LocalSystemSid,null);
+                var localizedSystem=systemSid.Translate(typeof(System.Security.Principal.NTAccount)).Value;
+                if(!KnownAction(UpdaterTask,updater,"",5,1,systemSid.Value)||
+                   !KnownAction(UpdaterTask,updater,"",5,1,localizedSystem)||
+                   !KnownAction(UpdaterTask,"\""+updater+"\"","",5,1,localizedSystem)||
+                   KnownAction(UpdaterTask,updater,"",5,1,"S-1-5-19")||
+                   KnownAction(UpdaterTask,updater,"",3,1,localizedSystem)||
+                   KnownAction(UpdaterTask,updater,"--other",5,1,localizedSystem))
+                    throw new Exception("Localized SYSTEM task identity");
+            }
             var dir=Path.Combine(fixture,"enrollment");Directory.CreateDirectory(dir);
             var id=Guid.NewGuid().ToString("N");
             WriteMigration(Path.Combine(dir,"enrollment.json"),new OldEnrollment("agent",Environment.MachineName,id));

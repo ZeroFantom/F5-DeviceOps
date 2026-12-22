@@ -33,16 +33,22 @@ sealed partial class SetupForm {
     static bool IsSystemTaskPrincipal(string? principal){
         if(string.IsNullOrWhiteSpace(principal))return false;
         if(principal=="S-1-5-18")return true;
+        if(!OperatingSystem.IsWindows())return false;
         try{
             var sid=(System.Security.Principal.SecurityIdentifier)new System.Security.Principal.NTAccount(principal).Translate(typeof(System.Security.Principal.SecurityIdentifier));
             return sid.IsWellKnown(System.Security.Principal.WellKnownSidType.LocalSystemSid);
         }catch(System.Security.Principal.IdentityNotMappedException){return false;}
     }
-    static bool VerifiedUpdaterTask(){
+    static bool VerifiedUpdaterTask(bool normalized=false){
         dynamic? task=ExistingTask(UpdaterTask);if(task==null)throw new InstallationFailure("Задача Updater не найдена.");
         dynamic def=task.Definition;if((int)def.Actions.Count!=1||(int)def.Principal.LogonType!=5)throw new InstallationFailure("Не подтверждена задача SYSTEM Updater.");
         var principal=(string)def.Principal.UserId;var sid=IsSystemTaskPrincipal(principal);
-        dynamic action=def.Actions.Item(1);var path=((string)action.Path).Trim('"');
+        dynamic action=def.Actions.Item(1);
+        if((int)action.Type!=0)throw new InstallationFailure("Ожидался запуск приложения F5.Updater.exe.");
+        var raw=(string?)action.Path??"";
+        var path=raw.Length>1&&raw[0]=='"'&&raw[^1]=='"'?raw[1..^1]:raw;
+        if(normalized&&(path!=raw||!string.Equals((string?)action.WorkingDirectory,Path.Combine(UpdaterRoot,"bin"),StringComparison.OrdinalIgnoreCase)))
+            throw new InstallationFailure("Планировщик не сохранил путь или рабочий каталог Updater.");
         if(!sid||!path.Equals(Path.Combine(UpdaterRoot,"bin","F5.Updater.exe"),StringComparison.OrdinalIgnoreCase)||!string.IsNullOrWhiteSpace((string)action.Arguments))throw new InstallationFailure("Задача Updater изменена, требуется ручная проверка.");
         return (bool)task.Enabled;
     }
@@ -151,7 +157,7 @@ sealed partial class SetupForm {
             if(plan.PreviousAbsent)Directory.Move(stage,live);
             else DirectorySwap.Apply(live,stage,Path.Combine(dir,"backup"));
             CheckUpdaterHash(live,target,plan.TargetHash);await TestUpdater(live);
-            SetTask(UpdaterTask,plan.TargetEnabled??plan.Enabled);File.Delete(UpdaterRepairMarker);
+            NormalizeUpdaterTask();SetTask(UpdaterTask,plan.TargetEnabled??plan.Enabled);File.Delete(UpdaterRepairMarker);
             return plan;
         }catch{
             if(rollbackOnFailure&&!plan.PreviousIncomplete){

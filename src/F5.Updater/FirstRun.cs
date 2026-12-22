@@ -79,7 +79,8 @@ internal static class FirstRun {
         FileSystemAclExtensions.Create(new DirectoryInfo(root),acl);return root;
     }
     sealed record Installed(string? Id,string? Token);
-    static string? InstalledId(){
+    static string? InstalledId(out bool resumeSetup){
+        resumeSetup=false;
         var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
         var path=Path.Combine(root,"settings.json");
         if(!File.Exists(path))return null;
@@ -88,8 +89,16 @@ internal static class FirstRun {
         try{
             var installed=Package.Read<Installed>(path);
             if(!Guid.TryParseExact(installed.Id,"N",out _)||!Secret(installed.Token))return null;
-            // Do not request a maintenance handoff until Agent provisioning has succeeded.
-            return ManagedInstallChannel.Pending(root,installed.Id!)?null:installed.Id;
+            // Older Setup wrote the updater after provisioning the agent but before
+            // clearing the first-install marker. Only the server can confirm enrollment.
+            if(ManagedInstallChannel.Pending(root,installed.Id!)){
+                var updater=Path.Combine(root,"updater");
+                if(!File.Exists(Path.Combine(updater,"bin","F5.Updater.exe"))||
+                   !File.Exists(Path.Combine(updater,"release-public.xml"))||
+                   !File.Exists(Path.Combine(updater,"version.txt")))return null;
+                resumeSetup=true;
+            }
+            return installed.Id;
         }catch(Exception e) when(e is JsonException or InvalidDataException){return null;}
     }
 
@@ -125,13 +134,13 @@ internal static class FirstRun {
         Write("Проверка сеанса Windows");
         var user=LocalUser();
         if(user==null)return Fail(3,"Не удалось определить локального пользователя. Запустите EXE из обычного сеанса Windows. Встроенный Администратор и доменные учётные записи не подходят.");
-        var installed=InstalledId();
+        var installed=InstalledId(out var resumeSetup);
         Write("Проверка адреса сервера");
         using var ct=new CancellationTokenSource(TimeSpan.FromMinutes(20));
         var ips=(await Dns.GetHostAddressesAsync(origin.DnsSafeHost,ct.Token)).Where(a=>a.AddressFamily==AddressFamily.InterNetwork&&BootstrapPairing.ServerAddress(a)).Distinct().ToArray();
         if(ips.Length!=1)return Fail(4,"Нужен один частный IPv4 сервера в локальной сети. Проверьте сетевой адаптер и DNS.");
         using var http=Client(origin,ips[0],bundle.TlsPin);
-        var request=new BootstrapAutoRequest(bundle.Ticket,RequestNonce(bundle.Ticket,user),Environment.MachineName,ReleaseVersion.Current,user,installed);
+        var request=new BootstrapAutoRequest(bundle.Ticket,RequestNonce(bundle.Ticket,user),Environment.MachineName,ReleaseVersion.Current,user,installed,resumeSetup);
         Write("Регистрация на F5 Server по HTTPS");
         BootstrapAutoGrant? grant=null;
         Console.WriteLine("F5: автоматическая регистрация "+request.Machine+"...");
@@ -148,6 +157,8 @@ internal static class FirstRun {
                     await Task.Delay(TimeSpan.FromSeconds(10),ct.Token);continue;
                 }
                 if(response.StatusCode==HttpStatusCode.Forbidden)return Fail(5,Denied(response));
+                if(response.StatusCode==HttpStatusCode.Conflict&&resumeSetup)
+                    return Fail(5,"HTTP 409. Не подтверждена прежняя регистрация Agent. Проверьте имя ПК и связь Agent в панели. Для повтора незавершённой установки используйте исходный действующий комплект.");
                 if(response.StatusCode==HttpStatusCode.Conflict)return Fail(5,"HTTP 409. Проверьте существующую регистрацию ПК, повтор имени или IP и совпадение пользователя с администратором SSH.");
                 if(response.StatusCode==HttpStatusCode.BadRequest)return Fail(5,"HTTP 400. Проверьте версию сервера, имя ПК и локального пользователя.");
                 response.EnsureSuccessStatusCode();

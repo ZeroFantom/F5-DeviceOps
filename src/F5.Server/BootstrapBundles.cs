@@ -124,8 +124,13 @@ internal sealed partial class BootstrapBundles(Store store,Uri? origin,string? t
             if(!tickets.TryGetValue(hash,out var t)||t.SigningKey!=KeyId(signingKey))return Denied(ctx,"invitation");
             if(!string.Equals(Club(),t.Club,StringComparison.Ordinal))return Results.Conflict(new{error="Клуб изменён."});
             // The hint never authorizes credentials or changes a registration. Repair uses local settings.
-            if(r.InstalledId is {} id&&store.ClubOf(id)==t.Club)
-                return store.StationMachine(id,r.Machine)?Results.NoContent():Results.Conflict();
+            if(r.InstalledId is {} id&&store.ClubOf(id)==t.Club){
+                if(!store.StationMachine(id,r.Machine))return Results.Conflict();
+                // For an interrupted setup require an actual agent report. Otherwise
+                // only the original ticket, machine, address and nonce can resume it.
+                if(!r.ResumeSetup||store.HasSnapshot(id))return Results.NoContent();
+                if(!t.Stations.TryGetValue(r.Machine,out var issued)||issued.Grant.Id!=id)return Results.Conflict();
+            }
             if(sshWaiting)return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             if(t.Stations.TryGetValue(r.Machine,out var old)){
                 if(policy!=null&&old.Grant.Ssh!=policy.Ssh)return Results.Conflict(new{error="Политика SSH изменилась после регистрации."});
@@ -222,6 +227,13 @@ internal sealed partial class BootstrapBundles(Store store,Uri? origin,string? t
             Assert(Status(bundles.RegisterCore("192.168.10.13",request with{Machine="PC-03"},null))==403);
             Assert(bundles.downloads[g.Id].Ip=="192.168.10.11");
             request=request with{Ticket=replacement};
+            var resume=request with{InstalledId=g.Id,ResumeSetup=true,Nonce=new string('E',64)};
+            Assert(Status(bundles.RegisterCore("192.168.10.11",resume,null))==409);
+            store.Poll(g.Id,new Snapshot("PC-01","Windows",[],null,"1.1.24"),false);
+            Assert(Status(bundles.RegisterCore("192.168.10.11",resume,null))==204);
+            Assert(Status(bundles.RegisterCore("192.168.10.11",resume with{Machine="PC-02"},null))==409);
+            Assert(store.Auth(g.Id,g.AgentToken)&&store.Auth(g.Id,g.ServiceToken,true));
+            Console.WriteLine("PASS: pending updater task repair preserves existing station after ticket rotation");
             Assert(Status(bundles.RegisterCore("192.168.10.13",request with{Machine="PC-03"},null))==200);
             bundles.tickets[Hash(replacement)]=bundles.tickets[Hash(replacement)] with{Expires=DateTimeOffset.UtcNow.AddSeconds(-1)};
             Assert(Status(bundles.RegisterCore("192.168.10.13",request with{Machine="PC-03"},null))==403);
