@@ -265,6 +265,13 @@ sealed partial class SetupForm {
             SetTask(UpdaterTask,updaterEnabled);SetTask(AgentTask,p.AgentEnabled);File.Delete(MigrationMarker);
             if(ui!=null)ui.progress.Value=6;
             ComponentEventSpool.Add(Root,"updater","migration-completed");
+            // Only a committed local installation, including a same-version reinstall.
+            // The new service rechecks the authenticated club policy under operation.lock.
+            try{
+                var station=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+                if(station!=null&&!station.AllowInsecureLab&&new Uri(station.Server).Scheme=="https")
+                    InstallerProtocol.Write(Path.Combine(Root,"ssh-after-setup.json"),new{station=station.Id,version=p.Target});
+            }catch(Exception e){Report("Не удалось запланировать проверку версии OpenSSH. "+e.GetType().Name);}
             pause.Resume();
             Report(ui==null?"Служба подтвердила связь. Резервная копия сохранена.":
                 "Готово. Служба подтвердила связь. Резервная копия сохранена в "+backup+".");

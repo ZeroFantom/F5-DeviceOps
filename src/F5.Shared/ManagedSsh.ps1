@@ -3,9 +3,37 @@ $ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd() | ConvertFrom-Json
 $ssh=Join-Path $env:ProgramData 'ssh'
 $marker=Join-Path $r.root 'managed-ssh.json'
-$rule='F5DeviceOps-OpenSSH-Management'
-$guard='F5DeviceOps-OpenSSH-InstallGuard'
 $cap='OpenSSH.Server~~~~0.0.1.0'
+# Some Windows images have DISM.exe but no working PowerShell DISM module.
+# Never attempt a second installer after a pending restart or a partial install.
+function CapabilityState {
+    try {
+        $entry=Get-WindowsCapability -Online -Name $cap -ErrorAction Stop
+        if($entry -and [string]$entry.State){return [string]$entry.State}
+    } catch {}
+    return 'Unknown'
+}
+function DismCapability {
+    $dism=Join-Path $env:SystemRoot 'System32\dism.exe'
+    & $dism /Online /Add-Capability "/CapabilityName:$cap" /NoRestart /Quiet | Out-Null
+    return $LASTEXITCODE
+}
+function InstallCapability($state){
+    if($state -ne 'Unknown'){
+        $result=Add-WindowsCapability -Online -Name $cap -ErrorAction Stop
+        if($result.RestartNeeded){return 'Restart'}
+    } else {
+        $code=DismCapability
+        if($code -in @(1641,3010)){return 'Restart'}
+        if($code -ne 0){return 'Unavailable'}
+    }
+    $after=CapabilityState
+    if($after -in @('InstallPending','UninstallPending')){return 'Restart'}
+    # DISM success alone is not evidence. The caller verifies the exact service
+    # path and account before configuring it, even with no capability listing.
+    if($after -in @('Installed','Unknown')){return 'VerifyService'}
+    return 'Unavailable'
+}
 function NoLink($p){if((Test-Path -LiteralPath $p) -and ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Reparse path rejected'}}
 function ProtectFile($p){
     $acl=[Security.AccessControl.FileSecurity]::new()
@@ -50,7 +78,7 @@ function LocalAdmin($user){
     }
 }
 function ServiceMatches($bin){
-    if($bin -notin @((Join-Path $env:SystemRoot 'System32\OpenSSH'),(Join-Path $env:ProgramFiles 'OpenSSH'))){return $false}
+    if(-not (AllowedBin $bin)){return $false}
     $exe=Join-Path $bin 'sshd.exe'
     NoLink $bin;NoLink $exe
     $svc=Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop
@@ -73,24 +101,12 @@ function FinishEmptySsh($path,$backup){
     if(-not (Test-Path -LiteralPath $path)){[IO.Directory]::Move($backup,$path)}
     elseif(EmptySshFolder $backup){[IO.Directory]::Delete($backup,$false)}
 }
-function FirewallStoreReady{
-    $profiles=@(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop)
-    # Profile state controls TCP reachability, not OpenSSH authentication.
-    return $profiles.Count -eq 3 -and @($profiles|Where-Object {$_.Enabled -notin @('True','False')}).Count -eq 0
-}
-function Guard{
-    if(-not (Get-NetFirewallRule -Name $guard -ErrorAction SilentlyContinue)){New-NetFirewallRule -Name $guard -DisplayName 'F5 SSH configuration guard' -Direction Inbound -Action Block -Protocol TCP -LocalPort 22 -Profile Any | Out-Null}
-    else{Enable-NetFirewallRule -Name $guard}
-}
-function DisableDefaults{
-    foreach($n in @('OpenSSH-Server-In-TCP','sshd')){Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue | Disable-NetFirewallRule}
-}
 function ConfigLines($p,$ip){
     return @('Port 22','PubkeyAuthentication yes','PasswordAuthentication no','AuthenticationMethods publickey','PermitEmptyPasswords no','AllowTcpForwarding no','AllowAgentForwarding no','GatewayPorts no',('AllowUsers '+$p.adminUser+'@'+$ip),'AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys','Subsystem sftp sftp-server.exe')
 }
 function StageConfig($p,$ip){
-    # The installer can start sshd before returning. Do not rely on the install
-    # guard when profiles are off. No login key exists until the service is stopped.
+    # Authenticate in sshd itself. Never change Windows firewall policy.
+    # The installer may start sshd. No login key exists until it is stopped.
     New-Item -ItemType Directory -Path $ssh -ErrorAction Stop | Out-Null
     NoLink $ssh
     ProtectDirectory $ssh
@@ -141,27 +157,166 @@ function CanResume($m,$ip){
     if([IO.File]::ReadAllText($cfg) -cne (((ConfigLines $m.profile $ip) -join [Environment]::NewLine)+[Environment]::NewLine)){return $false}
     if([IO.File]::ReadAllText($keys) -cne ('from="'+$ip+'" '+$m.profile.publicKey+[Environment]::NewLine)){return $false}
     if(-not (LocalAdmin $m.profile.adminUser)){return $false}
-    if(-not (FirewallStoreReady)){return $false}
-    $rules=@(Get-NetFirewallRule -PolicyStore ActiveStore -Direction Inbound -Enabled True -ErrorAction Stop)
-    if(@($rules|Where-Object {$_.Name -in @($guard,'sshd','OpenSSH-Server-In-TCP')}).Count){return $false}
-    $allowed=@($rules|Where-Object {$_.Name -eq $rule -and $_.Action -eq 'Allow'})
-    if($allowed.Count -ne 1){return $false}
-    $addresses=@(($allowed[0]|Get-NetFirewallAddressFilter -ErrorAction Stop).RemoteAddress)
-    $port=$allowed[0]|Get-NetFirewallPortFilter -ErrorAction Stop
-    if($addresses.Count -ne 1 -or $addresses[0] -ne $ip -or $port.Protocol -ne 'TCP' -or ($port.LocalPort -join ',') -ne '22'){return $false}
     return (CheckConfig $exe $cfg)
 }
-function ScopeRule($ip){
-    DisableDefaults
-    if(Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue){Remove-NetFirewallRule -Name $rule}
-    New-NetFirewallRule -Name $rule -DisplayName 'F5 OpenSSH trusted management host' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 22 -RemoteAddress $ip -Profile Any | Out-Null
+# The release pins one Microsoft build. Never resolve "latest" on a workstation.
+$packageVersion=[version]'10.4.0.0'
+function MicrosoftFile($path){
+    NoLink $path
+    $sig=Get-AuthenticodeSignature -LiteralPath $path
+    return $sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match '(^|,\s*)O=Microsoft Corporation(,|$)'
+}
+function FileVersion($path){
+    $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($path)
+    if($v.FileMajorPart -lt 1){throw 'Unknown file version'}
+    return [version]::new($v.FileMajorPart,$v.FileMinorPart,$v.FileBuildPart,$v.FilePrivatePart)
+}
+function AllowedBin($bin){
+    if(-not $bin){return $false}
+    if($bin -in @((Join-Path $env:SystemRoot 'System32\OpenSSH'),(Join-Path $env:ProgramFiles 'OpenSSH'),(Join-Path $env:ProgramFiles 'OpenSSH-Win64'))){return $true}
+    return [IO.Path]::GetDirectoryName($bin) -eq $env:ProgramFiles -and
+        [IO.Path]::GetFileName($bin) -cmatch '^F5-OpenSSH-\d+\.\d+\.\d+\.\d+-[0-9a-f]{32}$'
+}
+function ExpandPackage($archive,$dest){
+    if((Get-Item -LiteralPath $archive).Length -ne 6021393 -or
+       (Digest $archive) -ine 'b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957'){throw 'OpenSSH ZIP digest mismatch'}
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip=[IO.Compression.ZipFile]::OpenRead($archive)
+    try{
+        # Do not run install-sshd.ps1: it removes both existing Windows services.
+        foreach($file in 'sshd.exe','sshd-auth.exe','sshd-session.exe','ssh-shellhost.exe','ssh-keygen.exe','ssh.exe','scp.exe','sftp.exe','sftp-server.exe','libcrypto.dll','moduli','sshd_config_default','LICENSE.txt','NOTICE.txt'){
+            $entry=$zip.GetEntry('OpenSSH-Win64/'+$file)
+            $out=Join-Path $dest $file
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$out,$false)
+            if($file -match '\.(exe|dll)$' -and -not (MicrosoftFile $out)){throw 'Invalid Microsoft signature'}
+        }
+    }finally{$zip.Dispose()}
+    if((FileVersion (Join-Path $dest 'sshd.exe')) -ne $packageVersion){throw 'OpenSSH version mismatch'}
+}
+function FetchPackage {
+    $id=[guid]::NewGuid().ToString('N')
+    $archive=Join-Path $r.root ('openssh-'+$id+'.zip')
+    $dest=Join-Path $env:ProgramFiles ('F5-OpenSSH-'+$packageVersion+'-'+$id)
+    $script:failure=33
+    try{
+        [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip' -OutFile $archive -TimeoutSec 120
+        $script:failure=34
+        NoLink $env:ProgramFiles
+        New-Item -ItemType Directory -Path $dest -ErrorAction Stop | Out-Null
+        $script:staging=$dest
+        NoLink $dest
+        $acl=[Security.AccessControl.DirectorySecurity]::new()
+        $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;AU)')
+        Set-Acl -LiteralPath $dest -AclObject $acl
+        ExpandPackage $archive $dest
+        return $dest
+    }finally{Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue}
+}
+function ClearStaging {
+    if($script:staging){
+        NoLink $script:staging
+        [IO.Directory]::Delete($script:staging,$true)
+        $script:staging=$null
+    }
+}
+function RegisterPackage($bin){
+    $path=Join-Path $bin 'sshd.exe'
+    New-Service -Name sshd -DisplayName 'OpenSSH SSH Server' -BinaryPathName ('"'+$path+'"') -StartupType Disabled -ErrorAction Stop | Out-Null
+    $script:staging=$null
+    # Match the service privilege list from Microsoft's Win32-OpenSSH installer.
+    & (Join-Path $env:SystemRoot 'System32\sc.exe') privs sshd SeAssignPrimaryTokenPrivilege/SeTcbPrivilege/SeBackupPrivilege/SeRestorePrivilege/SeImpersonatePrivilege | Out-Null
+    if($LASTEXITCODE -ne 0){throw 'Failed to restrict service privileges'}
+}
+function ChangeImage($original,$image){
+    $service=Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop
+    if($service.PathName -cne $original -or $service.StartName -ne 'LocalSystem' -or $service.State -ne 'Stopped'){throw 'Service changed'}
+    $change=Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{PathName=$image}
+    if($change.ReturnValue -ne 0){throw 'Service change failed'}
+}
+function StartVerified {
+    Start-Service sshd -ErrorAction Stop
+    (Get-Service sshd -ErrorAction Stop).WaitForStatus('Running',[TimeSpan]::FromSeconds(10))
+    Start-Sleep -Seconds 2
+    if((Get-Service sshd).Status -ne 'Running'){throw 'Service exited'}
+}
+function CommitPackage($old,$bin,$running,$m){
+    $next='"'+(Join-Path $bin 'sshd.exe')+'"'
+    $changed=$false
+    try{
+        if($running){Stop-Service sshd -ErrorAction Stop}
+        ChangeImage $old $next
+        $changed=$true
+        $script:staging=$null
+        if(-not (ServiceMatches $bin)){throw 'Unexpected service image'}
+        if($running){StartVerified}
+        if($m){
+            $m.bin=$bin
+            $m.serverHash=Digest (Join-Path $bin 'sshd.exe')
+            $temp=$marker+'.'+[guid]::NewGuid().ToString('N')
+            try{
+                [IO.File]::WriteAllText($temp,($m|ConvertTo-Json -Depth 4 -Compress))
+                ProtectFile $temp
+                [IO.File]::Replace($temp,$marker,($temp+'.previous'))
+            }finally{
+                Remove-Item -LiteralPath $temp,($temp+'.previous') -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }catch{
+        $script:failure=44
+        if($changed){
+            Stop-Service sshd -ErrorAction Stop
+            ChangeImage $next $old
+            $script:staging=$bin
+        }
+        if($running -and (Get-Service sshd).Status -ne 'Running'){
+            if((Get-CimInstance Win32_Service -Filter "Name='sshd'").PathName -cne $old){throw 'Service changed'}
+            StartVerified
+        }
+        $script:failure=43
+        throw
+    }
+}
+function UpdatePackage($p){
+    $script:failure=28
+    $service=Get-CimInstance Win32_Service -Filter "Name='sshd'" -ErrorAction Stop
+    $old=[string]$service.PathName
+    $exe=[Environment]::ExpandEnvironmentVariables($old).Trim('"')
+    $bin=[IO.Path]::GetDirectoryName($exe)
+    if($service.State -notin @('Running','Stopped') -or -not (ServiceMatches $bin) -or
+       -not (MicrosoftFile $exe)){throw 'Nonstandard service'}
+    $cfg=Join-Path $ssh 'sshd_config'
+    NoLink $cfg
+    if(-not (Test-Path -LiteralPath $cfg -PathType Leaf)){throw 'Missing SSH configuration'}
+    $m=$null
+    if(Test-Path -LiteralPath $marker){
+        if(-not (TrustedPath $r.root) -or -not (TrustedPath $marker) -or (Get-Item -LiteralPath $marker).Length -gt 4096){throw 'Unsafe marker'}
+        $m=Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+        if($m.machine -ine $env:COMPUTERNAME -or $m.schema -ne 1 -or $m.bin -ine $bin -or
+           $m.profile.adminUser -ine $p.adminUser -or $m.profile.publicKey -cne $p.publicKey -or
+           -not (CanResume $m $m.ip)){throw 'Ownership or configuration changed'}
+    }
+    $running=$service.State -eq 'Running'
+    $version=FileVersion $exe
+    if($p.useGitHubPackage -eq $true -and $version -lt $packageVersion){
+        $new=FetchPackage
+        $script:failure=37
+        if(-not (CheckConfig (Join-Path $new 'sshd.exe') $cfg)){throw 'New server rejected configuration'}
+        $script:failure=28
+        if(-not (ServiceMatches $bin) -or (FileVersion $exe) -ne $version -or
+           (Get-Service sshd).Status -ne $service.State -or ($m -and -not (CanResume $m $m.ip))){throw 'Service changed'}
+        $script:failure=36
+        CommitPackage $old $new $running $m
+    }
+    if(-not $running){return 42}
+    if(-not $m){return 41}
+    return 0
 }
 if($r.machine -ine $env:COMPUTERNAME -or -not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Administrator/machine check failed'}
 NoLink $env:ProgramData;NoLink $ssh;NoLink $r.root;NoLink $marker
 if($r.mode -eq 'disable'){
     if(-not (Test-Path -LiteralPath $marker)){throw 'Not F5 managed'}
-    Guard;Set-Service sshd -StartupType Disabled;Stop-Service sshd -ErrorAction SilentlyContinue
-    Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue | Disable-NetFirewallRule
+    Set-Service sshd -StartupType Disabled;Stop-Service sshd -ErrorAction SilentlyContinue
     exit 0
 }
 $ip=[Net.IPAddress]::Parse($r.ip);$b=$ip.GetAddressBytes()
@@ -183,8 +338,7 @@ if($r.mode -eq 'refresh'){
     }
     if($srv.Status -ne 'Running' -or -not (CanResume $m $m.ip)){exit 0}
     $p=$m.profile;$bin=$m.bin
-    Guard
-    try{Stop-Service sshd;WriteConfig $p $ip $bin;ScopeRule $ip;Start-Service sshd;$m.ip=$ip;[IO.File]::WriteAllText($marker,($m|ConvertTo-Json -Depth 4 -Compress));Remove-NetFirewallRule -Name $guard}
+    try{Stop-Service sshd;WriteConfig $p $ip $bin;Start-Service sshd;$m.ip=$ip;[IO.File]::WriteAllText($marker,($m|ConvertTo-Json -Depth 4 -Compress))}
     catch{Stop-Service sshd -ErrorAction SilentlyContinue;throw}
     exit 0
 }
@@ -192,86 +346,58 @@ if($r.mode -ne 'install'){throw 'Invalid mode'}
 $p=$r.profile
 if(-not (ValidProfile $p)){throw 'Invalid SSH profile'}
 try{if(-not (LocalAdmin $p.adminUser)){exit 27}}catch{exit 27}
-if((Get-Service sshd -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $marker)){exit 28}
+if(Get-Service sshd -ErrorAction SilentlyContinue){
+    try{$result=UpdatePackage $p}
+    catch{exit $failure}
+    finally{ClearStaging}
+    exit $result
+}
+if(Test-Path -LiteralPath $marker){exit 28}
 try{
     $stageEmpty=Test-Path -LiteralPath $ssh
     if($stageEmpty -and -not (EmptySshFolder $ssh)){exit 28}
     if([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains 22){exit 28}
 }catch{exit 28}
-foreach($n in @($rule,$guard,'OpenSSH-Server-In-TCP','sshd')){if(Get-NetFirewallRule -Name $n -ErrorAction SilentlyContinue){exit 28}}
 $bin=Join-Path $env:SystemRoot 'System32\OpenSSH'
 $msiBin=Join-Path $env:ProgramFiles 'OpenSSH'
-foreach($dir in @($bin,$msiBin)){if(Test-Path -LiteralPath (Join-Path $dir 'sshd.exe')){exit 28}}
-try{
-    if(-not (FirewallStoreReady)){exit 38}
-    Guard
-    $block=Get-NetFirewallRule -Name $guard -PolicyStore ActiveStore -ErrorAction Stop
-    if($block.Enabled -ne 'True' -or $block.Direction -ne 'Inbound' -or $block.Action -ne 'Block'){exit 38}
-}catch{exit 38}
+foreach($dir in @($bin,$msiBin,(Join-Path $env:ProgramFiles 'OpenSSH-Win64'))){if(Test-Path -LiteralPath (Join-Path $dir 'sshd.exe')){exit 28}}
 $installed=$false
 $attempted=$false
 $backup=$null
 # Report only a bounded stage code to Setup. Never relay exception text or command output.
 $failure=31
 try{
-    try{
-        $state=(Get-WindowsCapability -Online -Name $cap -ErrorAction Stop).State
+    if($p.useGitHubPackage -eq $true){
+        $bin=FetchPackage
+    }else{
+        $state=CapabilityState
         if($state -in @('InstallPending','UninstallPending')){$failure=32;throw 'Restart required'}
         if($state -eq 'Installed'){$failure=28;throw 'Existing OpenSSH installation'}
-        # Do not inherit a pre-existing ProgramData directory or its ACL.
-        if($stageEmpty){
-            $failure=28
-            $backup=$ssh+'.f5-empty-'+[guid]::NewGuid().ToString('N')
-            StageEmptySsh $ssh $backup
-            $failure=31
-        }
-        if(Test-Path -LiteralPath $ssh){$failure=28;throw 'SSH folder appeared'}
-        $failure=28
-        StageConfig $p $ip
-        $attempted=$true
-        $failure=31
-        $result=Add-WindowsCapability -Online -Name $cap -ErrorAction Stop
-        if($result.RestartNeeded){$failure=32;throw 'Restart required'}
-        $state=(Get-WindowsCapability -Online -Name $cap).State
-        if($state -eq 'InstallPending'){$failure=32;throw 'Restart required'}
-        if($state -ne 'Installed'){throw 'Capability unavailable'}
-    }catch{
-        if($failure -in @(28,32)){throw}
-        if(-not $p.allowPreviewMsi -or (Get-Service sshd -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath (Join-Path $bin 'sshd.exe'))){throw}
-        if(-not $attempted){
-            $failure=28
-            if($stageEmpty){
-                $backup=$ssh+'.f5-empty-'+[guid]::NewGuid().ToString('N')
-                StageEmptySsh $ssh $backup
-            }
-            StageConfig $p $ip
-            $attempted=$true
-        }
-        if(-not (StagedConfig $p $ip) -or [IO.Directory]::GetFileSystemEntries($ssh).Length -ne 1){$failure=28;throw 'Unexpected SSH data'}
-        $failure=33
-        $tmp=Join-Path $r.root ('openssh-'+[guid]::NewGuid().ToString('N')+'.msi')
-        try{
-            [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi' -OutFile $tmp -TimeoutSec 120
-            $failure=34
-            if((Get-Item -LiteralPath $tmp).Length -ne 6889472 -or (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ine '788d8643464a01eb63640a2fd746f9ed23d106b5a901a35f88dc8cd40e446ac9'){throw 'MSI digest mismatch'}
-            $sig=Get-AuthenticodeSignature -LiteralPath $tmp
-            if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)'){throw 'Microsoft signature not confirmed'}
-            $failure=35
-            $proc=Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\msiexec.exe') -ArgumentList @('/i',('"'+$tmp+'"'),'ADDLOCAL=Server','/qn','/norestart') -Wait -PassThru
-            if($proc.ExitCode -in @(1641,3010)){$failure=32;throw 'Restart required'}
-            if($proc.ExitCode -ne 0){throw 'MSI install not completed'}
-        }finally{Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue}
-        $bin=Join-Path $env:ProgramFiles 'OpenSSH'
+    }
+    $failure=28
+    if($stageEmpty){
+        $backup=$ssh+'.f5-empty-'+[guid]::NewGuid().ToString('N')
+        StageEmptySsh $ssh $backup
+    }
+    if((Test-Path -LiteralPath $ssh) -or (Get-Service sshd -ErrorAction SilentlyContinue)){throw 'SSH installation changed'}
+    $failure=37
+    StageConfig $p $ip
+    $attempted=$true
+    if($p.useGitHubPackage -eq $true){
+        $failure=36
+        RegisterPackage $bin
+    }else{
+        $failure=if($state -eq 'Unknown'){39}else{31}
+        $result=InstallCapability $state
+        if($result -eq 'Restart'){$failure=32;throw 'Restart required'}
+        if($result -ne 'VerifyService'){throw 'Capability unavailable'}
     }
     $failure=36
-    for($i=0;$i -lt 10 -and -not (Get-Service sshd -ErrorAction SilentlyContinue);$i++){Start-Sleep -Milliseconds 500}
+    for($i=0;$i -lt 20 -and -not (Get-Service sshd -ErrorAction SilentlyContinue);$i++){Start-Sleep -Milliseconds 500}
     if(-not (ServiceMatches $bin)){throw 'Unconfirmed SSH service'}
     $installed=$true
     Set-Service sshd -StartupType Disabled
     Stop-Service sshd -ErrorAction Stop
-    $failure=38
-    DisableDefaults
     $failure=37
     NoLink $bin
     if(-not (StagedConfig $p $ip)){$failure=28;throw 'Unexpected server configuration'}
@@ -280,33 +406,25 @@ try{
     WriteConfig $p $ip $bin
     $pub=Join-Path $ssh 'ssh_host_ed25519_key.pub'
     NoLink $pub;ProtectFile $pub
-    $failure=38
-    ScopeRule $ip
-    $failure=37
     [IO.File]::WriteAllText($marker,(@{schema=1;machine=$env:COMPUTERNAME;ip=$ip;profile=$p;bin=$bin;serverHash=(Digest (Join-Path $bin 'sshd.exe'));hostHash=(Digest $pub)}|ConvertTo-Json -Depth 4 -Compress));ProtectFile $marker
     $failure=36
     Set-Service sshd -StartupType Automatic
-    Start-Service sshd
-    (Get-Service sshd -ErrorAction Stop).WaitForStatus('Running',[TimeSpan]::FromSeconds(10))
-    $failure=38
-    Remove-NetFirewallRule -Name $guard
+    StartVerified
 }catch{
     try{
         if($installed -and (ServiceMatches $bin)){Set-Service sshd -StartupType Disabled;Stop-Service sshd -ErrorAction SilentlyContinue}
-        # Only undo the guard created by this invocation before any server exists.
-        elseif(-not $attempted){Remove-NetFirewallRule -Name $guard}
-        elseif($failure -notin @(28,32) -and -not (Get-Service sshd -ErrorAction SilentlyContinue) -and
+        elseif($attempted -and $failure -notin @(28,32,36) -and -not (Get-Service sshd -ErrorAction SilentlyContinue) -and
                -not (Test-Path -LiteralPath (Join-Path $bin 'sshd.exe')) -and
                -not (Test-Path -LiteralPath (Join-Path $msiBin 'sshd.exe'))){
             if((StagedConfig $p $ip) -and [IO.Directory]::GetFileSystemEntries($ssh).Length -eq 1){
                 [IO.File]::Delete((Join-Path $ssh 'sshd_config'))
                 [IO.Directory]::Delete($ssh,$false)
-                Remove-NetFirewallRule -Name $guard
             }
         }
     }
     catch{exit 36}
     exit $failure
 }finally{
+    ClearStaging
     if($backup){FinishEmptySsh $ssh $backup}
 }

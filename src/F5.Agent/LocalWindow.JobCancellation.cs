@@ -33,6 +33,33 @@ internal sealed partial class LocalWindow {
         active=null;pending=null;testing=false;
     }
 
+    // Maintenance and UIA callbacks run on worker threads. Read the current
+    // permission on the UI thread, including after a dialog opens or a job ends.
+    bool LightingPermission(Func<bool> check)=>ReadPermission(check,lifetime.Token);
+    static bool ReadPermission(Func<bool> check,CancellationToken stop)=>!stop.IsCancellationRequested&&
+        Dispatcher.UIThread.Invoke(check,DispatcherPriority.Send,stop);
+
+    internal static void LightingPermissionSelfTest(){
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var layer=new InteractionLayer();
+        bool Allowed()=>ReadPermission(()=>!layer.IsVisible,limit.Token);
+        bool OnWorker(){
+            var read=Task.Run(Allowed);
+            while(!read.IsCompleted){
+                limit.Token.ThrowIfCancellationRequested();
+                Dispatcher.UIThread.RunJobs();
+                Thread.Sleep(1);
+            }
+            return read.GetAwaiter().GetResult();
+        }
+        if(!OnWorker())throw new Exception("Unexpected initial interaction");
+        layer.IsVisible=true;
+        if(OnWorker())throw new Exception("Stale interaction permission");
+        limit.Cancel();
+        if(Allowed())throw new Exception("Shutdown accepted");
+        Console.WriteLine("PASS: lighting permission from worker follows Avalonia visibility and shutdown");
+    }
+
     async Task<JobResult> RunRemoteJob(Job job,AgentJobControl control){
         try{
             if(control.Requested){
@@ -45,10 +72,13 @@ internal sealed partial class LocalWindow {
             if(!RemoteJob(job))return new("declined","Рабочий стол Windows недоступен или станция занята.");
             if(MaintenanceJobs.LightingSetup(job.Kind)){
                 if(job.Origin is not ("admin-api" or "telegram")||job.Color!=null)return new("declined","Настройка доступна только администратору.");
-                bool Allowed()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&
-                    DateTimeOffset.UtcNow<job.Created.AddMinutes(3);
+                bool Allowed()=>LightingPermission(()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen&&
+                    DateTimeOffset.UtcNow<job.Created.AddMinutes(3));
                 var outcome=await Task.Run(()=>LightingSetup.Run(job.Kind,Allowed,control.Token));
-                if(outcome.State=="completed"){checkHubAfter=default;checkColorsAfter=default;}
+                if(outcome.State=="completed"){
+                    if(job.Kind=="rgb-setup-ghub")HubStatus("ready",TimeSpan.FromMinutes(10));
+                    checkColorsAfter=default;
+                }
                 return outcome;
             }
             if(job.Kind=="device-test-local")return await RunPeripheralHealth(job,control.Token);
@@ -63,7 +93,8 @@ internal sealed partial class LocalWindow {
                 Open(url);return new("completed","Открыт официальный источник. Установка не выполнялась.");
             }
             var applied=await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
-                ()=>job.Origin is ("admin-api" or "telegram")&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen));
+                ()=>LightingPermission(()=>RemoteJob(job)&&job.Origin is ("admin-api" or "telegram")&&
+                    !localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen)));
             if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse")){
                 try{SavedLights().Remember(job,applied.Summary);}
                 catch(Exception e){WriteLog("RGB · "+e.Message);journal.Add("rgb-storage-failed",job.Id);}

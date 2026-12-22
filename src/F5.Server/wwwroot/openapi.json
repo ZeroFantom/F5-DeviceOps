@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.27",
-    "description": "REST API 1.1.27: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.28",
+    "description": "REST API 1.1.28: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -29730,6 +29730,10 @@
               }
             ]
           },
+          "gameRecoveryAvailable": {
+            "type": ["boolean", "null"],
+            "description": "Для ручной проверки игры агент подтвердил доступность рабочего стола и отсутствие обнаруженной игры. Старые агенты используют maintenanceIdle."
+          },
           "maintenanceIdle": {
             "type": "boolean",
             "default": false,
@@ -31579,7 +31583,8 @@
             "properties": {
               "adminUser": {"type": "string"},
               "publicKey": {"type": "string"},
-              "allowPreviewMsi": {"type": "boolean"}
+              "allowPreviewMsi": {"type": "boolean", "deprecated": true},
+              "useGitHubPackage": {"type": "boolean", "default": true}
             },
             "required": ["adminUser", "publicKey", "allowPreviewMsi"]
           },

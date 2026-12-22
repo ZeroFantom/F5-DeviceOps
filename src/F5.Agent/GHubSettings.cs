@@ -12,11 +12,15 @@ internal static partial class GHubSettings
     static Result Report(string? code) => code switch {
         "ready" => new(true, code, "G HUB настроен."),
         "applied" => new(true, code, "Управление подсветкой включено. Постоянный профиль отключён."),
-        "not-running" => new(false, code, "G HUB не запущен."),
+        "navigation" => new(false, code, "Окно G HUB найдено. Не удалось перейти в общие настройки."),
+        "lighting-missing" => new(false, code, "В общих настройках G HUB не найден переключатель игровой подсветки."),
+        "profile-missing" => new(false, code, "G HUB не показал однозначный список постоянных профилей."),
+        "lighting-uncertain" => new(false, code, "G HUB не подтвердил включение игровой подсветки."),
+        "profile-uncertain" => new(false, code, "G HUB не подтвердил выбор «Нет» для постоянного профиля."),
         "unverified" => new(false, code, "Не удалось подтвердить программу или подпись Logitech."),
         "hidden" => new(false, code, "После запроса запуска G HUB главное окно не появилось. Проверьте установку клиента."),
         "windows" => new(false, code, "G HUB показывает дополнительное окно или диалог. Проверьте его на станции."),
-        "unsupported" => new(false, code, "G HUB не предоставил доступ к обоим параметрам. Проверьте настройки приложения."),
+        "unsupported" => new(false, code, "Интерфейс этой версии G HUB не поддерживает запрошенное действие FlaUI."),
         "blocked" => new(false, code, "Нужен свободный рабочий стол Windows без игры."),
         _ => new(false, "uncertain", "Результат не подтверждён. Проверьте параметры G HUB.")
     };
@@ -24,7 +28,7 @@ internal static partial class GHubSettings
     static string App => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LGHUB","lghub.exe");
     static bool Same(string? a,string b) => string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
     static bool Title(string? name) {
-        var normalized=name?.Replace('\u00a0',' ').Replace('\u202f',' ');
+        var normalized=BannerText(name);
         return Same(normalized,"Logitech G HUB")||Same(normalized,"G HUB");
     }
 

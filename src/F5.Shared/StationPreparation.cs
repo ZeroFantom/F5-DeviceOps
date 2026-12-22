@@ -339,7 +339,7 @@ $r|ConvertTo-Json -Compress -Depth 4
         if(!Valid(failed)||!Valid(failed with{SshSetupIssue=null})||Valid(failed with{SshSetupIssue="exception text"})||
            Valid(failed with{SshPolicy="configured"})||Valid(failed with{SshPolicy="unknown"}))
             throw new Exception("Invalid SSH installation diagnostics");
-        foreach(var stage in new[]{1,27,28,31,32,33,34,35,36,37,38}){
+        foreach(var stage in new[]{1,27,28,31,32,33,34,35,36,37,38,39}){
             var error=new SshSetupException(stage);
             if(error.Code!=(stage is 27 or 28?stage:22)||!Valid(failed with{SshSetupIssue=error.Issue})||
                stage>=27&&error.Issue=="setup")throw new Exception("SSH install code classification");

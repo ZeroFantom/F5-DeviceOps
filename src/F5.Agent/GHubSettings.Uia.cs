@@ -20,7 +20,10 @@ internal static partial class GHubSettings
     static readonly string[] Yes=["Да","Yes"];
     static readonly string[] None=["Нет","Отсутствует","None"];
 
-    static bool Named(string? label,string[] labels)=>label is {Length:>0 and <=96}&&labels.Any(value=>Same(label.Trim(),value));
+    static bool Named(string? label,string[] labels){
+        var name=BannerText(label);
+        return name.Length>0&&labels.Any(value=>Same(name,value));
+    }
     static ConditionBase Labels(ConditionFactory cf,string[] labels)=>
         labels.Select(name=>(ConditionBase)cf.ByName(name,PropertyConditionFlags.IgnoreCase)).Aggregate((a,b)=>a.Or(b));
     static bool Available(AutomationElement e,int pid)=>e.Properties.ProcessId.ValueOrDefault==pid&&
@@ -29,28 +32,40 @@ internal static partial class GHubSettings
     {
         if(!Available(e,pid))return false;
         // A labelled drop-down may use its current selection for Name. Never export its value.
+        if(OptionLabel(e.Name,labels))return true;
         var text=e.Properties.LabeledBy.ValueOrDefault;
-        if(text!=null)return text.Properties.ProcessId.ValueOrDefault==pid&&text.ControlType==ControlType.Text&&OptionLabel(text.Name,labels);
-        return OptionLabel(e.Name,labels);
+        return text!=null&&text.Properties.ProcessId.ValueOrDefault==pid&&text.ControlType==ControlType.Text&&OptionLabel(text.Name,labels);
     }
     // G HUB may expose the option title and description as a single multiline name.
-    static bool OptionLabel(string? text,string[] labels)=>text is {Length:>0 and <=96}&&Named(text.ReplaceLineEndings(" ").TrimEnd('.'),labels);
+    static bool OptionLabel(string? text,string[] labels)=>Named(BannerText(text).TrimEnd('.'),labels);
 
-    static bool ProfileButton(string? name,string? css)=>name?.StartsWith("menu selected ",StringComparison.OrdinalIgnoreCase)==true&&
+    static bool ProfileButton(string? name,string? css)=>BannerText(name).StartsWith("menu selected ",StringComparison.OrdinalIgnoreCase)&&
         css?.Split(' ').Contains("settings-select")==true;
     static bool ProfileButton(AutomationElement e)=>e.ControlType==ControlType.Button&&e.Patterns.ExpandCollapse.IsSupported&&
         ProfileButton(e.Name,e.Properties.ClassName.ValueOrDefault);
-    sealed record Controls(AutomationElement Lighting,AutomationElement Profile);
-    static Controls? Locate(AutomationElement window,int pid)
+    // Chromium exposes offscreen settings and can recreate the entire document
+    // after a selection. Locate one control per fresh snapshot, never by position.
+    static AutomationElement? Locate(AutomationElement[] page,int pid,bool profile)
     {
-        var elements=window.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(ControlType.ComboBox)
-            .Or(cf.ByControlType(ControlType.CheckBox)).Or(cf.ByControlType(ControlType.Button))));
-        if(elements.Length>192)return null;
-        var lighting=elements.Where(e=>(e.ControlType==ControlType.ComboBox||e.Patterns.Toggle.IsSupported)&&Labelled(e,pid,Lighting)).ToArray();
-        var profile=elements.Where(e=>e.ControlType==ControlType.ComboBox&&Labelled(e,pid,Profile)).ToArray();
-        if(profile.Length==0&&window.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(ControlType.Text)).And(Labels(cf,Profile))).Count(e=>!e.IsOffscreen)==1)
-            profile=elements.Where(e=>Available(e,pid)&&ProfileButton(e)).ToArray();
-        return lighting.Length==1&&profile.Length==1 ? new(lighting[0],profile[0]) : null;
+        bool Candidate(AutomationElement e){
+            if(!e.IsEnabled||e.Properties.IsPassword.ValueOrDefault)return false;
+            if(e.ControlType==ControlType.ComboBox)return Labelled(e,pid,profile?Profile:Lighting);
+            if(profile)return ProfileButton(e);
+            return e.ControlType is ControlType.Button or ControlType.CheckBox&&e.Patterns.Toggle.IsSupported&&
+                (OptionLabel(e.Name,Lighting)||Labelled(e,pid,Lighting));
+        }
+        var matches=page.Where(Candidate).Take(2).ToArray();
+        if(matches.Length!=1)return null;
+        if(profile&&matches[0].ControlType==ControlType.Button&&
+           page.Count(e=>e.ControlType==ControlType.Text&&Named(e.Name,Profile))!=1)return null;
+        return matches[0];
+    }
+
+    static AutomationElement[] SettingsPage(AutomationElement root,int pid){
+        if(!Available(root,pid)||!Title(root.Name)||UpdateDialog(root)||!Automation.FreeWindowPolicy.SafeRoot(root,pid))return [];
+        var page=root.FindAllDescendants();
+        if(page.Length>512||page.Any(e=>!e.IsOffscreen&&(e.ControlType==ControlType.Window||UpdateDialog(e))))return [];
+        return page.Where(e=>e.Properties.ProcessId.ValueOrDefault==pid&&!e.Properties.IsPassword.ValueOrDefault).ToArray();
     }
 
     // The global gear can also be present on the settings page. Prefer its
@@ -67,19 +82,19 @@ internal static partial class GHubSettings
     static bool SettingsIcon(ControlType type,string? name,string? id)=>
         type==ControlType.ListItem&&id=="settings"&&Named(name,GeneralTitles);
     static bool SettingsIcon(AutomationElement e)=>SettingsIcon(e.ControlType,e.Name,e.Properties.AutomationId.ValueOrDefault);
-    static bool NavigateSettings(AutomationElement root,int pid,bool opened,Action guard,out bool general){
+    static bool NavigateSettings(AutomationElement[] page,int pid,bool opened,Action guard,out bool general){
         general=false;
-        var navigation=root.FindAllDescendants(cf=>cf.ByProcessId(pid).And(Labels(cf,
-            [..Settings,..Gear,..General,..GeneralTitles,..HomeLabels,..UpdatePages])));
-        if(navigation.Length>48)return false;
-        var visible=navigation.Where(e=>!e.IsOffscreen&&!e.Properties.IsPassword.ValueOrDefault).ToArray();
+        var visible=page.Where(e=>!e.IsOffscreen&&e.ControlType is ControlType.Text or ControlType.TabItem
+            or ControlType.ListItem or ControlType.Button or ControlType.Header).ToArray();
         // The global settings icon and the General page heading share the same label.
         var content=visible.Where(e=>!SettingsIcon(e)).ToArray();
         var labels=SettingsTarget(content.Select(e=>e.Name).ToArray(),opened);
         var targets=content.Where(e=>e.ControlType is ControlType.Button or ControlType.TabItem or ControlType.ListItem)
             .Where(e=>Named(e.Name,labels)).ToArray();
-        if(!opened&&labels.Length>0&&labels!=General&&targets.Length==0)
-            targets=visible.Where(SettingsIcon).ToArray();
+        if(!opened&&labels.Length>0&&labels!=General){
+            var gear=visible.Where(SettingsIcon).ToArray();
+            if(gear.Length!=0)targets=gear;
+        }
         if(targets.Length!=1)return false;
         var target=targets[0];
         general=Named(target.Name,General);
@@ -99,9 +114,10 @@ internal static partial class GHubSettings
     // Only accept a unique actionable None that appeared after opening this menu.
     static AutomationElement[] NoneOptions(AutomationElement root,int pid){
         var matches=new List<AutomationElement>();
-        foreach(var label in root.FindAllDescendants(cf=>cf.ByProcessId(pid).And(Labels(cf,None)))){
+        var walker=root.Automation.TreeWalkerFactory.GetRawViewWalker();
+        foreach(var label in SettingsPage(root,pid).Where(e=>!e.IsOffscreen&&Named(e.Name,None))){
             var node=label;
-            for(int depth=0;depth<4&&node!=null&&Available(node,pid)&&Named(node.Name,None);depth++,node=node.Parent){
+            for(int depth=0;depth<4&&node!=null&&Available(node,pid)&&Named(node.Name,None);depth++,node=walker.GetParent(node)){
                 if(!node.Patterns.SelectionItem.IsSupported&&!node.Patterns.Invoke.IsSupported)continue;
                 if(!matches.Any(item=>item.Equals(node)))matches.Add(node);
                 break;
@@ -116,6 +132,7 @@ internal static partial class GHubSettings
         var popup=box.Patterns.ExpandCollapse.Pattern;
         if(popup.ExpandCollapseState.Value!=ExpandCollapseState.Collapsed||NoneOptions(root,pid).Length!=0)return false;
         guard();
+        bool selected=false;
         popup.Expand();
         try{
             Thread.Sleep(2000);
@@ -130,12 +147,13 @@ internal static partial class GHubSettings
                 if(!Available(option,pid)||!Named(option.Name,None))return false;
                 if(option.Patterns.SelectionItem.IsSupported)option.Patterns.SelectionItem.Pattern.Select();
                 else option.Patterns.Invoke.Pattern.Invoke();
+                selected=true;
                 Thread.Sleep(2000);
                 return true; // Caller re-reads the new settings button.
             }
             return false;
         }finally{
-            if(popup.ExpandCollapseState.Value==ExpandCollapseState.Expanded){guard();popup.Collapse();}
+            if(!selected&&popup.ExpandCollapseState.Value==ExpandCollapseState.Expanded){guard();popup.Collapse();}
         }
     }
 
@@ -187,17 +205,15 @@ internal static partial class GHubSettings
         guard();
         if(!Labelled(control,pid,Lighting)||toggle.ToggleState.Value!=ToggleState.Off)throw new Automation.UiaSupport.UnsupportedOperation();
         toggle.Toggle();
-        for(int i=0;i<6;i++){
-            Thread.Sleep(350);
-            if(toggle.ToggleState.Value==ToggleState.On)return true;
-        }
-        return false;
+        Thread.Sleep(2000);
+        return true; // Read back on the refreshed document, never on a detached button.
     }
 
     // Always invoked inside the isolated lighting worker. At most one mutation per option.
     internal static string Configure(int pid,long started,IntPtr hwnd,Func<bool> allowed,CancellationToken ct)
     {
         bool changed=false;
+        string stage="navigation";
         try{
             using var self=Process.GetCurrentProcess();
             using var app=Process.GetProcessById(pid);
@@ -208,51 +224,80 @@ internal static partial class GHubSettings
             }
             Guard();
             using var automation=new UIA3Automation();
-            var root=automation.FromHandle(hwnd);
-            if(!Available(root,pid)||!Title(root.Name)||UpdateDialog(root)||!Automation.FreeWindowPolicy.SafeRoot(root,pid))return "unsupported";
-            var pair=Locate(root,pid);
-            // The splash and the final page can share the same HWND.
-            var wait=Stopwatch.StartNew();
+            var total=Stopwatch.StartNew();
             int moves=0;
-            while(pair==null&&wait.Elapsed<TimeSpan.FromSeconds(moves==0?40:15)){
-                Guard();
-                if(moves<2&&NavigateSettings(root,pid,moves>0,Guard,out bool general)){
-                    moves=general?2:moves+1;
-                    wait.Restart();
-                    Thread.Sleep(2000);
-                }else Thread.Sleep(500);
-                Guard();
-                pair=Locate(root,pid);
+            (AutomationElement Root,AutomationElement Control)? Find(bool profile,bool navigate=false){
+                var wait=Stopwatch.StartNew();
+                bool scrolled=false;
+                while(total.Elapsed<TimeSpan.FromSeconds(55)&&wait.Elapsed<TimeSpan.FromSeconds(navigate&&moves==0?30:10)){
+                    Guard();
+                    var root=automation.FromHandle(hwnd);
+                    var page=SettingsPage(root,pid);
+                    var control=Locate(page,pid,profile);
+                    if(control!=null){
+                        if(Available(control,pid))return (root,control);
+                        if(!scrolled&&control.Patterns.ScrollItem.IsSupported){
+                            Guard();
+                            scrolled=true;
+                            control.Patterns.ScrollItem.Pattern.ScrollIntoView();
+                            Thread.Sleep(500);
+                            continue;
+                        }
+                    }
+                    if(navigate&&moves<2&&control==null&&NavigateSettings(page,pid,moves>0,Guard,out bool general)){
+                        moves=general?2:moves+1;
+                        wait.Restart();
+                        Thread.Sleep(2000);
+                    }else Thread.Sleep(400);
+                }
+                return null;
             }
-            if(pair==null)return "unsupported";
-            Controls Current(){
-                Guard();
-                return Locate(root,pid)??throw new Automation.UiaSupport.UnsupportedOperation();
-            }
-            bool light=Enabled(pair.Lighting,pid,false,Guard);
-            bool none=PersistentProfile(root,Current().Profile,pid,false,Guard);
+            var light=Find(false,true);
+            if(light==null)return moves==0?"navigation":"lighting-missing";
+            stage="lighting-missing";
+            bool enabled=Enabled(light.Value.Control,pid,false,Guard);
+            stage="profile-missing";
+            var profile=Find(true);
+            if(profile==null)return stage;
+            bool none=PersistentProfile(profile.Value.Root,profile.Value.Control,pid,false,Guard);
             Guard();
-            if(light&&none)return "ready";
+            if(enabled&&none)return "ready";
+            if(!enabled){
+                stage="lighting-uncertain";
+                light=Find(false);
+                if(light==null)return "lighting-missing";
+                changed=true;
+                if(!Enabled(light.Value.Control,pid,true,Guard))return stage;
+                light=Find(false);
+                if(light==null||!Enabled(light.Value.Control,pid,false,Guard))return stage;
+            }
             if(!none){
+                stage="profile-uncertain";
+                profile=Find(true);
+                if(profile==null)return "profile-missing";
                 changed=true;
-                if(!PersistentProfile(root,Current().Profile,pid,true,Guard))return "uncertain";
+                if(!PersistentProfile(profile.Value.Root,profile.Value.Control,pid,true,Guard))return stage;
             }
-            if(!light){
-                changed=true;
-                if(!Enabled(Current().Lighting,pid,true,Guard))return "uncertain";
-            }
-            if(!Enabled(Current().Lighting,pid,false,Guard)||!PersistentProfile(root,Current().Profile,pid,false,Guard))return "uncertain";
+            stage="profile-uncertain";
+            profile=Find(true);
+            if(profile==null||!PersistentProfile(profile.Value.Root,profile.Value.Control,pid,false,Guard))return stage;
+            stage="lighting-uncertain";
+            light=Find(false);
+            if(light==null||!Enabled(light.Value.Control,pid,false,Guard))return stage;
             Guard();
             return "applied";
         }
-        catch(OperationCanceledException){return changed?"uncertain":"blocked";}
-        catch{return changed?"uncertain":"unsupported";}
+        catch(OperationCanceledException){return changed?stage:"blocked";}
+        catch{return stage;}
     }
 
     internal static void SelfTest()
     {
         UpdateSelfTest();
-        if(!OptionLabel("Управление игровой подсветкой.",Lighting)||!ProfileButton("menu selected Нет","dls-select settings-select")||
+        if(!OptionLabel(" Управление\u00a0игровой  подсветкой. ",Lighting)||
+           !ProfileButton("menu selected По умолчанию","dls-select dls-select--filled settings-select")||
+           ProfileButton("Список языков","dls-select settings-select")||
+           !OptionLabel("Управление игровой подсветкой.",Lighting)||!ProfileButton("menu selected Нет","dls-select settings-select")||
            ProfileButton("menu selected Нет","ProfilesSelect")||!Title("Logitech\u00a0G\u00a0HUB")||!SettingsIcon(ControlType.ListItem,"Общие настройки","settings")||
            SettingsIcon(ControlType.Text,"Общие настройки","settings")||SettingsIcon(ControlType.ListItem,"Общие настройки","home")||
            !Title("Logitech G HUB")||Title("Logitech G HUB Installer")||Title("G HUB Settings - Web")||

@@ -9,7 +9,8 @@ public record InstallerReply(bool Finished,string Detail);
 public static class InstallerProtocol {
     // A native G HUB check is bound to the installed, signed executable instead of a downloaded installer.
     public static bool GHubClient(InstallerRequest r)=>r.Kind=="update-ghub"&&r.BeforeVersion!=null;
-    public static bool GHubResult(string? code)=>code is "download" or "install" or "current" or "not-running" or
+    public static bool GHubResult(string? code)=>code is "download" or "install" or "current" or "checked" or
+        "navigation" or "updates-tab" or "updates-page" or "check-timeout" or "not-running" or
         "unverified" or "hidden" or "blocked" or "locked" or "game" or "windows" or "changed" or "ambiguous" or "timeout" or "unsupported" or "uncertain";
     public static bool Valid(InstallerRequest? r){
         if(r==null||!Guid.TryParseExact(r.Id,"N",out _)||r.Kind==null||!CentralAssets.KindValid(r.Kind)||

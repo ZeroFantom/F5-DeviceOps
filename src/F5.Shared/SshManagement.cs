@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 namespace F5.Shared;
-public record SshProfile(string AdminUser,string PublicKey,bool AllowPreviewMsi=true);
+public record SshProfile(string AdminUser,string PublicKey,bool AllowPreviewMsi=false,bool UseGitHubPackage=true);
 public record ManagementAddress(string? Address,SshProfile? Ssh=null);
 public static class SshManagement {
     public static bool PrivateIp(string? s){if(s==null||!IPAddress.TryParse(s,out var ip)||ip.AddressFamily!=AddressFamily.InterNetwork||ip.ToString()!=s)return false;var b=ip.GetAddressBytes();return b[0]==10||b[0]==172&&b[1]>=16&&b[1]<=31||b[0]==192&&b[1]==168;}

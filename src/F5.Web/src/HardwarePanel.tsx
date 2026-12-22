@@ -93,8 +93,10 @@ function BoardGuide({report:r}:{report:Preparation}){
 const serviceLabels:Record<string,string>={running:'Работает',stopped:'Остановлена','not-detected':'Не обнаружена',other:'Другое состояние'};
 const policyLabels:Record<string,string>={configured:'Применена','not-requested':'Не запрашивалась'};
 const setupIssues:Record<string,string>={
- account:'Не подтверждён локальный администратор',conflict:'Конфликт настроек SSH или порта 22',capability:'Установка OpenSSH Server не подтверждена',
+ account:'Не подтверждён локальный администратор',conflict:'Конфликт настроек SSH или порта 22',capability:'Установка компонента Windows не подтверждена',
+ unlisted:'Компонент OpenSSH Server не найден в каталоге Windows',
  restart:'Windows запросила перезагрузку',download:'Ошибка загрузки OpenSSH',verification:'Не удалось проверить пакет OpenSSH',
+ rollback:'Возвращена предыдущая версия OpenSSH','rollback-failed':'Проверьте службу после отката',
  msi:'Сбой Windows Installer',service:'Состояние службы не подтверждено',config:'Сбой настройки OpenSSH или ключей',
  firewall:'Правила брандмауэра не подтверждены',timeout:'Истекло время установки',setup:'Ошибка установки'
 };
@@ -138,10 +140,12 @@ function PreparationOverview({sample,id,canRecheck,onRecheck,notice,...props}:Pa
     <div><dt>Политика SSH при установке</dt><dd data-tone={policyFailed?'warn':''}>{policyText}</dd></div>
    </dl>
    {(missing||stopped||policyFailed&&latest===original)&&<p className="prep-warning">{missing?
+    original?.sshSetupIssue==='unlisted'||original?.sshSetupIssue==='capability'?
+     'Проверьте доступ Windows к источнику компонентов. В разделе «Развёртывание» можно выбрать пакет Microsoft с GitHub. После этого повторите настройку OpenSSH на станции.':
     original?.sshSetupIssue==='firewall'?
-     'Проверьте доступ к правилам брандмауэра Windows и повторите настройку OpenSSH в обслуживании станции. Включать профили не требуется.':
+     'Повторите настройку OpenSSH в обслуживании обновлённой станции. F5 больше не обращается к правилам брандмауэра.':
     original?.sshSetupIssue==='conflict'?
-     'При установке F5 обнаружил следы OpenSSH. Проверьте папку C:\\ProgramData\\ssh, файлы sshd.exe и правила SSH. Не удаляйте ключи. Для повторной установки откройте «Обслуживание станции → Игровой ПК → Повторить настройку OpenSSH» в обновлённом Agent.':
+     'При установке F5 обнаружил следы OpenSSH. Проверьте папку C:\\ProgramData\\ssh, файлы sshd.exe и занятость порта 22. Не удаляйте ключи. Для повторной установки откройте «Обслуживание станции → Игровой ПК → Повторить настройку OpenSSH» в обновлённом Agent.':
      'Проверьте установку OpenSSH Server в Windows. Состояние ключей проверяется отдельно.':
     stopped?'Проверьте запуск службы OpenSSH Server в Windows.':'Проверьте применение политики OpenSSH при установке и результат входа.'}</p>}
   </>}

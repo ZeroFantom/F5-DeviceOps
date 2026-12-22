@@ -69,7 +69,8 @@ sealed class UsageCollector {
             var frameKey=!idle&&foreground!=null&&UsageCatalog.Game(foreground)!=null&&resources.TryGetValue(foreground,out var front)?front.Keys.FirstOrDefault(k=>k.Pid==(int)foregroundPid):default;
             var frame=frames.Poll(frameKey.Pid>0?foreground:null,frameKey);
             return new(run,currentSequence,selected.ToArray(),idle?null:foreground,idle,measurements,map,match,frame,
-                MaintenanceIdle:observed&&idle&&!gameObserved);
+                MaintenanceIdle:observed&&idle&&!gameObserved,
+                GameRecoveryAvailable:observed&&!gameObserved&&F5.AgentInternal.Automation.Program.DesktopReady());
         }catch{
             // Never bridge an unknown observation interval using cached counters.
             previous.Clear();

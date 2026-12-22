@@ -4,14 +4,13 @@ using System.Security.Cryptography;
 using System.Text;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
-using FlaUI.Core.Conditions;
 using FlaUI.UIA3;
 
 namespace F5.AgentInternal;
 
 internal static partial class GHubSettings
 {
-    enum UpdateStep { Wait, Settings, Updates, Check, Download, Install, Current, Ambiguous }
+    enum UpdateStep { Wait, Settings, Updates, Check, Checked, Download, Install, Current, Ambiguous }
     static readonly string[] UpdatePages=["Обновления","Обновления G HUB","Обновления приложения","Обновления ПО",
         "Updates","Application updates","G HUB updates","Software updates"];
     static readonly string[] SoftwareLabels=["Текущая версия программного обеспечения","Текущая версия ПО","Версия G HUB",
@@ -49,7 +48,8 @@ internal static partial class GHubSettings
 
     static bool SoftwareVersion(string? label)
     {
-        if(label is not {Length:>0 and <=96})return false;
+        label=BannerText(label);
+        if(label.Length==0)return false;
         foreach(var prefix in SoftwareLabels){
             if(!label.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))continue;
             var suffix=label[prefix.Length..];
@@ -88,6 +88,15 @@ internal static partial class GHubSettings
         return matches.Count(step=>step==next) switch { 0=>UpdateStep.Wait,1=>next,_=>UpdateStep.Ambiguous };
     }
 
+    static string? CheckOutcome(UpdateStep step,bool settings,bool updates,bool checkedOnce,TimeSpan elapsed){
+        if(checkedOnce){
+            if(step==UpdateStep.Checked&&elapsed>=TimeSpan.FromSeconds(20))return "checked";
+            return elapsed>=TimeSpan.FromSeconds(45)?"check-timeout":null;
+        }
+        if(elapsed<TimeSpan.FromSeconds(settings||updates?20:45))return null;
+        return updates?"updates-page":settings?"updates-tab":"navigation";
+    }
+
     // Restore only the main vendor window.
     static bool MinimizedMain(IntPtr hwnd)
     {
@@ -104,16 +113,17 @@ internal static partial class GHubSettings
     {
         Process? client=null;
         IntPtr handle=IntPtr.Zero;
-        bool blocked=false;int count=0,visible=0;
+        bool blocked=false;int visible=0;
         if(!EnumWindows((h,_)=>{
             if(GetWindowThreadProcessId(h,out var pid)!=0&&clients.TryGetValue((int)pid,out var p)){
+                // A tray host can retain several empty, hidden Chromium frames.
+                // Ask the signed client to open its UI instead of binding a stale HWND.
+                if(!IsWindowVisible(h))return true;
                 if(MainWindow(h,p.Id)||MinimizedMain(h)){
-                    count++;
-                    if(IsWindowVisible(h))visible++;
-                    else if(visible!=0)return true;
+                    visible++;
                     client=p;
                     handle=h;
-                }else if(IsWindowVisible(h)){
+                }else{
                     // Ignore only empty infrastructure windows and unowned tool overlays.
                     // A second application window or an owned dialog still blocks input.
                     if(!GetClientRect(h,out var size)||ObstructsClient(GetWindow(h,4)!=IntPtr.Zero,
@@ -122,7 +132,7 @@ internal static partial class GHubSettings
             }
             return true;
         },IntPtr.Zero))blocked=true;
-        return (client,handle,blocked||visible>1||visible==0&&count>1);
+        return (client,handle,blocked||visible>1);
     }
 
     static bool UpdateDialog(AutomationElement e)=>e.Properties.IsDialog.ValueOrDefault||
@@ -133,16 +143,10 @@ internal static partial class GHubSettings
         if(!Available(root,pid)||!Title(root.Name)||UpdateDialog(root)||!Automation.FreeWindowPolicy.SafeRoot(root,pid))
             return (UpdateStep.Ambiguous,null);
 
-        ConditionBase VersionLabels(ConditionFactory cf)=>SoftwareLabels.Select(name=>(ConditionBase)
-            cf.ByName(name,PropertyConditionFlags.IgnoreCase|PropertyConditionFlags.MatchSubstring)).Aggregate((a,b)=>a.Or(b));
-        var controls=root.FindAllDescendants(cf=>cf.ByControlType(ControlType.Window).Or(cf.ByControlType(ControlType.Custom))
-            .Or(cf.ByControlType(ControlType.Group)).Or(cf.ByControlType(ControlType.Pane))
-            .Or(cf.ByControlType(ControlType.Button)).Or(cf.ByControlType(ControlType.TabItem))
-            .Or(cf.ByControlType(ControlType.ListItem)).Or(cf.ByControlType(ControlType.CheckBox))
-            .Or(cf.ByControlType(ControlType.RadioButton))
-            .Or(cf.ByControlType(ControlType.Text).Or(cf.ByControlType(ControlType.Header))
-                .And(Labels(cf,[..Settings,..GeneralTitles,..UpToDate,..DownloadOffers,..InstallOffers]).Or(VersionLabels(cf)))));
-        if(controls.Length>256)return (UpdateStep.Ambiguous,null);
+        // Match normalized labels locally. Chromium does not consistently support
+        // substring conditions, and can expose the version on a Group instead of Text.
+        var controls=root.FindAllDescendants();
+        if(controls.Length>512)return (UpdateStep.Ambiguous,null);
         var matches=new List<(UpdateStep Step,AutomationElement Target)>();
         List<AutomationElement> offers=[],defer=[],buttons=[];
         bool appScope=false; // Re-establish from the current view, never from a previous click.
@@ -150,10 +154,15 @@ internal static partial class GHubSettings
             if(e.IsOffscreen)continue;
             var type=e.ControlType;
             if(type==ControlType.Window||UpdateDialog(e))return (UpdateStep.Ambiguous,null);
-            if(type is ControlType.Group or ControlType.Pane or ControlType.Custom)continue;
+            if(type is not (ControlType.Group or ControlType.Button or ControlType.TabItem or ControlType.ListItem
+                or ControlType.CheckBox or ControlType.RadioButton or ControlType.Text or ControlType.Header))continue;
             if(e.Properties.ProcessId.ValueOrDefault!=pid||e.Properties.IsPassword.ValueOrDefault)return (UpdateStep.Ambiguous,null);
             var name=e.Name;
             if(Automation.InstallerConsent.Required(name,Automation.UiaSupport.OptionalId(e)))return (UpdateStep.Ambiguous,null);
+            if(type==ControlType.Group){
+                appScope|=SoftwareVersion(name)||Automation.UiaSupport.OptionalId(e)=="settings-updates-app-version";
+                continue;
+            }
             if(type is ControlType.Text or ControlType.Header){
                 if(Named(name,DownloadOffers)||Named(name,InstallOffers))offers.Add(e);
                 appScope|=SoftwareVersion(name)||Named(name,UpToDate);
@@ -161,7 +170,7 @@ internal static partial class GHubSettings
             }
             if(!e.IsEnabled)continue;
             if(type==ControlType.Button&&!e.Patterns.Toggle.IsSupported){
-                if(!checkedOnce&&!downloaded&&CheckButton(name,e.Properties.AutomationId.ValueOrDefault))matches.Add((UpdateStep.Check,e));
+                if(!downloaded&&CheckButton(name,e.Properties.AutomationId.ValueOrDefault))matches.Add((UpdateStep.Check,e));
                 if(BannerAction(name)!=UpdateStep.Wait)buttons.Add(e);
                 if(Named(BannerText(name),["Позже","Later","Установить позже","Install later"]))defer.Add(e);
             }
@@ -183,7 +192,8 @@ internal static partial class GHubSettings
             return (action,action==UpdateStep.Wait?null:button);
         }
         var next=NextUpdate(matches.Select(m=>m.Step).ToArray(),settings,updates,downloaded,appScope);
-        if(next==UpdateStep.Wait&&appScope&&matches.Count(m=>m.Step==UpdateStep.Check)==1)next=UpdateStep.Check;
+        if(next==UpdateStep.Wait&&appScope&&matches.Count(m=>m.Step==UpdateStep.Check)==1&&buttons.Count==0)
+            next=checkedOnce?UpdateStep.Checked:UpdateStep.Check;
         return (next,matches.FirstOrDefault(m=>m.Step==next).Target);
     }
 
@@ -243,7 +253,7 @@ internal static partial class GHubSettings
                     await Task.Delay(100,token).ConfigureAwait(false);
                 if(!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))return "hidden";
                 LightingSetup.Activate(hwnd,Ready);
-                failure="unsupported";
+                failure="navigation";
                 using var automation=new UIA3Automation();
                 bool settings=false,updates=false,checkedOnce=false;
                 var watch=Stopwatch.StartNew();
@@ -258,8 +268,8 @@ internal static partial class GHubSettings
                         continue;
                     }
                     if(step==UpdateStep.Current)return "current";
-                    if(step==UpdateStep.Wait||step==UpdateStep.Settings&&watch.Elapsed<TimeSpan.FromSeconds(4)){
-                        if(sent==null&&watch.Elapsed>TimeSpan.FromSeconds(settings||updates?15:45))return "unsupported";
+                    if(step is UpdateStep.Wait or UpdateStep.Checked||step==UpdateStep.Settings&&watch.Elapsed<TimeSpan.FromSeconds(4)){
+                        if(sent==null&&CheckOutcome(step,settings,updates,checkedOnce,watch.Elapsed) is {} outcome)return outcome;
                         await Task.Delay(sent==null?250:800,token).ConfigureAwait(false);
                         continue;
                     }
@@ -302,7 +312,8 @@ internal static partial class GHubSettings
                     checkedOnce|=step==UpdateStep.Check;
                     settings|=step==UpdateStep.Settings;
                     updates|=step==UpdateStep.Updates;
-                    failure="unsupported";
+                    failure=checkedOnce?"check-timeout":updates?"updates-page":settings?"updates-tab":"navigation";
+                    if(step==UpdateStep.Check)progress("G HUB · проверка запрошена. Ожидаем ответ приложения.");
                     watch.Restart();
                     await Task.Delay(2000,token).ConfigureAwait(false);
                 }
@@ -320,6 +331,13 @@ internal static partial class GHubSettings
     static void UpdateSelfTest()
     {
         VendorWindow.SelfTest();
+        if(CheckOutcome(UpdateStep.Checked,true,true,true,TimeSpan.FromSeconds(8))!=null||
+           CheckOutcome(UpdateStep.Checked,true,true,true,TimeSpan.FromSeconds(21))!="checked"||
+           CheckOutcome(UpdateStep.Wait,true,true,true,TimeSpan.FromSeconds(46))!="check-timeout"||
+           CheckOutcome(UpdateStep.Wait,true,true,false,TimeSpan.FromSeconds(25))!="updates-page"||
+           !SoftwareVersion("Текущая версия программного обеспечения 2026.8.1050085")||
+           !CheckButton("ПРОВЕРИТЬ, ЕСТЬ ЛИ\r\nОБНОВЛЕНИЯ","settings-updates-check"))
+            throw new Exception("G HUB check confirmation boundaries");
         if(ObstructsClient(false,true,true,64,64)||ObstructsClient(false,true,false,0,0)||
            !ObstructsClient(true,true,true,20,20)||!ObstructsClient(false,true,false,600,400)||
            !ObstructsClient(false,false,false,0,0))throw new Exception("G HUB helper window classification");

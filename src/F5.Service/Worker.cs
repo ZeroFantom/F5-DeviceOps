@@ -130,9 +130,9 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                     try{webReport=WebsitePolicyAgent.Apply(policy);webChecked=DateTimeOffset.UtcNow;}
                     catch(Exception policyError){webChecked=DateTimeOffset.UtcNow;log.LogWarning("Website policy apply: {Type}",policyError.GetType().Name);}
                 }
-                if(repairPending&&active==null&&!migrationPaused&&data.Job==null){
+                if(active==null&&!migrationPaused&&data.Job==null&&u.Scheme=="https"&&!cfg.AllowInsecureLab){
                     try{
-                        if(repair.Claim()){
+                        if((repairPending||repair.SetupCommitted())&&repair.Claim()){
                             repairPending=false;
                             Volatile.Write(ref maintenanceActive,1);
                             sshRepair=Task.Run(async()=>{try{await repair.Run(u,cfg,journal,log,stoppingToken);}finally{Wake();}});

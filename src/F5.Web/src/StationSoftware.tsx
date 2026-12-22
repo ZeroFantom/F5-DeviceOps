@@ -20,7 +20,7 @@ interface GameDiagnostic {key:string;name:string;state:string;label:string;evide
 interface AntiCheat {key:string;state:string}
 const maintenanceReasons:Record<string,string>={
  service:'Нет связи со службой F5',agent:'Агент не в сети',unsupported:'Обновите агент для проверки игр',
- busy:'ПК выполняет другое задание',unknown:'Ожидаем данные об активности ПК',idle:'Нужно две минуты бездействия на ПК',
+ busy:'ПК выполняет другое задание',unknown:'Ожидаем данные об активности ПК',idle:'Агент не подтвердил доступ к рабочему столу. Проверьте блокировку Windows и версию агента',
  review:'Ожидает подтверждения',game:'На ПК запущена игра'
 };
 interface GameMaintenance {reason?:string|null;mode:string;windowUntil?:string|null;activity:string;ready:boolean;sessionState:string;reviewPending?:boolean}
