@@ -167,6 +167,14 @@ internal static class LightingSetup {
         if(result=="board-only")return $"MSI Center · MB · {color}. Память исключена настройками или зарезервирована для FURY CTRL.";
         if(result=="board-absent")return $"MSI Center · MB · {color}. Вкладка DRAM отсутствует.";
         if(result=="board-incomplete")throw new InvalidOperationException($"MSI Center · MB · {color} применён. Память DRAM не подтверждена.");
+        string? navigation=result switch{
+            "empty-tree" when MaintenanceJobs.MsiBackground(targetKind)=>"Windows не показывает элементы свёрнутого окна. Оставьте MSI Center развёрнутым на другом виртуальном рабочем столе или выберите видимый режим.",
+            "empty-tree" or "navigation"=>"В окне MSI Center не найдены элементы навигации.",
+            "features" or "module"=>"Не удалось открыть «Функции → Mystic Light». Проверьте установку модуля.",
+            "tabs"=>"В Mystic Light после выбора профиля не появились кнопки устройств.",
+            _=>null
+        };
+        if(navigation!=null)throw new InvalidOperationException(navigation);
         if(MaintenanceJobs.MsiBackground(targetKind)&&result is not ("board-locked" or "memory-locked" or "absent"))
             throw new InvalidOperationException(result switch{
                 "background-missing"=>"Фоновый режим требует запущенный MSI Center. Запустите и сверните приложение.",

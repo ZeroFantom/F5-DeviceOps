@@ -17,8 +17,11 @@ internal static partial class MsiSettings {
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr hwnd,out ClientBounds bounds);
     [StructLayout(LayoutKind.Sequential)] struct ClientBounds {public int Left,Top,Right,Bottom;}
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr hwnd,uint msg,IntPtr keys,IntPtr position);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out int flags,int size);
+    // Windows shell cloaks windows on inactive virtual desktops. Never switch desktops.
+    static bool ShellHidden(IntPtr hwnd)=>DwmGetWindowAttribute(hwnd,14,out var flags,sizeof(int))==0&&(flags&2)!=0;
     internal static bool BackgroundWindow(IntPtr hwnd,int pid)=>GuestAppPilot.MsiWindow(hwnd,pid)&&
-        GetForegroundWindow()!=hwnd&&(!IsWindowVisible(hwnd)||IsIconic(hwnd));
+        GetForegroundWindow()!=hwnd&&(!IsWindowVisible(hwnd)||IsIconic(hwnd)||ShellHidden(hwnd));
 
     // Only the two device buttons in the verified DCv2 client area. Never inject global input here.
     static bool SelectInBackground(AutomationElement root,AutomationElement button,int pid,Action guard){

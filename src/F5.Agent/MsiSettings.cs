@@ -79,21 +79,21 @@ internal static partial class MsiSettings {
                 return "ready";
             }
             bool Wait(Func<bool> ready){
-                for(int i=0;i<24;i++){Guard();if(ready())return true;Thread.Sleep(500);}
+                for(int i=0;i<24;i++){Guard();root=automation.FromHandle(hwnd);if(ready())return true;Thread.Sleep(500);}
                 return false;
             }
             string[] features=["Функции","Features"];
-            if(!Wait(()=>Find(Master,true)!=null||Find(features,false)!=null))return "main";
+            if(!Wait(()=>Find(Master,true)!=null||Find(features,false)!=null))
+                return root.FindFirstDescendant(cf=>cf.ByProcessId(pid))==null?"empty-tree":"navigation";
             if(Find(Master,true)==null){
-                Navigate(features);
-                Wait(()=>Find(Master,true)!=null||Find(["Mystic Light"],false)!=null);
-                if(Find(Master,true)==null)Navigate(["Mystic Light"]);
-                if(!Wait(()=>Find(Master,true)!=null))return "main";
+                if(!Navigate(features)||!Wait(()=>Find(Master,true)!=null||Find(["Mystic Light"],false)!=null))return "features";
+                if(Find(Master,true)==null&&!Navigate(["Mystic Light"]))return "features";
+                if(!Wait(()=>Find(Master,true)!=null))return "module";
             }
             if(color!=null){
                 if(Find(Master,true)?.Patterns.Toggle.Pattern.ToggleState.Value!=ToggleState.On)return "main";
-                if(Find(["Switch motherboard setting"],true)==null&&Find(["Switch DRAM setting"],true)==null)
-                    Navigate(["Profile 1","Профиль 1"]);
+                bool TabsReady()=>Find(["Switch motherboard setting"],true)!=null||Find(["Switch DRAM setting"],true)!=null;
+                if(!TabsReady()&&(!Navigate(["Profile 1","Профиль 1"])||!Wait(TabsReady)))return "tabs";
                 if(targetKind==MaintenanceJobs.MsiRam){
                     if(!Lighting.MsiMemoryAllowed())return "memory-locked";
                     var ram=ApplyColor(root,pid,color,Guard,background,true);
