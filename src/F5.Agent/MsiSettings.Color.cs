@@ -65,7 +65,9 @@ internal static partial class MsiSettings {
         }
 
         string[] all=["SELECT ALL","Выбрать все","Все"];
-        if(!Choose("ComboBox_Device",all,true))return "profile";
+        // On DRAM the device is a fixed model label (e.g. FURY Beast DDR5 RGB).
+        // SELECT ALL is a motherboard-only selector.
+        if(!memory&&!Choose("ComboBox_Device",all,true))return "profile";
         if(!Choose("ComboBox_Style",Steady,true))return "style";
         var channels=new[]{"Text_ColorR","Text_ColorG","Text_ColorB"};
         var values=Convert.FromHexString(hex[1..]).Select(v=>v.ToString(CultureInfo.InvariantCulture)).ToArray();
@@ -73,7 +75,7 @@ internal static partial class MsiSettings {
             var field=One(ControlType.Edit,channels[index]);
             return field!=null&&field.IsEnabled&&field.Patterns.Value.IsSupported&&!field.Patterns.Value.Pattern.IsReadOnly.Value?field:null;
         }
-        bool Matches()=>OnDevice()&&GlobalOn()&&Choose("ComboBox_Device",all,false)&&Choose("ComboBox_Style",Steady,false)&&
+        bool Matches()=>OnDevice()&&GlobalOn()&&(memory||Choose("ComboBox_Device",all,false))&&Choose("ComboBox_Style",Steady,false)&&
             Enumerable.Range(0,3).All(i=>Field(i)?.Patterns.Value.Pattern.Value.Value==values[i]);
         if(Enumerable.Range(0,3).Any(i=>Field(i)==null))return "fields";
         for(int i=0;i<3;i++){

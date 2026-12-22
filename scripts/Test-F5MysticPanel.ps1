@@ -79,7 +79,7 @@ if ($Dram) {
 }
 $all=@('SELECT ALL','Выбрать все','Все')
 $steady=@('Постоянное свечение','Steady','Static','No animation','NoAnimation','Steady On')
-$device=Test-MsiOption 'ComboBox_Device' $all
+$device=$Dram -or (Test-MsiOption 'ComboBox_Device' $all)
 $style=Test-MsiOption 'ComboBox_Style' $steady
 if (!$device -or !$style) {throw 'Select LED > SELECT ALL and style > steady manually, then retry.'}
 $values=@{R='0';G='160';B='255'}
