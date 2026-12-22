@@ -26,9 +26,11 @@ public static class UpdateSessionGuard {
         [FieldOffset(208)] public long Now;
     }
     static bool ActiveConsole(int session,uint console,SessionTimes info){
+        // WTSSessionInfo can report a zero LastInputTime on the active physical console.
+        // Self-update checks console identity, not idleness. Reject impossible timestamps.
         var last=Math.Max(info.Input,Math.Max(info.Logon,info.Connected));
         return session>0&&session==console&&info.State==0&&info.Session==session&&
-            info.Input>0&&info.Logon>0&&info.Connected>0&&info.Now>=last;
+            info.Input>=0&&info.Logon>0&&info.Connected>0&&info.Now>=last;
     }
     static bool ConsoleAvailable(int session){
         if(!Environment.Is64BitProcess)return false;
@@ -118,7 +120,9 @@ public static class UpdateSessionGuard {
     public static void SelfTest(){
         var now=TimeSpan.FromHours(2).Ticks;
         var times=new SessionTimes{Session=1,State=0,Connected=1,Logon=1,Now=now,Input=now};
-        if(!ActiveConsole(1,1,times)||ActiveConsole(1,2,times)||ActiveConsole(1,1,times with{Input=0})||
+        if(!ActiveConsole(1,1,times)||ActiveConsole(1,2,times)||!ActiveConsole(1,1,times with{Input=0})||
+            ActiveConsole(1,1,times with{Input=-1})||ActiveConsole(1,2,times with{Input=0})||
+            ActiveConsole(1,1,times with{Input=0,State=4})||ActiveConsole(1,1,times with{Input=0,Logon=0})||
             ActiveConsole(1,1,times with{Logon=now+1})||ActiveConsole(1,1,times with{Connected=now+1})||
             ActiveConsole(1,1,times with{Input=times.Input+1})||ActiveConsole(1,1,times with{State=4})||
             ActiveConsole(1,1,times with{Now=0})||ActiveConsole(1,1,times with{Session=2})||
