@@ -135,3 +135,11 @@
  .policy-block{padding:10px}
  .policy-dialog .policy-title{flex-wrap:nowrap}
 }
+.policy-pages{display:flex;flex-wrap:wrap;gap:6px}
+.policy-pages button svg{color:#69e6c1}
+.policy-options .policy-browsers{grid-template-columns:minmax(0,1fr);gap:0}
+.policy-options .policy-browsers label{grid-template-columns:minmax(0,1fr) minmax(140px,40%);border-top:1px solid var(--line);padding-block:10px;align-items:center;font-size:14px}
+.policy-options .policy-browsers label:last-child{padding-bottom:0}
+@container policy (max-width:440px){
+ .policy-options .policy-browsers label{grid-template-columns:minmax(0,1fr)}
+}

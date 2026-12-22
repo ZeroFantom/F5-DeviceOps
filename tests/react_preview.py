@@ -1099,6 +1099,8 @@ with tempfile.TemporaryDirectory() as temp:
             all_pcs.click()
             policy.get_by_role('button',name='Зона карты · Основной зал',exact=True).click()
             policy.get_by_role('button',name='Все браузеры · Инкогнито',exact=True).click()
+            expect(policy.get_by_role('switch',name='Изменить цвет ПК')).to_have_count(0)
+            policy.get_by_role('button',name='Подсветка',exact=True).click()
             for device,label,color in [('ПК','ПК','#38D6FF'),('Мышь','мыши','#FF405F')]:
                 toggle=policy.get_by_role('switch',name='Изменить цвет '+label,exact=True)
                 toggle.click()
@@ -1106,6 +1108,7 @@ with tempfile.TemporaryDirectory() as temp:
                 field=policy.get_by_role('textbox',name='HEX · '+device,exact=True)
                 field.fill(color)
                 field.press('Tab')
+            policy.get_by_role('button',name='Рабочий стол',exact=True).click()
             # Preview a grid, then remove it so the source itself can receive wallpaper alone.
             template=policy.get_by_role('combobox',name='Эталон рабочего стола',exact=True)
             template.click()
@@ -1326,10 +1329,19 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('tab',name='Журнал событий').click()
             page.get_by_text('Fixture event',exact=True).wait_for()
             assert page.get_by_role('heading',name='Централизованная диагностика').count()==0
+            events=fixtures['admin/diagnostics/stations']
+            events.append(dict(events[0],id='repeat',jobId='fixture-job'))
             page.get_by_role('tab',name='Журнал событий').press('ArrowRight')
             page.get_by_role('heading',name='Централизованная диагностика').wait_for()
+            page.get_by_text('История · 2',exact=True).click()
+            expect(page.locator('.issue-card')).to_have_count(1)
+            expect(page.locator('.issue-card')).to_contain_text('fixture-job')
             page.get_by_text('error / heartbeat-registration-rejected',exact=True).wait_for()
+            diagnostics=page.get_by_role('group',name='Источник диагностики')
+            diagnostics.get_by_role('button',name='Сервер',exact=True).click()
+            page.get_by_text('История · 1',exact=True).click()
             page.get_by_text('server / NAS_NETWORK_FAILED',exact=True).wait_for()
+            diagnostics.get_by_role('button',name='Фоновые задачи').click()
             page.get_by_text('telegram-health',exact=True).wait_for()
             page.get_by_role('link',name='Хранилище').click()
             page.get_by_role('heading',name='Файлы сервера').wait_for()
@@ -1471,7 +1483,7 @@ with tempfile.TemporaryDirectory() as temp:
             reference_hardware=fixtures['admin/agents/'+pcid+'/hardware']
             fixtures['admin/agents']=[station,peer]
             for machine,ram in [(station,32),(peer,16)]:
-                fixtures['admin/agents/'+machine['id']+'/hardware']={'latest':{'at':now,'sample':{'ramTotal':ram*1024**3,'gpus':[]}},'history':[]}
+                fixtures['admin/agents/'+machine['id']+'/hardware']={'latest':{'at':now,'sample':{'ramTotal':ram*1024**3,'cpu':'i7-14700KF','gpus':[{'name':'NVIDIA GeForce RTX '+('4070 Ti SUPER' if ram==32 else '5080'),'totalMiB':16376 if ram==32 else 16303}]}},'history':[]}
             fixtures['admin/analytics']['games']=[{'name':'Fixture game'}]
             fixtures['admin/analytics/performance']={'minimumSamples':5,'stations':[{'id':pcid,'fps':120,'low1Fps':85,'samples':20},{'id':peer['id'],'fps':100,'low1Fps':80,'samples':20}]}
             page.get_by_role('link',name='Мониторинг',exact=True).click()
@@ -1485,6 +1497,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('combobox',name='Второй ПК').wait_for()
             page.get_by_text('LAB-01 быстрее в этой игре на 20 %',exact=False).wait_for()
             page.get_by_text('больше оперативной памяти',exact=False).wait_for()
+            expect(page.locator('.monitor-vs td[data-lead=true]').filter(has_text='5080')).to_contain_text('Мощнее по классу')
+            expect(page.locator('.monitor-vs tr').filter(has_text='Видеопамять').locator('[data-lead=true]')).to_have_count(0)
+            page.get_by_role('button',name='Только различия').click()
+            expect(page.locator('.monitor-vs')).not_to_contain_text('i7-14700KF')
+            expect(page.locator('.monitor-vs')).to_contain_text('4070 Ti SUPER')
             page.get_by_role('button',name='Назад',exact=True).click()
             fixtures['admin/agents']=[station]
             fixtures['admin/agents/'+pcid+'/hardware']=reference_hardware

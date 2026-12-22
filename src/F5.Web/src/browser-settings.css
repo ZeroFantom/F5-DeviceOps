@@ -2,35 +2,24 @@
  container:browser-settings / inline-size;
  display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0;
 }
-.browser-section{
- min-width:0;border:1px solid var(--line);border-radius:14px;background:var(--panel);
+.browser-nav{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.browser-nav .browser-heading{
+ display:flex;align-items:center;gap:8px;padding:10px 14px;background:transparent;
+ border:1px solid transparent;box-shadow:none;color:var(--muted);font-size:14px
 }
-.browser-section[data-open=true]{border-color:color-mix(in srgb,var(--accent) 32%,var(--line))}
-.browser-section>h2{margin:0}
-.browser-section .browser-heading{
- display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:14px;align-items:center;
- text-align:left;padding:16px 18px;width:100%;margin:0;border:none;border-radius:13px;
- background:transparent;box-shadow:none;color:var(--fg);font-size:16px;scroll-margin:20px;
-}
-.browser-section .browser-heading:hover{background:#b89aff0a}
-.browser-heading svg:first-child{color:var(--accent)}
-.browser-heading strong{font-weight:640}
-.browser-heading span,.browser-body small{font-size:12px;font-weight:450;color:var(--muted);line-height:1.55}
-.browser-heading svg:last-child{color:var(--muted)}
-.browser-heading[aria-expanded=true] svg:last-child{transform:rotate(180deg);color:var(--accent)}
+.browser-nav .browser-heading:hover{background:var(--raised);color:var(--muted)}
+.browser-nav .browser-heading[aria-expanded=true]{background:#b89aff19;border-color:#b89aff45;color:var(--accent)}
+.browser-body small{font-size:12px;color:var(--muted);line-height:1.55}
 .browser-body[hidden]{display:none}
-.browser-body:not([hidden]){
- display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:14px;margin-inline:18px;padding:16px 0;
- border-top:1px solid var(--line);font-size:14px
-}
+.browser-body:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);gap:14px;font-size:14px}
+.mode-workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,34%);gap:24px;align-items:start}
+.mode-workspace h3{margin:0;font-size:16px}
+.mode-targets{min-width:0;display:grid;gap:12px}
+.mode-targets .station-picker{background:none;border:0;padding:0}
+.browser-modes{display:grid;min-width:0;gap:10px;border-left:1px solid var(--line);padding-left:24px}
+.browser-mode{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.browser-mode:first-child{background:var(--raised);border-radius:10px;border:none;color:var(--accent)}
 .browser-body :is(.feedback,p){margin:0}
-.browser-modes{display:grid;min-width:0;gap:10px}
-.browser-mode-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
-.browser-mode{
- display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;
- background:var(--inset);border-radius:10px;border:1px solid var(--line);overflow-wrap:anywhere
-}
-.browser-mode:first-child{grid-column:1/-1;background:var(--raised)}
 .browser-mode small,.site-line small{display:block;margin-top:3px}
 .site-actions,.site-line{display:grid;align-items:center;gap:12px;min-width:0}
 .site-actions{grid-template-columns:minmax(0,1fr) auto auto}
@@ -63,7 +52,8 @@
 .site-editor{min-width:0}
 .site-editor textarea{resize:vertical;min-height:100px}
 @container browser-settings (max-width:950px){
- .browser-mode-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .mode-workspace{grid-template-columns:minmax(0,1fr)}
+ .browser-modes{border:none;padding:0}
  .site-line{grid-template-columns:minmax(0,1fr) 65px 110px 40px 70px 144px;gap:10px}
 }
 @container browser-settings (max-width:765px){
@@ -79,11 +69,8 @@
  .site-category .website-domains,.site-category>[role=status]{margin-inline:0;padding-inline:0}
 }
 @container browser-settings (max-width:550px){
- .browser-section .browser-heading{grid-template-columns:auto minmax(0,1fr) auto;gap:3px 10px;padding:14px 12px;font-size:15px}
- .browser-heading span{grid-row:2;grid-column:2}
- .browser-heading svg:last-child{grid-column:3;grid-row:1/3}
- .browser-body:not([hidden]){margin-inline:12px}
- .browser-mode-grid{grid-template-columns:minmax(0,1fr)}
+ .browser-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .browser-nav .browser-heading{padding:9px 5px;font-size:12px;white-space:normal}
  .browser-mode{padding:10px}
  .site-actions{grid-template-columns:minmax(0,1fr)}
  .site-actions button:last-child{grid-row:2}

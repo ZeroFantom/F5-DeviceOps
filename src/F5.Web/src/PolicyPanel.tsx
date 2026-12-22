@@ -25,7 +25,7 @@ type Props=PageProps&{stations:PolicyStation[];groups:Group[];initial:string[];f
 function BrowserSettings({modesByKey,change}:{modesByKey:BrowserDraft;change:(m:BrowserDraft)=>void}){
  const common=modes.find(value=>Object.values(modesByKey).every(m=>value===m));
  return <section className="policy-block">
-  <div className="policy-title"><h3><AppWindow size={18}/>Браузеры</h3>
+  <div className="policy-title"><h3><AppWindow size={18}/>Все браузеры</h3>
    <div className="policy-segment" role="group" aria-label="Все браузеры">
     {modes.map(value=><button type="button" className="secondary" key={value} aria-label={'Все браузеры · '+modeText[value]}
      aria-pressed={common===value} onClick={()=>change({chrome:value,edge:value,yandex:value,firefox:value})}>{modeText[value]}</button>)}
@@ -101,6 +101,7 @@ export function PolicyPanel(props:Props){
  const rows=stations.filter(p=>!linuxMode(p)||linuxLighting(p)).sort((a,b)=>order.compare(a.name,b.name));
  const excluded=stations.length-rows.length;
  const [selected,setSelected]=useState(()=>initial.filter(id=>rows.some(p=>p.id===id))),[draft,setDraft]=useState(emptyModes),[lights,setLights]=useState(initialLights);
+ const [section,setSection]=useState('Браузеры');
  const [desk,setDesk]=useState(emptyDesktop),[confirm,review]=useState<Review|null>(null),[history,setHistory]=useState(false);
  const [reports,setReports]=useState<ActionReport[]>([]);
  const map=useResource<PolicyLayout>('/club-map',props,30000),plans=useResource<Plan[]>('/station-policies',props,5000);
@@ -142,7 +143,7 @@ export function PolicyPanel(props:Props){
   void m.run(async()=>{try{await writeAdmin(path,props.session,body);}finally{refresh();}});
  }
  return <div className="policy-workspace">
-  <header className="policy-title"><div><h2>Политики станций</h2><small>Отметьте только то, что хотите изменить.</small></div>
+  <header className="policy-title"><div><h2>Политики станций</h2><small>Выберите ПК и настройте нужные разделы. Все изменения применяются вместе.</small></div>
    <button className="secondary" onClick={()=>{m.setError('');setHistory(true);}}><History size={16}/>Назначения{pending>0&&<b>{pending}</b>}</button>
   </header>
   {rows.some(linuxLighting)&&<small>Для Linux доступна только подсветка. {openRgbSetup}</small>}
@@ -155,9 +156,17 @@ export function PolicyPanel(props:Props){
   <div className="policy-columns">
    <Recipients rows={rows} groups={props.groupError?[]:groups} layout={map.error?null:map.data} error={props.groupError||map.error} selected={selected} set={setSelected}/>
    <div className="policy-options">
-    <BrowserSettings modesByKey={draft} change={setDraft}/>
-    <PolicyColors lights={lights} change={setLights}/>
-    <PolicyDesktop value={desk} onChange={setDesk} data={layouts.data} disabled={m.busy}/>
+    <div className="policy-pages" role="group" aria-label="Параметры назначения">
+     {[
+      {title:'Браузеры',changed:Object.values(draft).some(m=>m!=='skip')},
+      {title:'Подсветка',changed:lights.pc.enabled||lights.mouse.enabled},
+      {title:'Рабочий стол',changed:!!(desk.sourceId||desk.image||desk.uploading)}
+     ].map(({title,changed})=><button key={title} className="secondary" aria-pressed={section===title}
+       onClick={()=>setSection(title)}>{title}{changed&&<Check size={16} aria-label="Есть изменения"/>}</button>)}
+    </div>
+    <div hidden={section!=='Браузеры'}><BrowserSettings modesByKey={draft} change={setDraft}/></div>
+    <div hidden={section!=='Подсветка'}><PolicyColors lights={lights} change={setLights}/></div>
+    <div hidden={section!=='Рабочий стол'}><PolicyDesktop value={desk} onChange={setDesk} data={layouts.data} disabled={m.busy}/></div>
    </div>
   </div>
   <div className="policy-action">

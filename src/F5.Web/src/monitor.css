@@ -46,3 +46,17 @@ button.monitor-name:hover{color:#d1c3ff;background:#ae91ff17}
  .monitor-vs table :is(th,td){font-size:12px;padding:10px 4px}
  .monitor-vs thead th:nth-child(2){width:32%}
 }
+.monitor-vs tbody tr[data-diff=true]{background:#ffbf620a}
+.monitor-vs tbody tr[data-diff=true] th{color:#ffcf91}
+.monitor-vs tbody td[data-lead=true]{background:#54dfb60d;color:#81f1cd}
+.monitor-vs tbody small{display:block;color:inherit;font-size:12px;margin-top:3px}
+.monitor-filters label.parts-fresh{display:flex;flex-direction:row;align-items:center;gap:8px;min-height:42px}
+.monitor-filters .parts-fresh input{width:18px;height:18px;margin:0}
+.parts-group h3{display:flex;gap:9px;align-items:center;margin:0 0 10px;font-size:15px}
+.parts-group svg{color:var(--accent)}
+.parts-group>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px}
+.parts-group button.secondary{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto 1fr auto;align-items:start;gap:4px 10px;background:var(--inset);padding:16px;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.parts-group button.secondary:hover{border-color:var(--accent);background:var(--raised)}
+.parts-group button small,.parts-count{grid-column:1/-1;color:var(--muted);font-weight:450;font-size:12px}
+.parts-count{margin-top:8px;color:#ffca91}
+.parts-count[data-fresh=true]{color:#71dfbd}

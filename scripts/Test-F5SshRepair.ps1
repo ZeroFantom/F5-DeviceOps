@@ -74,6 +74,13 @@ function Get-F5Diagnostics {
     "sshd: $service | marker: $marker | binary: $exe | rules: $($rules.Count) | port22: $busy"
     $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
     foreach ($profile in $profiles) { "Firewall $($profile.Name): $($profile.Enabled)" }
+    foreach ($store in 'PersistentStore','RSOP') {
+        try {
+            $source = @(Get-NetFirewallProfile -PolicyStore $store -ErrorAction Stop)
+            if (!$source.Count) { "Firewall ${store}: no entries" }
+            foreach ($profile in $source) { "Firewall $store $($profile.Name): $($profile.Enabled)" }
+        } catch { "Firewall ${store}: unavailable" }
+    }
     $firewall = $profiles.Count -eq 3 -and @($profiles | Where-Object { $_.Enabled -ne 'True' }).Count -eq 0
     $conflict = $service -or $marker -or $exe -or $rules.Count -gt 0
     "Current checks: $(Test-F5Plan $folder $conflict $firewall $false)"

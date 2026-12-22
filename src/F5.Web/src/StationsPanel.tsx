@@ -23,8 +23,8 @@ import {ClubCompatibilityPanel} from './ClubCompatibilityPanel';
 import {StationOverview,StationFeatures,stationFromHash} from './StationWorkspace';
 import {CommandPicker,CommandColorPicker,commandDescription} from './CommandPicker';
 import {useState,useRef,useEffect} from 'react';
-import {BrowserSection} from './BrowserSection';
-import {AppWindow,Download} from 'lucide-react';
+import {BrowserSection,BrowserNavigation} from './BrowserSection';
+
 import {GroupsPanel} from './GroupsPanel';
 import type {Groups} from './GroupsPanel';
 import {ProcessesPanel} from './ProcessesPanel';
@@ -140,7 +140,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  function policyFromHash(){
   const [page,query]=location.hash.split('?');
   const sub=new URLSearchParams(query).get('policy');
-  return page==='#webrules'||sub==='sites'?'sites':sub==='check'?'check':sub==='downloads'?'downloads':sub==='overview'?'overview':'mode';
+  return page==='#webrules'||sub==='sites'?'sites':sub==='check'?'check':sub==='downloads'?'downloads':'mode';
  }
  const [policy,setPolicy]=useState(policyFromHash);
  const [cards,changeView]=useListView('f5.fleet.layout');
@@ -425,15 +425,17 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {view==='rollout'&&<PolicyPanel {...props} stations={rows} initial={ids} fresh={fresh} groups={groups.data?.groups||[]}
    groupError={groups.error} refresh={fleet.refresh}/>}
  {view==='policies'&&<div className="browser-settings">
-  <BrowserSection name="mode" title="Режим браузеров" icon={AppWindow} policy={policy}
-    openPolicy={sub=>openView('policies',detailId,sub)} summary={ids.length?'Инкогнито · '+ids.length+' ПК':'Инкогнито · выберите ПК'}>
-   <details className="compact-station-picker" open={!ids.length}>
-    <summary>Выбор ПК · {ids.length}</summary>
+  <BrowserNavigation policy={policy} openPolicy={sub=>openView('policies',detailId,sub)}/>
+  <BrowserSection name="mode" policy={policy} summary="">
+   <div className="mode-workspace">
+   <div className="mode-targets">
+    <h3>Выбор ПК</h3>
     <StationPicker stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy}
       available={p=>browserReady(p,'all')} blockedReason={p=>linuxIssue(p,'browser-overrides')} busyState={commandState}/>
-   </details>
+   </div>
    <div className="browser-modes">
-    <strong>Всегда открывать в режиме инкогнито</strong>
+    <h3>Режим инкогнито</h3>
+    <small>{ids.length?'Выбрано ПК · '+ids.length:'Выберите ПК, чтобы изменить режим запуска.'}</small>
     <div className="browser-mode-grid">{browsers.map(([key,label])=>{
      const selectedModes=targets.flatMap(p=>(p.browserModes||[]).filter(b=>key==='all'||b.key===key));
      const states=selectedModes.map(b=>b.clubState||b.state);
@@ -442,16 +444,16 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
      const state=!targets.length?'Не выбраны ПК':targets.some(p=>commandState(p))?'Есть задания':!ready?'Проверьте выбор ПК':
        forced?'Инкогнито':states.every(s=>s==='normal')?'Обычный режим':states.every(s=>s==='disabled')?'Запрещено политикой':'Разные режимы';
      return <div key={key} className="browser-mode">
-      <div><strong>{label}</strong><small>{state}{selectedModes.some(b=>b.override)?' · Есть исключения':''}</small></div>
+      <div><strong>{label}</strong>{targets.length>0&&<small>{state}{selectedModes.some(b=>b.override)?' · Есть исключения':''}</small>}</div>
       <FeatureSwitch label={(forced?'Выключить':'Включить')+' · '+label} checked={forced} disabled={!ready||m.busy} onChange={v=>void browserMode(key,v)}/>
      </div>;
     })}</div>
-    <small>Выключите переключатель, чтобы вернуть обычный режим. Личные настройки ПК сохранятся. Изменения вступят в силу после перезапуска браузера.</small>
+    <small>Выключено — обычный режим. Изменения вступят в силу после перезапуска браузера. Личные исключения сохранятся.</small>
+   </div>
    </div>
   </BrowserSection>
-  <WebsitePanel {...props} policy={policy} openPolicy={sub=>openView('policies',detailId,sub)} stations={rows} fleetError={fleet.error}/>
-  <BrowserSection name="downloads" title="Читы в загрузках" icon={Download} policy={policy}
-    openPolicy={sub=>openView('policies',detailId,sub)} summary="Оповещения для всех ПК клуба">
+  <WebsitePanel {...props} policy={policy} stations={rows} fleetError={fleet.error}/>
+  <BrowserSection name="downloads" policy={policy} summary="Оповещения для всех ПК клуба">
    <DownloadRulesPanel {...props}/>
   </BrowserSection>
  </div>}
