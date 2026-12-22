@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/game-rooms/control':{'stations':[station,{**station,'id':'b'*32,'name':'LAB-02'}],'rooms':[],'preparations':[]},
                 'admin/peripheral-incidents':{'rows':[{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'pnp-repeated-error','device':'Fixture mouse','errorCode':10,'jobId':None}},{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'operator-issue','device':None,'errorCode':None,'jobId':'c'*32,'findings':[{'key':'audio-right','state':'attention'}]}}],'total':2,'limit':50,'offset':0,'from':now},
                 'admin/incidents':{'rows':[
-                    {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':3,'at':now,'provider':'User32','eventId':1074,'process':'wmiprvse.exe','reasonCode':0x50001,'bootAt':(datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()}}},
+                    {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':3,'at':now,'provider':'User32','eventId':1074,'process':'wmiprvse.exe','eventProcessId':3504,'wmiClientPid':4212,'wmiClientProcess':'fixture.exe','reasonCode':0x50001,'bootAt':(datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()}}},
                     {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':1,'at':now,'provider':'User32','eventId':1074,'process':'shutdown.exe','jobId':'b'*32},'origin':'telegram','actor':'fixture','jobState':'completed'}},
                     {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':2,'at':now,'provider':'Microsoft-Windows-Kernel-Power','eventId':41,'bugCheckCode':278}}}],
                     'coverage':{'stations':1,'missing':0,'stale':0,'limited':1},'affectedStations':1,'linkedJobs':1,'wmiRequests':1,
@@ -1432,6 +1432,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Правый аудиоканал · Требуется проверка',exact=True).wait_for()
             page.get_by_text('fixture',exact=True).wait_for()
             page.get_by_text('Код причины 0x50001',exact=True).wait_for()
+            page.get_by_text('fixture.exe · PID 4212',exact=True).wait_for()
+            page.get_by_text('PID события · 3504',exact=True).wait_for()
             page.get_by_text('Неполные данные по 1 из 1 ПК',exact=False).wait_for()
             with page.expect_download() as downloaded:
                 page.get_by_role('button',name='Сводка страницы').click()
@@ -1459,6 +1461,8 @@ with tempfile.TemporaryDirectory() as temp:
             for width in (390,320):
                 page.set_viewport_size({'width':width,'height':845})
                 page.get_by_text('Код причины 0x50001',exact=True).wait_for()
+                page.get_by_text('fixture.exe · PID 4212',exact=True).wait_for()
+                page.get_by_text('PID события · 3504',exact=True).wait_for()
                 assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
             page.set_viewport_size({'width':1440,'height':850})
             fixtures['admin/agents']=[station]

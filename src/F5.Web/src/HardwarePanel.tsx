@@ -1,5 +1,5 @@
 import {SshConsole,type SshEvidence} from './SshConsole';
-import {EventTime,EventType,JobAttribution,type RestartDetail} from './RestartDetails';
+import {EventTime,EventType,EventProcess,JobAttribution,type RestartDetail} from './RestartDetails';
 import {DataTable} from './DataTable';
 import {ArrowLeft,ChevronRight,Cpu,GitCompareArrows,ScanLine,KeyRound,Network} from 'lucide-react';
 import {Pagination} from './Pagination';
@@ -138,7 +138,9 @@ function PreparationOverview({sample,id,canRecheck,onRecheck,notice,...props}:Pa
     <div><dt>Политика SSH при установке</dt><dd data-tone={policyFailed?'warn':''}>{policyText}</dd></div>
    </dl>
    {(missing||stopped||policyFailed&&latest===original)&&<p className="prep-warning">{missing?
-    'Проверьте установку OpenSSH Server в Windows. Состояние ключей проверяется отдельно.':
+    original?.sshSetupIssue==='conflict'?
+     'При установке F5 обнаружил следы OpenSSH. Проверьте папку C:\\ProgramData\\ssh, файлы sshd.exe и правила SSH. Даже пустая папка останавливает установку. Сохраните имеющиеся ключи. Для настройки нужны все три профиля брандмауэра. Перепроверка и обычное обновление не устанавливают SSH.':
+     'Проверьте установку OpenSSH Server в Windows. Состояние ключей проверяется отдельно.':
     stopped?'Проверьте запуск службы OpenSSH Server в Windows.':'Проверьте применение политики OpenSSH при установке и результат входа.'}</p>}
   </>}
   <SshCandidatePanel key={id} {...props} stationId={id}/>
@@ -292,7 +294,7 @@ function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:st
   {!d.restartHistory?.length?<p>Нет сохранённых событий.</p>:<DataTable listOnly columns={['Время записи','Событие','Процесс','Задание F5']}>
    {d.restartHistory.map(x=><tr key={x.evidence.provider+':'+x.evidence.recordId+':'+x.evidence.at}>
     <td><EventTime event={x.evidence}/></td><td><EventType event={x.evidence}/></td>
-    <td>{x.evidence.process||'—'}</td><td><JobAttribution detail={x}/></td>
+    <td><EventProcess event={x.evidence}/></td><td><JobAttribution detail={x}/></td>
    </tr>)}
   </DataTable>}</section>
  <section className="panel"><h3>События Windows и оборудования</h3>{s?.eventHealth?.groups.map(x=><p key={x.key}>{x.key} · 24 ч: {number(x.count24h)} · 7 дн.: {number(x.count7d)}{x.capped?' · лимит выборки':''} · {date(x.latest)}</p>)}{d.equipmentHistory?.map((x,i)=><p key={i}>{date(x.at)} · {x.scope} · {x.kind} · {x.details.join(', ')}</p>)}</section></>}</>}

@@ -34451,6 +34451,18 @@
             "maximum": 4294967295,
             "description": "Kernel-Power 41 BugcheckCode; 0 не доказывает отсутствие BSOD."
           },
+          "eventProcessId": {
+            "type": ["integer", "null"], "minimum": 1, "maximum": 2147483647,
+            "description": "PID из System/Execution события User32 1074."
+          },
+          "wmiClientPid": {
+            "type": ["integer", "null"], "minimum": 1, "maximum": 2147483647,
+            "description": "PID предполагаемого локального клиента WMI при единственном совпадении по времени."
+          },
+          "wmiClientProcess": {
+            "type": ["string", "null"], "maxLength": 132,
+            "description": "Имя файла клиента WMI без пути. Требуется wmiClientPid."
+          },
           "reasonCode": {
             "anyOf": [
               {

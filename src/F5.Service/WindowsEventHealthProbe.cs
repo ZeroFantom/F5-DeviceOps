@@ -42,7 +42,7 @@ try{
     $events=@(Get-WinEvent -LogName System -FilterXPath $q -MaxEvents 101)
     $restartCapped=$events.Count -gt 100
     $restart=@($events|Select-Object -First 100|ForEach-Object{
-        $e=$_;$proc=$null;$job=$null;$reason=$null;$bug=$null
+        $e=$_;$eventPid=$null;$proc=$null;$job=$null;$reason=$null;$bug=$null
         if($e.Id -eq 41){
             try{
                 $xml=[xml]$e.ToXml()
@@ -52,6 +52,7 @@ try{
         }elseif($e.Id -eq 1074){
             try{
                 $xml=[xml]$e.ToXml()
+                if($e.ProcessId -gt 0){$eventPid=$e.ProcessId}
                 $p=[string]($xml.Event.EventData.Data|Where-Object {$_.Name -eq 'param1'}|Select-Object -First 1).'#text'
                 $comment=[string]($xml.Event.EventData.Data|Where-Object {$_.Name -eq 'param6'}|Select-Object -First 1).'#text'
                 if($p -match '(?i)(?:^|[\\/])([a-z0-9_.-]{1,128}\.exe)(?:\s+\([^)]*\))?$'){$proc=$Matches[1].ToLowerInvariant()}
@@ -60,7 +61,7 @@ try{
                 if($value -match '\A0x([a-f0-9]{1,8})\z'){$reason=[Convert]::ToUInt32($Matches[1],16)}
             }catch{}
         }
-        @{recordId=[long]$e.RecordId;at=$e.TimeCreated.ToUniversalTime().ToString('o');provider=[string]$e.ProviderName;eventId=[int]$e.Id;process=$proc;jobId=$job;reasonCode=$reason;bugCheckCode=$bug}
+        @{recordId=[long]$e.RecordId;at=$e.TimeCreated.ToUniversalTime().ToString('o');provider=[string]$e.ProviderName;eventId=[int]$e.Id;process=$proc;eventProcessId=$eventPid;jobId=$job;reasonCode=$reason;bugCheckCode=$bug}
     })
 }catch{
     if($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*'){$restart=@();$restartCapped=$false}

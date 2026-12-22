@@ -253,7 +253,10 @@ try{
   const kernel={recordId:46,at:stamp,provider:'Microsoft-Windows-Kernel-Power',eventId:41,bugCheckCode:278,bootAt};
   await sendEvidence([{...kernel,reasonCode:1}],400);
   await sendEvidence([{...wmi,bootAt:new Date(Date.parse(stamp)+1000).toISOString()}],400);
-  await sendEvidence([{...wmi,reasonCode:undefined,bootAt},kernel]);
+  await sendEvidence([{...wmi,wmiClientProcess:'caller.exe'}],400);
+  await sendEvidence([{...wmi,wmiClientPid:25,wmiClientProcess:'dir/caller.exe'}],400);
+  await sendEvidence([{...kernel,eventProcessId:34}],400);
+  await sendEvidence([{...wmi,reasonCode:undefined,bootAt,eventProcessId:3504,wmiClientPid:4212,wmiClientProcess:'caller.exe'},kernel]);
   await sendEvidence([wmi,kernel]);
   const overview=await call(incidents+'&limit=1');
   checkResponse('get','/api/v1/admin/incidents',overview);
@@ -262,6 +265,10 @@ try{
   assert.deepEqual(overview.coverage,{stations:1,missing:0,stale:0,limited:0});
   const filtered=await call(incidents+'&process=WmiPrvSE.exe&reasonCode=327681&origin=unknown');
   assert.equal(filtered.total,1);
+  const caller=await call(incidents+'&process=caller.exe');
+  assert.equal(caller.total,1);
+  assert.equal(caller.rows[0].detail.evidence.eventProcessId,3504);
+  assert.equal(caller.rows[0].detail.evidence.wmiClientPid,4212);
   assert.equal(Date.parse(filtered.rows[0].detail.evidence.bootAt),Date.parse(bootAt));
   assert.equal(filtered.rows[0].detail.evidence.reasonCode,0x50001);
   assert.equal((await call(incidents+'&process=shutdown.exe')).total,0);

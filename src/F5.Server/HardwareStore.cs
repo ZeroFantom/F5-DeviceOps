@@ -160,7 +160,7 @@ sealed class HardwareStore(Database database) {
                 var a=byKey[r.GetString(0)];
                 foreach(var e in Database.Decode<RestartEvidence[]>(r.GetString(1))){
                     if(e.At<from||e.At>now.AddMinutes(2)||eventId!=null&&e.EventId!=eventId)continue;
-                    if(process!=null&&e.Process!=process||reasonCode!=null&&e.ReasonCode!=reasonCode)continue;
+                    if(process!=null&&e.Process!=process&&e.WmiClientProcess!=process||reasonCode!=null&&e.ReasonCode!=reasonCode)continue;
                     var detail=RestartEvidencePolicy.Project(e,a.Jobs);
                     if(origin!=null&&(origin=="unknown"?detail.Origin!=null:detail.Origin!=origin))continue;
                     affected.Add(a.Id);
