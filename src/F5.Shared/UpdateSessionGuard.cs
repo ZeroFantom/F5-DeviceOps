@@ -29,7 +29,6 @@ public static class UpdateSessionGuard {
         var last=Math.Max(info.Input,Math.Max(info.Logon,info.Connected));
         return session>0&&session==console&&info.State==0&&info.Session==session&&
             info.Input>0&&info.Logon>0&&info.Connected>0&&info.Now>=last;
-
     }
     static bool ConsoleAvailable(int session){
         if(!Environment.Is64BitProcess)return false;
@@ -140,6 +139,6 @@ public static class UpdateSessionGuard {
            ClassifySession(1,10,true,false)!=SessionEvidence.Unknown||
            ClassifySession(-1,0,true,false)!=SessionEvidence.Unknown)
             throw new Exception("WTS session evidence classification failed");
-        Console.WriteLine("PASS: strict repair session policy, single idle console, recent input and game checks");
+        Console.WriteLine("PASS: strict repair policy, single active console and immediate signed updater eligibility");
     }
 }

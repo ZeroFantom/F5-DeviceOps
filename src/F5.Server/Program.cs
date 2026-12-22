@@ -18,7 +18,7 @@ if(args is ["--station-pool-self-test"]){GuestInferencePool.SelfTest();DeviceUse
 if(args is ["--startup-diagnostics-self-test"]){StartupDiagnostics.SelfTest();return;}
 if(args is ["--operation-history-self-test"]){OperationTracker.SelfTest();return;}
 if(args is ["--admin-key-self-test"]){await ServerAdminKey.SelfTest();return;}
-if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();StationRecommendations.SelfTest();return;}
+if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();StationRecommendations.SelfTest();LiveProcesses.SelfTest();return;}
 if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();DependencyDiagnostics.SelfTest();return;}
 if(args is ["--worker-diagnostics-self-test"]){await WorkerDiagnostics.SelfTestAsync();return;}
 if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync();return;}
