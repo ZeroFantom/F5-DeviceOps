@@ -287,7 +287,7 @@ try{
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true,stationTools:true});
  // Disallow capture on versions that still send entire files and unfiltered previews.
  await call('admin/desktop/capture','POST',key,{sourceId:a.id},409);
- const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.1.24'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.1.25'},pinProtection:true,stationTools:true,remoteCommands:true});
  for(const p of [a,b,c])await modernDesktop(p);
  const unknown='0'.repeat(32);
  await call('admin/desktop/capture','POST',a.token,{sourceId:a.id},401);
