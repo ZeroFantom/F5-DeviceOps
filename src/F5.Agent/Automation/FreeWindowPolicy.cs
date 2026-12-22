@@ -16,7 +16,9 @@ internal static class FreeWindowPolicy {
     [DllImport("advapi32.dll")]
     static extern bool GetTokenInformation(SafeAccessTokenHandle token,int information,out int value,int size,out int bytes);
 
-    internal static bool Allowed(Process process){
+    internal static bool Allowed(Process process)=>Allowed(process,out _);
+    internal static bool Allowed(Process process,out bool elevatedWindow){
+        elevatedWindow=false;
         const int TokenElevation=20;
         const uint QueryLimitedInformation=0x1000,TokenQuery=8;
         try{
@@ -25,8 +27,11 @@ internal static class FreeWindowPolicy {
                !RecordingProtocol.AllowedApplication(process.ProcessName)||process.HasExited)return false;
             using var handle=OpenProcess(QueryLimitedInformation,false,process.Id);
             if(handle.IsInvalid||!OpenProcessToken(handle,TokenQuery,out var token))return false;
-            using(token)return GetTokenInformation(token,TokenElevation,out var elevated,sizeof(int),out var bytes)&&
-                bytes==sizeof(int)&&elevated==0&&!process.HasExited;
+            using(token){
+                if(!GetTokenInformation(token,TokenElevation,out var elevated,sizeof(int),out var bytes)||bytes!=sizeof(int))return false;
+                elevatedWindow=elevated!=0;
+                return !elevatedWindow&&!process.HasExited;
+            }
         }catch(Exception e) when(e is System.ComponentModel.Win32Exception or InvalidOperationException or UnauthorizedAccessException){
             return false;
         }

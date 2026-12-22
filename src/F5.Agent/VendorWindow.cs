@@ -3,6 +3,7 @@ namespace F5.AgentInternal;
 // Do not bind a command to a tray process or splash PID. A startup can replace
 // the entire process tree. After binding, callers must never retarget an action.
 internal readonly record struct VendorWindow(int Pid,IntPtr Handle,bool Blocked=false){
+    internal bool Elevated {get;init;}
     internal static bool CanOpen(bool interaction,string job,string? progress,bool onTop)=>
         !interaction||onTop&&progress==job;
     internal bool Ready=>Pid>0&&Handle!=IntPtr.Zero&&!Blocked;
@@ -16,6 +17,7 @@ internal readonly record struct VendorWindow(int Pid,IntPtr Handle,bool Blocked=
             ct.ThrowIfCancellationRequested();
             if(!permitted())throw new OperationCanceledException();
             var current=find();
+            if(current.Blocked&&current.Elevated)return current;
             if(current.Ready&&current==previous){
                 if(++stable>=4)return current;
             }else stable=0;
@@ -48,6 +50,8 @@ internal readonly record struct VendorWindow(int Pid,IntPtr Handle,bool Blocked=
         ticks=launches=0;
         if(Run(()=>ticks<4?default:ready,10)!=ready||launches!=0)throw new Exception("Duplicate agent and worker activation");
         if(Run(()=>new(0,IntPtr.Zero,true)).Ready||launches!=0)throw new Exception("Launch with conflicting dialog");
+        if(!Run(()=>new VendorWindow(0,IntPtr.Zero,true){Elevated=true}).Elevated||launches!=0)
+            throw new Exception("Elevated vendor window must block launch");
         if(Run(()=>default).Ready||launches!=1)throw new Exception("Vendor launch retry loop");
         Console.WriteLine("PASS: vendor startup, splash replacement, late main window, launch once and conflicting dialog");
     }

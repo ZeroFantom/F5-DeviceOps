@@ -89,11 +89,26 @@ sealed class SshDeployment {
     }
     internal static bool Trusted(string ip){try{return Pins(ip,File.ReadLines(Settings().KnownHosts)).Length==1;}catch{return false;}}
     internal static string[] TrustedHosts(string[] candidates){try{var lines=File.ReadAllLines(Settings().KnownHosts);return candidates.Where(ip=>Pins(ip,lines).Length==1).ToArray();}catch{return [];}}
+    // Windows OpenSSH normally goes through cmd.exe. Keep the fixed script below its
+    // command-line limit and leave stdin exclusively for the existing data protocol.
+    static string BridgeCommand(string script){
+        using var bytes=new MemoryStream();
+        using(var gzip=new System.IO.Compression.GZipStream(bytes,System.IO.Compression.CompressionLevel.SmallestSize,true))
+            gzip.Write(Encoding.UTF8.GetBytes(script));
+        var data=Convert.ToBase64String(bytes.ToArray());
+        var command="powershell.exe -NoLogo -NoProfile -NonInteractive -Command \""+
+            "$ErrorActionPreference='Stop';$stream=[IO.MemoryStream]::new([Convert]::FromBase64String('"+data+"'));"+
+            "$gzip=[IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionMode]::Decompress);"+
+            "$reader=[IO.StreamReader]::new($gzip,[Text.Encoding]::UTF8);"+
+            "try{$source=$reader.ReadToEnd()}finally{$reader.Dispose()};& ([scriptblock]::Create($source))\"";
+        if(command.Length>7800)throw new InvalidDataException("SSH bridge exceeds Windows shell limit");
+        return command;
+    }
     static ProcessStartInfo Start(Config cfg,string pinned,string ip,string user,bool probe=false,bool diagnostics=false,bool updaterTransition=false){
         if(!Regex.IsMatch(user,@"\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,19}\z")||!SshManagement.PrivateIp(ip))throw new InvalidDataException("Некорректный SSH адрес или пользователь.");
         var p=new ProcessStartInfo(cfg.Exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardInputEncoding=new UTF8Encoding(false)};
         string path=pinned.Replace('\\','/');
-        foreach(var a in new[]{"-F","none","-T","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile=\""+path+"\"","-o","GlobalKnownHostsFile=none","-o","HostKeyAlgorithms=ssh-ed25519","-o","UpdateHostKeys=no","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","PreferredAuthentications=publickey","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","PermitLocalCommand=no","-o","ConnectTimeout=10","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=3","-i",cfg.Identity,"-l",user,ip,"powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand "+Convert.ToBase64String(Encoding.Unicode.GetBytes(updaterTransition?UpdaterTransitionBridge:diagnostics?DiagnosticBridge:probe?ProbeBridge:Bridge))})p.ArgumentList.Add(a);
+        foreach(var a in new[]{"-F","none","-T","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile=\""+path+"\"","-o","GlobalKnownHostsFile=none","-o","HostKeyAlgorithms=ssh-ed25519","-o","UpdateHostKeys=no","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","PreferredAuthentications=publickey","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","PermitLocalCommand=no","-o","ConnectTimeout=10","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=3","-i",cfg.Identity,"-l",user,ip,BridgeCommand(updaterTransition?UpdaterTransitionBridge:diagnostics?DiagnosticBridge:probe?ProbeBridge:Bridge)})p.ArgumentList.Add(a);
         return p;
     }
     internal static async Task<string> Probe(string dataDir,string ip,string machine,string user,CancellationToken ct){
@@ -272,6 +287,8 @@ sealed class SshDeployment {
         }finally{try{if(Directory.Exists(stage))Directory.Delete(stage,true);}catch{}}
     }
     internal static void SelfTest(){
+        foreach(var script in new[]{Bridge,ProbeBridge,DiagnosticBridge,UpdaterTransitionBridge})
+            _=BridgeCommand(script.ReplaceLineEndings("\r\n"));
         var b=new byte[51];System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(b,11);Encoding.ASCII.GetBytes("ssh-ed25519").CopyTo(b,4);System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(b.AsSpan(15),32);RandomNumberGenerator.Fill(b.AsSpan(19));
         var key="ssh-ed25519 "+Convert.ToBase64String(b);var ip="192.168.10.21";
         var lines=new[]{ip+" "+key,"* "+key,"192.168.10.22 "+key,"@cert-authority "+ip+" "+key,ip+" ssh-ed25519 AAAA",ip+" "+key+" comment"};
@@ -356,7 +373,12 @@ try{
                         if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return 'unsafe'}
                     }
                     if($item.PSIsContainer -or $item.Length -lt 1 -or $item.Length -gt 268435456){return 'unsafe'}
-                    $hash=(Get-FileHash -LiteralPath $current -Algorithm SHA256 -ErrorAction Stop).Hash
+                    $sha=[Security.Cryptography.SHA256]::Create()
+                    try{
+                        $file=[IO.File]::OpenRead($current)
+                        try{$hash=[BitConverter]::ToString($sha.ComputeHash($file)).Replace('-','')}
+                        finally{$file.Dispose()}
+                    }finally{$sha.Dispose()}
                     if($hash -cmatch '^[A-F0-9]{64}$'){return $hash}
                     return 'unavailable'
                 }catch{return 'unavailable'}

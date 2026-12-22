@@ -12,7 +12,7 @@ internal sealed partial class LocalWindow {
     string DesktopAppStatus(){
         if(!desktopAvailable||!Automation.Program.DesktopReady())return "locked";
         if(exiting||active!=null||localBusy||guest.ActionRunning||automationOpen||InteractionOpen)return "busy";
-        if(GuestResources.GameRunning())return "game";
+        if(GuestResources.GameRunning())return DesktopShell.Available?"shell":"game";
         if(GuestUiAutomation.GuestDesktop())return "ready";
         return GuestWindowExplorer.RecorderDesktop()&&DesktopShell.Available?"shell":"unavailable";
     }

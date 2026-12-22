@@ -176,6 +176,14 @@ internal static class LanPeripheralIdentity {
         Assert(Html("<title>Hikvision / Tiandy</title>",false)==null);
         Assert(Html("<title>Login</title> <form action='/login'></form>",false)==null);
         Assert(Html(relay,false) is {Type:"cabinet-relay-candidate",Source:"http-fingerprint"});
+        var now=DateTimeOffset.UtcNow;
+        var candidate=new LanHost("192.168.1.2",null,now,now,true,["HTTP"],"cabinet-relay-candidate",
+            TypeVerifiedAt:now,DeviceModel:"GKIoT GT1001 Ethernet to TTL",TypeSource:"http-fingerprint");
+        Assert(LanDiscovery.FreshRelay(candidate,now));
+        Assert(!LanDiscovery.FreshRelay(candidate,now.AddSeconds(75)));
+        Assert(!LanDiscovery.FreshRelay(candidate with{StationId="pc"},now));
+        Assert(!LanDiscovery.FreshRelay(candidate with{Reachable=false},now));
+        Assert(!LanDiscovery.FreshRelay(candidate with{TypeVerifiedAt=null},now));
         Assert(Html("<title>GT1001 Login</title>",false)==null);
         Assert(Html("<title>Brother printer status</title><p>Toner: OK</p>",true) is {Type:"printer"});
         Assert(Html("<title>Brother HL-L2350DW</title><p>Toner</p>",true) is {Type:"printer"});

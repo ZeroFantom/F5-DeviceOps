@@ -14,7 +14,8 @@ public record RgbTargets(string? Pc=null,string? Mouse=null,
 public record PollResponse(Job? Job, ProcessLease? Inspection = null, bool? SnapshotStored = null, Job? ServiceJob = null, GuestState? Guest = null, AdminPinStatus? AdminPin = null, bool TransferPending = false,WebsitePolicy? WebsitePolicy=null,bool AudioStatusEnabled=false,bool DeviceUseEnabled=false,RgbTargets? DesiredRgb=null,RecordingOrder? Recording=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? CancelJobId=null,bool ZapretAllowed=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] NetworkBadges? NetworkBadges=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? RgbRefresh=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? RgbRefresh=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string[]? CabinetRelays=null);
 public record JobResult(string State, string Summary, DiagnosticFinding[]? Findings = null,string? OperatorNote=null);
 public record LocalPeripheralReport(string Id,string Session,JobResult Result);
 public record DiagnosticFinding(string Key,string State,[property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]string? Control=null);
@@ -88,7 +89,7 @@ public static class MaintenanceJobs {
 public static class ReleaseVersion {
     public static string Current => typeof(ReleaseVersion).Assembly.GetName().Version!.ToString(3);
     // Only the explicitly reviewed stable release is added; future versions require review.
-    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3" or "1.1.4" or "1.1.5" or "1.1.6" or "1.1.7" or "1.1.8" or "1.1.9" or "1.1.10" or "1.1.11" or "1.1.12" or "1.1.13" or "1.1.14" or "1.1.15" or "1.1.16" or "1.1.17" or "1.1.18" or "1.1.19" or "1.1.20" or "1.1.21" or "1.1.22" or "1.1.23" or "1.1.24" or "1.1.25" or "1.1.26" or "1.1.27" or "1.1.28";
+    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3" or "1.1.4" or "1.1.5" or "1.1.6" or "1.1.7" or "1.1.8" or "1.1.9" or "1.1.10" or "1.1.11" or "1.1.12" or "1.1.13" or "1.1.14" or "1.1.15" or "1.1.16" or "1.1.17" or "1.1.18" or "1.1.19" or "1.1.20" or "1.1.21" or "1.1.22" or "1.1.23" or "1.1.24" or "1.1.25" or "1.1.26" or "1.1.27" or "1.1.28" or "1.1.29";
     public static bool ServiceCompatible(string? v)=>StableV1(v)||v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
     // Package protocol 1 is independent of the runtime API capability whitelist.
     // Canonical 1.x.y releases use the same signed manifest contract; a new major

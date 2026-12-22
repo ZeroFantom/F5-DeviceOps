@@ -98,7 +98,11 @@ try{
            (Get-Item -LiteralPath $marker).Length -le 4096 -and (Get-Item -LiteralPath $pub).Length -le 1024){
             $m=Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
             if($m.schema -eq 1 -and $m.machine -ieq $env:COMPUTERNAME -and $m.profile){
-                $r.sshHost=@{machine=$env:COMPUTERNAME;hostPublicKey=(Get-Content -LiteralPath $pub -Raw).Trim();serverPublicKey=[string]$m.profile.publicKey;adminUser=[string]$m.profile.adminUser}
+                # OpenSSH writes UTF-8. The optional Windows account comment can contain non-ASCII text.
+                $key=([IO.File]::ReadAllText($pub).Trim() -split ' ',3)
+                if($key.Count -ge 2){
+                    $r.sshHost=@{machine=$env:COMPUTERNAME;hostPublicKey=($key[0]+' '+$key[1]);serverPublicKey=[string]$m.profile.publicKey;adminUser=[string]$m.profile.adminUser}
+                }
             }
         }
     }

@@ -49,7 +49,7 @@ internal sealed partial class LocalWindow {
         if(testing){if(testResumeUntil==default)testResumeUntil=DateTimeOffset.UtcNow.AddMinutes(5);}
         else{testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;}
         if(previousSession!=null)_=RevokePin(previousSession);
-        pinHint.Text=pinConfigured?(transferPending?"Есть запрос передачи файла. Введите PIN администратора.":"Введите PIN администратора."):"PIN ещё не настроен либо нет связи. Обратитесь к администратору.";
+        pinHint.Text=pinConfigured?(transferPending?"Есть запрос передачи файла. Введите PIN администратора." :"Используйте PIN клуба, а не пароль веб-панели."):"PIN ещё не настроен либо нет связи. Обратитесь к администратору.";
     }
     async Task Unlock(){
         if(checkingPin||!desktopAvailable)return;checkingPin=true;var epoch=lockEpoch;var code=pinBox.Text??"";pinBox.Text="";

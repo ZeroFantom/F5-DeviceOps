@@ -71,13 +71,13 @@ internal static class DesktopImages {
         var success=true;
         var summary=new List<string>();
         if(bg.Target is "desktop" or "both"){
-            bool changed=DesktopShell.Idle()&&SystemParametersInfo(20,0,path,3);
+            bool changed=DesktopShell.CommandReady()&&SystemParametersInfo(20,0,path,3);
             success&=changed;
             summary.Add(changed?"Обои рабочего стола установлены.":"Обои рабочего стола не применены. Проверьте занятость ПК и разрешения Windows.");
         }
         if(bg.Target is "lock" or "both"){
             bool changed=false;
-            try{changed=DesktopShell.Idle()&&await LockScreen(path,ct);}catch(Exception e)when(e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){}
+            try{changed=DesktopShell.CommandReady()&&await LockScreen(path,ct);}catch(Exception e)when(e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){}
             success&=changed;
             summary.Add(changed?"Экран блокировки обновлён.":"Экран блокировки не изменён. Проверьте политику персонализации и доступность сеанса.");
         }

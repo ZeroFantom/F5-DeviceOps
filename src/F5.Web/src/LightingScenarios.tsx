@@ -34,7 +34,7 @@ function Setup({scenario,...props}:PageProps&{scenario:typeof scenarios[number]}
   });
  }
  return <div className="settings-form">
-  <p>{scenario.summary} На ПК нужны установленное приложение, свободный сеанс Windows и две минуты без ввода. Окно может временно открыться.</p>
+  <p>{scenario.summary} На ПК нужны установленное приложение и обычный сеанс Windows. Окно может временно открыться.</p>
   <StationSelect history stations={agents.data||[]} label="ПК для настройки" value={id} disabled={m.busy}
    onChange={v=>{select(v);track('');m.setError('');}}/>
   {reason&&<small>{reason}</small>}

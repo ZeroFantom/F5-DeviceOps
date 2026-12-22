@@ -38,7 +38,7 @@ import {useResource,date,number,StationSelect,stationAvailable} from './Telemetr
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,StationPicker,Pagination} from './AdminUi';
 interface Job {cancelRequested?:boolean;cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
-interface Pc extends Station {serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;dram?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;setupAvailable?:boolean;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
+interface Pc extends Station {serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;dram?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;elevated?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;setupAvailable?:boolean;ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;direct:boolean;target?:string|null}[]}};jobs:Job[]}
 interface BatchResult {id:string;status:string;jobId:string|null}
 const msiOptions=[
  {value:'rgb-pc',label:'MSI Center · доступные зоны'},
@@ -49,7 +49,7 @@ const msiOptions=[
 const msiHelp='FlaUI откроет MSI Center, если нужно. Цвет выбранной зоны сохранится для восстановления после перезагрузки.';
 function msiIssue(p:Pc,key:string){
  if(!key.startsWith('rgb-msi-'))return '';
- if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+ if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
  if(key!=='rgb-msi-board'&&liveLighting(p)&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
  return '';
 }
@@ -484,13 +484,13 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {view==='detail'&&!pc&&<section className="panel"><h3>{fleet.loading?'Загрузка компьютера…':'Компьютер недоступен'}</h3><p>Проверьте регистрацию или выберите другую станцию.</p><button className="secondary" onClick={()=>openDetail('')}>К станциям</button></section>}
  {view==='detail'&&pc&&<section className="station-workspace">
  <div className="station-heading" data-connection={connection(pc)}>
- <div className="station-identity"><StationModel/><div><div className="station-title-line"><h2>{pc.name}</h2>{pc.serverHost&&<ServerBadge/>}</div><NetworkBadges data={fresh?pc.networkBadges:null} details/>{modeSummary(pc)&&<div className="policy-badge">Исключения · {modeSummary(pc)}</div>}<span>{[pc.club,pc.snapshot?.machine,pc.snapshot?.os].filter(Boolean).join(' · ')}</span></div></div>
+ <div className="station-identity"><StationModel/><div><div className="station-title-line"><h2>{pc.name}</h2>{pc.serverHost&&<ServerBadge/>}</div><NetworkBadges data={fresh?pc.networkBadges:null} details/>{modeSummary(pc)&&<div className="policy-badge">Исключения · {modeSummary(pc)}</div>}<span>{[pc.club,pc.snapshot?.machine===pc.name?null:pc.snapshot?.machine,pc.snapshot?.os].filter(Boolean).join(' · ')}</span></div></div>
  <div className="station-states">
  <span className={pc.online?'online':'muted'} title={'Последняя связь '+date(pc.lastSeen)}>● Agent {pc.snapshot?.agentVersion}</span>
  {linux?<span>{linux==='headless'?'Терминал':'Графический режим'}</span>:<span className={pc.serviceOnline?'online':'muted'} title={'Последняя связь '+date(pc.serviceLastSeen)}>● Service {pc.serviceVersion}</span>}
  </div>
- <div className="toolbar"><button disabled={m.busy||!fresh||!selectable(pc)} onClick={()=>{setSelected([pc.id]);if(linux)chooseKind('inventory');openView('commands');}}>Выполнить команду на этом ПК</button>
- {linux==='desktop'&&<button className="secondary" disabled={m.busy||!fresh||!pc.online} onClick={()=>{setSelected([pc.id]);setNotice('toast');openView('commands');}}>Отправить уведомление</button>}
+ <div className="toolbar"><button disabled={m.busy||!fresh||!selectable(pc)} onClick={()=>{setSelected([pc.id]);setNotice(null);if(linux)chooseKind('inventory');openView('commands');}}>Выполнить команду на этом ПК</button>
+ {linux!=='headless'&&<button className="secondary" disabled={m.busy||!fresh||!pc.online} onClick={()=>{setSelected([pc.id]);setNotice('toast');openView('commands');}}>Отправить уведомление</button>}
  <button className="secondary" onClick={()=>openDetail('')}>Закрыть</button></div></div>
  {running&&detailTab!=='jobs'&&<CurrentJob station={pc} job={running} cancel={cancel}/>}
  {!linux&&<DownloadReview {...props} id={pc.id}/>}
@@ -576,7 +576,7 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
   !pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed?'Обновите Agent для удалённого управления.':
   conflict?'Закройте OpenRGB и SignalRGB перед управлением через MSI Center и G HUB.':
   pc.appsStatus==='locked'?'Для работы с окнами разблокируйте рабочий стол на ПК.':
-  pc.appsStatus==='game'?'Завершите игру перед запуском MSI Center.':null;
+  pc.snapshot?.elevated?'MSI Center требует обычного сеанса Windows. Для мыши доступен SDK G HUB.':null;
  const msiLabel=pcLight==='rgb-pc'?'ПК · MSI Center · Mystic Light':names.get(pcLight);
  const hub=present.includes('ghub'),msi=present.includes('msi');
  const sdk=live&&watch?.sdks?.find(s=>s.key==='ghub');

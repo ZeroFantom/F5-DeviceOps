@@ -19,7 +19,7 @@ sealed partial class SetupForm {
         if(sid.AccountDomainSid==null)throw new InvalidDataException("Требуется обычная локальная учётная запись.");return sid;
     }
     static dynamic TaskFolder(){var type=Type.GetTypeFromProgID("Schedule.Service")??throw new InvalidOperationException("Планировщик недоступен");dynamic svc=Activator.CreateInstance(type)!;svc.Connect();return svc.GetFolder("\\");}
-    static void ProvisionAgent(Enrollment c,SecurityIdentifier sid,string? previousId=null){
+    static void ProvisionAgent(Enrollment c,SecurityIdentifier sid,string? previousId=null,bool replaceManaged=false){
         if(Directory.Exists(AgentEnrollmentRoot))throw new IOException("Существует незавершённая регистрация агента.");
         dynamic folder=TaskFolder();
         foreach(dynamic task in folder.GetTasks(1))if(string.Equals((string)task.Name,AgentTask,StringComparison.OrdinalIgnoreCase))throw new IOException("Задача автозапуска уже существует.");
@@ -27,7 +27,7 @@ sealed partial class SetupForm {
         var dir=new DirectoryInfo(AgentEnrollmentRoot);var acl=dir.GetAccessControl();acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.ReadAndExecute,AccessControlType.Allow));dir.SetAccessControl(acl);
         var path=Path.Combine(AgentEnrollmentRoot,"enrollment.json");
         try{
-            File.WriteAllText(path,JsonSerializer.Serialize(new{schema=1,role="agent",previousId,machine=c.Machine,server=c.Server,id=c.Id,token=c.AgentToken,tlsPin=c.TlsPin,userSid=sid.Value,expiresUtc=DateTimeOffset.UtcNow.AddDays(7)}));
+            File.WriteAllText(path,JsonSerializer.Serialize(new{schema=1,role="agent",previousId,replaceManaged,machine=c.Machine,server=c.Server,id=c.Id,token=c.AgentToken,tlsPin=c.TlsPin,userSid=sid.Value,expiresUtc=DateTimeOffset.UtcNow.AddDays(7)}));
             var file=new FileInfo(path);var fa=file.GetAccessControl();fa.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.Read|FileSystemRights.Delete,AccessControlType.Allow));file.SetAccessControl(fa);
             dynamic scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")!)!;scheduler.Connect();dynamic def=scheduler.NewTask(0);
             def.RegistrationInfo.Description="F5 DeviceOps Agent — approved local user, no elevation";

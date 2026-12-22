@@ -7,13 +7,13 @@ import './processes.css';
 
 interface Process {pid:number;name:string;startedUtcTicks:string;memoryBytes:number;canClose:boolean}
 interface StartupItem {id:string;name:string;source:'run'|'folder';enabled:boolean|null}
-interface Snapshot {startup?:StartupItem[]|null;at:string|null;processes:Process[];result:string|null;pending:boolean}
+interface Snapshot {serverNow?:string;localAt?:number;startup?:StartupItem[]|null;at:string|null;processes:Process[];result:string|null;pending:boolean}
 interface Props extends PageProps {pcId:string;pcName:string;online:boolean;startup?:boolean}
 interface Lease {id:string;pending:Promise<void>|null;latest:Snapshot|null;closing:boolean}
 const lifetime=12_000;
 function fresh(data:Snapshot|null){
  if(!data?.at)return false;
- const age=Date.now()-Date.parse(data.at);
+ const age=Date.now()-(data.localAt??Date.parse(data.at));
  return age>=-lifetime&&age<lifetime;
 }
 function closable(p:Process){
@@ -45,7 +45,7 @@ export function ProcessesPanel({pcId,pcName,online,session,onExpire,startup=fals
  useEffect(()=>{
   if(!data?.at||!fresh(data))return;
   // A hung refresh must not keep old process rows actionable.
-  const timer=window.setTimeout(()=>setData(previous=>previous===data?null:previous),Date.parse(data.at)+lifetime-Date.now());
+  const timer=window.setTimeout(()=>setData(previous=>previous===data?null:previous),(data.localAt??Date.parse(data.at))+lifetime-Date.now());
   return()=>window.clearTimeout(timer);
  },[data]);
  useEffect(()=>{
@@ -55,7 +55,10 @@ export function ProcessesPanel({pcId,pcName,online,session,onExpire,startup=fals
    if(lease.current!==current||current.pending||current.closing||document.hidden)return;
    current.pending=(async()=>{
     try{
+     const started=Date.now();
      const next=await writeAdmin<Snapshot>(path,session,{leaseId:current.id,startup:startup||undefined});
+     // Use the server's sample age and include the request round trip conservatively.
+     if(next.at&&next.serverNow)next.localAt=started-(Date.parse(next.serverNow)-Date.parse(next.at));
      if(lease.current!==current)return;
      current.latest=next;setData(next);setError('');
     }catch(e){
@@ -66,7 +69,7 @@ export function ProcessesPanel({pcId,pcName,online,session,onExpire,startup=fals
     }finally{current.pending=null;}
    })();
   };
-  poll();const timer=window.setInterval(poll,2000);return()=>window.clearInterval(timer);
+  poll();const timer=window.setInterval(poll,startup?2000:750);return()=>window.clearInterval(timer);
  },[running,pcId,session,onExpire]);
  function start(){
   if(lease.current||!online||document.hidden)return;
@@ -160,6 +163,7 @@ export function ProcessesPanel({pcId,pcName,online,session,onExpire,startup=fals
     <input type="search" aria-label="Поиск процесса" placeholder="Имя или PID" value={query} onChange={e=>setQuery(e.target.value)}/>
     <button type="button" className="secondary" aria-pressed={allowedOnly} onClick={()=>setAllowedOnly(!allowedOnly)}>Можно закрыть</button>
    </div>
+   {live&&<small>Показано {rows.length} из {all.length} · можно закрыть {all.filter(closable).length} · {pcName}</small>}
    {live&&(rows.length?<DataTable listOnly initialSize={6} columns={['Процесс','Действие']}>
     {rows.map(p=><tr key={p.pid+':'+p.startedUtcTicks}><td><strong>{p.name}</strong><small>PID {p.pid} · {bytes(p.memoryBytes)}</small></td>
      <td>{closable(p)?<button type="button" className="secondary" aria-label={'Закрыть окно '+p.name+' · PID '+p.pid}

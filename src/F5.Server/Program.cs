@@ -18,7 +18,7 @@ if(args is ["--station-pool-self-test"]){GuestInferencePool.SelfTest();DeviceUse
 if(args is ["--startup-diagnostics-self-test"]){StartupDiagnostics.SelfTest();return;}
 if(args is ["--operation-history-self-test"]){OperationTracker.SelfTest();return;}
 if(args is ["--admin-key-self-test"]){await ServerAdminKey.SelfTest();return;}
-if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();StationRecommendations.SelfTest();return;}
+if(args is ["--station-diagnostics-self-test"]){StationDiagnostics.SelfTest();StationRecommendations.SelfTest();LiveProcesses.SelfTest();return;}
 if(args is ["--diagnostic-store-self-test"]){await DiagnosticStore.SelfTestAsync();DependencyDiagnostics.SelfTest();return;}
 if(args is ["--worker-diagnostics-self-test"]){await WorkerDiagnostics.SelfTestAsync();return;}
 if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync();return;}
@@ -495,17 +495,21 @@ admin.MapGet("/operations/history",(string? status,string? kind,string? query,in
 admin.MapGet("/operations/{id}",(string id)=>operations.Get(id) is {} state?Results.Ok(state):Results.NotFound());
 admin.MapGet("/events",(int? limit)=>Results.Ok(events.View("server",limit??200)));
 admin.MapGet("/agents/{id}/events",(string id,int? limit)=>store.Exists(id)?Results.Ok(events.View(id,limit??200)):Results.NotFound());
-admin.MapGet("/releases", () => new { versions=releases.List(), targets=releases.Views(), automaticStatus=stationRelease.Status });
+var updatePilot=Releases.ReadPilot();
+admin.MapGet("/releases", () => new { versions=releases.List(), targets=releases.Views(), automaticStatus=stationRelease.Status,
+    pilotStationId=updatePilot==null?null:Releases.Allowed(updatePilot,updatePilot)?updatePilot:"invalid" });
 admin.MapPost("/releases/assign", (ReleaseAssignment req) => {
     if(!Releases.ValidVersion(req.Version)||req.AgentIds is null||req.AgentIds.Length is <1 or >100||req.AgentIds.Any(id=>!Guid.TryParseExact(id,"N",out _)))return Results.BadRequest();
     var ids=req.AgentIds.Distinct().ToArray();var known=store.Views();if(ids.Any(id=>!known.Any(a=>a.Id==id)))return Results.BadRequest(new {error="Неизвестный ПК"});
     if(ids.Any(id=>{var current=known.First(a=>a.Id==id).ServiceVersion;return !Version.TryParse(current,out var cv)||((cv>=new Version(0,9,5))!=(Version.Parse(req.Version)>=new Version(0,9,5)));}))return Results.Conflict(new {error="Переход между старым и объединённым комплектом требует отдельной миграции."});
     if(known.Any(a=>ids.Contains(a.Id)&&Version.TryParse(a.ServiceVersion,out var current)&&current>Version.Parse(req.Version)))
         return Results.Conflict(new {error="Нельзя понизить версию Service. Выберите более новый выпуск или исключите обновлённые станции."});
+    if(ids.Any(id=>!Releases.Allowed(updatePilot,id)))return Results.Conflict(new {error="Включён пилот обновления одной станции."});
     try{releases.Assign(req.Version,ids);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}
 });
 admin.MapPost("/releases/repair/{id}",async Task<IResult>(string id,ReleaseRepairRequest req,HttpContext ctx)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if(!Releases.Allowed(updatePilot,id))return Results.Conflict(new {error="Включён пилот обновления одной станции."});
     if(!req.Confirm||!req.AcceptOriginalRollback||!Guid.TryParseExact(id,"N",out _)||!Releases.ValidVersion(req.Version))return Results.BadRequest();
     BootstrapDefaults? Eligible(){
         var station=store.Views().FirstOrDefault(a=>a.Id==id);var policy=bootstrap.ReleaseDefaults();
@@ -574,7 +578,7 @@ admin.MapPost("/lan/label",(LanLabels.Edit req)=>lanLabels.Change(req,discovery.
 admin.MapPost("/lan/scan",()=>discovery.RequestScan()?Results.Accepted():Results.Conflict(new{error="Обнаружение LAN отключено на сервере."}));
 admin.MapPost("/lan/approvals/batch",(ApproveHostBatch req)=>{try{if(req.Hosts==null||req.Hosts.Any(h=>h==null))return Results.BadRequest();return Results.Ok(discovery.ApproveBatch(req with{Hosts=req.Hosts.Select(h=>h with{Club=store.RequireClub(h.Club)}).ToArray()}));}catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}});
 var deploymentGate=new SemaphoreSlim(1,1);
-RemoteDeployment.Map(admin,new RemoteDeployment(dataDir,discovery,store,operations,events,bootstrap,deploymentGate,database,releases,stationRelease));
+RemoteDeployment.Map(admin,new RemoteDeployment(dataDir,discovery,store,operations,events,bootstrap,deploymentGate,database,releases,stationRelease){UpdatePilot=updatePilot});
 new DeploymentPreflight(discovery,bootstrap,dataDir,deploymentGate).Map(admin);
 new DeploymentAcceptance(store,releases).Map(admin);
 admin.MapPost("/lan/approvals", (ApproveHost req) => {try{return Results.Ok(discovery.Approve(req with{Club=store.RequireClub(req.Club)}));}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
@@ -587,14 +591,14 @@ admin.MapPost("/agents/{id}/recording",(HttpContext ctx,string id,RecordingContr
         return Results.Conflict(new{error="Для воспроизведения обновите станцию."});
     return recordings.Control(id,Secrets.Hash(Bearer(ctx)),req,eligible);
 });
-admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId,req.StudioDialog,req.Startup));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
+admin.MapPost("/agents/{id}/process-view", (string id,LeaseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{return Results.Ok(live.Renew(id,req.LeaseId,req.StudioDialog,req.Startup,()=>signals.Wake(id,false)));}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 admin.MapPost("/agents/{id}/process-view/stop", (string id,LeaseRequest req)=>{live.Stop(id,req.LeaseId);return Results.NoContent();});
 admin.MapPost("/agents/{id}/process-view/startup", (string id,StartupRequest req)=>{
     if(!store.Exists(id))return Results.NotFound();
-    try{live.ChangeStartup(id,req);return Results.NoContent();}
+    try{live.ChangeStartup(id,req);signals.Wake(id,false);return Results.NoContent();}
     catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}
 });
-admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
+admin.MapPost("/agents/{id}/process-view/close", (string id,CloseRequest req)=>{if(!store.Exists(id))return Results.NotFound();try{live.Close(id,req);signals.Wake(id,false);return Results.NoContent();}catch(InvalidDataException e){return Results.Conflict(new {error=e.Message});}});
 TelemetryEndpoints.MapInventory(admin, store, software, vendorCatalog, hardware);
 admin.MapGet("/agents/{id}/ssh-candidate",IResult (string id,HttpContext ctx)=>{
     var station=store.Views().FirstOrDefault(a=>a.Id==id);
@@ -643,6 +647,7 @@ admin.MapPost("/agents/{id}/ssh-candidate/diagnose",async Task<IResult>(string i
 });
 admin.MapPost("/agents/{id}/updater-transition",async Task<IResult>(string id,StationSshTrust.UpdaterTransitionRequest req,HttpContext ctx)=>{
     if(!AdminSessions.SameOrigin(ctx)||!StaffOwner(ctx))return Results.StatusCode(403);
+    if(!Releases.Allowed(updatePilot,id))return Results.Conflict(new {error="Включён пилот обновления одной станции."});
     if(!store.Exists(id))return Results.NotFound();
     if(!await deploymentGate.WaitAsync(0,ctx.RequestAborted))return Results.Conflict(new{error="Другое развёртывание выполняется."});
     try{
@@ -1085,7 +1090,7 @@ service.MapPost("/local-job", (HttpContext ctx,string id,LocalJobRequest req)=>s
     return Results.Ok(store.Batch(new BatchJob([id],req.Kind,ConfirmRestart:true,ConfirmInstallation:true),"local-service"));
 }));
 // Service token and current club policy, not the guest or Agent token.
-string? UpdaterSelfKey(string id)=>store.Exists(id)?StationReleaseKey(id):null;
+string? UpdaterSelfKey(string id)=>Releases.Allowed(updatePilot,id)&&store.Exists(id)?StationReleaseKey(id):null;
 service.MapGet("/updater-release",(HttpContext ctx,string id)=>{
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
     var key=UpdaterSelfKey(id);
@@ -1109,6 +1114,7 @@ service.MapGet("/release-key",(HttpContext ctx,string id)=>{
 });
 service.MapGet("/release", (HttpContext ctx,string id) => {
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
+    if(!Releases.Allowed(updatePilot,id))return Results.NoContent();
     if(stationRelease.VerifiedKey is {} key && key==StationReleaseKey(id) && store.AutomaticUpdateCandidate(id))
         releases.QueueAutomatic(id);
     var target=releases.Target(id);if(target==null||target.State is "completed" or "failed" or "rolled-back")return Results.NoContent();
@@ -1116,6 +1122,7 @@ service.MapGet("/release", (HttpContext ctx,string id) => {
     return Results.Ok(new {target.Version,target.State,busy=store.PcBusy(id),target.RepairId,target.RepairExpires});
 });
 service.MapGet("/release/{version}/{name}", (HttpContext ctx,string id,string version,string name)=>{
+    if(!Releases.Allowed(updatePilot,id))return Results.NotFound();
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var t=releases.Target(id);if(t==null||t.Version!=version||t.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="2"||t.State is "completed" or "failed" or "rolled-back")return Results.NotFound();var path=releases.FilePath(version,name);return path==null?Results.NotFound():Results.File(path,"application/octet-stream",enableRangeProcessing:true);
 });
 service.MapPost("/release/report", (HttpContext ctx,string id,ReleaseReport report)=>{
@@ -1176,9 +1183,12 @@ service.MapPost("/heartbeat", (HttpContext ctx, string id, ServiceHeartbeat req)
     compatibilityMonitor.Observe(id,req.Compatibility,DateTimeOffset.UtcNow);
     var pause=req.MaintenancePaused||releases.Target(id)?.State=="applying";
     var websites=websitePolicies.ForStation(id,req.ExtendedWebsiteRules);
+    Dictionary<string,LanLabels.Station>? stationIps=null;
+    var relays=ctx.Request.IsHttps?discovery.CabinetRelays(id,ip=>
+        (stationIps??=traffic.StationNames(store.LanStations())).ContainsKey(ip)):null;
     return store.ServiceWrite(id,Bearer(ctx),()=>{
         var job=store.Poll(id,null,true,req,pause,fromServerHost:ctx.Request.IsHttps&&BootstrapBundles.SameHost(ctx));
-        return Results.Ok(new PollResponse(job,WebsitePolicy:websites,CancelJobId:store.PendingCancellation(id,true),ZapretAllowed:store.ZapretAllowed(id)));
+        return Results.Ok(new PollResponse(job,WebsitePolicy:websites,CancelJobId:store.PendingCancellation(id,true),ZapretAllowed:store.ZapretAllowed(id),CabinetRelays:relays));
     });
 });
 service.MapPost("/jobs/{jobId}/result", (HttpContext ctx, string id, string jobId, JobResult req) => {

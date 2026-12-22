@@ -62,6 +62,17 @@ sealed class LanDiscovery : BackgroundService {
     }
     internal string[] SshCandidates()=>hosts.Values.Where(h=>IsPc(h)&&h.Reachable&&DateTimeOffset.UtcNow-h.CheckedAt<TimeSpan.FromMinutes(2)&&h.Ports.Contains("SSH")).Select(h=>h.Ip).ToArray();
     internal bool Observed(string ip)=>enabled&&hosts.ContainsKey(ip);
+    internal string[]? CabinetRelays(string id,Func<string,bool> isStation){
+        if(!enabled || !string.Equals(id,Environment.GetEnvironmentVariable("F5_CABINET_PING_STATION_ID"),StringComparison.OrdinalIgnoreCase))return null;
+        var now=DateTimeOffset.UtcNow;
+        return hosts.Values.Where(h=>FreshRelay(h,now)&&!isStation(h.Ip))
+            .Select(h=>h.Ip).Order(StringComparer.Ordinal).Take(32).ToArray();
+    }
+    internal static bool FreshRelay(LanHost h,DateTimeOffset now)=>
+        h is {Reachable:true,DeviceType:"cabinet-relay-candidate",TypeSource:"http-fingerprint",
+            DeviceModel:"GKIoT GT1001 Ethernet to TTL",StationId:null,TypeVerifiedAt:{} verified}
+        &&verified<=now&&now-verified<TimeSpan.FromSeconds(75)
+        &&h.CheckedAt<=now&&now-h.CheckedAt<TimeSpan.FromSeconds(75);
     public object View(Dictionary<string,string> labels,Dictionary<string,LanLabels.Station> stations){lock(gate){var now=DateTimeOffset.UtcNow;return new {enabled,state,networks,lastCycle,hosts=hosts.Values.OrderBy(x=>Number(IPAddress.Parse(x.Ip))).Select(x=>{
         bool live=x.Reachable&&now-x.CheckedAt<TimeSpan.FromMinutes(2);
         var station=live?stations.GetValueOrDefault(x.Ip):null;

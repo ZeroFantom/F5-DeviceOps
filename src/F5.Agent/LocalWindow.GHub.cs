@@ -22,7 +22,7 @@ internal sealed partial class LocalWindow {
            DateTimeOffset.UtcNow<checkHubAfter)return;
         var running=rgbWatch?.Processes.Any(p=>p.Key=="ghub"&&p.State=="observed")==true;
         if(!running&&!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LGHUB","lghub.exe"))){
-            HubStatus(null,TimeSpan.FromSeconds(30));return;
+            HubStatus(null,TimeSpan.FromSeconds(15));return;
         }
         // Keep the UIA helper separate from command execution. A successful heartbeat
         // and an idle, unlocked interactive session are required for every change.
@@ -32,8 +32,8 @@ internal sealed partial class LocalWindow {
             !guest.HasGuestSession&&!guest.ActionRunning&&!testing&&!desktopJobPending&&!remoteJobPending;
         localBusy=true;
         try{
-            if(!Allowed()||!DesktopShell.Idle()){HubStatus("waiting",TimeSpan.FromSeconds(30));return;}
-            if(!GuestUiAutomation.GuestDesktop()){HubStatus("blocked",TimeSpan.FromMinutes(2));return;}
+            if(!Allowed()||!DesktopShell.Idle()){HubStatus("waiting",TimeSpan.FromSeconds(15));return;}
+            if(!GuestUiAutomation.GuestDesktop()){HubStatus("blocked",TimeSpan.FromSeconds(15));return;}
             var state=await Task.Run(()=>GHubPreferences.Check(()=>Allowed()&&DesktopShell.Idle()),cancel.Token);
             if(!Allowed())return;
             string result;

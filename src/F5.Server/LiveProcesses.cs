@@ -4,12 +4,37 @@ sealed class LiveProcesses {
     readonly object gate=new();readonly Dictionary<string,State> states=new();
     readonly string audit;
     public LiveProcesses(string root){audit=Path.Combine(root,"process-actions.log");}
+    internal static void SelfTest(){
+        var dir=Directory.CreateTempSubdirectory("f5-view-");
+        try{
+            var live=new LiveProcesses(dir.FullName);
+            var lease=Guid.NewGuid().ToString("N");
+            int wakes=0;
+            for(int i=0;i<3;i++)live.Renew("fixture",lease,onStart:()=>wakes++);
+            if(wakes!=1||!live.Report("fixture",new(lease,[new(42,"demo","12345",1024,true),new(43,"protected","12346",2048,false)])))
+                throw new Exception("Process lease start");
+            foreach(var bad in new[]{new CloseRequest(lease,42,"12344"),new CloseRequest(lease,43,"12346")}){
+                try{live.Close("fixture",bad);throw new Exception("Stale or protected row accepted");}
+                catch(InvalidDataException){}
+            }
+            live.Close("fixture",new(lease,42,"12345"));
+            var action=live.Poll("fixture")?.Close;
+            if(action?.Pid!=42||live.Poll("fixture")?.Close!=null)throw new Exception("Process request delivery");
+            live.Report("fixture",new(lease,[],action.RequestId,"test-ok"));
+            var state=System.Text.Json.JsonSerializer.SerializeToElement(live.Renew("fixture",lease));
+            if(state.GetProperty("serverNow").GetDateTimeOffset()<state.GetProperty("at").GetDateTimeOffset()||
+               state.GetProperty("result").GetString()!="test-ok")throw new Exception("Process result or clock");
+            live.Stop("fixture",lease);
+            if(live.Poll("fixture")!=null)throw new Exception("Lease stop");
+            Console.WriteLine("PASS: process lease, wake, PID reuse, protected row, one-shot delivery and server clock");
+        }finally{dir.Delete(true);}
+    }
     static bool ValidId(string? id)=>Guid.TryParseExact(id,"N",out _);
     State? Active(string pc){if(states.TryGetValue(pc,out var s)){if(s.Until>DateTimeOffset.UtcNow)return s;states.Remove(pc);}return null;}
-    public object Renew(string pc,string lease,string? dialog=null,bool startup=false){
+    public object Renew(string pc,string lease,string? dialog=null,bool startup=false,Action? onStart=null){
         if(startup&&dialog!=null)throw new InvalidDataException("Выберите один режим");
         if(dialog is not (null or "application")&&GuestScenarioCatalog.Find(dialog)==null)throw new InvalidDataException("Окно не поддерживается");
-        lock(gate){if(!ValidId(lease))throw new InvalidDataException("Invalid lease");var s=Active(pc);if(s!=null&&(s.Id!=lease||s.Dialog!=dialog||s.Startup!=startup))throw new InvalidDataException("Другой оператор просматривает ПК");if(s==null){foreach(var id in states.Keys.ToArray())Active(id);if(states.Count>=16)throw new InvalidDataException("Лимит активных просмотров");states[pc]=s=new State{Id=lease,Dialog=dialog,Startup=startup};}s.Until=DateTimeOffset.UtcNow.AddSeconds(15);return new {at=s.At,window=s.Window,processes=s.Rows,startup=s.Items,result=s.Result,pending=s.Pending!=null||s.Change!=null||s.Sent!=null};}}
+        lock(gate){if(!ValidId(lease))throw new InvalidDataException("Invalid lease");var s=Active(pc);if(s!=null&&(s.Id!=lease||s.Dialog!=dialog||s.Startup!=startup))throw new InvalidDataException("Другой оператор просматривает ПК");if(s==null){foreach(var id in states.Keys.ToArray())Active(id);if(states.Count>=16)throw new InvalidDataException("Лимит активных просмотров");states[pc]=s=new State{Id=lease,Dialog=dialog,Startup=startup};onStart?.Invoke();}s.Until=DateTimeOffset.UtcNow.AddSeconds(15);return new {at=s.At,serverNow=DateTimeOffset.UtcNow,window=s.Window,processes=s.Rows,startup=s.Items,result=s.Result,pending=s.Pending!=null||s.Change!=null||s.Sent!=null};}}
     public void Stop(string pc,string lease){lock(gate){if(Active(pc)?.Id==lease)states.Remove(pc);}}
     // A one-shot Studio scan never repeats a provider error or a completed snapshot.
     static bool StudioDone(State s)=>s.Dialog!=null&&(s.Window!=null||s.Result is "uia-unsupported" or "studio-incomplete" or "studio-interrupted" or "studio-empty");
