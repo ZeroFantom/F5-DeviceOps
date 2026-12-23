@@ -73,11 +73,23 @@ export function CommandPicker({entries,value,onChange,disabled=false,showAll=fal
  useLayoutEffect(()=>{
    const grid=list.current;
    if(!showAll||!grid)return;
-   const selected=grid.querySelector('[aria-pressed=true]');
-   if(!selected)return;
-   const item=selected.getBoundingClientRect(),box=grid.getBoundingClientRect();
-   if(item.bottom>box.bottom)grid.scrollTop+=item.bottom-box.bottom+grid.clientTop;
-   else if(item.top<box.top)grid.scrollTop+=item.top-box.top-grid.clientTop;
+   const reveal=()=>{
+     const selected=grid.querySelector('[aria-pressed=true]');
+     if(!selected)return;
+     const item=selected.getBoundingClientRect(),box=grid.getBoundingClientRect();
+     if(item.bottom>box.bottom)grid.scrollTop+=item.bottom-box.bottom+grid.clientTop;
+     else if(item.top<box.top)grid.scrollTop+=item.top-box.top-grid.clientTop;
+   };
+   reveal();
+   // Descriptions wrap when the layout changes. Keep the active command fully visible.
+   let width=grid.clientWidth;
+   const observer=new ResizeObserver(()=>{
+     if(width===grid.clientWidth)return;
+     width=grid.clientWidth;
+     reveal();
+   });
+   observer.observe(grid);
+   return ()=>observer.disconnect();
  },[showAll,value]);
  const terms=q.split(/\s+/);
  const found=entries.filter(([label,key])=>(q||group==='all'||category(key)===group)&&(!q||terms.every(t=>(label+' '+key+' '+commandDescription(key)+' '+(search[key]||'')).toLowerCase().includes(t))));

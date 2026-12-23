@@ -1517,6 +1517,20 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Простой режим',exact=True).click()
             page.set_viewport_size({'width':1920,'height':1080})
             assert page.locator('.simple-shell .fleet-list').bounding_box()['width']>1800
+            expect(page.locator('.simple-stats button')).to_have_count(5)
+            quick_filters=page.locator('.simple-shell .toggle-filters')
+            for size in (1440,390,320):
+                page.set_viewport_size({'width':size,'height':840})
+                tabs=page.locator('.simple-shell .fleet-workspace-toolbar [role=tab]')
+                expect(tabs).to_have_count(4)
+                assert tabs.evaluate_all('rows=>rows.every(r=>r.getBoundingClientRect().left>=0 && r.getBoundingClientRect().right<=innerWidth)')
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                quick_filters.click()
+                expect(page.locator('#simple-filters')).to_be_visible()
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                quick_filters.click()
+                expect(page.locator('#simple-filters')).to_be_hidden()
+            page.set_viewport_size({'width':1920,'height':1080})
             if page.evaluate('document.fullscreenEnabled'):
                 page.get_by_role('button',name='На весь экран',exact=True).click()
                 page.get_by_role('button',name='Выйти из полноэкранного режима').wait_for()
@@ -1536,6 +1550,12 @@ with tempfile.TemporaryDirectory() as temp:
             for width in (1440,390,320):
                 page.set_viewport_size({'width':width,'height':850})
                 command_bounds()
+                page.wait_for_function("""()=>{
+                    const grid=document.querySelector('.simple-shell .command-grid')
+                    const active=grid.querySelector('[aria-pressed=true]').getBoundingClientRect()
+                    const area=grid.getBoundingClientRect()
+                    return active.top>=area.top-1 && active.bottom<=area.bottom+1
+                }""",timeout=3000)
                 grid.evaluate('e=>e.scrollTop=e.scrollHeight')
                 assert grid.evaluate('e=>Math.abs(e.lastElementChild.getBoundingClientRect().bottom-e.getBoundingClientRect().bottom)<=2')
             page.set_viewport_size({'width':1440,'height':850})

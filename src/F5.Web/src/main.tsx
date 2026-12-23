@@ -1,4 +1,4 @@
-import {Maximize,Minimize} from 'lucide-react';
+import {Maximize,Minimize,PanelsTopLeft,LogOut} from 'lucide-react';
 import {ChartProvider} from './ChartMode';
 import {SectionSearch} from './SectionSearch';
 import React,{useEffect,useState} from 'react';
@@ -39,6 +39,7 @@ import './incidents.css';
 import './station-maintenance.css';
 import './fleet-refinements.css';
 import './operation-status.css';
+import './simple-mode.css';
 
 function Icon({path}:{path:string}){return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={path}/></svg>;}
 function Brand(){return <div className="brand"><b>F5</b><div>DeviceOps<small>LOCAL · УПРАВЛЕНИЕ</small></div></div>;}
@@ -85,8 +86,8 @@ function FullscreenSwitch(){
    else await document.documentElement.requestFullscreen();
   }catch{setFailed(true);}
  }
- return <><button type="button" className="secondary" aria-pressed={active} onClick={toggle}>
-  {active?<Minimize size={16}/>:<Maximize size={16}/>}{active?'Выйти из полноэкранного режима':'На весь экран'}
+ return <><button type="button" className="secondary simple-expand" aria-label={active?'Выйти из полноэкранного режима':'На весь экран'} title={active?'Выйти из полноэкранного режима':'На весь экран'} aria-pressed={active} onClick={toggle}>
+  {active?<Minimize size={16}/>:<Maximize size={16}/>}<span>{active?'Выйти из полноэкранного режима':'На весь экран'}</span>
  </button>{failed&&<span role="alert">Браузер заблокировал полноэкранный режим.</span>}</>;
 }
 function App(){const [simple,setSimple]=useState(()=>{try{return localStorage.getItem('f5.simple')==='true';}catch{return false;}}),[currentRoute,setRoute]=useState(getRoute),[open,setOpen]=useState(false),[session,setSession]=useState<Session|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState('');
@@ -104,7 +105,7 @@ function App(){const [simple,setSimple]=useState(()=>{try{return localStorage.ge
  useEffect(()=>{document.title=title+' · F5 DeviceOps';window.scrollTo(0,0);setOpen(false);},[route,title]);
  if(loading||!session)return <div className="auth-shell"><div className="auth-brand"><Brand/><span>Локальное управление инфраструктурой клуба</span></div><main className="auth-main">{error&&<p role="alert" className="feedback error">{error}</p>}{loading?<div className="login" role="status">Проверка сессии…</div>:<Login onLogin={s=>{setError('');setSession(s);}}/>}<p className="auth-note">Данные и настройки остаются на сервере клуба.</p></main></div>;
  const Page=page;
- return <RealtimeProvider session={session}><DownloadAlertsProvider session={session} onExpire={expire}><div className={simple?"shell simple-shell":"shell"}><a href="#main-content" className="skip-link" onClick={e=>{e.preventDefault();document.getElementById('main-content')?.focus();}}>К содержимому</a>{!simple&&<Sidebar route={parent} open={open} setOpen={setOpen}/>}<main id="main-content" tabIndex={-1}><header className="page-header"><div className="page-title"><div className="eyebrow"><span>{simple?"F5 DeviceOps · Local":group}</span></div><h1>{simple?"Управление станциями":title}</h1>{!simple&&<p>{descriptions[route]}</p>}</div><div className="header-actions">{simple&&<FullscreenSwitch/>}<button type="button" className="secondary" onClick={changeWorkspace}>{simple?"Полная панель":"Простой режим"}</button>{!simple&&<SectionSearch sections={sections} onNavigate={()=>setOpen(false)}/>}<RealtimeStatus/>{!simple&&<a className="profile-link" href="#staff?tab=profile" aria-label="Мой профиль"><Icon path="M12 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M5 20v-2a7 7 0 0 1 14 0v2"/><span>{session.name||'Администратор'}</span></a>}<button className="secondary" onClick={signout}>Выйти</button></div></header><DownloadNotice/>{error&&<p className="feedback error" role="alert">{error}</p>}<div className="page-content" key={parent}><SectionTabs route={route}>{simple?<StationsPanel simple session={session} onExpire={expire}/>:Page&&<Page session={session} onExpire={expire}/>}</SectionTabs></div></main></div></DownloadAlertsProvider></RealtimeProvider>;
+ return <RealtimeProvider session={session}><DownloadAlertsProvider session={session} onExpire={expire}><div className={simple?"shell simple-shell":"shell"}><a href="#main-content" className="skip-link" onClick={e=>{e.preventDefault();document.getElementById('main-content')?.focus();}}>К содержимому</a>{!simple&&<Sidebar route={parent} open={open} setOpen={setOpen}/>}<main id="main-content" tabIndex={-1}><header className="page-header">{simple&&<span className="simple-logo" aria-hidden>F5</span>}<div className="page-title"><div className="eyebrow"><span>{simple?"F5 DeviceOps · Local":group}</span></div><h1>{simple?"Управление станциями":title}</h1>{!simple&&<p>{descriptions[route]}</p>}</div><div className="header-actions">{simple&&<FullscreenSwitch/>}<button type="button" className="secondary" onClick={changeWorkspace}>{simple?<><PanelsTopLeft size={16} aria-hidden/>Полная панель</>:"Простой режим"}</button>{!simple&&<SectionSearch sections={sections} onNavigate={()=>setOpen(false)}/>}<RealtimeStatus/>{!simple&&<a className="profile-link" href="#staff?tab=profile" aria-label="Мой профиль"><Icon path="M12 4a3 3 0 1 0 0 6 3 3 0 0 0 0-6M5 20v-2a7 7 0 0 1 14 0v2"/><span>{session.name||'Администратор'}</span></a>}<button className="secondary signout" title="Выйти" aria-label="Выйти" onClick={signout}>{simple?<><LogOut size={16} aria-hidden/><span>Выйти</span></>:"Выйти"}</button></div></header><DownloadNotice/>{error&&<p className="feedback error" role="alert">{error}</p>}<div className="page-content" key={parent}><SectionTabs route={route}>{simple?<StationsPanel simple session={session} onExpire={expire}/>:Page&&<Page session={session} onExpire={expire}/>}</SectionTabs></div></main></div></DownloadAlertsProvider></RealtimeProvider>;
 }
 const mount=document.getElementById('root');if(!mount)throw Error('Missing React root');// The server will expose /setup only during mandatory initialization. Do not mount ordinary session restoration here.
 createRoot(mount).render(<>{location.pathname==='/setup'?<InitializationWizard onComplete={()=>location.replace('/')}/>:<ChartProvider><App/></ChartProvider>}<FormValidationFeedback/></>);

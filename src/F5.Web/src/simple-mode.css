@@ -1,0 +1,198 @@
+/* A compact, full-width workstation view. The complete panel keeps its own layout. */
+.simple-shell main{padding:18px clamp(14px,2vw,34px) 28px;background:radial-gradient(ellipse at 10% -30%,#27213f66,transparent 58%)}
+.simple-shell .page-header{display:flex;flex-direction:row;align-items:center;gap:12px;padding:0 0 16px;margin-bottom:14px}
+.simple-shell .page-title{flex:1}
+.simple-shell .page-title h1{font-size:clamp(19px,1.55vw,24px);margin:0;letter-spacing:-.03em}
+.simple-shell .simple-logo{
+ display:grid;place-items:center;flex:none;width:40px;height:40px;font-size:19px;
+ font-weight:800;letter-spacing:-.05em;background:linear-gradient(145deg,#d6c9ff,#a291ee);color:#211938;
+ border-radius:12px;box-shadow:0 4px 18px #9f8cff20
+}
+.simple-shell .header-actions{max-width:none;align-items:center}
+.simple-shell .header-actions button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;font-size:13px}
+.simple-shell .header-actions .signout{background:transparent}
+.simple-shell .fleet-workspace-toolbar{border:0;padding:0;gap:10px}
+.simple-shell .fleet-workspace-toolbar .ui-tabs{flex:0 1 auto;width:fit-content;padding:4px;gap:3px}
+.simple-shell .fleet-workspace-toolbar .ui-tabs button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:7px 17px}
+.simple-shell .fleet-workspace-toolbar .ui-tabs button[aria-selected=true]{color:#e2d9ff;background:#392f56;border-color:#5a507f}
+.simple-shell .fleet-workspace-toolbar .ui-tabs button[aria-selected=true] svg{color:#c9b9ff}
+.simple-shell .fleet-workspace-toolbar .ui-tabs svg{width:16px;height:16px}
+.simple-shell .fleet-workspace{gap:14px}
+.simple-shell .simple-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.simple-shell .simple-stats button{
+ --metric:#baa7ff;display:flex;align-items:center;justify-content:start;gap:10px;text-align:left;
+ background:var(--inset);padding:13px 15px;min-height:63px;font-size:13px;
+ border:1px solid var(--line);border-radius:14px;color:#c7cddd;min-width:0
+}
+.simple-stats button[data-metric=full]{--metric:#69e0b0}
+.simple-stats button[data-metric=partial]{--metric:#ffbd75}
+.simple-stats button[data-metric=offline]{--metric:#ff96aa}
+.simple-stats button[data-metric=disconnected]{--metric:#ffbf88}
+.simple-stats svg{color:var(--metric);flex-shrink:0}
+.simple-shell .simple-stats button strong{color:var(--metric);font-size:23px;margin-left:auto;line-height:1.15;font-variant-numeric:tabular-nums}
+.simple-shell .simple-stats button[data-empty=true]{--metric:#9ca6bc}
+.simple-shell .simple-stats button:is([aria-pressed=true],:hover:enabled){
+ border-color:color-mix(in srgb,var(--metric) 48%,var(--line));color:var(--fg);
+ background:linear-gradient(110deg,color-mix(in srgb,var(--metric) 13%,var(--inset)),var(--inset))
+}
+.simple-shell .fleet-list{grid-template-columns:minmax(0,1fr);padding:0;gap:10px;background:none;border:0;box-shadow:none}
+.simple-shell .fleet-list>.section-heading{align-items:center;margin-top:3px;gap:8px}
+.simple-shell .fleet-list-title{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.simple-shell .fleet-list-title button{font-size:13px;min-height:36px}
+.simple-shell .fleet-list h2{font-size:19px;display:flex;align-items:center;gap:9px}
+.simple-shell .fleet-list h2 small{font-size:12px;color:#c6bbef;background:#302942;padding:3px 8px;border-radius:8px}
+.simple-shell .fleet-views{align-items:center;gap:9px}
+.simple-shell .fleet-views button{font-size:13px}
+.simple-shell .fleet-views .toggle-filters{display:flex;align-items:center;gap:6px;min-height:36px}
+.simple-shell .toggle-filters[aria-expanded=true]{background:#302942;color:#d9ceff;border-color:#584b78}
+.simple-filter-panel:not([hidden]){display:grid;gap:12px;padding:14px;border:1px solid var(--line);border-radius:14px;background:var(--inset)}
+.simple-filter-actions{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.simple-filter-actions>button{padding:6px 10px;font-size:12px}
+.simple-shell .fleet-selection{gap:6px;background:#211e33;border:1px solid #494263;padding:6px 10px;color:#e5ddff}
+.simple-shell .fleet-selection .toolbar{gap:6px}
+.simple-shell .fleet-selection button{font-size:13px;min-height:33px;padding:6px 11px}
+.simple-shell .fleet-card-grid:not(.compact-fleet){grid-template-columns:repeat(auto-fill,minmax(min(100%,235px),1fr));gap:12px}
+.simple-seat{
+ --lamp:#a2aabf;--glow:#a2aabf06;position:relative;display:grid;grid-template-columns:minmax(0,1fr);min-width:0;
+ background:radial-gradient(ellipse at top left,var(--glow),transparent 80%),#181c26;
+ border-radius:15px;border:1px solid var(--line);overflow:hidden
+}
+.simple-seat[data-connection=full]{--lamp:#6de4bd;--glow:#5bdac115}
+.simple-seat:is([data-connection=agent],[data-connection=service]){--lamp:#ffbe7b;--glow:#ffa94618}
+.simple-seat:has(.missing-links){border-color:#70543e}
+.simple-seat[data-selected=true]{border-color:#bba5ff;background:linear-gradient(120deg,#302945,#211f34);box-shadow:inset 0 0 0 1px #bba5ff3d}
+.simple-seat .seat-open,.simple-seat .seat-open:hover:enabled{
+ display:grid;min-width:0;width:100%;height:100%;padding:14px;gap:10px 12px;
+ grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr) auto;
+ background:transparent;color:var(--fg);text-align:left;border:0;justify-content:stretch;align-items:center;
+ font-weight:500;box-shadow:none;translate:none;border-radius:inherit
+}
+.simple-seat button:focus-visible{outline-offset:-3px}
+.simple-seat .seat-open:hover:enabled{background:#bbb1ff08}
+.simple-seat .seat-name{grid-column:1/-1;display:flex;align-items:center;gap:10px;min-width:0;padding-right:32px}
+.simple-seat .station-model{font-size:9px}
+.simple-seat .seat-name>span:last-child{min-width:0;display:grid;gap:4px}
+.seat-name strong{font-size:19px;letter-spacing:-.03em;line-height:1.15;overflow-wrap:anywhere}
+.simple-seat .seat-name small{display:flex;align-items:center;gap:6px;color:var(--lamp);font-size:12px;line-height:1.3}
+.seat-name small i{display:block;width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.simple-seat .seat-signals{grid-column:1/-1;display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0;min-height:18px}
+.simple-seat .missing-links{padding:3px 7px;border-radius:7px;font-size:12px;line-height:1.35;white-space:normal}
+.simple-seat .seat-select{
+ position:absolute;right:11px;top:11px;display:grid;place-items:center;
+ width:32px;min-width:0;min-height:32px;height:32px;padding:0;border-radius:10px;
+ background:#282d3b;color:#c1c9da;border:1px solid #3c4353
+}
+.simple-seat .seat-select[aria-pressed=true]{color:#1e1634;background:#bca9ff;border-color:#cfbdff}
+.simple-seat .seat-select:hover:enabled{border-color:var(--accent);box-shadow:none;translate:none}
+.simple-seat .seat-health,.simple-seat .seat-version{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);height:auto;min-width:0}
+.seat-health progress{border:0;height:5px;width:100%;max-width:102px;min-width:0;border-radius:6px;overflow:hidden;background:#323746;accent-color:var(--lamp)}
+.seat-health progress::-webkit-progress-bar{background:#323746}
+.seat-health progress::-webkit-progress-value{background:var(--lamp);border-radius:6px}
+.seat-health b{font-size:12px;color:#d2d8e6;font-variant-numeric:tabular-nums}
+.simple-seat .seat-version{justify-content:end;white-space:normal;overflow-wrap:anywhere}
+.seat-version[data-warn=true]{color:var(--f5-warn)}
+.seat-version b{color:#cbbaff}
+.fleet-card-grid:not(.compact-fleet) .seat-version:has(b){grid-column:1/-1;justify-content:space-between}
+.fleet-card-grid:not(.compact-fleet) .seat-health:has(+.seat-version b){grid-column:1/-1}
+.seat-version svg{flex:none}
+.simple-seat .station-job-cancel{margin:0 12px 12px}
+.compact-fleet .simple-seat{border-radius:12px}
+.simple-shell .simple-devices{padding:clamp(12px,1.5vw,24px)}
+.simple-shell .simple-devices .peripheral-links{margin-bottom:0}
+.simple-shell .simple-devices>p{margin:0}
+.simple-shell .command-grid{scroll-behavior:auto;overflow-anchor:none}
+.simple-shell .command-categories{gap:6px}
+.simple-shell .command-category{padding:7px 10px}
+.simple-shell .operations-inspector{border-radius:14px}
+@container (min-width:680px){
+ .compact-fleet .simple-seat{display:flex;align-items:center}
+ .compact-fleet .simple-seat .seat-open{grid-template-columns:minmax(150px,1.6fr) minmax(130px,2fr) minmax(90px,1fr) minmax(92px,1fr);grid-template-rows:auto;padding:10px 57px 10px 13px}
+ .compact-fleet .simple-seat .seat-name,.compact-fleet .simple-seat .seat-signals{grid-column:auto}
+ .compact-fleet .simple-seat .seat-name{padding-right:0}
+ .compact-fleet .simple-seat .station-model{font-size:7.5px}
+ .compact-fleet .simple-seat .seat-name strong{font-size:16px}
+ .compact-fleet .simple-seat .seat-select{top:calc(50% - 16px)}
+ .compact-fleet .simple-seat .station-job-cancel{margin:0 56px 0 -43px}
+}
+@media(min-width:1240px){
+ .simple-shell .operations-workbench{grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr)}
+}
+@media(max-width:1050px){
+ .simple-shell .simple-stats button{display:grid;grid-template-columns:auto 1fr;gap:4px 8px;padding:10px}
+ .simple-shell .simple-stats button span{grid-row:2;grid-column:1/-1;font-size:12px}
+ .simple-shell .simple-stats button strong{font-size:21px}
+}
+@media(max-width:780px){
+ .simple-shell main{padding:12px}
+ .simple-shell .page-header{gap:9px;flex-wrap:wrap;padding-bottom:10px;margin-bottom:10px}
+ .simple-shell .page-header .page-title{flex:1 1 200px;min-width:0}
+ .simple-shell .page-title h1{font-size:18px}
+ .simple-shell .simple-logo{width:34px;height:34px;border-radius:10px;font-size:17px}
+ .simple-shell .header-actions{flex:1 0 100%;gap:6px;justify-content:start}
+ .simple-shell .header-actions button{padding:6px 9px;min-height:34px;font-size:12px}
+ .simple-shell .header-actions .signout{margin-left:auto}
+ .simple-shell .header-actions :is(.signout,.simple-expand) span{display:none}
+ .simple-shell .header-actions .transport-status{font-size:10px;padding-inline:6px}
+ .simple-shell .fleet-workspace-toolbar .ui-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;flex-basis:100%;overflow:visible}
+ .simple-shell .fleet-workspace-toolbar .ui-tabs button{flex-direction:column;gap:4px;padding:7px 1px;font-size:12px;min-width:0}
+ .simple-shell .simple-stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+ .simple-shell .simple-stats button{padding:8px;gap:3px;border-radius:11px;min-height:58px}
+ .simple-shell .simple-stats button strong{font-size:18px}
+ .simple-shell .simple-stats button svg{width:16px;height:16px}
+ .simple-shell .simple-stats button[data-metric=disconnected]{display:flex;grid-column:1/-1;min-height:34px;gap:8px;padding-inline:11px}
+ .simple-shell .simple-stats button[data-metric=disconnected][data-empty=true][aria-pressed=false]{display:none}
+ .simple-shell .fleet-list .section-heading{flex-wrap:wrap}
+ .simple-shell .fleet-list-title{flex:1 0 100%;gap:6px}
+ .simple-shell .fleet-list-title button{font-size:12px;min-height:32px;padding:5px 8px}
+ .simple-shell .fleet-list .fleet-views{width:100%;justify-content:space-between}
+ .simple-shell .fleet-list .fleet-views{margin:0;gap:6px}
+ .simple-shell .fleet-list .view-switch button{font-size:12px;padding-inline:8px}
+ .simple-shell .fleet-workspace,.simple-shell .fleet-list{gap:9px}
+ .simple-shell .fleet-selection .toolbar{flex-wrap:wrap;flex:1;justify-content:end}
+ .simple-shell .fleet-selection .toolbar button{font-size:12px;padding:6px 9px}
+ .simple-shell .fleet-selection[data-has-selection=true] .toolbar{flex:1 0 100%;justify-content:start}
+ .simple-shell .fleet-selection[data-has-selection=true] .toolbar button{flex:1}
+ .simple-shell .fleet-card-grid:not(.compact-fleet){grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .simple-seat .seat-open,.simple-seat .seat-open:hover:enabled{padding:11px;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto auto;gap:6px}
+ .simple-seat .seat-version{justify-content:space-between}
+ .simple-seat .station-model{font-size:7px}
+ .simple-seat .seat-name{gap:7px}
+ .simple-seat .seat-select{top:8px;right:8px}
+ .simple-seat .seat-name strong{font-size:16px}
+ .simple-seat .seat-name small{font-size:11px}
+ .simple-seat .seat-signals{min-height:4px}
+ .compact-fleet .simple-seat .seat-open{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:4px 12px}
+ .compact-fleet .simple-seat .seat-name,.compact-fleet .simple-seat .seat-signals{grid-column:1/-1}
+ .compact-fleet .simple-seat .seat-signals:empty{display:none}
+}
+@media(max-width:450px){
+ .simple-shell .simple-stats button:not([data-metric=disconnected]) svg{display:none}
+ .simple-shell .simple-stats button:not([data-metric=disconnected]){display:flex;flex-direction:column;align-items:start;gap:5px}
+ .simple-shell .simple-stats button strong{margin:0}
+ .simple-shell .simple-stats button[data-metric=disconnected] strong{margin-left:auto}
+ .simple-shell .simple-stats button span{font-size:11px}
+ .simple-shell .fleet-list h2{font-size:16px}
+ .simple-shell .fleet-list .fleet-filters{grid-template-columns:1fr}
+ .simple-shell .fleet-list .simple-filter-panel{padding:10px}
+ .simple-shell .fleet-workspace-toolbar .ui-tabs button{font-size:clamp(10px,2.9vw,12px)}
+ .simple-shell .header-actions .transport-status{margin-left:auto}
+ .simple-shell .header-actions .signout{margin-left:0}
+}
+@media(max-width:380px){
+ .simple-shell .fleet-card-grid:not(.compact-fleet) .seat-name .station-model{display:none}
+ .simple-shell .fleet-list-title button{font-size:11px;padding-inline:5px}
+ .simple-shell .fleet-list .view-switch button{padding-inline:6px}
+ .simple-shell .fleet-list .fleet-views button{font-size:11px;gap:4px}
+ .simple-shell .fleet-workspace-toolbar .ui-tabs{padding:3px;gap:1px}
+ .simple-shell .header-actions{gap:3px}
+ .simple-shell .header-actions button{padding-inline:6px}
+ .simple-shell .header-actions .transport-status{font-size:9px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .simple-seat,.simple-stats button,.simple-seat .seat-select{transition:background-color .17s,border-color .17s,box-shadow .17s}
+ .simple-seat:hover{border-color:#74669e}
+ .simple-seat .station-model{transition:transform .19s ease-out}
+ .simple-seat .seat-open:hover .station-model{transform:translateY(-2px)}
+ .simple-filter-panel:not([hidden]){animation:simple-appear .16s ease-out}
+ @keyframes simple-appear{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+}
