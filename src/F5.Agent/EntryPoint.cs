@@ -15,6 +15,7 @@ internal static class EntryPoint {
         if(args is ["--studio-uia-self-test"]){Automation.Program.StudioWatchdogSelfTest().GetAwaiter().GetResult();return Automation.Program.RecordingSelfTest();}
         if(args is ["--installer-uia-worker",var installerParent,var installerStarted,var job,var channel])return Automation.Program.InstallerWorker(installerParent,installerStarted,job,channel);
         if(args is ["--installer-uia-self-test"]){Automation.Program.InstallerWatchdogSelfTest().GetAwaiter().GetResult();return 0;}
+        if(args is ["--installer-msaa-self-test"])return Automation.Program.MsaaSelfTest();
         if(args is ["--guest-uia-worker",var parent,var started,var budget])return GuestUiaIsolation.Worker(parent,started,budget);
         if(args is ["--recorder-uia-worker",var recorderParent,var recorderStarted,var recorderBudget])return GuestUiaIsolation.Worker(recorderParent,recorderStarted,recorderBudget,recorder:true);
         if(args is ["--recovery-uia-worker",var recoveryParent,var recoveryStarted,var recoveryBudget])return GuestUiaIsolation.Worker(recoveryParent,recoveryStarted,recoveryBudget,recovery:true);

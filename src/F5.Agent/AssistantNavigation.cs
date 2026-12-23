@@ -65,6 +65,8 @@ internal static class AssistantNavigation {
         Check(Parse("В Steam открой библиотеку") is { Worker:App,Target:"steam" });
         Check(Parse("Посмотри вкладки в G HUB") is {Worker:App,Target:"ghub"});
         Check(Parse("В MSI Center нажми Mystic Light") is {Worker:App,Target:"msi"});
+        Check(Parse("В NVIDIA App открой драйверы") is {Worker:App,Target:"nvidia-app"});
+        Check(Parse("Не открывай драйверы в NVIDIA App")==null&&Parse("Покажи вкладки NVIDIA Overlay")==null);
         Check(Parse("Найди в интернете поддержку Steam") is { Worker:Web,Target:"поддержку Steam",Visit:false });
         Check(Parse("В браузере найди настройки Steam") is {Worker:Web,Target:"настройки Steam"});
         foreach(var q in new[]{"Не открывай в Steam настройки","Как открыть Steam?","Steam","Покажи пароль Steam","Удали Steam","В Steam открой cmd.exe","Открой https://127.0.0.1/","Открой https://u:p@github.com","Найди в Википедии Dota 2","Посмотри чужой профиль","Найди в браузере пароль от Steam"})Check(Parse(q)==null);

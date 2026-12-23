@@ -10,7 +10,7 @@ import {MissingDevices,PeripheralOverview,missingLabel,missingLinks,type Periphe
 import {useSoftwareScan} from './SoftwareScan';
 import {linuxGuestAi,linuxIssue,linuxLighting,linuxMode,openRgbSetup} from './LinuxStation';
 import {StationConsole} from './SshConsole';
-import {appReady,launcherStatus,appCommands,appGroup,appGroups,appHelp,mediaCommand} from './DesktopApps';
+import {appReady,launcherStatus,appCommands,appGroup,appGroups,appHelp,mediaCommand,localLaunch,localLaunchIssue} from './DesktopApps';
 import {LightingDefaults,SdkStatus,WorkerStatus,workerReason} from './StationReadiness';
 import type {LightingCheck,SdkReport} from './StationReadiness';
 import {DataTable,ViewSwitch} from './DataTable';
@@ -68,7 +68,7 @@ function msiIssue(p:Pc,key:string){
   return '';
  }
  if(!key.startsWith('rgb-msi-'))return '';
- if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+ if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
  if(!managed&&key!=='rgb-msi-board'&&liveLighting(p)&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
  return '';
 }
@@ -85,6 +85,7 @@ const commands=[
  ['Гостевая приватность','browser-overrides'],['Подсветка ПК','rgb-pc'],['Подсветка мыши','rgb-mouse'],['G HUB · настройки по умолчанию','rgb-setup-ghub'],['Перезагрузка','restart-pc'],['Перезагрузка в UEFI','restart-firmware']
 ] as const;
 const servicing=new Set(['fix-windows-chkdsk-read','fix-windows-sfc-verify','fix-windows-dism-check','fix-windows-dism-scan','fix-windows-dism-restore','fix-windows-sfc-repair']);
+const preparationNotice='Проверка подготовки назначена. Результат появится в карточке ПК на вкладке «История команд».';
 const networkFix=new Set(['fix-apex-network','fix-apex-network-restart','fix-apex-warp']);
 const vendorUpdates=new Set(['update-ghub','update-nvidia-app','update-nvidia-driver']);
 const representative=(key:string)=>key.startsWith('rgb-msi-')||key.startsWith('rgb-openrgb-')?'rgb-pc':key.startsWith('network-stop-')?'network-stop-zapret':key.startsWith('app-')?appGroup(key):networkFix.has(key)?'fix-apex-network':key.startsWith('update-launcher-')?'app-refresh-steam':vendorUpdates.has(key)?'update-ghub':key==='restart-firmware'?'restart-pc':key;
@@ -176,7 +177,21 @@ function StationTile({pc:p,opened,selected,disabled,fresh,onOpen,onSelect,cancel
  {fresh&&job&&<div className="fleet-tile-actions"><CancelJobButton station={p} job={job} cancel={cancel} compact/></div>}
  {place.grip}</article>;
 }
-function Progress({job}:{job:Job}){const match=job.progress?.match(/(?:^|\D)(\d{1,3})%/);const value=job.state==='completed'?100:job.state==='queued'?0:job.state==='delivered'&&match?Math.min(99,Number(match[1])):undefined;return <>{['queued','delivered','completed'].includes(job.state)&&<progress aria-label={jobStatus(job)} max={100} value={value}/>}</>;}
+function Progress({job}:{job:Job}){
+ if(!['queued','delivered','completed'].includes(job.state))return null;
+ const progress=job.state==='delivered'?job.progress:undefined;
+ const step=progress?.match(/(?:^|[\s:·])шаг\s+(\d{1,3})\s*(?:\/|из)\s*(\d{1,3})(?!\d)/i);
+ if(step){
+  const current=Number(step[1]),total=Number(step[2]);
+  if(current>0&&current<=total){
+   const caption='Шаг сценария '+current+' из '+total;
+   return <><small>{caption}</small><progress aria-label={jobStatus(job)} aria-valuetext={caption} max={total} value={current}/></>;
+  }
+ }
+ const percent=progress?.match(/(?:^|\D)(\d{1,3})%/);
+ const value=job.state==='completed'?100:job.state==='queued'?0:percent?Math.min(99,Number(percent[1])):undefined;
+ return <progress aria-label={jobStatus(job)} max={100} value={value}/>;
+}
 function CancelJobButton({station,job,cancel,compact}:{station:Pc;job:Job;cancel?:CancelJob;compact?:boolean}){
  if(!inProgress(job)||job.cancelRequested)return null;
  return <button type="button" className="secondary station-job-cancel" disabled={!cancel}
@@ -305,11 +320,16 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if(unsupported)return unsupported;
   if(serviceCommand&&!p.serviceOnline)return 'Служба не в сети';
   if((!serviceCommand||desktopApp)&&!p.online)return 'Агент не в сети';
-  if(kind.startsWith('chrome-check')&&(p.snapshot?.agentVersion!==document.documentElement.dataset.release||!p.remoteCommands))return 'Обновите агент Windows';
+  if(kind.startsWith('chrome-check')){
+   if(p.snapshot?.agentVersion!==document.documentElement.dataset.release)return 'Обновите агент Windows';
+   if(!p.remoteCommands)return 'Агент не принимает удалённые команды';
+  }
   if(kind.startsWith('restart-'))return restartIssue(p,kind==='restart-firmware',restartMode);
   if(kind.startsWith('app-')&&!appReady(p,kind)){
+   if(localLaunch(kind))return localLaunchIssue(p);
    if(kind==='app-stop-media'&&p.appsStatus!=='paused')return 'Обновите службу Windows';
-   if(kind.startsWith('app-refresh-')&&p.launcherOpenReady)return 'Обновление лаунчера временно недоступно';
+   if(kind.startsWith('app-refresh-')&&p.launcherOpenReady&&p.appsStatus==='shell')
+    return 'Доступен только запуск через Проводник. Закройте игры и проверьте, что агент запущен без повышения прав.';
    return launcherStatus(p);
   }
   if((kind==='fix-faceit-ac'||kind.startsWith('network-stop-'))&&p.serviceVersion!==document.documentElement.dataset.release)return 'Обновите службу Windows';
@@ -391,7 +411,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
     if(!Array.isArray(response)||response.length!==1||response[0]?.id!==ids[0]||typeof response[0].status!=="string")throw new Error('Нет подтверждения от сервера. Проверьте историю заданий перед повтором.');
     setResult(response);
     fleet.refresh();
-    if(response[0].status==='queued')m.setNotice('Проверка подготовки назначена. Результат появится в разделе «Мониторинг».');
+    if(response[0].status==='queued')m.setNotice(preparationNotice);
     else m.setError('Проверка не поставлена в очередь. Проверьте состояние службы.');
    });
    return;
@@ -457,7 +477,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   {view==='commands'&&!single&&scope(false)}
 
  </div>}
- <Feedback error={fleet.error||m.error} notice={m.notice}/>
+ <Feedback error={fleet.error||m.error} notice={m.notice===preparationNotice&&(view!=='commands'||kind!=='preparation-recheck')?undefined:m.notice}/>
  {fresh&&missing>0&&<div className="fleet-warning" role="status">Из списка станций удалено ПК · {missing}<button className="secondary" disabled={m.busy} onClick={()=>setSelected(ids)}>Снять их выбор</button></div>}
  <WorkspaceTabPanel id="fleet" value={view} label={panelLabel||undefined}>
  {view==='fleet'&&<section className="panel fleet-list" aria-label="Компьютеры">
@@ -518,11 +538,15 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   targets={targets} fresh={fresh} missing={missing} action={m}/>
  {!notice&&<><div className="operations-workbench">
 <CommandPicker key={catalog.length} showAll={simple||linuxOnly} linuxOnly={linuxOnly} entries={catalog} search={groupSearch} value={group} onChange={chooseKind} disabled={m.busy}/><div className="operations-inspector"><div className="command-selection">{!simple&&<small>Выбранное действие</small>}<strong>{names.get(kind)||kind}</strong>{!simple&&<p>{commandDescription(kind)}</p>}</div>
-{groupTitles[group]&&<SelectField label={kind.startsWith('network-stop-')?'Что отключить':networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
+{groupTitles[group]&&<SelectField label={kind.startsWith('network-stop-')?'Что отключить':networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:value==='update-nvidia-driver'?'Драйвер NVIDIA':label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
+ {simple&&localLaunch(kind)&&<small>{appHelp(kind)}</small>}
  {group==='app-refresh-steam'&&<SelectField label="Источник обновления" value={launcherOrigin} disabled={m.busy}
   options={[{label:'Издатель · автоматически',value:'vendor'},{label:'Профиль клуба · пилот',value:'club'}]}
   onChange={value=>chooseKind((value==='club'?'update-launcher-':'app-refresh-')+launcherSelection)}/>}
 {kind==='update-ghub'&&<small>Для установленного G HUB агент откроет окно, проверит обновления и нажмёт «Загрузить» и «Установить сейчас», если они доступны.</small>}
+{kind==='update-nvidia-driver'&&<small>GeForce Game Ready WHQL · первичная установка или обновление. Агент сверит модель карты и версию, откроет установщик драйвера и проверит результат в Windows. Лицензию подтверждает оператор на ПК. Перезагрузка не запускается.</small>}
+{kind==='update-nvidia-app'&&<small>NVIDIA App устанавливается отдельно от драйвера. Решение о лицензии и передаче данных принимается на ПК. При ошибке пакета установка не повторяется.</small>}
+{kind==='app-open-gta6'&&<small>При первом запуске F5 подготовит шейдеры на этом ПК. Подготовка может занять до 60 минут. При ошибке игра не запустится.</small>}
 {needsWorker&&targets.length===1&&<WorkerStatus pc={targets[0]}/>}
 {privacy&&<div className="browser-exceptions">
  <p>Выберите режимы для нужных браузеров. Остальные настройки останутся прежними.</p>
@@ -537,7 +561,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
 </div>}
 {group==='rgb-pc'&&(!targets.some(p=>linuxMode(p))||kind!=='rgb-pc')&&<SelectField label="Контроллер и зона" options={lightingOptions} value={kind} onChange={chooseKind} disabled={m.busy}/>}
 {kind==='rgb-setup-ghub'&&<p className="command-help">Агент откроет G HUB, включит игровую подсветку и выберет «Нет» для постоянного профиля. Окно может выйти на передний план.</p>}
-{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<p className="command-help">{targets.some(p=>linuxMode(p))?openRgbSetup:kind.startsWith('rgb-openrgb-')?openRgbHelp:group==='rgb-pc'?msiHelp:kind==='rgb-mouse'?mouseHelp:'Agent применит цвет через SDK.'}{!simple&&' Результат смотрите в истории команд.'}</p>}{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
+{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<p className="command-help">{targets.some(p=>linuxMode(p))?openRgbSetup:kind.startsWith('rgb-openrgb-')?openRgbHelp:group==='rgb-pc'?msiHelp:kind==='rgb-mouse'?mouseHelp:'Agent применит цвет через SDK.'}{!simple&&' Результат смотрите в истории команд.'}</p>}{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&ids.length!==1&&<p>Для этой операции нужен ровно один ПК.</p>}
 {processClose&&selected.length!==1?<p className="command-help" role="status">В разделе «Выбор ПК» отметьте один компьютер.</p>:
  processClose&&fresh&&allReady&&targets.length===1?
   <ProcessesPanel key={targets[0].id} {...props} pcId={targets[0].id} pcName={targets[0].name} online={targets[0].online}/>:
@@ -568,6 +592,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    {r.status==='queued'&&<>
     {fresh&&state==='queued'&&!job&&<small>Ожидаем запись задания в истории</small>}
     {fresh&&job&&<>
+     {inProgress(job)&&job.progress&&job.progress!==job.result&&<p className="job-result">{job.progress}</p>}
      <Progress job={job}/>
      {job.result&&<p className="job-result">{job.result}</p>}
      {station&&<CancelJobButton station={station} job={job} cancel={cancel}/>}

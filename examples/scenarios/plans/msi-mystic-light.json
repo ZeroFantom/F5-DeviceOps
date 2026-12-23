@@ -1,0 +1,19 @@
+{
+  "application": "MSI Center",
+  "steps": [
+    {
+      "atMs": 0,
+      "kind": "button",
+      "name": "Функции",
+      "window": "",
+      "automationId": ""
+    },
+    {
+      "atMs": 0,
+      "kind": "button",
+      "name": "Mystic Light",
+      "window": "",
+      "automationId": ""
+    }
+  ]
+}

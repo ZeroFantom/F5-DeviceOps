@@ -10,7 +10,8 @@ internal static partial class PcLighting {
     const string Settings=@"Software\F5-DeviceOps\Lighting";
     const string Run=@"Software\Microsoft\Windows\CurrentVersion\Run";
     const string Approved=@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-    static readonly string[] OtherApps=["SignalRgbLauncher","SignalRgb","FURY CTRL","Kingston FURY CTRL","FURYCTRL"];
+    static readonly string[] SignalApps=["SignalRgbLauncher","SignalRgb"];
+    static readonly string[] FuryApps=["FURY CTRL","Kingston FURY CTRL","FURYCTRL"];
     static readonly string[] MsiApps=["MSI Center","MSICenter","DCv2","LEDKeeper2"];
     static bool Under(string path,Environment.SpecialFolder root,string folder){
         var dir=Environment.GetFolderPath(root);
@@ -25,9 +26,9 @@ internal static partial class PcLighting {
             return string.Equals(path,OpenRgbMachine.Exe,StringComparison.OrdinalIgnoreCase)||Product(@"OpenRGB\");
         if(MsiApps.Contains(key,StringComparer.OrdinalIgnoreCase))
             return Product(@"MSI\MSI Center\")||Product(@"WindowsApps\9426MICRO-STARINTERNATION.MSICenter_");
-        if(OtherApps.Contains(key,StringComparer.OrdinalIgnoreCase)&&key.StartsWith("SignalRgb",StringComparison.OrdinalIgnoreCase))
+        if(SignalApps.Contains(key,StringComparer.OrdinalIgnoreCase))
             return Product(@"SignalRGB\")||Product(@"WhirlwindFX\")||Under(path,Environment.SpecialFolder.LocalApplicationData,@"VortxEngine\");
-        return OtherApps.Contains(key,StringComparer.OrdinalIgnoreCase)&&(Product(@"Kingston\")||Product(@"Kingston FURY CTRL\")||
+        return FuryApps.Contains(key,StringComparer.OrdinalIgnoreCase)&&(Product(@"Kingston\")||Product(@"Kingston FURY CTRL\")||
             Product(@"WindowsApps\KingstonTechnology")||Product(@"WindowsApps\KingstonDigital"));
     }
     static async Task Close(string key,Func<bool> permitted,CancellationToken ct){
@@ -53,6 +54,8 @@ internal static partial class PcLighting {
                 p.Kill(entireProcessTree:false);
                 await p.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(4),ct);
             }
+        }catch(Exception e) when(e is System.ComponentModel.Win32Exception {NativeErrorCode:5} or UnauthorizedAccessException){
+            throw new InvalidOperationException($"Windows отказала в доступе к {key}. Закройте приложение вручную и повторите попытку.",e);
         }finally{foreach(var p in all)p.Dispose();}
     }
     static async Task Services(bool open,CancellationToken ct){
@@ -65,6 +68,8 @@ internal static partial class PcLighting {
         var reply=await LocalTransport.Read<LocalAgentReply>(pipe,timeout.Token);
         if(reply.Status!=200)throw new InvalidOperationException("Служба F5 не подтвердила переключение MSI Center. Проверьте версию службы и журнал.");
     }
+    static bool PauseStartup(string key,bool open)=>open||SignalApps.Contains(key,StringComparer.OrdinalIgnoreCase)||
+        key.Equals("OpenRGB",StringComparison.OrdinalIgnoreCase);
     // Agent already starts at logon. Let it sequence the server after MSI stops,
     // instead of adding a second competing Run command. Only pause recognised
     // startup entries, and only undo a pause we applied to the same entry.
@@ -81,7 +86,7 @@ internal static partial class PcLighting {
             var path=text[..(end+4)].TrimStart('"');
             var key=Path.GetFileNameWithoutExtension(path);
             if(!KnownApp(path,key))continue;
-            bool pause=OtherApps.Contains(key,StringComparer.OrdinalIgnoreCase)||key.Equals("OpenRGB",StringComparison.OrdinalIgnoreCase)||open;
+            bool pause=PauseStartup(key,open);
             var enabled=StartupInspection.Enabled(approved.GetValue(name));
             string fingerprint=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(command)));
             if(pause&&enabled==true){

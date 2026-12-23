@@ -1,6 +1,6 @@
 import {askConfirm} from './ActionDialog';
 import {useSoftwareScan,type ScanSource} from './SoftwareScan';
-import {appReady,launcherStatus,appHelp,appCommands} from './DesktopApps';
+import {appReady,launcherStatus,appHelp,appCommands,localLaunchers,localLaunchHelp,localLaunchIssue} from './DesktopApps';
 import {Wrench,ClipboardCheck,Info,ChevronDown,Play,Globe,Download,BookOpen,History,FileCheck2,Gamepad2} from 'lucide-react';
 import {WorkerStatus,workerReason} from './StationReadiness';
 import {DataTable} from './DataTable';
@@ -17,6 +17,31 @@ import './StationSoftware.css';
 interface Component {key:string;state:string;version?:string|null;activity?:string|null;evidence?:string|null;installDrive?:string|null;installPath?:string|null}
 interface Assessment {key:string;state:string;label:string;available?:string|null;source?:string|null;sourceUrl?:string|null;stale:boolean}
 interface Game {name:string;launcher:string;drive?:string|null;productId?:string|null;buildVersion?:string|null}
+function LocalLaunchControls({games,pc,fresh,busy,open}:{
+ games:Game[];pc:Station;fresh:boolean;busy:boolean;open:(kind:string)=>void;
+}){
+ const [client,game]=localLaunchers.map(entry=>games.filter(g=>g.name===entry.name&&g.launcher===entry.launcher&&
+  (g.drive==='C:'||g.drive==='D:')));
+ if(!client.length&&!game.length)return null;
+ const issue=localLaunchIssue(pc);
+ return <section className="local-launchers" aria-label="Локальный запуск VODKA">
+  <h4>Локальный запуск</h4>
+  <small>Нужен установленный клиент VODKA. {localLaunchHelp}</small>
+  <small>Разрешение на запуск выдаётся на ПК через Setup Center → «Доверие к VODKA и GTA 6». Перед первым запуском игры агент подготовит шейдеры.</small>
+  {localLaunchers.map(entry=>{
+   const isGame=entry.kind==='app-open-gta6',matches=isGame?game:client;
+   const note=!fresh?'Обновите опись ПО':!matches.length?'Нет в описи':matches.length>1?'Найдено несколько копий':
+    isGame&&!client.some(c=>c.drive===matches[0].drive)?'На диске игры не найден VODKA':'';
+   return <div key={entry.kind}>
+    <strong>{entry.label}</strong>
+    <small>{note||'Файлы обнаружены · '+matches[0].drive}</small>
+    <button type="button" className="secondary" aria-label={'Открыть '+entry.label}
+     disabled={busy||!!note||!!issue} onClick={()=>open(entry.kind)}><Play size={15} aria-hidden="true"/>Открыть</button>
+   </div>;
+  })}
+  {issue&&<small role="status">{issue}</small>}
+ </section>;
+}
 interface GameDiagnostic {key:string;name:string;state:string;label:string;evidence:string[];next:string}
 interface AntiCheat {key:string;state:string}
 const maintenanceReasons:Record<string,string>={
@@ -269,6 +294,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station&ScanSource})
  {section==='Лаунчеры'&&<>
    {!pc.desktopAppsReady&&<div className="client-readiness" role="status" data-open={!!pc.launcherOpenReady}><Info size={16}/>{launcherStatus(pc)}</div>}
   {launchers.length?inventory(launchers,true):<p>Служба ещё не передала список лаунчеров.</p>}
+   <LocalLaunchControls pc={pc} games={games} fresh={fresh} busy={m.busy} open={kind=>void desktopApp(kind)}/>
    <details className="software-fold">
     <summary><ClipboardCheck size={17}/>Сверка версий<ChevronDown size={16}/></summary>
     <div className="client-review">

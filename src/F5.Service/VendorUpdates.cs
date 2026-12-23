@@ -14,8 +14,9 @@ static partial class VendorUpdates {
     static readonly string[] NvidiaHosts = ["www.nvidia.com", "gfwsl.geforce.com", "us.download.nvidia.com", "international.download.nvidia.com", "download.nvidia.com"];
     static readonly string[] LogitechHosts = ["marketplace.logi.com"];
     static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false }) { Timeout=Timeout.InfiniteTimeSpan };
-    record Gpu(string Name, string PNPDeviceID, string? DriverVersion);
-    record Driver(string Model,string HardwareId,Version Current,Version Latest,Uri Url);
+    record Adapter(string? Name,string PNPDeviceID,string? Service,int? ErrorCode,string? Provider,string? DriverVersion,bool? Signed);
+    record Gpu(string Name,string PNPDeviceID,Version? Current);
+    record Driver(string Model,string HardwareId,Version? Current,Version Latest,Uri Url);
     static VendorUpdates(){Http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) F5DeviceOps/"+ReleaseVersion.Current);}
     static void CheckUri(Uri u,string[] hosts) {
         if(!u.IsAbsoluteUri||u.Scheme!="https"||!u.IsDefaultPort||u.UserInfo.Length!=0||u.Fragment.Length!=0||!hosts.Contains(u.IdnHost,StringComparer.OrdinalIgnoreCase))throw new InvalidDataException("Недопустимый адрес производителя: "+u.Host);
@@ -31,23 +32,75 @@ static partial class VendorUpdates {
             using var r=await Get(new Uri(url),hosts,ct);if(r.Content.Headers.ContentLength>8*1024*1024)throw new IOException("Каталог слишком большой");using var stream=await r.Content.ReadAsStreamAsync(ct);using var mem=new MemoryStream();var b=new byte[32768];int n;while((n=await stream.ReadAsync(b,ct))>0){if(mem.Length+n>8*1024*1024)throw new IOException("Каталог слишком большой");mem.Write(b,0,n);}return System.Text.Encoding.UTF8.GetString(mem.ToArray());
         });
     static async Task<Gpu> Detect(){
-        var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        foreach(var a in new[]{"-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_VideoController | Where-Object {$_.PNPDeviceID -like 'PCI\\VEN_10DE&DEV_*'} | Select-Object Name,PNPDeviceID,DriverVersion)"})si.ArgumentList.Add(a);
+        var system=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0");
+        var si=new ProcessStartInfo(Path.Combine(system,"powershell.exe")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=System.Text.Encoding.UTF8};
+        si.Environment["PSModulePath"]=Path.Combine(system,"Modules");
+        // Code 28 can leave the GPU outside the Display class. Require a PCI
+        // display-controller class ID in that case. Never use an unrelated driver.
+        const string query="""
+            $ErrorActionPreference='Stop'
+            $ProgressPreference='SilentlyContinue'
+            [Console]::OutputEncoding=[Text.Encoding]::UTF8
+            $filter="Present=TRUE AND (PNPClass='Display' OR (ConfigManagerErrorCode=28 AND PNPDeviceID LIKE 'PCI\\VEN_10DE&DEV_%'))"
+            $adapters=@(Get-CimInstance Win32_PnPEntity -Filter $filter -Property Name,PNPDeviceID,Service,ConfigManagerErrorCode,PNPClass,CompatibleID |
+                Where-Object {$_.PNPDeviceID -like 'PCI\*' -and ($_.PNPClass -eq 'Display' -or $_.CompatibleID -like 'PCI\*CC_03*')})
+            $drivers=@(Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass='DISPLAY'" -Property DeviceID,DriverProviderName,DriverVersion,IsSigned)
+            $rows=@(foreach($a in $adapters){
+                $d=@($drivers | Where-Object {$_.DeviceID -eq $a.PNPDeviceID})
+                if($d.Count -gt 1){throw 'Duplicate display driver records'}
+                [pscustomobject]@{Name=$a.Name;PNPDeviceID=$a.PNPDeviceID;Service=$a.Service;ErrorCode=$a.ConfigManagerErrorCode;Provider=$d[0].DriverProviderName;DriverVersion=$d[0].DriverVersion;Signed=$d[0].IsSigned}
+            })
+            ConvertTo-Json -Compress -InputObject $rows
+            """;
+        foreach(var a in new[]{"-NoProfile","-NonInteractive","-Command",query})si.ArgumentList.Add(a);
         using var p=Process.Start(si)??throw new IOException("Не удалось определить GPU");var o=p.StandardOutput.ReadToEndAsync();var e=p.StandardError.ReadToEndAsync();using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(30));try{await p.WaitForExitAsync(ct.Token);}catch(OperationCanceledException){p.Kill();throw new IOException("Тайм-аут CIM");}
         var output=await o;_ = await e;if(p.ExitCode!=0)throw new IOException("Ошибка CIM GPU");
-        var g=JsonSerializer.Deserialize<Gpu[]>(output,new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??[];
-        if(g.Length!=1)throw new InvalidOperationException($"Ожидалась одна NVIDIA GPU, обнаружено {g.Length}. Автоподбор остановлен.");
-        if(!Regex.IsMatch(g[0].PNPDeviceID??"",@"^PCI\\VEN_10DE&DEV_[0-9A-F]{4}(&|\\)",RegexOptions.IgnoreCase))throw new InvalidDataException("Нет PCI ID NVIDIA");return g[0];
+        return Identify(JsonSerializer.Deserialize<Adapter[]>(output)??[]);
     }
-    static Version Installed(Gpu g){if(!Version.TryParse(g.DriverVersion,out var v)||v.Build<0||v.Revision<0||v.Revision>9999)throw new InvalidDataException("Не определена установленная версия NVIDIA");int number=(v.Build%10)*10000+v.Revision;if(number<10000)throw new InvalidDataException("Неизвестный формат версии NVIDIA");return new Version(number/100,number%100);}
+    static Gpu Identify(Adapter[] adapters){
+        if(adapters.Length!=1)throw new InvalidOperationException($"Ожидалась одна видеокарта PCI, обнаружено {adapters.Length}. Автоподбор остановлен.");
+        var a=adapters[0];
+        var id=a.PNPDeviceID??"";
+        var pci=Regex.Match(id,@"\APCI\\VEN_10DE&DEV_([0-9A-F]{4})(?:&SUBSYS_([0-9A-F]{8}))?(?:&REV_[0-9A-F]{2})?\\[A-Z0-9&._-]+\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+        if(!pci.Success)throw new InvalidDataException("Не подтверждён PCI ID NVIDIA.");
+        var name=a.Name?.Trim()??"";
+        var model=Normalize(name);
+        if(Regex.IsMatch(model,@"LAPTOP|NOTEBOOK|MOBILE|MAX[- ]?Q|\dM(?:\s|$)|^GEFORCE GO "))
+            throw new InvalidDataException("Для мобильных видеокарт автоподбор недоступен.");
+        var current=Installed(a);
+        // Only this desktop board has been verified against its NVIDIA driver.
+        // No model inference from a generic adapter name, Windows version or PCI vendor alone.
+        const string supported="NVIDIA GeForce RTX 4070 Ti SUPER";
+        bool knownBoard=pci.Groups[1].Value=="2689"&&pci.Groups[2].Value=="51001462";
+        if(!model.StartsWith("GEFORCE ",StringComparison.Ordinal)){
+            if(current!=null||!knownBoard)
+                throw new InvalidDataException("Не удалось однозначно определить настольную GeForce по PCI ID. Автоподбор остановлен.");
+            name=supported;
+        }else if(knownBoard&&model!=Normalize(supported))
+            throw new InvalidDataException("Модель GeForce не соответствует PCI ID видеокарты.");
+        return new(name,id,current);
+    }
+    static Version? Installed(Adapter a){
+        // A positive absence signal is distinct from incomplete or conflicting CIM data.
+        if(a.ErrorCode==28&&string.IsNullOrWhiteSpace(a.Service)&&string.IsNullOrWhiteSpace(a.Provider)&&
+           string.IsNullOrWhiteSpace(a.DriverVersion)&&a.Signed==null)return null;
+        if(a.ErrorCode==0&&a.Signed==true&&string.Equals(a.Service,"BasicDisplay",StringComparison.OrdinalIgnoreCase)&&
+           string.Equals(a.Provider,"Microsoft",StringComparison.OrdinalIgnoreCase))return null;
+        if(a.ErrorCode!=0||a.Signed!=true||!string.Equals(a.Service,"nvlddmkm",StringComparison.OrdinalIgnoreCase)||
+           !(string.Equals(a.Provider,"NVIDIA",StringComparison.OrdinalIgnoreCase)||string.Equals(a.Provider,"NVIDIA Corporation",StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Не удалось подтвердить поставщика или состояние драйвера видеокарты.");
+        if(!Version.TryParse(a.DriverVersion,out var v)||v.Build is <11 or >19||v.Revision is <0 or >9999)
+            throw new InvalidDataException("Не определена установленная версия NVIDIA.");
+        int number=(v.Build%10)*10000+v.Revision;
+        return new Version(number/100,number%100);
+    }
     static string Normalize(string s)=>Regex.Replace(Regex.Replace(s.Trim(),@"^NVIDIA\s+","",RegexOptions.IgnoreCase),@"\s+"," ").ToUpperInvariant();
     static async Task<Driver> Resolve(Action<string> progress,CancellationToken cancel=default){
         cancel.ThrowIfCancellationRequested();
         progress("Определение видеокарты и версии Windows");
         if(RuntimeInformation.OSArchitecture!=Architecture.X64||!OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))throw new PlatformNotSupportedException("Только Windows 10/11 x64 (1809+)");
-        var g=await Detect();cancel.ThrowIfCancellationRequested();var name=Normalize(g.Name);var current=Installed(g);
-        if(!name.StartsWith("GEFORCE ")||name.Contains("LAPTOP")||name.Contains("NOTEBOOK")||Regex.IsMatch(name,@"\dM$"))throw new InvalidOperationException("Автоподбор этой версии ограничен настольными GeForce; модель: "+g.Name);
-        progress($"{g.Name} · установлен {current} · поиск Game Ready WHQL");
+        var g=await Detect();cancel.ThrowIfCancellationRequested();var name=Normalize(g.Name);var current=g.Current;
+        progress($"{g.Name} · {CurrentStatus(current)} · поиск Game Ready WHQL");
         var doc=XDocument.Parse(await Text("https://www.nvidia.com/Download/API/lookupValueSearch.aspx?TypeID=3",NvidiaHosts,cancel));
         string? Value(XElement x,string field)=>x.Elements().FirstOrDefault(y=>y.Name.LocalName==field)?.Value??x.Attributes().FirstOrDefault(y=>y.Name.LocalName==field)?.Value;
         var matches=doc.Descendants().Where(x=>x.Name.LocalName=="LookupValue"&&Normalize(Value(x,"Name")??"")==name).Select(x=>(Series:Value(x,"ParentID"),Product:Value(x,"Value"))).Distinct().ToArray();
@@ -66,7 +119,13 @@ static partial class VendorUpdates {
         if(os==135&&!uri.AbsolutePath.Contains("win11",StringComparison.OrdinalIgnoreCase)||os==57&&!uri.AbsolutePath.Contains("win10",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Пакет не соответствует Windows");
         return new(g.Name,g.PNPDeviceID,current,latest,uri);
     }
-    internal static async Task<(string Model,string Current,string Latest)> InspectDriver(){var d=await Resolve(_=>{});return (d.Model,Display(d.Current),Display(d.Latest));}
+    internal static async Task<(string Model,string? Current,string Latest)> InspectDriver(){var d=await Resolve(_=>{});return (d.Model,d.Current==null?null:Display(d.Current),Display(d.Latest));}
+    static string CurrentStatus(Version? v)=>v==null?"драйвер NVIDIA не установлен":"установлен "+Display(v);
+    static bool Confirmed(Driver driver,Gpu gpu){
+        if(!gpu.PNPDeviceID.Equals(driver.HardwareId,StringComparison.OrdinalIgnoreCase)||Normalize(gpu.Name)!=Normalize(driver.Model))
+            throw new IOException("Состав или модель видеокарты изменились. Установка не подтверждена.");
+        return gpu.Current!=null&&gpu.Current>=driver.Latest;
+    }
     static string Display(Version v)=>$"{v.Major}.{v.Minor:D2}";
     static Version? ParseAppVersion(string? value){
         if(value==null)return null;
@@ -109,15 +168,11 @@ static partial class VendorUpdates {
         return result??throw new InvalidDataException("Не удалось подтвердить актуальную версию на сайте производителя. Установка отменена.");
     }
     static async Task<string> VerifyDriver(Driver driver){
-        Version? version=null;
         for(int i=0;i<20;i++){
             if(i!=0)await Task.Delay(TimeSpan.FromSeconds(3));
             Gpu gpu;
-            try{gpu=await Detect();}catch(InvalidOperationException) when(i<19){continue;}
-            if(!gpu.PNPDeviceID.Equals(driver.HardwareId,StringComparison.OrdinalIgnoreCase))
-                throw new IOException("Состав видеокарт изменился. Установка не подтверждена.");
-            try{version=Installed(gpu);}catch(InvalidDataException) when(i<19){continue;}
-            if(version>=driver.Latest)return $"{driver.Model}: {Display(driver.Current)} → {Display(version)}.";
+            try{gpu=await Detect();}catch(Exception e) when(i<19&&e is InvalidOperationException or InvalidDataException){continue;}
+            if(Confirmed(driver,gpu))return $"{driver.Model}: {(driver.Current==null?"первичная установка":Display(driver.Current))} → {Display(gpu.Current!)}.";
         }
         throw new IOException($"Драйвер {Display(driver.Latest)} не подтверждён. Проверьте устройство и необходимость плановой перезагрузки.");
     }
@@ -140,9 +195,9 @@ static partial class VendorUpdates {
         Version? before=null,expected=null;
         if(kind is "update-nvidia-driver" or "update-nvidia-check"){
             driver=await Resolve(progress,cancel);
-            var info=$"{driver.Model} · установлен {Display(driver.Current)} · доступен {Display(driver.Latest)}";
+            var info=$"{driver.Model} · {CurrentStatus(driver.Current)} · доступен {Display(driver.Latest)}";
             if(kind=="update-nvidia-check")return info+" · "+driver.Url;
-            if(driver.Current>=driver.Latest)return info+". Обновление не требуется.";
+            if(driver.Current!=null&&driver.Current>=driver.Latest)return info+". Обновление не требуется.";
             url=driver.Url;
         }else if(logi||kind=="update-nvidia-app"){
             var product=logi?"Logitech G HUB":"NVIDIA App";
@@ -167,8 +222,8 @@ static partial class VendorUpdates {
             // Downloads can take longer than the interactive Worker lease. Start it only once the package is ready.
             if(driver!=null){
                 var gpu=await Detect();
-                if(!gpu.PNPDeviceID.Equals(driver.HardwareId,StringComparison.OrdinalIgnoreCase))throw new IOException("Состав видеокарт изменился.");
-                if(Installed(gpu)>=driver.Latest)return "Драйвер уже обновлён во время загрузки.";
+                if(Confirmed(driver,gpu))return "Драйвер уже обновлён во время загрузки.";
+                if(driver.Current!=null&&gpu.Current==null)throw new IOException("Драйвер NVIDIA исчез во время загрузки. Повторите проверку.");
             }else if(AppVersion(logi)>=expected)return "Приложение уже обновлено во время загрузки.";
             using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
             progress("Проверка Authenticode и запуск подписанного установщика");
@@ -192,8 +247,27 @@ static partial class VendorUpdates {
         var app=VendorReleases.Nvidia(anchor+anchor.Replace("x64","arm64"));
         if(app?.Version!=new Version(11,0,9,603)||VendorReleases.Nvidia(anchor.Replace("x64","arm64"))!=null||
             VendorReleases.Logitech("2026.8.1032158 &amp; 2026.8.1032159 Latest")?.Version!=new Version(2026,8,1032158)||
-            ParseAppVersion("2026.8.1032158")!=new Version(2026,8,1032158,0)||ParseAppVersion("invalid")!=null||
-            Display(Installed(new Gpu("fixture","","32.0.15.9104")))!="591.04")
+            ParseAppVersion("2026.8.1032158")!=new Version(2026,8,1032158,0)||ParseAppVersion("invalid")!=null)
             throw new InvalidOperationException("Vendor version resolution");
+        const string pci=@"PCI\VEN_10DE&DEV_2689&SUBSYS_51001462&REV_A1\TEST";
+        var basic=new Adapter("Microsoft Basic Display Adapter",pci,"BasicDisplay",0,"Microsoft","10.0.26100.9000",true);
+        var absent=new Adapter("Video Controller",pci,null,28,null,null,null);
+        var nv=new Adapter("NVIDIA GeForce RTX 4070 Ti SUPER",pci,"nvlddmkm",0,"NVIDIA","32.0.16.2140",true);
+        var target=new Driver(nv.Name!,pci,null,new Version(621,40),new Uri(url));
+        if(Identify([basic]).Name!=nv.Name||Identify([absent]).Current!=null||Confirmed(target,Identify([basic]))||
+           !Confirmed(target,Identify([nv]))||!Confirmed(target with{Current=target.Latest},Identify([nv]))||
+           !Confirmed(target,Identify([nv with{DriverVersion="32.0.16.2147"}]))||
+           Confirmed(target,Identify([nv with{DriverVersion="32.0.15.9104"}]))||
+           Display(Installed(nv with{DriverVersion="32.0.15.9104"})!)!="591.04")
+            throw new InvalidOperationException("Initial, current or older Game Ready driver");
+        foreach(Adapter[] bad in new Adapter[][]{[],[basic,nv],[basic with{PNPDeviceID=pci.Replace("2689","2688")}],
+            [basic with{Name="GeForce RTX 4070 Laptop GPU"}],[nv with{Provider="Microsoft"}],[nv with{Signed=false}],
+            [nv with{DriverVersion=null}],[nv with{ErrorCode=28}],[absent with{ErrorCode=0}],[nv with{Name="GeForce RTX 4090"}]}){
+            try{Identify(bad);}catch(Exception e) when(e is InvalidOperationException or InvalidDataException){continue;}
+            throw new InvalidOperationException("Ambiguous GPU accepted");
+        }
+        try{Confirmed(target,Identify([nv with{PNPDeviceID=pci+"2"}]));throw new InvalidOperationException("GPU replacement accepted");}
+        catch(IOException){}
+        Console.WriteLine("PASS: GeForce desktop PCI, driver absence, provider, repeated installation and version verification");
     }
 }

@@ -1,18 +1,47 @@
+import {linuxMode} from './LinuxStation';
+
 const products=[['steam','Steam'],['epic','Epic Games Launcher'],['battlenet','Battle.net'],['riot','Riot Client'],['tlauncher','TLauncher'],['ea-app','EA app'],['ubisoft','Ubisoft Connect'],['gog','GOG GALAXY']] as const;
 const launchers=(verb:string,label:string)=>products.map(([key,name])=>[label+' · '+name,'app-'+verb+'-'+key] as const);
+export const localLaunchers=[
+ {kind:'app-open-vodka',label:'VODKA',name:'VODKA',launcher:'Локальная папка (кандидат)'},
+ {kind:'app-open-gta6',label:'GTA 6 через VODKA',name:'Grand Theft Auto VI (VODKA)',launcher:'VODKA'}
+] as const;
+export const localLaunch=(kind:string)=>localLaunchers.some(x=>x.kind===kind);
+export const localLaunchHelp='Нужна локальная проверка SHA-256. Поддерживается только обычный сеанс Windows.';
 export const appCommands=[
  ['Открыть YouTube','app-youtube'],['Запустить Discord','app-discord'],['Остановить профиль F5','app-stop-media'],
- ...launchers('open','Открыть'),...launchers('refresh','Обновить у издателя'),...launchers('site','Сайт издателя')
+ ...launchers('open','Открыть'),...localLaunchers.map(x=>['Открыть · '+x.label,x.kind] as const),
+ ...launchers('refresh','Обновить у издателя'),...launchers('site','Сайт издателя')
 ] as const;
 export const appGroups:Record<string,string>={'app-open-steam':'Открыть лаунчер','app-refresh-steam':'Обновить лаунчер','app-site-steam':'Сайт лаунчера'};
 export const appGroup=(key:string)=>key.replace(/^(app-(open|refresh|site)-).+$/,'$1steam');
 export const mediaCommand=(key:string)=>['app-youtube','app-discord','app-stop-media'].includes(key);
-export function appReady(pc:{desktopAppsReady?:boolean;launcherOpenReady?:boolean;appsStatus?:string|null;serviceVersion?:string|null},kind:string){
+interface DesktopTarget {
+ desktopAppsReady?:boolean;launcherOpenReady?:boolean;appsStatus?:string|null;serviceVersion?:string|null;
+ online?:boolean;serviceOnline?:boolean;snapshot?:unknown;
+}
+export function localLaunchIssue(pc:DesktopTarget){
+ if(linuxMode(pc))return 'Для этой команды нужен обычный сеанс Windows.';
+ if(!pc.serviceOnline)return 'Нет связи со службой F5.';
+ if(!pc.online)return 'Агент не в сети.';
+ const snapshot=pc.snapshot;
+ const release=document.documentElement.dataset.release||'1.1.34';
+ if(!snapshot||typeof snapshot!=='object'||!('agentVersion' in snapshot)||snapshot.agentVersion!==release||pc.serviceVersion!==release)
+  return 'Нужны Agent и Service версии '+release+'.';
+ if(pc.appsStatus==='shell'||('elevated' in snapshot&&snapshot.elevated===true))
+  return 'Нужен обычный сеанс Windows без повышения прав. Запуск через Проводник недоступен.';
+ if(!pc.desktopAppsReady||pc.appsStatus&&pc.appsStatus!=='ready')
+  return reasons[pc.appsStatus||'']||'Агент не подтвердил готовность к запуску приложений.';
+ return '';
+}
+export function appReady(pc:DesktopTarget,kind:string){
+ if(localLaunch(kind))return !localLaunchIssue(pc);
  if(kind==='app-stop-media')return pc.appsStatus!=='paused'&&(!!pc.desktopAppsReady||!!pc.serviceVersion&&pc.serviceVersion===document.documentElement.dataset.release);
  if(!appCommands.some(([,id])=>id===kind))return false;
  return !!pc.desktopAppsReady||!!pc.launcherOpenReady&&(mediaCommand(kind)||/^app-(open|site)-/.test(kind));
 }
 export function appHelp(kind:string){
+ if(localLaunch(kind))return 'Нужен установленный клиент VODKA.'+(kind==='app-open-gta6'?' Файлы игры должны быть на том же диске.':'')+' '+localLaunchHelp;
  if(kind==='app-stop-media')return 'Завершить только профиль Zapret, запущенный F5 на этом ПК.';
  if(kind==='app-youtube'||kind==='app-discord')return 'Zapret · проверка сохранённого ALT и подбор по доступности сайта. '+(kind==='app-youtube'?'Проверка через Selenium при наличии ChromeDriver, затем открытие в браузере ПК.':'Запуск подписанного Discord или переход к загрузке, если клиент отсутствует.');
  if(kind.startsWith('app-open-'))return 'Один ПК · запуск установленного клиента после проверки расположения и издателя.';

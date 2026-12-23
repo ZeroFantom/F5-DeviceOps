@@ -15,7 +15,7 @@ internal static partial class GuestAppPilot
 {
     // Buttons require a distinct destination marker. A successful UIA Invoke
     // alone does not establish that the requested page actually opened.
-    sealed record Page(string[] Captions,string[] Markers);
+    sealed record Page(string[] Captions,string[] Markers,bool VerifyTabContent=false);
     static readonly Page[] GHub=[
         new(["Настройки","Настройки приложения","Настройки G HUB","Settings","App settings","Application settings","G HUB settings"],
             ["Общие настройки","General settings","Обновления","Updates"]),
@@ -38,13 +38,30 @@ internal static partial class GuestAppPilot
         new(["Интерфейс","Interface"],["Язык Steam","Steam Client Language"]),
         new(["Контроллер","Controller"],[])
     ];
-    static Page[] Pages(string kind)=>kind switch{"ghub"=>GHub,"msi"=>Msi,"steam"=>Steam,_=>[]};
+    // NVIDIA App 11.0.9.585, i18n drivers.title and driver-page headings.
+    // No download, update, install or preferences action is exposed.
+    static readonly Page[] NvidiaApp=[
+        new(["Драйверы","Drivers"],
+            ["Сейчас установлено","Currently Installed","Последний выпуск","Latest Release","Список исправлений","What's Fixed"],
+            VerifyTabContent:true)
+    ];
+    static Page[] Pages(string kind)=>kind switch{"ghub"=>GHub,"msi"=>Msi,"steam"=>Steam,"nvidia-app"=>NvidiaApp,_=>[]};
     static Page? PageOf(string kind,string caption)=>Pages(kind).FirstOrDefault(p=>p.Captions.Contains(caption,StringComparer.OrdinalIgnoreCase));
     internal static bool Permitted(string kind,string type,string caption)=>PageOf(kind,caption) is {} page&&
         (type=="tab"||type=="button"&&page.Markers.Length>0);
 
-    static bool Visible(AutomationElement e,int pid)=>e.Properties.ProcessId.ValueOrDefault==pid&&!e.IsOffscreen&&
+    static bool Visible(AutomationElement e,int pid)=>e.Properties.ProcessId.ValueOrDefault==pid&&
+        e.Properties.IsOffscreen.TryGetValue(out var hidden)&&!hidden&&
         !e.Properties.IsPassword.ValueOrDefault;
+    // The current Logitech client exposes both known navigation buttons as
+    // invokable list items. Never treat other list items as generic buttons.
+    static string? LogitechNavigation(string kind,string? id,string? name)=>(kind,id,name) switch{
+        ("ghub","settings","Общие настройки")=>"Настройки",
+        ("ghub","settings","General settings")=>"Settings",
+        ("ghub","updates","Обновления")=>"Обновления",
+        ("ghub","updates","Updates")=>"Updates",
+        _=>null
+    };
     static ConditionBase Labels(ConditionFactory cf,IEnumerable<string> names)=>names
         .Select(name=>(ConditionBase)cf.ByName(name,PropertyConditionFlags.IgnoreCase)).Aggregate((a,b)=>a.Or(b));
     static bool AtPage(AutomationElement root,int pid,Page page)
@@ -53,7 +70,9 @@ internal static partial class GuestAppPilot
         var markers=root.FindAllDescendants(cf=>cf.ByProcessId(pid).And(Labels(cf,page.Markers))
             .And(cf.ByControlType(ControlType.Text).Or(cf.ByControlType(ControlType.TabItem))
                 .Or(cf.ByControlType(ControlType.Button)).Or(cf.ByControlType(ControlType.ListItem))));
-        return markers.Length<=GuestScenarioCatalog.MaxCandidates&&markers.Any(m=>Visible(m,pid)&&page.Markers.Contains(m.Name,StringComparer.OrdinalIgnoreCase));
+        return markers.Length<=GuestScenarioCatalog.MaxCandidates&&markers.Any(m=>Visible(m,pid)&&
+            !(m.ControlType==ControlType.ListItem&&Automation.UiaSupport.OptionalId(m)=="settings")&&
+            page.Markers.Contains(m.Name,StringComparer.OrdinalIgnoreCase));
     }
 
     // Exclude controls in forms, nested popups and embedded web views. A Chromium
@@ -62,11 +81,16 @@ internal static partial class GuestAppPilot
     {
         var parent=element.Parent;
         bool document=false;
-        for(int i=0;parent!=null&&i<16;i++,parent=parent.Parent){
+        // The signed Logitech 2026.8 client has 17 ancestors below its root
+        // on the updates page. Still verify each container and the document.
+        int limit=kind=="ghub"&&parent?.ControlType==ControlType.List&&
+            Automation.UiaSupport.OptionalId(parent)=="settingsSideNav"?20:16;
+        for(int i=0;parent!=null&&i<limit;i++,parent=parent.Parent){
             if(parent.Equals(root))return true;
             if(parent.Properties.ProcessId.ValueOrDefault!=pid||parent.Properties.IsPassword.ValueOrDefault)return false;
             if(parent.ControlType==ControlType.Document){
-                if(document||kind=="msi"||!Title(kind,parent.Name))return false;
+                // The CEF document title is "NVIDIA". The foreground window must still be "NVIDIA App".
+                if(document||kind=="msi"||!(Title(kind,parent.Name)||kind=="nvidia-app"&&Same(parent.Name,"NVIDIA")))return false;
                 document=true;
             }else if(parent.ControlType is not (ControlType.Pane or ControlType.Group or ControlType.ToolBar or
                 ControlType.Tab or ControlType.List or ControlType.Custom or ControlType.MenuBar))return false;
@@ -80,15 +104,16 @@ internal static partial class GuestAppPilot
     {
         if(!Visible(e,pid)||!e.IsEnabled||e.ControlType is not (ControlType.TabItem or ControlType.Button or ControlType.ListItem)||
             e.Patterns.Toggle.IsSupported||e.Patterns.Value.IsSupported||e.Patterns.ExpandCollapse.IsSupported)return null;
-        var caption=e.Name;
+        var automationId=Automation.UiaSupport.OptionalId(e);
+        var navigation=e.ControlType==ControlType.ListItem?LogitechNavigation(kind,automationId,e.Name):null;
+        var caption=navigation??e.Name;
         var label=PageOf(kind,caption)?.Captions.SingleOrDefault(x=>Same(caption,x));
         if(label==null||!NavigationParent(root,e,kind,pid))return null;
         bool select=e.Patterns.SelectionItem.IsSupported;
         var type=select?"tab":"button";
-        if(!Permitted(kind,type,label)||!select&&(e.ControlType!=ControlType.Button||!e.Patterns.Invoke.IsSupported))return null;
+        if(!Permitted(kind,type,label)||!select&&((e.ControlType!=ControlType.Button&&navigation==null)||!e.Patterns.Invoke.IsSupported))return null;
         var runtime=e.Properties.RuntimeId.ValueOrDefault;
         if(runtime is not {Length:>0 and <=64})return null;
-        var automationId=Automation.UiaSupport.OptionalId(e);
         if(automationId.Length>256)return null;
         var identity=e.ControlType+"|"+string.Join(",",runtime)+"|"+automationId;
         return new(id,label,type,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),"",
@@ -107,8 +132,10 @@ internal static partial class GuestAppPilot
     {
         if(hwnd==IntPtr.Zero||!Guard(target,kind,hwnd,allowed,ct))return null;
         var root=automation.FromHandle(hwnd);
-        if(!Visible(root,target.Id)||!Automation.FreeWindowPolicy.SafeRoot(root,target.Id))return null;
+        if(kind=="ghub"?!GHubSettings.SettingsRoot(root,target.Id):
+           !Visible(root,target.Id)||!Automation.FreeWindowPolicy.SafeRoot(root,target.Id))return null;
         var names=Pages(kind).SelectMany(p=>p.Captions);
+        if(kind=="ghub")names=names.Concat(["Общие настройки","General settings"]);
         var matches=root.FindAllDescendants(cf=>cf.ByProcessId(target.Id).And(Labels(cf,names))
             .And(cf.ByControlType(ControlType.TabItem).Or(cf.ByControlType(ControlType.Button)).Or(cf.ByControlType(ControlType.ListItem))));
         if(matches.Length>GuestScenarioCatalog.MaxNodes)return null;
@@ -156,7 +183,8 @@ internal static partial class GuestAppPilot
             return new(false,"Окно или элемент изменились. Нажатия не было.");
         var control=result.Controls[expected.Id];
         bool tab=expected.Kind=="tab";
-        if(!tab&&AtPage(result.Root,target.Id,page))
+        bool needsMarker=!tab||page.VerifyTabContent;
+        if(needsMarker&&AtPage(result.Root,target.Id,page))
             return new(false,"Раздел уже виден или переход нельзя проверить. Нажатия не было.");
         var selection=tab?control.Patterns.SelectionItem.Pattern:null;
         var invoke=tab?null:control.Patterns.Invoke.Pattern;
@@ -166,7 +194,7 @@ internal static partial class GuestAppPilot
         if(tab)selection!.Select();else invoke!.Invoke();
         var verify=Stopwatch.StartNew();
         while(verify.Elapsed<TimeSpan.FromSeconds(2)&&Ready()){
-            if((tab?selection!.IsSelected.Value:AtPage(result.Root,target.Id,page))&&Ready())
+            if((!tab||selection!.IsSelected.Value)&&(!needsMarker||AtPage(result.Root,target.Id,page))&&Ready())
                 return new(true,Label(kind)+" · Открыт раздел «"+expected.Name+"».");
             Thread.Sleep(100);
         }
@@ -181,7 +209,22 @@ internal static partial class GuestAppPilot
         Check(Title("ghub","Logitech G HUB")&&!Title("steam","Steam — Войти")&&!Title("msi","MSI Center SDK"));
         Check(Standard("steam",Path.Combine("test","Steam","steam.exe"),"test")&&!Standard("steam",Path.Combine("fake","Steam","steam.exe"),"test"));
         Check(Permitted("msi","tab","Mystic Light")&&Permitted("steam","button","Библиотека")&&Permitted("ghub","button","Обновления"));
-        foreach(var kind in new[]{"ghub","msi","steam"}){
+        Check(LogitechNavigation("ghub","settings","Общие настройки")=="Настройки"&&
+              LogitechNavigation("ghub","updates","Updates")=="Updates"&&
+              LogitechNavigation("steam","settings","Общие настройки")==null&&
+              LogitechNavigation("ghub","other","Общие настройки")==null&&
+              LogitechNavigation("ghub","updates","Установить")==null);
+        Check(Kind("В NVIDIA App открой драйверы")=="nvidia-app"&&Kind("NVIDIA Overlay")==null&&Kind("Steam и NVIDIA App")==null);
+        Check(Title("nvidia-app","NVIDIA App")&&!Title("nvidia-app","NVIDIA")&&!Title("nvidia-app","NVIDIA App Installer"));
+        var cef=Path.Combine("test","NVIDIA Corporation","NVIDIA App","CEF");
+        Check(Standard("nvidia-app",Path.Combine(cef,"NVIDIA App.exe"),"test")&&
+            !Standard("nvidia-app",Path.Combine(cef,"NVIDIA Overlay.exe"),"test")&&
+            !Standard("nvidia-app",Path.Combine(cef,"NVIDIA App.exe"),"other"));
+        Check(Permitted("nvidia-app","tab","Драйверы")&&Permitted("nvidia-app","button","Drivers")&&
+            PageOf("nvidia-app","Drivers") is {VerifyTabContent:true,Markers.Length:>0});
+        foreach(var name in new[]{"Загрузить","Download","Install","Установка","Переустановить","Настройки","Обновления","Drivers update"})
+            Check(!Permitted("nvidia-app","button",name)&&!Permitted("nvidia-app","tab",name));
+        foreach(var kind in new[]{"ghub","msi","steam","nvidia-app"}){
             Check(!Permitted(kind,"button","Установить обновление")&&!Permitted(kind,"button","Оплатить")&&!Permitted(kind,"edit","Настройки"));
             var labels=Pages(kind).SelectMany(p=>p.Captions).ToArray();
             Check(labels.Length==labels.Distinct(StringComparer.OrdinalIgnoreCase).Count());

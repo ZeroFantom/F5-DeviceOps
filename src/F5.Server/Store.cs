@@ -455,7 +455,9 @@ sealed partial class Store {
     /// <param name="service">Истина для токена Service, иначе Agent.</param>
     /// <returns>Соответствие хеша токена выбранной роли.</returns>
     public bool Auth(string id,string token,bool service=false) { lock(gate) return records.Find(a=>a.Id==id) is {} a && (service?a.ServiceTokenHash:a.TokenHash) is {} hash && Secrets.Match(token,hash); }
-    static bool AppReady(AgentRecord a,string kind)=>kind==DesktopApps.Stop
+    static bool AppReady(AgentRecord a,string kind)=>DesktopApps.LocalGame(kind)
+        ?a.ServiceVersion==ReleaseVersion.Current&&a.Snapshot?.AgentVersion==ReleaseVersion.Current&&a.DesktopAppsReady
+        :kind==DesktopApps.Stop
         ?a.AppsStatus!="paused"&&(a.ServiceVersion==ReleaseVersion.Current||a.DesktopAppsReady)
         :a.DesktopAppsReady||a.LauncherOpenReady&&DesktopApps.OpenOnly(kind);
     static bool ServiceOnline(AgentRecord a) => a.ServiceLastSeen is {} t && DateTimeOffset.UtcNow-t<TimeSpan.FromSeconds(45);
@@ -595,7 +597,7 @@ sealed partial class Store {
         if(MaintenanceJobs.MsiColor(kind)){
             if(origin is not ("admin-api" or "telegram")||LinuxStation(a)||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
                 return new("",kind,DateTimeOffset.UtcNow,"not-ready");
-            if(a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33")||a.Snapshot.Rgb?.SetupAvailable!=true)
+            if(a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34")||a.Snapshot.Rgb?.SetupAvailable!=true)
                 return new("",kind,DateTimeOffset.UtcNow,"old-agent");
         }
         if(MaintenanceJobs.LightingSetup(kind)){
@@ -701,7 +703,7 @@ sealed partial class Store {
             Save(a);Changed?.Invoke();return null;
         }
         if(!service&&MaintenanceJobs.MsiColor(job?.Kind??(n>=0?a.Jobs[n].Kind:null))&&
-           (LinuxStation(a)||a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33")||a.Snapshot.Rgb?.SetupAvailable!=true)){
+           (LinuxStation(a)||a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34")||a.Snapshot.Rgb?.SetupAvailable!=true)){
             if(job==null&&n>=0)a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Агент не поддерживает управление MSI Center.",Updated=DateTimeOffset.UtcNow};
             Save(a);Changed?.Invoke();return null;
         }

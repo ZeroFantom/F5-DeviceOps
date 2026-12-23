@@ -12,6 +12,12 @@ interface ServerIssues {entries:ServerIssue[];droppedSinceStart:number;retention
 interface Worker {name:string;state:string;changedAt:string;failureCount:number;lastFailureAt:string|null;lastCode:string|null;recommendation:string|null}
 type Issue=StationIssue|ServerIssue;
 const titles:Record<string,string>={
+ 'worker-started':'Исполнитель автоматизации запущен',
+ 'worker-stopped':'Исполнитель автоматизации остановлен',
+ 'worker-job-started':'Исполнитель принял задание',
+ 'worker-verified':'Установочный пакет проверен',
+ 'worker-job-completed':'Исполнитель завершил задание',
+ 'worker-review':'Требуется ручная проверка автоматизации',
  'rgb-restore-board-failed':'Не удалось восстановить цвет платы за 3 попытки',
  'rgb-restore-dram-failed':'Не удалось восстановить цвет памяти за 3 попытки',
  'chrome-driver-ready':'ChromeDriver готов к работе',
@@ -55,7 +61,7 @@ function IssueList({items,names}:{items:Issue[];names:Map<string,string>}){
     <b>{x.severity==='error'?'Ошибка':'Предупреждение'}</b>
     <time>{date(x.at)}</time>
    </header>
-   <h3>{titles[x.code]||x.code}</h3>
+   <h3>{eventTitle(x.code)}</h3>
    {'context' in x&&<small>{x.context} {x.status&&'· HTTP '+x.status}</small>}
    <p>{x.recommendation}</p>
    <details>
@@ -113,6 +119,8 @@ export function DiagnosticsPanel(props:PageProps){
  </section>;
 }
 function eventTitle(code:string){
+ const step=code.match(/^worker-step-([1-9]|[1-3]\d|40)$/);
+ if(step)return 'Шаг автоматизации №'+step[1];
  if(code==='download-suspected-cheat')return 'Подозрение на чит в загрузках';
  if(code==='download-alert-dismissed')return 'Отметка о загрузке снята';
  return titles[code]||code;

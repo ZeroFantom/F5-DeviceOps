@@ -64,6 +64,17 @@ internal static class AppDispatch {
         before.InstallDrive==after.InstallDrive&&string.Equals(before.InstallPath,after.InstallPath,StringComparison.OrdinalIgnoreCase)&&
         LauncherWorkflow.Increased(before.Key,before.Version!,after.Version!);
 
+    // "opened" covers both Process.Start and a handoff to Explorer. Neither can
+    // confirm that the launcher loaded its profile or even reached its main view.
+    static string? ReceiptText(string kind,string code){
+        if(code=="opened"&&DesktopApps.LocalGame(kind))
+            return (kind==DesktopApps.Vodka?"VODKA":"GTA 6 через VODKA")+" · SHA-256 совпал с локальным разрешением. Процесс работает. Загрузка главного меню не проверена.";
+        if(code!="opened"||!kind.StartsWith("app-open-",StringComparison.Ordinal)||DesktopApps.Product(kind) is not {} product)
+            return DesktopApps.Explain(code);
+        var hint=product.Key=="tlauncher"?" При ошибке доступа проверьте права пользователя на папку .tlauncher\\starter.":"";
+        return $"{product.Name} · подпись проверена, запрос запуска передан Windows. Готовность программы не проверена.{hint}";
+    }
+
     internal static async Task<string> Run(Job job,Action<string> progress,Func<Task<string>> refresh,CancellationToken cancel,Func<bool> zapretAllowed,AltPlan plan){
         cancel.ThrowIfCancellationRequested();
         bool Available()=>job.Kind==DesktopApps.Stop||(DesktopApps.OpenOnly(job.Kind)?CanOpen:Ready);
@@ -78,8 +89,10 @@ internal static class AppDispatch {
         var upgrade=DesktopApps.Upgrade(job.Kind);
         var product=DesktopApps.Product(job.Kind);
         var before=upgrade?LauncherInventory.Collect().Single(x=>x.Key==product!.Key):null;
-        progress(network+(upgrade?"Проверка обновления. Если нужен вход, выполните его в официальном окне на ПК.":"Ожидание запуска в сеансе Windows."));
-        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(upgrade?16:2),cancel,DesktopApps.OpenOnly(job.Kind));
+        var game=job.Kind==DesktopApps.Gta6;
+        progress(network+(game?"VODKA · проверка файлов и подготовка шейдеров при необходимости, до 60 минут":
+            upgrade?"Проверка обновления. Если нужен вход, выполните его в официальном окне на ПК.":"Ожидание запуска в сеансе Windows."));
+        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(game?62:upgrade?16:2),cancel,DesktopApps.OpenOnly(job.Kind));
         if(upgrade){
             progress("Повторная инвентаризация лаунчеров");
             var after=LauncherInventory.Collect().Single(x=>x.Key==product!.Key);
@@ -90,12 +103,18 @@ internal static class AppDispatch {
                 return network+$"{product!.Name} · {before!.Version} → {after.Version}. Версия и издатель подтверждены.";
             if(code is "updated" or "opened" or "site" or "youtube" or "browser")code="unverified";
         }
-        var summary=network+DesktopApps.Explain(code);
+        var summary=network+ReceiptText(job.Kind,code);
+        if(game&&code is "game-first" or "game-repeat" or "game-no-record")return summary;
         if(code is "opened" or "site" or "youtube" or "browser" or "updated")return summary;
         throw new InvalidOperationException(summary);
     }
 
     internal static async Task SelfTest(){
+        if(ReceiptText("app-open-tlauncher","opened")?.Contains(".tlauncher\\starter")!=true||
+           ReceiptText("app-open-steam","opened")?.Contains("Готовность программы не проверена")!=true||
+           ReceiptText("app-open-steam","failed")!=DesktopApps.Explain("failed")||
+           ReceiptText("app-refresh-riot","manual")!=DesktopApps.Explain("manual"))
+            throw new Exception("Launcher handoff evidence");
         var before=new InstalledComponent("steam","installed","1760000000",null,null,"Steam client manifest","C:",@"C:\Steam\steam.exe");
         var newer=before with{Version="1760000001"};
         var onD=before with{InstallDrive="D:",InstallPath=@"D:\Games\Steam\steam.exe"};
@@ -104,7 +123,9 @@ internal static class AppDispatch {
             !Confirmed(before,newer)||Confirmed(newer,before)||Confirmed(before,before)||
             Confirmed(before,newer with{InstallPath=@"C:\Other\steam.exe"})||Confirmed(before,newer with{InstallDrive="ambiguous"}))
             throw new Exception("Launcher receipt verification");
-        if(DesktopApps.Kinds.Distinct().Count()!=27||DesktopApps.Valid("app-open-../steam")||
+        if(DesktopApps.Kinds.Distinct().Count()!=29||DesktopApps.Valid("app-open-../steam")||
+            DesktopApps.Valid("app-site-gta6")||DesktopApps.Valid("app-refresh-vodka")||
+            ReceiptText(DesktopApps.Gta6,"opened")?.Contains("VODKA")!=true||
             DesktopApps.Valid("app-open-")||DesktopApps.Kinds.Any(id=>!MaintenanceJobs.Privileged(id)||
             !MaintenanceJobs.Valid(id,null)||MaintenanceJobs.Valid(id,"url")||MaintenanceCommandCatalog.Find(id)?.MaxTargets!=1))
             throw new Exception("Application allowlist");
@@ -130,6 +151,11 @@ internal static class AppDispatch {
         foreach(var kind in DesktopApps.Kinds){
             var installer=kind.StartsWith("app-refresh-",StringComparison.Ordinal);
             if(kind==DesktopApps.Stop)continue;
+            if(DesktopApps.LocalGame(kind)){
+                if(DesktopApps.OpenOnly(kind)||DesktopApps.Upgrade(kind)||DesktopApps.Network(kind))
+                    throw new Exception("Local game requires an ordinary session");
+                continue;
+            }
             if(DesktopApps.OpenOnly(kind)==installer)throw new Exception("Wrong shell access for "+kind);
             if(installer)continue;
             var open=RequestOpen(id,TimeSpan.FromSeconds(3),openOnly:DesktopApps.OpenOnly(kind));

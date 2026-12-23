@@ -68,11 +68,16 @@ internal static partial class PcLighting {
         await Run(true);
         if(!actions.Contains("DCv2")||actions.Contains("lghub")||!actions.TakeLast(3).SequenceEqual(["pause","check","server"]))
             throw new Exception("OpenRGB before MSI stop");
+        if(!actions.Contains("FURYCTRL")||FuryApps.Any(app=>!actions.Contains(app)||!PauseStartup(app,true)))
+            throw new Exception("OpenRGB must exclude FURY CTRL");
         actions.Clear();await Run(true,true);
         if(actions.Contains("OpenRGB")||actions.Contains("server"))throw new Exception("Existing server restarted");
         actions.Clear();await Run(false,true);
         if(!actions.TakeLast(3).SequenceEqual(["OpenRGB","check","resume"])||actions.Contains("DCv2"))
             throw new Exception("MSI resumed before OpenRGB stopped");
+        if(FuryApps.Any(app=>actions.Contains(app)||PauseStartup(app,false))||
+           !actions.Contains("SignalRgb")||!PauseStartup("SignalRGB",false)||!PauseStartup("OpenRGB",false))
+            throw new Exception("MSI must leave DRAM to FURY CTRL and exclude global controllers");
         actions.Clear();
         try{await Run(true,blocked:true);throw new Exception("Unexpected handoff");}
         catch(InvalidOperationException){}

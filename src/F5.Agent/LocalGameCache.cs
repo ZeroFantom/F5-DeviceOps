@@ -1,0 +1,236 @@
+using System.Diagnostics;
+using System.Management;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using F5.Shared;
+using Microsoft.Win32.SafeHandles;
+
+namespace F5.AgentInternal;
+
+// Only receipts live here. The engine owns its shader cache and may reuse it.
+internal static class LocalGameCache {
+    static readonly TimeSpan Budget=TimeSpan.FromMinutes(60);
+    static bool Valid(string digest)=>digest is {Length:64}&&digest.All(Uri.IsHexDigit);
+    static string Key(string digest,string user,string drivers)=>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("prepare-shaders-v1\0"+digest+"\0"+user+"\0"+drivers)));
+    static string User(){
+        using var identity=WindowsIdentity.GetCurrent();
+        return identity.User?.Value??throw new InvalidOperationException();
+    }
+    static string Drivers(){
+        using var query=new ManagementObjectSearcher(new ManagementScope(@"root\CIMV2"),
+            new ObjectQuery("SELECT PNPDeviceID,DriverVersion FROM Win32_VideoController"),
+            new System.Management.EnumerationOptions{Timeout=TimeSpan.FromSeconds(5),Rewindable=false});
+        using var result=query.Get();
+        var devices=new List<string>();
+        foreach(ManagementObject item in result)using(item){
+            if(item["PNPDeviceID"] is string {Length:>0} id&&item["DriverVersion"] is string {Length:>0} version)
+                devices.Add(id+"\0"+version);
+        }
+        if(devices.Count==0)throw new IOException("GPU identity unavailable");
+        devices.Sort(StringComparer.Ordinal);
+        return string.Join("\n",devices);
+    }
+    static string Folder(){
+        var dir=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if(!SoftwareInventory.LocalPath(dir,true))throw new IOException();
+        foreach(var part in new[]{"F5-DeviceOps","game-receipts"}){
+            dir=Path.Combine(dir,part);
+            Directory.CreateDirectory(dir);
+            if(!SoftwareInventory.LocalPath(dir,true))throw new IOException();
+        }
+        return dir;
+    }
+    // Check each existing component before descending. A missing cache can be
+    // created by the engine, but an inaccessible or redirected one is unsafe.
+    static bool LocalDirectory(string path){
+        if(path.Length<3||!char.IsAsciiLetter(path[0])||path[1]!=':'||path[2]!='\\'||path.IndexOf(':',2)>=0||
+           !string.Equals(Path.GetFullPath(path),path,StringComparison.OrdinalIgnoreCase)||
+           new DriveInfo(path[..3]).DriveType!=DriveType.Fixed)throw new InvalidDataException();
+        var dir=path[..3];
+        foreach(var part in path[3..].Split('\\',StringSplitOptions.RemoveEmptyEntries)){
+            if(part.EndsWith('.')||part.EndsWith(' '))throw new InvalidDataException();
+            dir=Path.Combine(dir,part);
+            FileAttributes attr;
+            try{attr=File.GetAttributes(dir);}
+            catch(FileNotFoundException){return false;}
+            catch(DirectoryNotFoundException){return false;}
+            if((attr&(FileAttributes.Directory|FileAttributes.ReparsePoint|FileAttributes.Device))!=FileAttributes.Directory)
+                throw new InvalidDataException();
+        }
+        return true;
+    }
+    static string ShaderFolder(string engine,string? configured,string local){
+        var portable=Path.Combine(Path.GetDirectoryName(engine)!,"cache");
+        var root=!string.IsNullOrEmpty(configured)?configured:
+            LocalDirectory(portable)?portable:Path.Combine(local,"larp","cache");
+        return Path.Combine(root,"shaders");
+    }
+    static string ShaderFolder(LocalGameFiles.Installation app)=>ShaderFolder(app.Engine,
+        Environment.GetEnvironmentVariable("LARP_CACHE_DIR"),Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileStandardInfo {public long Allocated,Length;public uint Links;public byte DeletePending,Directory;}
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle file,int kind,out FileStandardInfo info,uint size);
+    static bool ShaderFile(string path){
+        if(!SoftwareInventory.LocalPath(path,false))return false;
+        using var file=File.OpenHandle(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+        return GetFileInformationByHandleEx(file,1,out var info,(uint)Marshal.SizeOf<FileStandardInfo>())&&
+            info is {Links:1,Length:>0,Directory:0,DeletePending:0};
+    }
+    static bool HasShaders(string path){
+        if(!LocalDirectory(path))return false;
+        var options=new System.IO.EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=4,
+            AttributesToSkip=FileAttributes.ReparsePoint|FileAttributes.Device,IgnoreInaccessible=false};
+        return Directory.EnumerateFiles(path,"*",options).Take(512).Any(ShaderFile);
+    }
+    static string? Read(string file){
+        if(!File.Exists(file))return null;
+        LauncherWorkflow.RequireOrdinaryFile(file);
+        using var input=File.OpenRead(file);
+        if(input.Length>4096)throw new InvalidDataException();
+        using var reader=new StreamReader(input);
+        return reader.ReadToEnd();
+    }
+    static void Write(string file,string text){
+        var temp=file+"."+Guid.NewGuid().ToString("N");
+        using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+            output.Write(Encoding.UTF8.GetBytes(text));
+            output.Flush(true);
+        }
+        File.Move(temp,file,true);
+    }
+    static ProcessStartInfo StartInfo(LocalGameFiles.Installation app){
+        var game=Path.GetDirectoryName(app.Game??throw new InvalidDataException())!;
+        var start=new ProcessStartInfo(app.Engine){
+            WorkingDirectory=Path.GetDirectoryName(app.Engine)!,UseShellExecute=false,CreateNoWindow=true
+        };
+        start.ArgumentList.Add("prepare-shaders");
+        start.ArgumentList.Add(game);
+        start.ArgumentList.Add("--pipelines");
+        return start;
+    }
+
+    // Keep the warm-up inside a private Windows job. Only this exact child is
+    // assigned, never a process found by name, and closing the handle ends the job.
+    [StructLayout(LayoutKind.Sequential)] struct Limits {
+        public long ProcessTime,JobTime;public uint Flags;public nuint Min,Max;public uint Active;
+        public nuint Affinity;public uint Priority,Scheduling;
+        public ulong Read,Write,Other,ReadBytes,WriteBytes,OtherBytes;
+        public nuint ProcessMemory,JobMemory,PeakProcess,PeakJob;
+    }
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    static extern SafeFileHandle CreateJobObjectW(IntPtr attributes,IntPtr name);
+    [DllImport("kernel32.dll")]
+    static extern bool SetInformationJobObject(SafeFileHandle job,int kind,ref Limits limits,uint length);
+    [DllImport("kernel32.dll")]
+    static extern bool AssignProcessToJobObject(SafeFileHandle job,SafeProcessHandle process);
+
+    internal static async Task<string?> Prepare(LocalGameFiles.Installation app,string digest,Func<bool> guard,CancellationToken ct){
+        bool Allowed()=>!ct.IsCancellationRequested&&GuestUiAutomation.GuestDesktop()&&guard();
+        try{
+            if(app.Game==null||!Valid(digest)||!Allowed())return "declined";
+            var dir=Folder();
+            var mutex=Path.Combine(dir,"prepare.lock");
+            if(File.Exists(mutex))LauncherWorkflow.RequireOrdinaryFile(mutex);
+            FileStream lease;
+            try{lease=new FileStream(mutex,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
+            catch(IOException e) when((e.HResult&0xffff) is 32 or 33){return "cache-busy";}
+            using(lease){
+                var drivers=Drivers();
+                var shaders=ShaderFolder(app);
+                var id=Key(digest,User(),drivers+"\0"+shaders);
+                var receipt=Path.Combine(dir,id+".ready");
+                if(!Allowed())return "declined";
+                if(HasShaders(shaders)&&Read(receipt)==id)return null;
+                // The caller holds VerifiedFiles through preparation and launch.
+                if(LocalGameFiles.Find() is not [var current]||current!=app||Read(LocalGameLaunch.Approval)!=digest)return "declined";
+                using var job=CreateJobObjectW(IntPtr.Zero,IntPtr.Zero);
+                var limits=new Limits{Flags=0x2000}; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                if(job.IsInvalid||!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf<Limits>()))return "cache-failed";
+                if(!Allowed())return "declined";
+                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(Budget);
+                using var child=Process.Start(StartInfo(app));
+                if(child==null)return "cache-failed";
+                if(!AssignProcessToJobObject(job,child.SafeHandle)){
+                    if(!child.HasExited){child.Kill(entireProcessTree:false);child.WaitForExit(3000);}
+                    return "cache-failed";
+                }
+                using var stop=deadline.Token.Register(job.Dispose);
+                while(!child.HasExited){
+                    if(!Allowed())return "declined";
+                    await Task.Delay(1000,deadline.Token).ConfigureAwait(false);
+                }
+                if(!Allowed())return "declined";
+                if(deadline.IsCancellationRequested||child.ExitCode!=0||Drivers()!=drivers||
+                   ShaderFolder(app)!=shaders||!HasShaders(shaders))return "cache-failed";
+                if(!Allowed()||Read(LocalGameLaunch.Approval)!=digest)return "declined";
+                Write(receipt,id);
+                return null;
+            }
+        }catch(OperationCanceledException){return ct.IsCancellationRequested?"declined":"cache-failed";}
+        catch(Exception e) when(e is not OutOfMemoryException){return ct.IsCancellationRequested?"declined":"cache-failed";}
+    }
+
+    sealed record Starts(long Count,DateTimeOffset FirstUtc,DateTimeOffset LastUtc);
+    static Starts Next(Starts? old,DateTimeOffset now)=>new(checked((old?.Count??0)+1),old?.FirstUtc??now,now);
+    internal static bool MarkRunning(string digest){
+        if(!Valid(digest))throw new InvalidDataException();
+        var file=Path.Combine(Folder(),Key(digest,User(),"launches")+".json");
+        var mutex=file+".lock";
+        if(File.Exists(mutex))LauncherWorkflow.RequireOrdinaryFile(mutex);
+        using var lease=new FileStream(mutex,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+        Starts? previous=null;
+        if(Read(file) is {} text){
+            previous=JsonSerializer.Deserialize<Starts>(text);
+            if(previous is not {Count:>0}||previous.FirstUtc==default)throw new InvalidDataException();
+        }
+        var next=Next(previous,DateTimeOffset.UtcNow);
+        Write(file,JsonSerializer.Serialize(next));
+        return previous==null;
+    }
+
+    internal static void SelfTest(){
+        var app=new LocalGameFiles.Installation(Path.Combine("Launcher","Vodka","vodka-launcher.exe"),
+            Path.Combine("Launcher","Vodka","vodka.exe"),Path.Combine("GTA 6","Game","game_scarlett_master.exe"));
+        var info=StartInfo(app);
+        if(info.UseShellExecute||!info.CreateNoWindow||info.FileName!=app.Engine||
+           info.WorkingDirectory!=Path.GetDirectoryName(app.Engine)||!info.ArgumentList.SequenceEqual(
+               new[]{"prepare-shaders",Path.Combine("GTA 6","Game"),"--pipelines"}))throw new Exception("Shader invocation");
+        string digest=new('A',64),id=Key(digest,"a","GPU-1");
+        var first=Next(null,DateTimeOffset.UnixEpoch);
+        var second=Next(first,first.FirstUtc.AddSeconds(1));
+        if(!Valid(digest)||Valid("../")||id!=Key(digest,"a","GPU-1")||id==Key(digest,"b","GPU-1")||
+           id==Key(digest,"a","GPU-2")||id==Key(new string('B',64),"a","GPU-1")||
+           first.Count!=1||second.Count!=2||second.FirstUtc!=first.FirstUtc||second.LastUtc<=first.LastUtc)
+            throw new Exception("Shader identity or launch history");
+        if(OperatingSystem.IsWindows()){
+            var temp=Directory.CreateTempSubdirectory("f5-shaders-");
+            try{
+                var root=temp.FullName;
+                var engine=Path.Combine(root,"vodka.exe");
+                var portable=Path.Combine(root,"cache");
+                if(ShaderFolder(engine,null,root)!=Path.Combine(root,"larp","cache","shaders"))
+                    throw new InvalidOperationException("Default shader cache");
+                Directory.CreateDirectory(portable);
+                var path=ShaderFolder(engine,null,root);
+                if(path!=Path.Combine(portable,"shaders")||HasShaders(path)||
+                   ShaderFolder(engine,root,root)!=Path.Combine(root,"shaders"))
+                    throw new InvalidOperationException("Portable shader cache");
+                Directory.CreateDirectory(path);
+                var file=Path.Combine(path,"fixture");
+                File.WriteAllText(file,"");
+                if(HasShaders(path))throw new InvalidOperationException("Empty shader");
+                File.WriteAllText(file,"fixture");
+                if(!HasShaders(path))throw new InvalidOperationException("Shader not detected");
+                File.Delete(file);
+                if(HasShaders(path))throw new InvalidOperationException("Removed shader");
+            }finally{temp.Delete(true);}
+        }
+        Console.WriteLine("PASS: shader arguments, cache location and contents, user, GPU driver, build and first launch");
+    }
+}

@@ -37,8 +37,15 @@ Copy-Item -Path (Join-Path $web 'dist/*') -Destination $reactOut -Recurse -Force
 if (Test-Path -LiteralPath (Join-Path $root 'out/server/wwwroot/telegram')) { throw 'Retired Telegram Web App assets in publish output' }
 $www = Join-Path $root 'out/server/wwwroot'
 Copy-Item -LiteralPath (Join-Path $reactOut 'index.html') -Destination (Join-Path $www 'index.html') -Force
+# Publish may have precompressed the retired entry point before the React copy.
+foreach ($name in @('index.html.br','index.html.gz')) {
+    $old = Join-Path $www $name
+    if (Test-Path -LiteralPath $old -PathType Leaf) { Remove-Item -LiteralPath $old -Force }
+}
 foreach ($asset in @('app.js','telegram-admin.js','guest-support.js','guest-scenarios.js','scenario-studio.js','scenario-graph.js','scenario-studio.css','visuals.js','realtime.js')) {
-    $old = Join-Path $www $asset
-    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+    foreach ($suffix in @('','.br','.gz')) {
+        $old = Join-Path $www ($asset + $suffix)
+        if (Test-Path -LiteralPath $old -PathType Leaf) { Remove-Item -LiteralPath $old -Force }
+    }
 }
 Write-Host 'Build complete: out\server, out\agent, out\service, out\updater' -ForegroundColor Green

@@ -107,7 +107,7 @@ internal sealed partial class GuestExperience {
         if(AdminChatOpen&&HasGuestSession)return "Для управления приложениями из режима администратора сначала выйдите из профиля гостя.";
         if(!windowExploration)return "Навигация отключена. В разрешениях ИИ для этого ПК включите «Гостевые сценарии» и «Окна и браузер».";
         if(!NavigationAvailable)return "Для навигации откройте чат на обычном рабочем столе Windows без повышения прав и закройте игру.";
-        return "FlaUI · «В Steam открой библиотеку», «Посмотри вкладки в G HUB», «В MSI Center нажми Mystic Light».\n"+
+        return "FlaUI · «В Steam открой библиотеку», «Посмотри вкладки в G HUB», «В MSI Center нажми Mystic Light», «В NVIDIA App открой драйверы».\n"+
             (GuestBrowserPilot.Ready?"Chrome · «Найди в интернете поддержку Steam». Поиск идёт в отдельном окне. Каждое нажатие требует подтверждения.":
              "Поиск с выбором ссылки недоступен. Проверьте Chrome, ChromeDriver и его контрольную сумму на этом ПК.");
     }

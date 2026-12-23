@@ -1,0 +1,73 @@
+{
+  "schema": 2,
+  "id": "mouse-hardware",
+  "name": "Мышь — оборудование",
+  "dialog": "mouse",
+  "entry": "find-ru",
+  "nodes": [
+    {
+      "id": "find-ru",
+      "kind": "condition",
+      "element": {
+        "kind": "tab",
+        "name": "Оборудование"
+      },
+      "whenTrue": "select-ru",
+      "whenFalse": "find-en"
+    },
+    {
+      "id": "select-ru",
+      "kind": "action",
+      "element": {
+        "kind": "tab",
+        "name": "Оборудование"
+      },
+      "timeoutMs": 5000,
+      "next": "done",
+      "onFailure": "failed",
+      "onTimeout": "timed-out"
+    },
+    {
+      "id": "find-en",
+      "kind": "condition",
+      "element": {
+        "kind": "tab",
+        "name": "Hardware"
+      },
+      "whenTrue": "select-en",
+      "whenFalse": "missing"
+    },
+    {
+      "id": "select-en",
+      "kind": "action",
+      "element": {
+        "kind": "tab",
+        "name": "Hardware"
+      },
+      "timeoutMs": 5000,
+      "next": "done",
+      "onFailure": "failed",
+      "onTimeout": "timed-out"
+    },
+    {
+      "id": "done",
+      "kind": "end",
+      "result": "success"
+    },
+    {
+      "id": "failed",
+      "kind": "end",
+      "result": "failure"
+    },
+    {
+      "id": "missing",
+      "kind": "end",
+      "result": "failure"
+    },
+    {
+      "id": "timed-out",
+      "kind": "end",
+      "result": "failure"
+    }
+  ]
+}

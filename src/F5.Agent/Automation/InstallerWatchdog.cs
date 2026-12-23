@@ -11,6 +11,9 @@ internal static partial class Program
     private sealed record InstallerWorkerMessage(string Kind, string? Text = null, bool Finished = false);
     private static readonly TimeSpan InstallerBudget = TimeSpan.FromMinutes(36);
     private static readonly TimeSpan InstallerSilence = TimeSpan.FromSeconds(45);
+    // Only fixed messages cross the worker boundary. Do not expose UI text or paths.
+    private sealed class InstallerWorkerFailure(string reason,bool vendor=false):IOException(
+        vendor?reason:"FlaUI · "+reason+". Установка могла продолжиться. Проверьте окно и версию на ПК перед повтором.");
 
     /// <summary>Запускает один изолированный исполнитель для уже захваченного задания.</summary>
     /// <remarks>Не повторяет установку. При отказе внешний claim сохраняется; дерево установщика не завершается.</remarks>
@@ -60,6 +63,10 @@ internal static partial class Program
                     throw new InstallerCancellation.ReviewRequired();
                 if (child.ExitCode == 0 && !message.Finished && message.Text == UiaSupport.Code)
                     throw new UiaSupport.UnsupportedOperation();
+                if(child.ExitCode==0&&!message.Finished&&message.Text is NvidiaAppWorker.ErrorCode or NvidiaAppWorker.CppCode or NvidiaAppWorker.DecisionCode)
+                    throw new InstallerWorkerFailure(NvidiaAppWorker.Detail(message.Text),vendor:true);
+                if(child.ExitCode==0&&!message.Finished&&message.Text is GameReadyWizard.Failed or GameReadyWizard.Package or GameReadyWizard.Cpp)
+                    throw new InstallerWorkerFailure(GameReadyWizard.Detail(message.Text),vendor:true);
                 if(nativeResult!=null){
                     if(child.ExitCode!=0||!message.Finished||!InstallerProtocol.GHubResult(message.Text))return false;
                     nativeResult(message.Text!);
@@ -67,9 +74,15 @@ internal static partial class Program
                 return child.ExitCode == 0 && message.Finished;
             }
         }
-        catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException)
+        catch(InstallerWorkerFailure){throw;}
+        catch (Exception e) when (e is IOException or InvalidDataException or OperationCanceledException or InvalidOperationException)
         {
-            throw new IOException("FlaUI: исполнитель не подтвердил завершение. Установка могла продолжиться; требуется ручная проверка.");
+            throw new InstallerWorkerFailure(e switch{
+                OperationCanceledException=>"превышено время ожидания ответа исполнителя",
+                EndOfStreamException=>"исполнитель закрыл канал без результата",
+                InvalidDataException=>"некорректный ответ исполнителя",
+                _=>"нет подтверждения завершения исполнителя"
+            });
         }
         finally
         {
@@ -142,6 +155,12 @@ internal static partial class Program
                 Send(new("result",Finished:outcome));
                 return 0;
             }
+            catch(NvidiaAppWorker.Review failure){
+                Send(new("result",failure.Reason));return 0;
+            }
+            catch(GameReadyWizard.Review failure){
+                Send(new("result",failure.Code));return 0;
+            }
             catch(InstallerCancellation.ReviewRequired)
             {
                 Send(new("result",InstallerCancellation.Stopped));
@@ -159,6 +178,19 @@ internal static partial class Program
     /// <summary>Проверяет изолированный процесс и отсутствие ложного успеха без запуска установщика.</summary>
     internal static async Task InstallerWatchdogSelfTest()
     {
+        NvidiaAppWorker.SelfTest();
+        GameReadyWizard.SelfTest();
+        if(IsActionProgress(InstallerProgress(1,1,[]))||IsActionProgress(ConsentMessage)||
+           !IsActionProgress("MSAA: Установка")||!IsActionProgress("FlaUI: шаг 2/3"))
+            throw new InvalidOperationException("Worker step attribution");
+        var steps=Steps("update-nvidia-app");
+        if(!NativeAppTitle("update-nvidia-app","NVIDIA")||NativeAppTitle("update-nvidia-driver","NVIDIA")||
+           NativeAppTitle("update-nvidia-app","NVIDIA Other")||AllowedTitle("update-nvidia-app","NVIDIA")||
+           !NativeAppPath(@"C:\NVIDIA\NVAPP2\setup.exe",@"C:\")||NativeAppPath(@"C:\temp\setup.exe",@"C:\")||
+           !steps.Any(s=>s.Names.Contains("ОБНОВИТЬ ВЕРСИЮ")&&s.Names.Contains("UPGRADE"))||
+           steps.SelectMany(s=>s.Names).Any(s=>InstallerConsent.Required(s,null)||s.Contains("RESTART")||s.Contains("ПЕРЕЗАГРУЗ"))||
+           !InstallerProgress(1,0,[]).Contains("ожидаем")||!InstallerProgress(0,0,[]).Contains("завершения"))
+            throw new InvalidOperationException("NVIDIA App installer boundaries");
         var budget=TimeSpan.FromSeconds(12);var initial=TimeSpan.FromSeconds(8);
         var silence=TimeSpan.FromSeconds(2);
         if(!await RunInstallerChild("test-result",_=>{},budget,initial,silence)||

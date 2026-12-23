@@ -18,6 +18,7 @@ internal static partial class Program {
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true};
         foreach(var x in new[]{"-NoProfile","-NonInteractive","-Command",script})si.ArgumentList.Add(x);
         si.Environment["F5_CHECK_FILE"]=path;si.Environment["F5_CHECK_SHA"]=sha??"";si.Environment["F5_CHECK_NAMES"]=string.Join(';',publishers);
+        si.Environment["PSModulePath"]=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","Modules");
         using var process=Process.Start(si)??throw new IOException("Signature verifier did not start");
         var deadline=DateTime.UtcNow.AddSeconds(60);
         while(!process.WaitForExit(500)){pulse();if(DateTime.UtcNow>=deadline){process.Kill();throw new TimeoutException("Signature verification timeout");}}

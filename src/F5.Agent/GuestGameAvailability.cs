@@ -16,6 +16,7 @@ internal sealed class GuestGameAvailability {
     static InstalledGame[]? Scan(){
         try{
             var results=SoftwareInventory.Games(requireComplete:true).ToList();
+            if(VodkaCandidate(LocalGameFiles.Find()) is {} candidate)results.Add(candidate);
             var versions=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),".minecraft","versions");
             if(SoftwareInventory.LocalPath(versions,true)&&Directory.EnumerateDirectories(versions).Take(100).Any(v=>
                 SoftwareInventory.LocalPath(Path.Combine(v,Path.GetFileName(v)+".json"),false)&&SoftwareInventory.LocalPath(Path.Combine(v,Path.GetFileName(v)+".jar"),false)))
@@ -25,6 +26,10 @@ internal sealed class GuestGameAvailability {
             return results.ToArray();
         }catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException or PlatformNotSupportedException){return null;}
     }
+    // Only project an unambiguous local layout. Do not expose a path or infer playability.
+    internal const string VodkaTitle="Grand Theft Auto VI (VODKA)";
+    internal static InstalledGame? VodkaCandidate(LocalGameFiles.Installation[] local)=>
+        local is [{Game:{Length:>0}}]?new(VodkaTitle,"VODKA"):null;
     static string? SteamId(string title)=>title switch{
         "Counter-Strike 2"=>"730","Dota 2"=>"570","Portal 2"=>"620","Stardew Valley"=>"413150","Rocket League"=>"252950","Terraria"=>"105600","PUBG: BATTLEGROUNDS"=>"578080","Apex Legends"=>"1172470",_=>null
     };

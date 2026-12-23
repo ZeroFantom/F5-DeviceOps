@@ -15,6 +15,7 @@ static async Task RunServer(string[] args, LinuxHost? localHost){
 if(args is ["--prepare-openssh-client"] or ["--prepare-openssh-client","--interactive"]){Environment.ExitCode=await OpenSshClientSetup.Run(args.Length==2);return;}
 if(args is ["--linux-server-self-test"]){await LinuxServer.SelfTest();return;}
 if(args is ["--station-pool-self-test"]){GuestInferencePool.SelfTest();DeviceUseTests.Run();return;}
+if(args is ["--peripheral-presence-self-test"]){PeripheralPresenceStore.SelfTest();AudioStatusStore.SelfTest();return;}
 if(args is ["--startup-diagnostics-self-test"]){StartupDiagnostics.SelfTest();return;}
 if(args is ["--operation-history-self-test"]){OperationTracker.SelfTest();return;}
 if(args is ["--admin-key-self-test"]){await ServerAdminKey.SelfTest();return;}

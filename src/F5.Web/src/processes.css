@@ -14,3 +14,6 @@
 .startup-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 4px;flex-wrap:wrap;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .startup-item small{display:block;color:var(--muted);margin-top:4px}
 .startup-item button[aria-checked=true]{color:#70e1ba;border-color:#70e1ba66;background:#70e1ba0a}
+.startup-item>div{min-width:0;flex:1 1 210px}
+.startup-item .startup-state{font-size:12px;color:var(--muted);max-width:100%;text-align:end}
+.startup-item .startup-state[data-on=true]{color:#70e1ba}

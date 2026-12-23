@@ -45,7 +45,9 @@ export function DataTable({columns,children,listOnly=false,paged=false,initialSi
    <table><thead><tr>{shown.map((label,i)=><th key={i} scope="col">{label}</th>)}</tr></thead>
     <tbody>{!cards?rows:Children.map(visible,row=>{
      if(!isValidElement<{children:ReactNode}>(row))return row;
-     return cloneElement(row,{},Children.map(row.props.children,(cell,i)=>{
+     // Optional JSX cells (false/null) occupy indices in Children.map but
+     // produce no table cell. Use the same compact order as the list view.
+     return cloneElement(row,{},Children.toArray(row.props.children).map((cell,i)=>{
       if(!isValidElement<{children:ReactNode}>(cell))return cell;
       return cloneElement(cell,{},<>
        {i===0&&station?<StationModel/>:<span className="record-label" aria-hidden="true">{columns[i]}</span>}

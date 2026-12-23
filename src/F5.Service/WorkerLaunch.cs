@@ -74,13 +74,13 @@ internal static class WorkerLaunch {
             do{
                 cancel.ThrowIfCancellationRequested();
                 if(Volatile.Read(ref declined)==job.Id)
-                    throw new InvalidOperationException("Запуск FlaUI отменён или рабочий стол занят. Установщик не запущен.");
+                    throw new InvalidOperationException("FlaUI не подтвердил запуск. Проверьте журнал агента, доступ к рабочему столу и запрос Windows. На свободном ПК можно запустить FlaUI Worker вручную из Setup. Установщик не запущен.");
                 var current=status();
                 if(current=="ready")return file;
                 if(current is not ("missing" or "stale"))InteractiveInstall.RequireReady();
                 await Task.Delay(350,cancel);
             }while(Environment.TickCount64<until);
-            throw new TimeoutException("FlaUI не подтвердил готовность за 90 секунд. Проверьте локальный сеанс и запрос Windows. Установщик не запущен.");
+            throw new TimeoutException("FlaUI не подтвердил готовность за 90 секунд. Проверьте журнал агента, локальный сеанс и запрос Windows. Можно запустить FlaUI Worker из Setup от имени администратора. Установщик не запущен.");
         }catch{file.Dispose();throw;}
         finally{Volatile.Write(ref pending,null);}
     }
@@ -111,7 +111,7 @@ internal static class WorkerLaunch {
             try{
                 using var unexpected=await AwaitStart(job,_=>Observe(true,id),folder,()=>"ready");
                 throw new Exception("Worker refusal ignored");
-            }catch(InvalidOperationException e) when(e.Message.Contains("отменён")){}
+            }catch(InvalidOperationException e) when(e.Message.Contains("Установщик не запущен")&&e.Message.Contains("FlaUI Worker")){}
             if(File.Exists(path)||Observe(true,null)!=null)throw new InvalidOperationException("Worker refusal leaked");
             using var cancel=new CancellationTokenSource();
             try{
