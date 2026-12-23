@@ -30,8 +30,12 @@ public sealed record GameProgress(GameStage Stage,int Seconds=0,long? ReadBytes=
 public sealed record GameProgressReport(string Id,GameProgress Value,bool Cached=false){
     public bool Valid()=>Guid.TryParseExact(Id,"N",out _)&&Value?.Valid()==true&&(!Cached||Value.Stage==GameStage.Launching);
 }
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorkerStartReport(string Id,int ExitCode){
+    public bool Valid()=>ExitCode==21&&Guid.TryParseExact(Id,"N",out _);
+}
 /// <summary>Один локальный запрос на соединение; маршрут ограничен разрешённым перечнем.</summary>
-public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body,string? GuestToken=null,bool? WorkerAvailable=null,string? WorkerDeclined=null,bool AppsSupported=false,AppReceipt? AppResult=null,string? AppsStatus=null,GameProgressReport? GameStatus=null);
+public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body,string? GuestToken=null,bool? WorkerAvailable=null,string? WorkerDeclined=null,bool AppsSupported=false,AppReceipt? AppResult=null,string? AppsStatus=null,GameProgressReport? GameStatus=null,WorkerStartReport? WorkerStart=null);
 /// <summary>Ответ локального посредника: HTTP-подобный код и необязательное JSON-тело.</summary>
 /// <param name="Status">Код результата посредника или сервера.</param>
 /// <param name="Body">Тело ответа; не предназначено для необработанного журналирования.</param>
@@ -60,6 +64,7 @@ public static class LocalTransport {
     /// <param name="r">Недоверенный запрос, в том числе null.</param>
     /// <returns>Истина только при соответствии формату и перечню маршрутов. Не подтверждает авторизацию.</returns>
     public static bool Valid(LocalAgentRequest? r)=>r!=null&&r.Path!=null&&Guid.TryParseExact(r.Id,"N",out _)&&r.Token is {Length:64}&&r.Token.All(Uri.IsHexDigit)&&
+        (r.WorkerStart==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable==true&&r.WorkerDeclined==null&&r.WorkerStart.Valid())&&
         (r.GameStatus==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable!=null&&r.AppResult==null&&r.GameStatus.Valid())&&
         (r.GuestToken==null||RequiresGuestSession(r.Path)&&ValidGuestToken(r.GuestToken))&&(r.Method switch {
         "GET"=>(r.Path is "guest-club" or "download-rules" or "software" or "guest-knowledge" or "desktop/work" or "desktop/work?shortcuts=1" or DesktopWorkPath or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "game-rooms/lobby" or "guest-friends" or "guest-scenario-library" or "guest-graph-library"||ChatPath(r.Path))&&r.Body==null,
@@ -93,6 +98,14 @@ public static class LocalTransport {
     public static async Task SelfTestAsync(){
         var id=Guid.NewGuid().ToString("N");var token=new string('A',64);
         var good=new LocalAgentRequest(id,token,"GET","software",null);
+        var issue=new WorkerStartReport(Guid.NewGuid().ToString("N"),21);
+        var worker=good with{Method="POST",Path="heartbeat",Body="{}",WorkerAvailable=true,WorkerStart=issue};
+        if(!Valid(worker)||Valid(worker with{WorkerStart=issue with{Id="invalid"}})||Valid(worker with{WorkerStart=issue with{ExitCode=2}})||
+           Valid(worker with{WorkerAvailable=false})||Valid(worker with{WorkerDeclined=issue.Id})||Valid(worker with{Path="events"})||
+           Valid(good with{WorkerStart=issue,WorkerAvailable=true}))
+            throw new InvalidOperationException("Worker startup IPC scope");
+        using var workerFrame=new MemoryStream();await Write(workerFrame,worker,CancellationToken.None);workerFrame.Position=0;
+        if(await Read<LocalAgentRequest>(workerFrame,CancellationToken.None)!=worker)throw new InvalidOperationException("Worker startup IPC roundtrip");
         var warm=new GameProgress(GameStage.Preparing,133,15_200_000_000,3_000_000_000);
         var report=new GameProgressReport(Guid.NewGuid().ToString("N"),warm);
         var update=good with{Method="POST",Path="heartbeat",Body="{}",WorkerAvailable=false,GameStatus=report};

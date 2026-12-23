@@ -13,6 +13,10 @@ namespace F5.AgentInternal;
 // Only receipts live here. The engine owns its shader cache and may reuse it.
 internal static class LocalGameCache {
     static readonly TimeSpan Budget=TimeSpan.FromMinutes(60);
+    static int preparingPid;
+    // Only the Agent that owns the preparation job can exclude that child
+    // from its own desktop guard. A separate installer Worker still sees it.
+    internal static bool OwnPreparation(int pid)=>pid>0&&Volatile.Read(ref preparingPid)==pid;
     static bool Valid(string digest)=>digest is {Length:64}&&digest.All(Uri.IsHexDigit);
     static string Key(string digest,string user,string drivers)=>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("prepare-shaders-v1\0"+digest+"\0"+user+"\0"+drivers)));
@@ -185,16 +189,19 @@ internal static class LocalGameCache {
                 }
                 using var stop=deadline.Token.Register(job.Dispose);
                 var elapsed=Stopwatch.StartNew();
-                while(!child.HasExited){
-                    if(!Allowed())return "declined";
-                    if(gameProgress!=null){
-                        var sampled=GetProcessIoCounters(child.SafeHandle,out var counters);
-                        gameProgress(new(GameStage.Preparing,(int)elapsed.Elapsed.TotalSeconds,
-                            sampled&&counters.ReadBytes<=long.MaxValue?(long)counters.ReadBytes:null,
-                            sampled&&counters.WrittenBytes<=long.MaxValue?(long)counters.WrittenBytes:null));
+                Volatile.Write(ref preparingPid,child.Id);
+                try{
+                    while(!child.HasExited){
+                        if(!Allowed())return "declined";
+                        if(gameProgress!=null){
+                            var sampled=GetProcessIoCounters(child.SafeHandle,out var counters);
+                            gameProgress(new(GameStage.Preparing,(int)elapsed.Elapsed.TotalSeconds,
+                                sampled&&counters.ReadBytes<=long.MaxValue?(long)counters.ReadBytes:null,
+                                sampled&&counters.WrittenBytes<=long.MaxValue?(long)counters.WrittenBytes:null));
+                        }
+                        await Task.Delay(1000,deadline.Token).ConfigureAwait(false);
                     }
-                    await Task.Delay(1000,deadline.Token).ConfigureAwait(false);
-                }
+                }finally{Volatile.Write(ref preparingPid,0);}
                 if(!Allowed())return "declined";
                 if(deadline.IsCancellationRequested||child.ExitCode!=0||Drivers()!=drivers||
                    ShaderFolder(app)!=shaders||!HasShaders(shaders))return "cache-failed";
@@ -225,6 +232,13 @@ internal static class LocalGameCache {
     }
 
     internal static void SelfTest(){
+        Volatile.Write(ref preparingPid,123);
+        try{
+            if(!OwnPreparation(123)||OwnPreparation(124)||!UpdateSessionGuard.IsGame("VODKA")||
+                !UpdateSessionGuard.IsGame("game_scarlett_master")||UpdateSessionGuard.IsGame("vodka-launcher"))
+                throw new InvalidOperationException("Game and preparation process isolation");
+        }finally{Volatile.Write(ref preparingPid,0);}
+        if(OwnPreparation(0)||OwnPreparation(123))throw new InvalidOperationException("Stale preparation process");
         var app=new LocalGameFiles.Installation(Path.Combine("Launcher","Vodka","vodka-launcher.exe"),
             Path.Combine("Launcher","Vodka","vodka.exe"),Path.Combine("GTA 6","Game","game_scarlett_master.exe"));
         var info=StartInfo(app);

@@ -83,7 +83,12 @@ internal static class GuestResources {
     internal static bool KnownForegroundGame(string name)=>!name.Equals("javaw",StringComparison.OrdinalIgnoreCase)&&UpdateSessionGuard.IsGame(name);
     internal static bool GameRunning(){
         try{using var current=Process.GetCurrentProcess();int session=current.SessionId;
-            var processes=Process.GetProcesses();try{foreach(var p in processes){try{if(p.SessionId==session&&UpdateSessionGuard.IsGame(p.ProcessName))return true;}catch{}}}finally{foreach(var p in processes)p.Dispose();}
+            var processes=Process.GetProcesses();
+            try{
+                foreach(var p in processes)try{
+                    if(p.SessionId==session&&UpdateSessionGuard.IsGame(p.ProcessName)&&!LocalGameCache.OwnPreparation(p.Id))return true;
+                }catch{ /* Process may already have exited. */ }
+            }finally{foreach(var p in processes)p.Dispose();}
             return false;
         }catch{return true;} // unknown state: conservative profile
     }

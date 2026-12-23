@@ -8,6 +8,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class LocalWindow {
     string? workerRequested,workerDeclined,lastWorker,lastRecorder,recordingDeclined;
+    WorkerStartReport? workerStart;
     bool automationOpen;
     Process? protectedAutomation;
     string? automationProgressId;
@@ -203,7 +204,9 @@ internal sealed partial class LocalWindow {
             try{Automation.Program.Launch(id,true);}
             catch(Exception e){
                 Dispatcher.UIThread.Post(()=>{
+                    if(workerRequested!=id||serviceJob?.Id!=id)return;
                     if(!Automation.Program.WaitForAdminWorker(e))workerDeclined=id;
+                    else if(e is Automation.Program.WorkerStartupFailure {ExitCode:21})workerStart=new(id,21);
                     detail.Text=e switch{
                         System.ComponentModel.Win32Exception {NativeErrorCode:1223}=>"Запрос Windows на запуск FlaUI отменён.",
                         Automation.Program.WorkerStartupFailure failure=>failure.Message,

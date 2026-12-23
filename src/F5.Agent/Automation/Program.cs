@@ -40,6 +40,8 @@ internal static partial class Program {
     }
     // A child can start with the wrong token even after ShellExecute succeeds.
     // Keep the existing service deadline for a separately started admin Worker.
+    // Older workers used 2 for several startup checks. Keep the grace period
+    // for compatibility, but only 21 confirms a missing administrator token.
     // A cancelled UAC prompt or a busy Worker must still fail immediately.
     internal static bool WaitForAdminWorker(Exception error)=>error is WorkerStartupFailure {ExitCode:2 or 21};
     internal static void Launch(string id,bool elevate){
