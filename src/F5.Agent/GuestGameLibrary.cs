@@ -65,9 +65,13 @@ internal static class GuestGameLibrary {
     static bool Has(string s,string terms)=>terms.Split('|').Any(t=>s.Contains(t,StringComparison.Ordinal));
     static bool Preference(string s,(string Tag,string Terms) p)=>
         (" "+s+" ").Contains(" "+p.Tag+" ",StringComparison.Ordinal)||Has(s,p.Terms);
-    const string VodkaNotice=GuestGameAvailability.VodkaTitle+" · найдены файлы, установка требует проверки";
+    // Only project an unambiguous local layout. Do not expose a path or infer playability.
+    const string VodkaTitle="Grand Theft Auto VI (VODKA)";
+    internal static InstalledGame? VodkaCandidate(LocalGameFiles.Installation[] local)=>
+        local is [{Game:{Length:>0}}]?new(VodkaTitle,"VODKA"):null;
+    const string VodkaNotice=VodkaTitle+" · найдены файлы, установка требует проверки";
     static bool HasVodka(InstalledGame[]? inventory)=>inventory?.Any(i=>
-        i.Launcher=="VODKA"&&i.Name==GuestGameAvailability.VodkaTitle)==true;
+        i.Launcher=="VODKA"&&i.Name==VodkaTitle)==true;
     static Game? Named(string s)=>Games.FirstOrDefault(g=>g.Aliases.Split('|').Any(alias=>(" "+s+" ").Contains(" "+alias+" ",StringComparison.Ordinal)||
         alias.Length>=5&&alias.All(c=>c>127)&&s.Split(' ').Any(word=>word.StartsWith(alias,StringComparison.Ordinal))));
     internal static Reply Recommend(string s,InstalledGame[]? inventory=null){
@@ -142,9 +146,9 @@ internal static class GuestGameLibrary {
     }
     internal static void SelfTest(){
         var files=new LocalGameFiles.Installation("launcher","engine","game");
-        if(GuestGameAvailability.VodkaCandidate([files,files])!=null||
-           GuestGameAvailability.VodkaCandidate([files with{Game=null}])!=null||
-           GuestGameAvailability.VodkaCandidate([files]) is not {} candidate||
+        if(VodkaCandidate([files,files])!=null||
+           VodkaCandidate([files with{Game=null}])!=null||
+           VodkaCandidate([files]) is not {} candidate||
            ListInstalled([candidate])!=VodkaNotice||!Recommend("во что поиграть",[candidate]).Text.StartsWith(VodkaNotice))
             throw new Exception("VODKA inventory candidate");
         if(Recommend("не хочу играть в шутеры").Text.Contains("Counter-Strike")||
