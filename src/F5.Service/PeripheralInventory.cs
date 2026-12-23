@@ -24,11 +24,15 @@ internal static class PeripheralInventory {
             int? error=item["ConfigManagerErrorCode"] is uint n&&n<=65535?(int)n:null;
             var kind=item["PNPClass"] as string;
             var instance=item["PNPDeviceID"] as string;
-            if(PeripheralNames.AuxiliaryHid(kind,instance))continue;
+            if(error is 24 or 45||PeripheralNames.AuxiliaryHid(kind,instance))continue;
+            if(instance!=null&&Kind(kind)=="audio-endpoint"&&!PeripheralLinks.ActiveAudioEndpoint(instance))continue;
             var projected=Project(station,kind,instance,PeripheralNames.Resolve(kind,instance,item["Name"] as string),error);
             if(projected==null||rows.Count>=128)throw new InvalidDataException("Incomplete peripheral inventory");
+            if(projected.Kind!="audio-endpoint"){
+                if(!PeripheralLinks.Physical(instance!,projected.Name))continue;
+                physical.Add(projected);
+            }
             rows.Add(projected);
-            if(projected.Kind!="audio-endpoint"&&PeripheralLinks.Physical(instance!,projected.Name))physical.Add(projected);
         }}
         var sample=new PeripheralPresenceSample(DateTimeOffset.UtcNow,rows.OrderBy(x=>x.Instance,StringComparer.Ordinal).ToArray(),PeripheralLinks.Read(physical));
         if(!PeripheralPresencePolicy.Valid(sample,sample.At))throw new InvalidDataException("Invalid peripheral inventory");

@@ -82,7 +82,20 @@ internal static class UsbReconnect {
         }
         return result.OrderBy(t=>t.Id,StringComparer.Ordinal).ToArray();
     }
-    static bool Same(Target a,Target b)=>a.Id==b.Id&&a.Parent==b.Parent&&a.Driver==b.Driver&&a.Children.SequenceEqual(b.Children);
+    // Windows may recreate the two software audio endpoints with fresh GUIDs.
+    // Retain the exact USB function, parent, driver and multiset of endpoint roles.
+    // A changed HID instance or any unrecognised child still fails the check.
+    static string AudioRole(string id){
+        const string playback=@"SWD\MMDEVAPI\{0.0.0.00000000}.",recording=@"SWD\MMDEVAPI\{0.0.1.00000000}.";
+        if(id.Length==playback.Length+38&&Guid.TryParseExact(id.AsSpan(playback.Length),"B",out _)){
+            if(id.StartsWith(playback,StringComparison.Ordinal))return playback;
+            if(id.StartsWith(recording,StringComparison.Ordinal))return recording;
+        }
+        return id;
+    }
+    static bool Same(Target a,Target b)=>a.Id==b.Id&&a.Parent==b.Parent&&a.Driver==b.Driver&&
+        (a.Children.SequenceEqual(b.Children)||a.Driver is "USBAUDIO" or "USBAUDIO2"&&
+         a.Children.Select(AudioRole).Order().SequenceEqual(b.Children.Select(AudioRole).Order()));
     static async Task<int> Pnp(params string[] args){
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"pnputil.exe")){
             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Environment.SystemDirectory,
@@ -131,9 +144,13 @@ internal static class UsbReconnect {
                 if(cancel.IsCancellationRequested)return new("cancelled",$"{label} · переподключено {done} из {targets.Length}. Остальные устройства не затронуты.");
                 progress($"{label} · переподключение {done+1} из {targets.Length}");
                 async Task<bool> Returned(){
-                    for(int i=0;i<12;i++){
+                    // AudioEndpointBuilder publishes playback and recording after USB PnP returns.
+                    var waiting=Stopwatch.StartNew();
+                    while(waiting.Elapsed<TimeSpan.FromSeconds(kind==Headset?32:12)){
                         await Task.Delay(650);
-                        if(Discover(kind).Any(other=>other.Ready&&Same(other,target)))return true;
+                        try{
+                            if(Discover(kind).Any(other=>other.Ready&&Same(other,target)))return true;
+                        }catch(IOException) when(kind==Headset){ /* MMDevices is being rebuilt */ }
                     }
                     return false;
                 }
@@ -162,6 +179,15 @@ internal static class UsbReconnect {
            !Eligible(Headset,audio,parent,[endpoint],true)||Eligible(Headset,audio,parent,[endpoint],false)||
            Eligible(Headset,audio,parent,[mouse],true))throw new Exception("USB device scope");
         var t=new Target(usb.Id,parent.Id,usb.Service,[mouse.Id],true);
+        const string render=@"SWD\MMDEVAPI\{0.0.0.00000000}.",capture=@"SWD\MMDEVAPI\{0.0.1.00000000}.";
+        string Old(string role)=>role+"{11111111-1111-1111-1111-111111111111}";
+        string New(string role)=>role+"{22222222-2222-2222-2222-222222222222}";
+        var headset=t with{Driver="USBAUDIO",Children=[Old(render),Old(capture)]};
+        if(!Same(headset,headset with{Children=[New(render),New(capture)]})||
+           Same(headset,headset with{Children=[New(render),Old(render)]})||
+           Same(headset,headset with{Children=[New(render)]})||
+           Same(headset,headset with{Id="changed"})||Same(t,t with{Children=[mouse.Id+"2"]}))
+            throw new Exception("Rebuilt audio endpoint roles and physical USB identity");
         var calls=new List<string>();
         Task<int> Invoke(string[] argv){calls.Add(string.Join(" ",argv));return Task.FromResult(0);}
         if(!Cycle(t,Invoke,()=>Task.FromResult(true)).GetAwaiter().GetResult()||

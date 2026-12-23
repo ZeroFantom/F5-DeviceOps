@@ -14,7 +14,7 @@ export function PeripheralPresencePanel(props:PageProps&{stationId:string}){
   </header>
   {r.error&&<p role="alert">{r.error}</p>}
   {r.loading?<small>Загрузка…</small>:!p||p.state==='unknown'?<small>Ожидаем отчёт службы</small>:<>
-   {p.devices.length?<DataTable listOnly columns={['Устройство','Экземпляр','Статус PnP']}>
+   {r.error||p.state!=='observed'?<small>Ожидаем свежий список устройств</small>:p.devices.length?<DataTable listOnly columns={['Устройство','Экземпляр','Статус PnP']}>
     {p.devices.map(d=><tr key={d.instance}>
      <td>{kinds[d.kind]||d.kind} · {d.name}</td><td><code>{d.instance.slice(0,12)}</code></td>
      <td><span className="monitor-status" data-tone={d.errorCode==null?undefined:d.errorCode===0?'ok':'urgent'}>

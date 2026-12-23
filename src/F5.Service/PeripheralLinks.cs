@@ -80,6 +80,18 @@ internal static class PeripheralLinks {
         const string prefix=@"SWD\MMDEVAPI\";
         return outputs.Contains(id.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)?id[prefix.Length..]:id);
     }
+    static bool ActiveAudioEndpoint(string instance,Func<string,IEnumerable<Endpoint>> enumerate){
+        const string render=@"SWD\MMDEVAPI\{0.0.0.00000000}.",capture=@"SWD\MMDEVAPI\{0.0.1.00000000}.";
+        var direction=instance.StartsWith(render,StringComparison.OrdinalIgnoreCase)?"Render":
+            instance.StartsWith(capture,StringComparison.OrdinalIgnoreCase)?"Capture":null;
+        if(direction==null||!Guid.TryParseExact(instance.AsSpan(render.Length),"B",out var id))return false;
+        return enumerate(direction).Any(d=>d.State==1&&Guid.TryParse(d.Id,out var current)&&id==current&&
+            Physical(d.Adapter.StartsWith("{1}.",StringComparison.Ordinal)?d.Adapter[4..]:d.Adapter,d.Name));
+    }
+    internal static bool ActiveAudioEndpoint(string instance){
+        try{return ActiveAudioEndpoint(instance,Endpoints);}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){return false;}
+    }
     internal static HashSet<string> UsbHeadsetInterfaces(){
         var capture=Endpoints("Capture").ToArray();
         return Endpoints("Render").Where(d=>d.State==1&&d.Adapter.StartsWith(@"{1}.USB\VID_",StringComparison.OrdinalIgnoreCase)&&
@@ -103,6 +115,15 @@ internal static class PeripheralLinks {
         const string usb=@"{1}.USB\VID_0D8C&PID_0012&MI_00\TEST";
         var speaker=new Endpoint(1,1,"Динамики USB Audio Device",usb);
         var microphone=new Endpoint(1,4,"Микрофон USB Audio Device",usb);
+        const string testId="{12345678-90AB-CDEF-1234-567890ABCDEF}";
+        const string outId=@"SWD\MMDEVAPI\{0.0.0.00000000}."+testId,inId=@"SWD\MMDEVAPI\{0.0.1.00000000}."+testId;
+        if(!ActiveAudioEndpoint(outId,d=>d=="Render"?[speaker with{Id=testId}]:[])||
+           !ActiveAudioEndpoint(inId,d=>d=="Capture"?[microphone with{Id=testId}]:[])||
+           ActiveAudioEndpoint(outId,_=>[speaker with{Id=testId,State=2}])||
+           ActiveAudioEndpoint(inId,_=>[microphone with{Id=testId,State=8}])||
+           ActiveAudioEndpoint(inId,_=>[microphone with{Id=testId,Adapter=@"{1}.ROOT\virtual"}])||
+           ActiveAudioEndpoint(outId+"X",_=>[speaker with{Id=testId}]))
+            throw new Exception("Active playback and recording endpoints");
         var stale=new Endpoint(0x10000008,3,"Realtek HD Audio 2nd output");
         var outputs=HeadsetOutputs([speaker with{Id="{ABC}"},stale],[microphone]);
         if(outputs.Count!=1||!IsHeadsetOutput(outputs,@"SWD\MMDEVAPI\{0.0.0.00000000}.{abc}")||
