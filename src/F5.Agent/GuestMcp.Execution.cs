@@ -45,7 +45,7 @@ internal sealed partial class GuestMcp {
                     // The RGB worker checks consent again before switching methods.
                     // The guest permission predicate reads the active Avalonia window.
                     bool RgbAllowed()=>!ct.IsCancellationRequested&&Dispatcher.UIThread.Invoke(allowed,DispatcherPriority.Send,ct,TimeSpan.FromSeconds(1));
-                    var result=await Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),a.Name=="rgb_pc"?"rgb-pc":"rgb-mouse",DateTimeOffset.UtcNow,Color:a.Value),RgbAllowed,allowMsiUi:RgbAllowed);
+                    var result=await Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),a.Name=="rgb_pc"?"rgb-pc":"rgb-mouse",DateTimeOffset.UtcNow,Color:a.Value),RgbAllowed,allowMsiUi:RgbAllowed,ct:ct);
                     return result.State=="completed"?new(true,"Запрос на изменение подсветки выполнен. Пожалуйста, проверьте цвет."):new(false,"К сожалению, изменить подсветку не удалось. Пожалуйста, обратитесь к администратору.");
                 case "fixnet_launch":
                     var fix=Path.Combine(pf,"Fixnet","Fixnet.exe");

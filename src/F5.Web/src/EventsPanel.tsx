@@ -14,6 +14,7 @@ type Issue=StationIssue|ServerIssue;
 const titles:Record<string,string>={
  'rgb-restore-board-failed':'Не удалось восстановить цвет платы за 3 попытки',
  'rgb-restore-dram-failed':'Не удалось восстановить цвет памяти за 3 попытки',
+ 'rgb-mouse-failed':'G HUB · не удалось изменить цвет мыши',
  'rgb-restore-mouse-failed':'Не удалось восстановить цвет мыши за 3 попытки',
  'rgb-storage-failed':'Ошибка сохранения настроек подсветки',
 

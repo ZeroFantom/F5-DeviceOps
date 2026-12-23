@@ -1459,6 +1459,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Завершено',exact=True).last.wait_for()
             page.get_by_role('tab',name='Журнал событий').click()
             page.get_by_text('Fixture event',exact=True).wait_for()
+            fixtures['admin/agents/'+pcid+'/events']=[dict(id='mouse',at=now,source='agent',code='rgb-mouse-failed',jobId='rgb-job',received=now)]
+            page.get_by_role('combobox',name='Источник',exact=True).click()
+            page.get_by_role('listbox').get_by_role('option',name=re.compile('^LAB-01')).click()
+            expect(page.get_by_text('G HUB · не удалось изменить цвет мыши',exact=True)).to_be_visible()
+            expect(page.get_by_text('rgb-job',exact=True)).to_be_visible()
             assert page.get_by_role('heading',name='Централизованная диагностика').count()==0
             events=fixtures['admin/diagnostics/stations']
             events.append(dict(events[0],id='repeat',jobId='fixture-job'))

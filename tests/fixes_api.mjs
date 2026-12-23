@@ -281,7 +281,7 @@ try{
  await call('admin/jobs/batch','POST',key,{...batch('rgb-openrgb-device'),color:target+':#112233'},400);
  const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.32',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
  await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat);
- for(const [kind,color,state] of [['rgb-pc','#123456','completed'],['rgb-mouse','#654321','completed'],['rgb-pc','#FFFFFF','failed']]){
+ for(const [kind,color,state] of [['rgb-pc','#123456','completed'],['rgb-mouse','#654321','completed'],['rgb-mouse','#010203','failed'],['rgb-pc','#FFFFFF','failed']]){
   const [entry]=await call('admin/jobs/batch','POST',key,batch(kind,{color}));assert.equal(entry.status,'queued');
   assert.equal((await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat)).job.id,entry.jobId);
   await call(a+'/jobs/'+entry.jobId+'/result','POST',pc.token,{state,summary:'Fixture only'});

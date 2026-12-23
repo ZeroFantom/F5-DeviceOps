@@ -48,6 +48,7 @@ const msiOptions=[
  {value:'rgb-msi-dram',label:'Оперативная память · DRAM'},
  {value:'rgb-msi-both',label:'Плата и память'}
 ];
+const mouseHelp='Если G HUB закрыт, агент запустит его в трее. Агент сделает до трёх попыток передать цвет через SDK.';
 const msiHelp='FlaUI откроет MSI Center, если нужно. Цвет выбранной зоны сохранится для восстановления после перезагрузки.';
 function msiIssue(p:Pc,key:string){
  if(!key.startsWith('rgb-msi-'))return '';
@@ -451,7 +452,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
 </div>}
 {group==='rgb-pc'&&(!targets.some(p=>linuxMode(p))||kind!=='rgb-pc')&&<SelectField label="Подсветка MSI Center" options={msiOptions} value={kind} onChange={chooseKind} disabled={m.busy}/>}
 {kind==='rgb-setup-ghub'&&<p className="command-help">Агент откроет G HUB, включит игровую подсветку и выберет «Нет» для постоянного профиля. Окно может выйти на передний план.</p>}
-{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<p className="command-help">{targets.some(p=>linuxMode(p))?openRgbSetup:group==='rgb-pc'?msiHelp:'Agent применит цвет через SDK.'} Результат смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
+{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<p className="command-help">{targets.some(p=>linuxMode(p))?openRgbSetup:group==='rgb-pc'?msiHelp:kind==='rgb-mouse'?mouseHelp:'Agent применит цвет через SDK.'} Результат смотрите в истории команд.</p>}{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&<p>Для этой операции нужен ровно один ПК.</p>}
 {processClose&&selected.length!==1?<p className="command-help" role="status">В разделе «Выбор ПК» отметьте один компьютер.</p>:
  processClose&&fresh&&allReady&&targets.length===1?
   <ProcessesPanel key={targets[0].id} {...props} pcId={targets[0].id} pcName={targets[0].name} online={targets[0].online}/>:
@@ -654,7 +655,7 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
     <div><h4>Мышь</h4><small>Logitech G HUB{installed('ghub')?.version?' · '+installed('ghub')!.version:''}</small></div>
     <div className="light-mouse"><small>Контроллер</small><span>{running('ghub')?'G HUB запущен':hub?'G HUB установлен':live?'G HUB не обнаружен':'Проверка при запуске'}</span></div>
     <button aria-label="Мышь · G HUB" disabled={locked||conflict} onClick={()=>void send('rgb-mouse','Цвет мыши G HUB '+color)}>Применить к мыши</button>
-    <small className="light-note">{needsSdk?'Проверьте библиотеку Logitech LED в диагностике.':'Цвет передаётся через SDK. G HUB можно оставить в трее.'}</small>
+    <small className="light-note">{needsSdk?'Проверьте библиотеку Logitech LED в диагностике.':mouseHelp}</small>
    </article>
   </div>
   {pc.desiredRgb&&<div className="light-remember"><strong>После перезагрузки</strong>

@@ -48,6 +48,7 @@ internal sealed class StationDiagnostics(Database database)
         ["device-tests-defect"] = new("warning", "Проверьте периферию, кабель и подключение; при необходимости замените устройство."),
         ["rgb-restore-board-failed"] = new("error", "Не удалось восстановить цвет платы за 3 попытки. Проверьте Mystic Light в MSI Center."),
         ["rgb-restore-dram-failed"] = new("error", "Не удалось восстановить цвет памяти за 3 попытки. Проверьте Mystic Light в MSI Center."),
+        [EventCodes.MouseLightingFailed] = new("error", "Проверьте установку G HUB, разрешение игровой подсветки и подключение мыши. Для удалённой команды причина указана в истории заданий."),
         ["rgb-restore-mouse-failed"] = new("error", "Не удалось восстановить цвет мыши за 3 попытки. Проверьте G HUB и доступ к мыши."),
         ["rgb-storage-failed"] = new("error", "Ошибка сохранения настроек подсветки. Проверьте доступ к профилю Windows."),
         ["local-rgb-failed"] = new("warning", "Проверьте RGB-профиль, подключение устройства и соответствующий SDK."),
@@ -163,6 +164,10 @@ internal sealed class StationDiagnostics(Database database)
                 !view.Read(pc,"service","error",200).Any(x=>x.Code=="heartbeat-registration-rejected")||
                 !view.Read(pc,"service","warning",200).Any(x=>x.Code=="server-address-recovered"))
                 throw new InvalidOperationException("Connection diagnostic projection failed.");
+            var mouse=new ClientEvent(Guid.NewGuid().ToString("N"),now,EventCodes.MouseLightingFailed,Guid.NewGuid().ToString("N"));
+            if(!new EventStore(db).Append(pc,"agent",new([mouse,mouse]))||
+                view.Read(pc,"agent","error",200).Single(x=>x.Code==mouse.Code).JobId!=mouse.JobId)
+                throw new InvalidOperationException("G HUB failure missing or duplicated in station diagnostics.");
             try { view.Read(null,"server",null,1); throw new InvalidOperationException("Invalid filter accepted."); }
             catch (InvalidDataException) { }
             using(var c = db.Open()) Database.Execute(c,null,"DELETE FROM agents WHERE id=$id",("$id",other));

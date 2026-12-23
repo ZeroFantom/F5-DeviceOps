@@ -499,7 +499,7 @@ F5Visuals.init();
 
 Object.assign(eventNames,{"migration-started":"Начат переход на новую версию F5","migration-completed":"Миграция F5 завершена","migration-review":"Миграция требует восстановления","migration-restored":"Прежняя версия F5 восстановлена"});
 
-Object.assign(eventNames,{"device-tests-defect":"Проверка устройств: найдена неисправность","device-tests-passed":"Проверка устройств: все исправны","local-source-opened":"Открыт источник обновления на ПК","local-rgb-applied":"Локальная подсветка применена","local-rgb-failed":"Ошибка локальной подсветки"});
+Object.assign(eventNames,{"device-tests-defect":"Проверка устройств: найдена неисправность","device-tests-passed":"Проверка устройств: все исправны","local-source-opened":"Открыт источник обновления на ПК","local-rgb-applied":"Локальная подсветка применена","local-rgb-failed":"Ошибка локальной подсветки","rgb-mouse-failed":"G HUB · не удалось изменить цвет мыши"});
 
 let pinTargets=[];
 function clearPinFields(){$('adminPinValue').value='';$('adminPinRepeat').value='';$('adminPinError').textContent='';}

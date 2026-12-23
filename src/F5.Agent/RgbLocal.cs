@@ -37,19 +37,19 @@ internal static class RgbLocal {
     // FURY CTRL owns DRAM, not the mouse, motherboard or graphics card.
     internal static bool ReserveMemory(RgbWatch watch)=>!Clear(watch,"fury-ctrl");
     static bool NativeAllowed(RgbWatch w,string key)=>key is ("msi" or "ghub")&&Clear(w,"signalrgb")&&Clear(w,"openrgb");
-    internal static async Task<string> Native(string key,Func<Task<string>> apply,string? sdk=null,Func<bool>? permitted=null){
+    internal static async Task<string> Native(string key,Func<Task<string>> apply,string? sdk=null,Func<bool>? permitted=null,CancellationToken ct=default){
         CheckControllers(key);
         if(sdk!=null){
-            await RgbSdkProvisioning.Ensure(sdk,permitted);
+            await RgbSdkProvisioning.Ensure(sdk,permitted,cancellation:ct);
             // Downloads can take up to a minute. Check the live session again before touching hardware.
             if(permitted?.Invoke()==false)throw new OperationCanceledException("Разрешение RGB отозвано.");
             CheckControllers(key);
         }
         return await apply();
     }
-    internal static void CheckControllers(string key){
+    internal static RgbWatch CheckControllers(string key){
         var watch=Observe();
-        if(NativeAllowed(watch,key))return;
+        if(NativeAllowed(watch,key))return watch;
         var conflicts=watch.Processes.Where(p=>p.Key is ("signalrgb" or "openrgb")&&p.State!="not-observed")
             .Select(p=>(p.Key=="signalrgb"?"SignalRGB":"OpenRGB")+(p.State=="unknown"?" (нет данных)":""));
         throw new InvalidOperationException("Проверьте и закройте контроллер общей подсветки: "+string.Join(", ",conflicts)+".");

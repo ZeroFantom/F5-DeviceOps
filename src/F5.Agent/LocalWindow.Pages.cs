@@ -72,7 +72,8 @@ internal sealed partial class LocalWindow {
                 if(active!=null||serviceJob!=null)throw new InvalidOperationException("Дождитесь завершения задания");
                 var selected=color.Text;var epoch=lockEpoch;
                 var result=await Task.Run(()=>Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,Color:selected),()=>Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null,allowMsiUi:()=>!guest.ActionRunning));
-                sdkStatus.Message=Lighting.Status();rgbWatch=null;detail.Text=result.Summary;WriteLog(result.Summary);journal.Add(result.State=="completed"?"local-rgb-applied":"local-rgb-failed");
+                sdkStatus.Message=Lighting.Status();rgbWatch=null;detail.Text=result.Summary;WriteLog(result.Summary);journal.Add(result.State=="completed"?"local-rgb-applied":
+                    kind=="rgb-mouse"?EventCodes.MouseLightingFailed:"local-rgb-failed");
             }),true));
         var palette=new Grid{ColumnDefinitions=new("Auto,*"),ColumnSpacing=16};
         palette.Children.Add(preview);

@@ -20,6 +20,8 @@ internal sealed class AgentJobControl : IDisposable {
     internal void Observe(PollResponse poll){
         if(!stop.IsCancellationRequested&&(poll.CancelJobId==id||poll.Job is {CancelRequested:true} j&&j.Id==id))stop.Cancel();
     }
+    internal static string OutcomeEvent(string kind,string state)=>
+        kind=="rgb-mouse"&&state=="failed"?EventCodes.MouseLightingFailed:"job-"+state;
     internal static JobResult Cancelled(string message="Задание отменено до запуска.")=>new("cancelled",message);
     public void Dispose()=>stop.Dispose();
 }
@@ -94,7 +96,7 @@ internal sealed partial class LocalWindow {
             }
             var applied=await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
                 ()=>LightingPermission(()=>RemoteJob(job)&&job.Origin is ("admin-api" or "telegram")&&
-                    !localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen)));
+                    !localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen),control.Token));
             if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse")){
                 try{SavedLights().Remember(job,applied.Summary);}
                 catch(Exception e){WriteLog("RGB · "+e.Message);journal.Add("rgb-storage-failed",job.Id);}

@@ -184,7 +184,7 @@ internal static partial class GuestAppPilot
     [DllImport("wintrust.dll",ExactSpelling=true)] static extern IntPtr WTHelperGetProvCertFromChain(IntPtr signer,int index);
     [StructLayout(LayoutKind.Sequential)] struct ProviderCertHeader { public int Size; public IntPtr Certificate; }
 
-    // Offline trust checks run only in the time-limited UIA worker.
+    // Validate the signer offline without showing a Windows trust prompt.
     internal static bool Signed(string path,string kind)
     {
         using var locked=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);

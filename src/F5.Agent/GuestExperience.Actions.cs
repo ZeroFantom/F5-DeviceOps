@@ -186,6 +186,7 @@ internal sealed partial class GuestExperience {
             return logout.IsSuccessStatusCode&&Allowed()&&grant.ExpiresAt>DateTimeOffset.UtcNow;
         }finally{owner.Deactivated-=Invalidate;input.Text="";}
     }
+    internal event Action? MouseLightingFailed;
     async Task RunAction(){
         var action=pendingAction;if(action==null||working||unloading)return;var expires=pendingUntil;ClearAction(false);if(DateTimeOffset.UtcNow>=expires)return;
         if(mcp.RegionBlocks(action.Name)){if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.RegionDenied;return;}
@@ -206,6 +207,8 @@ internal sealed partial class GuestExperience {
             }
             if(!SameChat(chat))return;
             var result=AssistantNavigation.IsWorker(action.Name)?await Navigate(action,chat,active.Token):action.Name==GuestFaceitRepair.ActionName?await GuestFaceitRepair.Run(action,()=>CanExecute(action),active.Token):action.Name.StartsWith("lan_",StringComparison.Ordinal)?await GameAction(action,chat):action.Name=="guest_idea"?await SendIdea(action):action.Name is "ticket_create" or "ticket_status"?await Ticket(action):action.Name==GuestScenarioClient.GraphPlaybackAction?await RunSignedGraph(action,active.Token):action.Name==GuestScenarioClient.PlaybackAction?await RunSignedScenario(action,active.Token):action.Name==GuestWindowExplorer.ActionName?await RunExplorer(action,active.Token):GuestPlanner.IsPeripheral(action.Name)?await RunPeripheral(action,active.Token):action.Name==GuestPlanner.DisplayPreview?await RunDisplay(action,active.Token):GuestPlanner.IsUi(action.Name)?await RunUi(action,active.Token):GuestPlanner.IsPlanned(action.Name)?await RunAudio(action,active.Token):await mcp.Invoke(action,networkTools,()=>CanExecute(action),active.Token);
+            if(action.Name=="rgb_mouse"&&!result.Ok&&result.Message!=GuestMcp.Denied&&!active.IsCancellationRequested)
+                MouseLightingFailed?.Invoke();
             if(SameChat(chat)&&(GuestPlanner.IsPlanned(action.Name)||action.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(action.Name))){
                 lastUiResult=result.Message;lastUiResultAt=DateTimeOffset.UtcNow;
             }
