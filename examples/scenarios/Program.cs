@@ -92,12 +92,26 @@ void Plan(string id,string kind,string app,string window,params string[] caption
         var page=Invoke("PageOf",kind,s.Name)!;
         var markers=(string[])page.GetType().GetProperty("Markers")!.GetValue(page)!;
         Check(markers.Length>0,id+": no destination marker");
+        if(kind=="nvidia-app"){
+            Check((bool)Invoke("Title",kind,"NVIDIA App")!&&!(bool)Invoke("Title",kind,"NVIDIA Installer")!,id+": frame titles");
+            Check((bool)page.GetType().GetProperty("VerifyTabContent")!.GetValue(page)!,id+": tab content not verified");
+            Check(plan.Steps.Length==1,id+": unexpected follow-up action");
+            if(id=="nvidia-drivers")
+                Check(markers.Contains("Проверить наличие обновлений")&&markers.Contains("Check for updates")&&
+                    markers.Contains("Установлено - Драйвер GeForce Game Ready"),id+": driver markers");
+            if(id=="nvidia-graphics")
+                Check(markers.SequenceEqual(new[]{"Программные настройки","Program Settings"}),id+": graphics markers");
+            if(id=="nvidia-system")
+                Check(markers.SequenceEqual(new[]{"Моя система","My Rig","My System","Видеокарты и дисплеи","Graphics cards and displays"}),id+": system markers");
+        }
         Console.WriteLine($"PASS {path} | {s.Name} → {string.Join(" / ",markers)}");
         steps++;
     }
     planCount++;
 }
-Plan("nvidia-drivers","nvidia-app","NVIDIA App","NVIDIA App","Драйверы");
+Plan("nvidia-drivers","nvidia-app","NVIDIA App","NVIDIA","Драйверы");
+Plan("nvidia-graphics","nvidia-app","NVIDIA App","NVIDIA","Графика");
+Plan("nvidia-system","nvidia-app","NVIDIA App","NVIDIA","Система");
 Plan("ghub-settings","ghub","lghub","Logitech G HUB","Настройки");
 Plan("steam-library","steam","steamwebhelper","Steam","Библиотека");
 Plan("steam-downloads","steam","steamwebhelper","Настройки Steam","Загрузки");

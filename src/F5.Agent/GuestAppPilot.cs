@@ -34,7 +34,10 @@ internal static partial class GuestAppPilot
     internal static bool Supports(string? kind)=>kind is "ghub" or "msi" or "steam" or "nvidia-app";
     internal static string Label(string kind)=>kind switch{"ghub"=>"G HUB","msi"=>"MSI Center","steam"=>"Steam","nvidia-app"=>"NVIDIA App",_=>""};
     static bool Same(string? a,string b)=>string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
+    // The NVIDIA App 11.0.9.603 frame and setup.exe can both be named "NVIDIA".
+    // A title only identifies a candidate. Trusted must verify the CEF image and signer.
     static bool Title(string kind,string title)=>Supports(kind)&&(Same(title,Label(kind))||
+        kind=="nvidia-app"&&Same(title,"NVIDIA")||
         kind=="msi"&&Same(title,"DCv2")||kind=="ghub"&&Same(title.Replace('\u00a0',' '),"Logitech G HUB")||kind=="steam"&&(Same(title,"Steam Settings")||Same(title,"Настройки Steam")));
 
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -141,7 +144,8 @@ internal static partial class GuestAppPilot
         var path=target.MainModule?.FileName;
         if(path==null||!Standard(kind,path,Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))&&
             !Standard(kind,path,Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)))return false;
-        if(verifySignature){
+        // Also verify NVIDIA on initial discovery, before passing the PID to the worker.
+        if(verifySignature||kind=="nvidia-app"){
             LauncherWorkflow.RequireOrdinaryFile(path);
             if(!Signed(path,kind))return false;
         }

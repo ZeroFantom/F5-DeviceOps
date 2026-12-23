@@ -11,7 +11,8 @@ namespace F5.AgentInternal.Automation;
 
 internal static partial class Program {
     static bool IsActionProgress(string text){
-        if(text.StartsWith("FlaUI: шаг ",StringComparison.Ordinal)||text is "FlaUI: Распаковка" or "FlaUI: Только графический драйвер" or "FlaUI: Перезагрузить позже")return true;
+        if(text.StartsWith("FlaUI: шаг ",StringComparison.Ordinal)||text is "FlaUI: Распаковка" or "FlaUI: Только графический драйвер" or "FlaUI: Перезагрузить позже"
+           or "FlaUI: Снять создание ярлыка NVIDIA App" or "FlaUI: Снять запуск NVIDIA App")return true;
         return new[]{"update-nvidia-app","update-nvidia-driver","update-ghub"}.SelectMany(Steps)
             .Any(s=>text=="FlaUI: "+s.Id||text=="MSAA: "+s.Id);
     }
@@ -228,6 +229,7 @@ internal static partial class Program {
         var startedUtc=root.StartTime.ToUniversalTime();
         var tracked=new Dictionary<int,DateTime>{{root.Id,startedUtc}};
         NvidiaAppWorker? app=kind=="update-nvidia-app"?new():null;
+        var driverSession=new GameReadyWizard.Session();
         var verifiedSetup=new Dictionary<int,DateTime>();
         bool VerifiedSetup(int pid){
             if(!tracked.TryGetValue(pid,out var start))return false;
@@ -295,7 +297,7 @@ internal static partial class Program {
                 !driverWindow.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button)).Any(b=>
                     b.Properties.IsOffscreen.TryGetValue(out var off)&&!off&&b.Properties.Name.ValueOrDefault?.Trim() is "OK" or "ОК")){
                 var count=done.Count;
-                var status=GameReadyWizard.Advance(automation,driverWindow,tracked,done,()=>{pulse();beforeStep();},VerifiedDriver);
+                var status=GameReadyWizard.Advance(automation,driverWindow,tracked,done,driverSession,()=>{pulse();beforeStep();},VerifiedDriver);
                 if(driverStatus!=status){progress(status);driverStatus=status;}
                 Thread.Sleep(done.Count!=count?1700:750);
                 continue;

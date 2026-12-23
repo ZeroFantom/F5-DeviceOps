@@ -171,10 +171,29 @@ static partial class VendorUpdates {
         for(int i=0;i<20;i++){
             if(i!=0)await Task.Delay(TimeSpan.FromSeconds(3));
             Gpu gpu;
-            try{gpu=await Detect();}catch(Exception e) when(i<19&&e is InvalidOperationException or InvalidDataException){continue;}
+            try{gpu=await Detect();}catch(Exception e) when(i<19&&e is (IOException or InvalidOperationException or InvalidDataException)){continue;}
             if(Confirmed(driver,gpu))return $"{driver.Model}: {(driver.Current==null?"первичная установка":Display(driver.Current))} → {Display(gpu.Current!)}.";
         }
         throw new IOException($"Драйвер {Display(driver.Latest)} не подтверждён. Проверьте устройство и необходимость плановой перезагрузки.");
+    }
+    // A display reset may interrupt the UI worker after Windows has bound the new
+    // driver. Report the binding independently, never infer a completed wizard.
+    static async Task<string> DriverAfterInterruption(Driver driver,Func<Task<Gpu>> detect,TimeSpan retry){
+        for(int attempt=0;attempt<3;attempt++){
+            if(attempt>0)await Task.Delay(retry);
+            Gpu gpu;
+            try{gpu=await detect();}
+            catch(Exception error) when(error is not OutOfMemoryException){
+                if(error is IOException or InvalidOperationException or InvalidDataException)continue;
+                break;
+            }
+            bool reached;
+            try{reached=Confirmed(driver,gpu);}
+            catch(IOException){break;} // Never attribute a replacement adapter's version to this job.
+            if(reached)return $"Windows · драйвер NVIDIA {Display(gpu.Current!)} на той же видеокарте. Целевая версия достигнута.";
+            if(attempt==2)return $"Windows · {CurrentStatus(gpu.Current)}. Целевая версия {Display(driver.Latest)} пока не подтверждена.";
+        }
+        return $"Windows · не удалось подтвердить версию на той же видеокарте. Ожидалась {Display(driver.Latest)}.";
     }
     static async Task<string> VerifyApp(bool logi,Version? before,Version expected){
         Version? after=null;
@@ -227,7 +246,17 @@ static partial class VendorUpdates {
             }else if(AppVersion(logi)>=expected)return "Приложение уже обновлено во время загрузки.";
             using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
             progress("Проверка Authenticode и запуск подписанного установщика");
-            var result=await InteractiveInstall.Run(kind,jobId,sha,progress,cancel:cancel);
+            string result;
+            try{result=await InteractiveInstall.Run(kind,jobId,sha,progress,cancel:cancel);}
+            catch(Exception error) when(driver!=null&&error is (IOException or TimeoutException)&&InteractiveInstall.HasPending(jobId)){
+                progress("Мастер не подтвердил завершение. Проверяем видеокарту в Windows");
+                var observed=await DriverAfterInterruption(driver,Detect,TimeSpan.FromSeconds(3));
+                progress(observed+" Обновляем опись ПО.");
+                try{await refreshSoftware();}catch(Exception failure) when(failure is not OutOfMemoryException){}
+                // Keep the original failure and the queue claim, even when the
+                // requested driver is active. Other components may still be running.
+                throw new IOException($"{observed} Автоматизация не завершена. {error.Message} Проверьте мастер и незавершённое задание в Setup.",error);
+            }
             progress("Проверка установленной версии");
             try{
                 var check=driver!=null?await VerifyDriver(driver):await VerifyApp(logi,before,expected!);
@@ -268,6 +297,19 @@ static partial class VendorUpdates {
         }
         try{Confirmed(target,Identify([nv with{PNPDeviceID=pci+"2"}]));throw new InvalidOperationException("GPU replacement accepted");}
         catch(IOException){}
+        var update=target with{Current=target.Latest,Latest=new Version(621,47)};
+        var installed=Identify([nv with{DriverVersion="32.0.16.2147"}]);
+        string Observe(Func<Task<Gpu>> read)=>DriverAfterInterruption(update,read,TimeSpan.Zero).GetAwaiter().GetResult();
+        int reads=0;
+        var recovered=Observe(()=>++reads==1?Task.FromException<Gpu>(new IOException()):Task.FromResult(installed));
+        if(reads!=2||!recovered.Contains("драйвер NVIDIA 621.47")||
+           !Observe(()=>Task.FromResult(Identify([nv]))).Contains("установлен 621.40")||
+           !Observe(()=>Task.FromResult(Identify([absent]))).Contains("драйвер NVIDIA не установлен")||
+           !Observe(()=>Task.FromResult(installed with{PNPDeviceID=pci+"2"})).Contains("не удалось подтвердить")||
+           !Observe(()=>Task.FromResult(installed with{Name="GeForce RTX 4090"})).Contains("не удалось подтвердить")||
+           !Observe(()=>Task.FromResult(Identify([basic,nv]))).Contains("не удалось подтвердить"))
+            throw new InvalidOperationException("Game Ready version after interrupted installer");
+        Console.WriteLine("PASS: Game Ready version after worker interruption, stale, absent or replaced adapter");
         Console.WriteLine("PASS: GeForce desktop PCI, driver absence, provider, repeated installation and version verification");
     }
 }

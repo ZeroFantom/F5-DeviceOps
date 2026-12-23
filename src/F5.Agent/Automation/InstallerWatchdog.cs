@@ -11,6 +11,21 @@ internal static partial class Program
     private sealed record InstallerWorkerMessage(string Kind, string? Text = null, bool Finished = false);
     private static readonly TimeSpan InstallerBudget = TimeSpan.FromMinutes(36);
     private static readonly TimeSpan InstallerSilence = TimeSpan.FromSeconds(45);
+    private static string InterruptCode(Exception e)=>e switch{
+        UnauthorizedAccessException=>"worker-denied",
+        System.Runtime.InteropServices.COMException or FlaUI.Core.Exceptions.ElementNotAvailableException=>"worker-ui",
+        IOException=>"worker-io",
+        InvalidOperationException=>"worker-state",
+        _=>"worker-error"
+    };
+    private static string? Interrupted(string? code)=>code switch{
+        "worker-denied"=>"Windows отказала исполнителю в доступе",
+        "worker-ui"=>"прервалась связь с элементом окна установщика",
+        "worker-io"=>"ошибка ввода-вывода в исполнителе",
+        "worker-state"=>"изменилось состояние сеанса, процесса или окна",
+        "worker-error"=>"внутренняя ошибка исполнителя",
+        _=>null
+    };
     // Only fixed messages cross the worker boundary. Do not expose UI text or paths.
     private sealed class InstallerWorkerFailure(string reason,bool vendor=false):IOException(
         vendor?reason:"FlaUI · "+reason+". Установка могла продолжиться. Проверьте окно и версию на ПК перед повтором.");
@@ -29,7 +44,7 @@ internal static partial class Program
     private static async Task<bool> RunInstallerChild(string id, Action<string> progress, TimeSpan budget,
         TimeSpan startup, TimeSpan silence, Action<string>? nativeResult=null)
     {
-        if (!Guid.TryParseExact(id, "N", out _) && id is not ("test-hang" or "test-result" or "test-fail" or "test-unsupported" or "test-stop" or "test-nv-io"))
+        if (!Guid.TryParseExact(id, "N", out _) && id is not ("test-hang" or "test-result" or "test-fail" or "test-unsupported" or "test-stop" or "test-nv-io" or "test-ui-interrupted"))
             throw new InvalidDataException("Invalid worker job");
         var channel = "F5.Install." + Guid.NewGuid().ToString("N");
         await using var pipe = new NamedPipeServerStream(channel, PipeDirection.In, 1, PipeTransmissionMode.Byte,
@@ -64,6 +79,8 @@ internal static partial class Program
                 }
                 if (message.Kind != "result") throw new InvalidDataException("Invalid installer worker reply");
                 await child.WaitForExitAsync(read.Token).ConfigureAwait(false);
+                if(child.ExitCode==0&&!message.Finished&&Interrupted(message.Text) is {} reason)
+                    throw new InstallerWorkerFailure(reason);
                 if(child.ExitCode==0&&!message.Finished&&message.Text==InstallerCancellation.Stopped)
                     throw new InstallerCancellation.ReviewRequired();
                 if (child.ExitCode == 0 && !message.Finished && message.Text == UiaSupport.Code)
@@ -123,6 +140,7 @@ internal static partial class Program
             try
             {
                 if(id=="test-stop")throw new InstallerCancellation.ReviewRequired();
+                if(id=="test-ui-interrupted")throw new System.Runtime.InteropServices.COMException("sensitive diagnostic");
                 if(id=="test-nv-io")RunNvidiaApp(()=>throw new IOException("test only"));
                 if(id=="test-unsupported")throw new InvalidOperationException("wrapper",new NotImplementedException());
                 using var identity=WindowsIdentity.GetCurrent();
@@ -180,6 +198,12 @@ internal static partial class Program
                 Send(new("result",UiaSupport.Code));
                 return 0;
             }
+            catch(Exception e) when(e is not OutOfMemoryException)
+            {
+                // Do not expose installer text, paths or raw exception messages to the panel.
+                Send(new("result",InterruptCode(e)));
+                return 0;
+            }
         }
         catch{return 5;}
     }
@@ -211,6 +235,8 @@ internal static partial class Program
         catch(InstallerCancellation.ReviewRequired){}
         try{await RunInstallerChild("test-nv-io",_=>{},budget,initial,silence);throw new InvalidOperationException("NVIDIA I/O error accepted");}
         catch(InstallerWorkerFailure e) when(e.Message==NvidiaAppWorker.Detail(NvidiaAppWorker.IoCode)){}
+        try{await RunInstallerChild("test-ui-interrupted",_=>{},budget,initial,silence);throw new InvalidOperationException("UI loss accepted");}
+        catch(InstallerWorkerFailure e) when(e.Message.Contains("связь с элементом")&&!e.Message.Contains("sensitive diagnostic")){}
         var watch=Stopwatch.StartNew();
         try{await RunInstallerChild("test-hang",_=>{},budget,initial,silence);throw new InvalidOperationException("Hanging installer worker accepted");}
         catch(IOException){}

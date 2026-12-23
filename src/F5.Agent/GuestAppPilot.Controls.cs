@@ -38,11 +38,17 @@ internal static partial class GuestAppPilot
         new(["Интерфейс","Interface"],["Язык Steam","Steam Client Language"]),
         new(["Контроллер","Controller"],[])
     ];
-    // NVIDIA App 11.0.9.585, i18n drivers.title and driver-page headings.
-    // No download, update, install or preferences action is exposed.
+    // NVIDIA App i18n: drivers.title, layout.features.manage3dsettings.title, preferences.system.
+    // The Graphics and System pages BOTH use manage3dSettings.globalSettings.
+    // Only their distinct content can confirm navigation. Never invoke a marker.
     static readonly Page[] NvidiaApp=[
         new(["Драйверы","Drivers"],
-            ["Сейчас установлено","Currently Installed","Последний выпуск","Latest Release","Список исправлений","What's Fixed"],
+            ["Проверить наличие обновлений","Check for updates","Установлено - Драйвер GeForce Game Ready","Installed - GeForce Game Ready Driver",
+             "Сейчас установлено","Currently Installed","Последний выпуск","Latest Release","Список исправлений","What's Fixed"],
+            VerifyTabContent:true),
+        new(["Графика","Graphics"],["Программные настройки","Program Settings"],VerifyTabContent:true),
+        new(["Система","System"],
+            ["Моя система","My Rig","My System","Видеокарты и дисплеи","Graphics cards and displays"],
             VerifyTabContent:true)
     ];
     static Page[] Pages(string kind)=>kind switch{"ghub"=>GHub,"msi"=>Msi,"steam"=>Steam,"nvidia-app"=>NvidiaApp,_=>[]};
@@ -64,13 +70,15 @@ internal static partial class GuestAppPilot
     };
     static ConditionBase Labels(ConditionFactory cf,IEnumerable<string> names)=>names
         .Select(name=>(ConditionBase)cf.ByName(name,PropertyConditionFlags.IgnoreCase)).Aggregate((a,b)=>a.Or(b));
-    static bool AtPage(AutomationElement root,int pid,Page page)
+    // Neither an incomplete initial scan nor an incomplete post-click scan proves a transition.
+    static bool? AtPage(AutomationElement root,int pid,Page page)
     {
         if(page.Markers.Length==0)return false;
         var markers=root.FindAllDescendants(cf=>cf.ByProcessId(pid).And(Labels(cf,page.Markers))
             .And(cf.ByControlType(ControlType.Text).Or(cf.ByControlType(ControlType.TabItem))
                 .Or(cf.ByControlType(ControlType.Button)).Or(cf.ByControlType(ControlType.ListItem))));
-        return markers.Length<=GuestScenarioCatalog.MaxCandidates&&markers.Any(m=>Visible(m,pid)&&
+        if(markers.Length>GuestScenarioCatalog.MaxCandidates)return null;
+        return markers.Any(m=>Visible(m,pid)&&
             !(m.ControlType==ControlType.ListItem&&Automation.UiaSupport.OptionalId(m)=="settings")&&
             page.Markers.Contains(m.Name,StringComparer.OrdinalIgnoreCase));
     }
@@ -86,11 +94,11 @@ internal static partial class GuestAppPilot
         int limit=kind=="ghub"&&parent?.ControlType==ControlType.List&&
             Automation.UiaSupport.OptionalId(parent)=="settingsSideNav"?20:16;
         for(int i=0;parent!=null&&i<limit;i++,parent=parent.Parent){
-            if(parent.Equals(root))return true;
+            if(parent.Equals(root))return kind!="nvidia-app"||document;
             if(parent.Properties.ProcessId.ValueOrDefault!=pid||parent.Properties.IsPassword.ValueOrDefault)return false;
             if(parent.ControlType==ControlType.Document){
-                // The CEF document title is "NVIDIA". The foreground window must still be "NVIDIA App".
-                if(document||kind=="msi"||!(Title(kind,parent.Name)||kind=="nvidia-app"&&Same(parent.Name,"NVIDIA")))return false;
+                // Require a single NVIDIA CEF document in the verified foreground PID.
+                if(document||kind=="msi"||!Title(kind,parent.Name))return false;
                 document=true;
             }else if(parent.ControlType is not (ControlType.Pane or ControlType.Group or ControlType.ToolBar or
                 ControlType.Tab or ControlType.List or ControlType.Custom or ControlType.MenuBar))return false;
@@ -184,7 +192,7 @@ internal static partial class GuestAppPilot
         var control=result.Controls[expected.Id];
         bool tab=expected.Kind=="tab";
         bool needsMarker=!tab||page.VerifyTabContent;
-        if(needsMarker&&AtPage(result.Root,target.Id,page))
+        if(needsMarker&&AtPage(result.Root,target.Id,page)!=false)
             return new(false,"Раздел уже виден или переход нельзя проверить. Нажатия не было.");
         var selection=tab?control.Patterns.SelectionItem.Pattern:null;
         var invoke=tab?null:control.Patterns.Invoke.Pattern;
@@ -194,7 +202,7 @@ internal static partial class GuestAppPilot
         if(tab)selection!.Select();else invoke!.Invoke();
         var verify=Stopwatch.StartNew();
         while(verify.Elapsed<TimeSpan.FromSeconds(2)&&Ready()){
-            if((!tab||selection!.IsSelected.Value)&&(!needsMarker||AtPage(result.Root,target.Id,page))&&Ready())
+            if((!tab||selection!.IsSelected.Value)&&(!needsMarker||AtPage(result.Root,target.Id,page)==true)&&Ready())
                 return new(true,Label(kind)+" · Открыт раздел «"+expected.Name+"».");
             Thread.Sleep(100);
         }
@@ -215,14 +223,30 @@ internal static partial class GuestAppPilot
               LogitechNavigation("ghub","other","Общие настройки")==null&&
               LogitechNavigation("ghub","updates","Установить")==null);
         Check(Kind("В NVIDIA App открой драйверы")=="nvidia-app"&&Kind("NVIDIA Overlay")==null&&Kind("Steam и NVIDIA App")==null);
-        Check(Title("nvidia-app","NVIDIA App")&&!Title("nvidia-app","NVIDIA")&&!Title("nvidia-app","NVIDIA App Installer"));
+        Check(Title("nvidia-app","NVIDIA App")&&Title("nvidia-app","NVIDIA")&&!Title("nvidia-app","NVIDIA App Installer")&&
+            !Title("nvidia-app","NVIDIA Installer")&&!Title("nvidia-app","NVIDIA Overlay")&&!Title("steam","NVIDIA"));
         var cef=Path.Combine("test","NVIDIA Corporation","NVIDIA App","CEF");
         Check(Standard("nvidia-app",Path.Combine(cef,"NVIDIA App.exe"),"test")&&
+            !Standard("nvidia-app",Path.Combine(cef,"setup.exe"),"test")&&
+            !Standard("nvidia-app",Path.Combine("test","NVIDIA Corporation","Installer2","setup.exe"),"test")&&
             !Standard("nvidia-app",Path.Combine(cef,"NVIDIA Overlay.exe"),"test")&&
             !Standard("nvidia-app",Path.Combine(cef,"NVIDIA App.exe"),"other"));
-        Check(Permitted("nvidia-app","tab","Драйверы")&&Permitted("nvidia-app","button","Drivers")&&
-            PageOf("nvidia-app","Drivers") is {VerifyTabContent:true,Markers.Length:>0});
-        foreach(var name in new[]{"Загрузить","Download","Install","Установка","Переустановить","Настройки","Обновления","Drivers update"})
+        var nvidiaMarkers=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var (ru,en) in new[]{("Драйверы","Drivers"),("Графика","Graphics"),("Система","System")}){
+            var page=PageOf("nvidia-app",ru)!;
+            Check(page is {VerifyTabContent:true,Markers.Length:>0}&&page==PageOf("nvidia-app",en));
+            foreach(var name in new[]{ru,en})
+                Check(Permitted("nvidia-app","tab",name)&&Permitted("nvidia-app","button",name)&&!Permitted("nvidia-app","edit",name));
+            foreach(var marker in page.Markers)
+                Check(nvidiaMarkers.Add(marker)&&PageOf("nvidia-app",marker)==null);
+        }
+        Check(!nvidiaMarkers.Contains("Глобальные параметры")&&!nvidiaMarkers.Contains("Global Settings")&&
+            !nvidiaMarkers.Contains("Обновлено")&&!nvidiaMarkers.Contains("Драйвер Game Ready"));
+        Check(PageOf("nvidia-app","Драйверы")!.Markers.Contains("Проверить наличие обновлений")&&
+            PageOf("nvidia-app","Drivers")!.Markers.Contains("Check for updates"));
+        foreach(var name in new[]{"Загрузить","Download","Install","Установка","Переустановить","Настройки","Обновления","Drivers update",
+                "Скачать","Установить","Оптимизировать","Optimize","Применить","Apply","Settings","Глобальные параметры","Global Settings",
+                "Драйвер Game Ready","Game Ready Driver","Проверить наличие обновлений","Check for updates","Моя система","Программные настройки"})
             Check(!Permitted("nvidia-app","button",name)&&!Permitted("nvidia-app","tab",name));
         foreach(var kind in new[]{"ghub","msi","steam","nvidia-app"}){
             Check(!Permitted(kind,"button","Установить обновление")&&!Permitted(kind,"button","Оплатить")&&!Permitted(kind,"edit","Настройки"));
