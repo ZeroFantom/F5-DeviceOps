@@ -267,7 +267,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const processClose=kind==='process-close';
  const usbReconnect=usbKinds.has(kind);
  const usbRisk=kind==='usb-reconnect-headset'?'Звук и микрофон временно отключатся. Windows может изменить громкость и устройство по умолчанию. Проверьте их после подключения.':'Ввод с переподключаемого устройства может ненадолго прерваться.';
- const targets=rows.filter(p=>ids.includes(p.id)),single=usbReconnect||processClose||kind==='fix-faceit-ac'||kind==='rgb-setup-ghub'||kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
+ const targets=rows.filter(p=>ids.includes(p.id)),single=processClose||kind==='fix-faceit-ac'||usbReconnect||kind==='rgb-setup-ghub'||kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
  const linuxOnly=targets.length>0&&targets.every(p=>linuxMode(p));
  const catalog=linuxOnly?commandCards.filter(([,key])=>targets.every(p=>!linuxIssue(p,key))):commandCards;
  const [filtersOpen,setFiltersOpen]=useState(false);

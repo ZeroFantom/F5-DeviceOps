@@ -105,6 +105,14 @@ assert not {'toast','center'}.intersection(main_ids)
 assert 'process-close' in main_ids and '<ProcessesPanel' in react and 'process-close' not in legacy_ids
 assert {'network-stop-zapret','network-stop-warp','network-stop-both'} <= set(main_ids)
 assert 'fix-faceit-ac' in main_ids and 'fix-faceit-ac' not in legacy_ids and "single=processClose||kind==='fix-faceit-ac'" in react
+usb_options=react.split('const usbOptions=[',1)[1].split('] as const;',1)[0]
+usb_commands=set(re.findall(r"value:'([^']+)'",usb_options))
+assert usb_commands=={'usb-reconnect-headset','usb-reconnect-keyboard','usb-reconnect-mouse'}
+assert not usb_commands.intersection(legacy_ids)
+assert 'usbReconnect' in react.split('single=processClose',1)[1].split(';',1)[0].split('||')
+assert 'confirmServicing:usbReconnect||servicing.has(kind)' in react
+catalog=(p/'src/F5.Shared/MaintenanceCommandCatalog.cs').read_text(encoding='utf-8-sig')
+assert all(f'Service("{command}","servicing",1,2)' in catalog for command in usb_commands)
 assert 'rgb-setup-ghub' in main_ids and "kind==='rgb-setup-ghub'" in react
 # Chromium diagnostics require the current React station eligibility check.
 diagnostics={'chrome-check','chrome-check-steam','chrome-check-discord','chrome-check-youtube'}
