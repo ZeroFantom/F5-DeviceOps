@@ -21,10 +21,12 @@ assert all(ci.index(a)<ci.index(b) for a,b in zip(linux_order,linux_order[1:]))
 assert 'binary="dist/F5-DeviceOps-$version-linux-x64"' in ci
 assert 'linux-x64-Agent' not in ci and 'linux-x64-Server' not in ci
 release=(p/'.github/workflows/release-candidate.yml').read_text()
-assert all(f'gh run download "$RUN_ID" --name F5-DeviceOps-{platform}-x64' in release for platform in ('win','linux'))
-assert "verify('linux',{os.environ['LINUX']})" in release
-assert release.index('sha256sum --strict -c SHA256SUMS.txt') < release.index('gh release create "$TAG" "$BASE-Server.exe" "$LINUX" SHA256SUMS.txt')
-assert '$LINUX-' not in release and '$linux+"-' not in release
+assert "  linux:\n    needs: windows\n    if: github.event_name == 'workflow_dispatch'" in ci
+assert 'gh run download "$RUN_ID" --name F5-DeviceOps-win-x64' in release
+assert "verify('windows',{os.environ['BASE']+'-Server.exe'})" in release
+assert 'linux' not in release.lower()
+assert release.index('sha256sum --strict -c SHA256SUMS.txt') < release.index('gh release create "$TAG" "$BASE-Server.exe" SHA256SUMS.txt')
+assert '([$base+"-Server.exe","SHA256SUMS.txt"]|sort)' in release
 t=(p/'scripts/Test-WindowsService.ps1').read_text()
 for marker in ['github-hosted','Existing F5 installation','New-Service','Start-Service','Stop-Service','sc.exe delete','serviceOnline','127.0.0.1','-eq 200','-eq 401','-eq 403','F5DeviceOpsServer','Remove-Item Env:F5_ADMIN_KEY']:
     assert marker in t,marker

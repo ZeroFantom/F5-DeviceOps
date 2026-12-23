@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.goto(f'http://127.0.0.1:{server.server_port}/setup')
             page.get_by_role('heading', name='Настройте F5 Server').wait_for()
             guide=page.locator('.setup-entry').inner_text()
-            assert 'Linux' in guide and 'Скопировать код' in guide and 'Windows' in guide and 'клавишу C' in guide and 'в терминале' in guide
+            assert 'Linux' not in guide and 'Windows' in guide and 'клавишу C' in guide and 'в терминале' in guide
             page.get_by_label('Одноразовый код').fill('123')
             page.get_by_role('button', name='Подтвердить локальный доступ').click()
             page.get_by_role('alert').filter(has_text='32 шестнадцатеричных').wait_for()

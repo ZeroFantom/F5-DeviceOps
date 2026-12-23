@@ -308,9 +308,12 @@ jobs:
       - name: Build Server with embedded Updater and isolated installer test kit
         shell: pwsh
         run: ./scripts/Package-Windows.ps1 -IncludeTestKit
+      # Linux packaging and its smoke tests remain available for manual development runs.
       - name: Stage validated web UI and Windows station kit for the Linux server
+        if: github.event_name == 'workflow_dispatch'
         run: python scripts/Package-Linux.py --stage-from out --assets linux-assets
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: F5-linux-server-assets
           path: linux-assets/
@@ -372,6 +375,7 @@ jobs:
 
   linux:
     needs: windows
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

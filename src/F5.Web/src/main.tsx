@@ -44,6 +44,7 @@ import './operation-status.css';
 import './simple-mode.css';
 import './desktop-workspace.css';
 import './workspace-layouts.css';
+import './fleet-surface.css';
 import {WorkspaceContext,WorkspacePicker,usePreferences} from './Workspace';
 
 function Icon({path}:{path:string}){return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={path}/></svg>;}

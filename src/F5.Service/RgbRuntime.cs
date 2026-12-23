@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using F5.Shared;
 
-/// <summary>Optional prerequisite for Logitech LED 9.00. Only the confirmed administrator SDK job calls Install.</summary>
+/// <summary>Optional prerequisite for Logitech LED 9.00. Shared by managed provisioning and the administrator SDK job.</summary>
 internal static class RgbRuntime {
     // Official x64 target of https://aka.ms/highdpimfc2013x64enu. A replacement needs review.
     const string Url="https://download.visualstudio.microsoft.com/download/pr/10912041/cee5d6bca2ddbcd039da727bf4acb48a/vcredist_x64.exe";
@@ -42,7 +42,15 @@ internal static class RgbRuntime {
         if(!ready)throw new IOException("SDK: после установки Visual C++ в System32 нет MSVCR120.dll.");
         return "Visual C++ 2013 x64 установлен.";
     }
-    internal static async Task<string> Install(CancellationToken cancel){
+    static readonly SemaphoreSlim installation=new(1,1);
+    internal static async Task<string> Install(CancellationToken cancel,Action? reboot=null){
+        await installation.WaitAsync(cancel);
+        try{
+            if(!RgbSdkProvisioning.RuntimeMissing("ghub"))return "Visual C++ уже доступен.";
+            return await RunInstaller(cancel,reboot);
+        }finally{installation.Release();}
+    }
+    static async Task<string> RunInstaller(CancellationToken cancel,Action? reboot){
         // Never allow an argument, a file, or a URI supplied by a job.
         using var response=await Http.GetAsync(Url,cancel);
         if(response.StatusCode!=System.Net.HttpStatusCode.OK)throw new IOException($"SDK: загрузка Visual C++ с сайта Microsoft вернула HTTP {(int)response.StatusCode}.");
@@ -69,6 +77,7 @@ internal static class RgbRuntime {
             // Never terminate an in-progress system installer or initiate a restart.
             try{await setup.WaitForExitAsync(timeout.Token);}
             catch(OperationCanceledException){throw new IOException("SDK: установка Visual C++ не завершилась за 8 минут. Проверьте её перед повтором.");}
+            if(setup.ExitCode==3010)reboot?.Invoke();
             return Result(setup.ExitCode,!RgbSdkProvisioning.RuntimeMissing("ghub"));
         }finally{
             try{File.Delete(file);Directory.Delete(directory);}

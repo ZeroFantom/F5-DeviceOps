@@ -1,6 +1,7 @@
+import {SelectionMark} from './FleetSelection';
 import {WorkstationArt} from './WorkstationArt';
 import {useState} from 'react';
-import {ArrowUpRight,Check,CheckCircle2,CircleAlert,Cpu,Headphones,MapPin,Monitor,RadioTower,Server,WifiOff} from 'lucide-react';
+import {ArrowUpRight,CheckCircle2,CircleAlert,Cpu,Headphones,MapPin,Monitor,RadioTower,Server,WifiOff} from 'lucide-react';
 import {useResource,type PageProps} from './TelemetryUi';
 import {ClubMapPanel,type Layout} from './ClubMapPanel';
 
@@ -32,7 +33,6 @@ function Inspector({seat:s,zone,view}:{seat:SeatInfo;zone?:string;view:SurfacePr
    <dt>Здоровье</dt><dd>{s.score==null?'—':s.score+' %'}</dd>
   </dl>}
   <div className="inspector-actions">
-   <button type="button" className="secondary" disabled={view.disabled||!s.selected&&!s.selectable} onClick={()=>view.toggle(s.id)}>{s.selected?'Снять выбор':'Выбрать ПК'}</button>
    <button type="button" disabled={view.disabled} onClick={()=>view.open(s.id)}>{view.simple?'Устройства':'Открыть ПК'}<ArrowUpRight size={15}/></button>
   </div>
  </section>;
@@ -56,16 +56,16 @@ export function HallSurface(view:SurfaceProps){
  function place(seat:SeatInfo,x:number,y:number){
   const symbol=signal(seat);
   const title=seat.name+' · '+[seat.status,seat.missing,seat.failed].filter(Boolean).join(' · ');
-  function choose(){setFocus(seat.id);if(!view.disabled&&(seat.selected||seat.selectable))view.toggle(seat.id);}
-  return <g key={seat.id} className="hall-place" data-signal={symbol} data-focused={active.id===seat.id} role="button"
+  function choose(){setFocus(seat.id);}
+  return <g key={seat.id} className="hall-place" data-pick-open data-pick-id={seat.id} data-pickable={seat.selectable} aria-keyshortcuts="Space" data-signal={symbol} data-focused={active.id===seat.id} role="button"
    aria-label={title} aria-pressed={seat.selected} tabIndex={0} transform={'translate('+x+' '+y+')'}
    onClick={choose} onFocus={()=>setFocus(seat.id)}
-   onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat)choose();}}}>
+   onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(!e.repeat)choose();}}}>
    <title>{title}</title>
    <rect className="seat-base" x="-46" y="-35" width="92" height="88" rx="14"/>
    <use className="hall-desk" href="#desk-illustration"/>
-   {(seat.selected||symbol==='attention'||symbol==='down')&&<g transform="translate(33 -23)">
-    <circle r="9" fill="#102030" stroke="currentColor"/>
+   {(seat.selected||symbol==='attention'||symbol==='down')&&<g data-pick-mark={seat.selected?true:undefined} transform="translate(33 -23)">
+    <circle r={seat.selected?12:9} fill="#102030" stroke="currentColor"/>
     <path d={seat.selected?'M-4 0l3 3L4 -3':symbol==='attention'?'M0 -4v4m0 3v.2':'M-3 -3L3 3M3 -3L-3 3'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none"/>
    </g>}
    <text textAnchor="middle" y="44">{seat.name.length>10?seat.name.slice(0,8)+'…':seat.name}</text>
@@ -143,14 +143,12 @@ export function DutySurface(view:SurfaceProps){
     const Icon=priorities[i].icon;
     return !!bucket.length&&<div key={i} data-priority={i} className="watch-group">
      <h3><Icon size={16}/> {priorities[i].title} <small>{bucket.length}</small></h3>
-     {bucket.map(s=><div key={s.id} className="watch-line" data-active={current.id===s.id}>
-      <button type="button" className="watch-read" onClick={()=>inspect(s.id)} aria-pressed={current.id===s.id}>
+     {bucket.map(s=><div key={s.id} className="watch-line" data-pick-id={s.id} data-pickable={s.selectable} data-selected={s.selected} data-active={current.id===s.id}>
+      <button type="button" className="watch-read" data-pick-open aria-keyshortcuts="Space" onClick={()=>inspect(s.id)} aria-pressed={s.selected} aria-current={current.id===s.id}>
        <b>{s.name}</b><span>{s.failed||s.missing||s.job||s.status}</span>
        {!view.simple&&<small>{s.lastSeen}</small>}
       </button>
-      <button type="button" className="secondary watch-check" aria-pressed={s.selected}
-       aria-label={(s.selected?'Снять выбор ':'Выбрать ')+s.name} disabled={view.disabled||!s.selected&&!s.selectable}
-       onClick={()=>{inspect(s.id);view.toggle(s.id);}}><Check size={15}/></button>
+      <span className="watch-mark">{s.selected&&<SelectionMark name={s.name} disabled={view.disabled} remove={()=>view.toggle(s.id)}/>}</span>
       <button type="button" className="secondary" disabled={view.disabled} aria-label={s.name+' · открыть компьютер'} onClick={()=>view.open(s.id)}><ArrowUpRight size={16}/></button>
      </div>)}
     </div>;

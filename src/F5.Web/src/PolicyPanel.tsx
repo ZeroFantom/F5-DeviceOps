@@ -1,3 +1,4 @@
+import {FleetSelection} from './FleetSelection';
 import {askConfirm} from './ActionDialog';
 import {useEffect,useRef,useState} from 'react';
 import {AppWindow,ArrowRight,Check,ChevronDown,History,Layers,MapPin,Monitor,Search,Tag,Users,X} from 'lucide-react';
@@ -51,7 +52,6 @@ function Recipients({rows,selected,set,groups,layout,error}:{rows:PolicyStation[
  function toggle(ids:string[]){set(toggleTargets(selected,ids));}
  return <aside className="policy-block policy-targets">
   <div className="policy-title"><h3><Users size={18}/>Получатели</h3>
-   <button className="secondary policy-clear" disabled={!selected.length} onClick={()=>{set([]);filter(false);}}>Снять выбор</button>
   </div>
   <button className="secondary policy-all" aria-label="Все ПК" aria-pressed={count===rows.length&&count>0} disabled={!all.length} onClick={()=>toggle(all)}>
     <Monitor size={18}/>Все ПК<span>{count} из {rows.length}</span>
@@ -70,14 +70,16 @@ function Recipients({rows,selected,set,groups,layout,error}:{rows:PolicyStation[
   <div className="policy-title policy-count"><small>Показано · {visible.length}</small>
    <button className="secondary policy-clear" aria-pressed={only} onClick={()=>filter(!only)}>Только выбранные</button>
   </div>
+  <FleetSelection selected={selected} change={set} disabled={false} limit={rows.length}>
   <div className="policy-machines">
-   {visible.map(p=><button key={p.id} className="secondary" onClick={()=>toggle([p.id])}
+   {visible.map(p=><button key={p.id} data-pick-id={p.id} data-pickable="true" data-pick-open className="secondary" onClick={()=>toggle([p.id])}
     aria-pressed={marked.has(p.id)} title={p.name+(p.online&&(p.serviceOnline||linuxMode(p))?' · В сети':p.online?' · Только агент':p.serviceOnline?' · Только служба':' · Нет связи')}>
     <i data-state={p.online&&(p.serviceOnline||linuxMode(p))?'live':p.online||p.serviceOnline?'partial':'offline'}/>
     <span>{p.name}</span>{marked.has(p.id)&&<Check size={14} aria-hidden/>}
    </button>)}
    {!visible.length&&<small>{only&&!count?'Ни один ПК не выбран':'Нет подходящих ПК'}</small>}
   </div>
+  </FleetSelection>
   <div className="policy-legend"><span><i data-state="live"/>В сети</span><span><i data-state="partial"/>Частично</span><span><i/>Нет связи</span></div>
  </aside>;
 }

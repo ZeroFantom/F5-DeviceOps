@@ -535,17 +535,75 @@ with tempfile.TemporaryDirectory() as temp:
                     dialog.get_by_role('button',name=choice,exact=True).click()
                 with page.expect_response(lambda r:r.url.endswith('/accounts/me/workspace')):
                     dialog.get_by_role('button',name='Сохранить',exact=True).click()
+            def sweep(first,last):
+                a,b=first.bounding_box(),last.bounding_box()
+                page.mouse.move(a['x']+a['width']/2,a['y']+a['height']/2)
+                page.mouse.down()
+                # A single large move must include every station it crosses.
+                page.mouse.move(b['x']+b['width']/2,b['y']+b['height']/2)
+                page.mouse.up()
+            def picked(count):
+                expect(page.locator('.fleet-body [data-pick-open][aria-pressed=true]')).to_have_count(count)
+            previous=fixtures['admin/agents']
+            previous_map=fixtures.get('admin/club-map')
+            fixtures['admin/agents']=[{**station,'name':f'LAB-{i:02}','id':f'{i:032x}'} for i in range(1,13)]
+            fixtures['admin/club-map']={'seats':[],'zones':[]}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            station_buttons=page.locator('.fleet-tile-main')
+            expect(station_buttons).to_have_count(12,timeout=9000)
+            expect(page.locator('.fleet-list').get_by_text('Снять выбор',exact=True)).to_have_count(0)
+            expect(page.locator('.fleet-list').get_by_text('Выбрать',exact=True)).to_have_count(0)
+            sweep(station_buttons.first,station_buttons.nth(4))
+            picked(5)
+            station_buttons.nth(6).click()
+            station_buttons.nth(11).click()
+            picked(7)
+            expect(page.get_by_role('checkbox',name='Снять отметку LAB-07')).to_be_checked()
+            page.get_by_role('checkbox',name='Снять отметку LAB-07').click()
+            picked(6)
+            station_buttons.first.press('Escape')
+            picked(0)
+            page.get_by_role('button',name='Группа или диапазон',exact=True).click()
+            recipients=page.get_by_role('dialog',name='Получатели')
+            numbers=recipients.get_by_label('Номера ПК')
+            numbers.fill('99')
+            expect(recipients.get_by_role('alert')).to_contain_text('99')
+            expect(recipients.get_by_role('button',name='Выбрать · 0')).to_be_disabled()
+            numbers.fill('1-5, 7, 12, 01')
+            recipients.get_by_role('button',name='Выбрать · 7',exact=True).click()
+            picked(7)
+            assert page.locator('.selection-mark').evaluate_all("els=>els.map(e=>e.ariaLabel.split('-').pop())")==['01','02','03','04','05','07','12']
+            station_buttons.first.press('Escape')
+            switch_views=page.get_by_role('group',name='Вид парка')
+            switch_views.get_by_role('button',name='Карточки',exact=True).click()
+            sweep(station_buttons.first,station_buttons.nth(1))
+            picked(2)
+            station_buttons.first.press('Escape')
+            station_buttons.first.click(delay=510)
+            picked(1)
+            page.get_by_role('checkbox',name='Снять отметку LAB-01').click()
+            picked(0)
+            switch_views.get_by_role('button',name='Список',exact=True).click()
             design('План зала','Дежурный')
             seat=page.locator('.hall-place').first
+            expect(page.locator('.hall-place')).to_have_count(12)
+            sweep(seat,page.locator('.hall-place').nth(4))
+            picked(5)
+            seat.locator('[data-pick-mark]').click()
+            picked(4)
+            seat.press('Escape')
+            picked(0)
             seat.focus()
             seat.press('Enter')
+            expect(seat).to_have_attribute('aria-pressed','false')
+            seat.press('Space')
             expect(seat).to_have_attribute('aria-pressed','true')
             page.locator('.header-actions .design-button').click()
             page.keyboard.press('Escape')
             expect(seat).to_have_attribute('aria-pressed','true')
             design('Дежурный','План зала')
-            expect(page.locator('.watch-check').first).to_have_attribute('aria-pressed','true')
-            page.locator('.watch-check').first.click()
+            expect(page.locator('.watch-mark .selection-mark').first).to_be_checked()
+            page.locator('.watch-mark .selection-mark').first.click()
             page.get_by_role('button',name='Простой режим',exact=True).click()
             expect(page.locator('.hall-place').first).to_be_visible()
             design('Обзор','Дежурный')
@@ -553,6 +611,10 @@ with tempfile.TemporaryDirectory() as temp:
             design('Обзор','Обзор')
             page.get_by_role('button',name='Полная панель',exact=True).click()
             assert not commands
+            fixtures['admin/agents']=previous
+            fixtures['admin/club-map']=previous_map
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.fleet-tile-main')).to_have_count(1,timeout=9000)
             page.locator('.download-badge').wait_for()
             page.locator('.download-notice button').click()
             page.locator('.download-review').get_by_text('Dota 2 · Umbrella · .exe',exact=True).wait_for()
@@ -824,7 +886,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.fleet-tile[data-connection="full"]').filter(has_text='Агент Linux в сети')).to_have_count(2,timeout=8000)
             expect(page.locator('.fleet-tile').filter(has_text='Агент Linux в сети').get_by_text('Разные версии')).to_have_count(0)
             for name in ('LAB-GUI','LAB-CLI'):
-                page.get_by_role('button',name='Выбрать '+name,exact=True).click()
+                page.get_by_role('button',name=name+' · открыть компьютер',exact=True).press('Space')
             page.get_by_role('button',name='К командам · 2',exact=True).click()
             picker=page.locator('.command-picker')
             expect(picker.locator('.command-card')).to_have_count(1)
@@ -855,7 +917,7 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures[linux_guest+'/ai-profile']=fixtures['admin/guest-support/'+pcid+'/ai-profile']
             fixtures['admin/agents']=[station,lighting]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            expect(page.get_by_role('button',name='Выбрать LAB-CLI',exact=True)).to_have_count(0,timeout=8000)
+            expect(page.get_by_role('button',name='LAB-CLI · открыть компьютер',exact=True)).to_have_count(0,timeout=8000)
             page.get_by_role('button',name='LAB-GUI · открыть компьютер',exact=True).click()
             page.get_by_role('tab',name='Гостевой AI',exact=True).click()
             expect(page.get_by_role('switch',name='Окна и браузер')).to_be_enabled()
@@ -878,12 +940,12 @@ with tempfile.TemporaryDirectory() as temp:
                 expect(page.get_by_role('button',name='Выполнить · 1 ПК')).to_be_enabled()
             picker.get_by_role('button',name='Открыть агент',exact=True).click()
             nav.get_by_role('link',name='Рабочие станции',exact=True).click()
-            page.get_by_role('button',name='Снять выбор',exact=True).click()
+            page.locator('.fleet-body .selection-mark').click()
             assert not notices and not commands
             offline={**station,'id':'c'*32,'name':'LAB-03','online':False,'serviceOnline':False}
             fixtures['admin/agents']=[station,offline]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            expect(page.get_by_role('button',name='Выбрать LAB-03',exact=True)).to_be_disabled()
+            expect(page.locator('.fleet-tile').filter(has_text='LAB-03')).to_have_attribute('data-pickable','false')
             reveal_fleet_filters()
             fleet_pc=page.get_by_role('combobox',name='Компьютер',exact=True)
             fleet_pc.click()
@@ -903,13 +965,16 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Назначить политику',exact=True).click()
             expect(page.get_by_role('tab',name='Политики',exact=True)).to_have_attribute('aria-selected','true')
             nav.get_by_role('link',name='Рабочие станции',exact=True).click()
-            page.get_by_role('button',name='Снять выбор',exact=True).click()
-            page.get_by_role('button',name='Выбрать страницу').click()
+            page.locator('.fleet-body .selection-mark').click()
+            page.get_by_role('button',name='Группа или диапазон',exact=True).click()
+            scope.get_by_role('button',name='Эта страница',exact=True).click()
+            expect(scope).to_contain_text('Недоступны или заняты · 1')
+            scope.get_by_role('button',name='Выбрать · 1',exact=True).click()
             expect(page.get_by_role('button',name='К командам · 1',exact=True)).to_be_enabled()
-            page.get_by_role('button',name='Снять выбор',exact=True).click()
+            page.locator('.fleet-body .selection-mark').click()
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
-            page.get_by_role('button',name='Выбрать LAB-01',exact=True).click()
-            assert page.get_by_role('button',name='Снять выбор LAB-01',exact=True).get_attribute('aria-pressed')=='true'
+            page.get_by_role('button',name='LAB-01 · открыть компьютер',exact=True).press('Space')
+            expect(page.get_by_role('checkbox',name='Снять отметку LAB-01',exact=True)).to_be_checked()
             page.get_by_role('button',name='К командам · 1',exact=True).click()
             fleet_tabs=page.get_by_role('tablist',name='Рабочее пространство парка')
             assert fleet_tabs.get_by_role('tab',name='Команды',exact=True).get_attribute('aria-selected')=='true'
@@ -936,7 +1001,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.get_by_role('button',name='Инвентаризация',exact=True).count()==0
             assert page.get_by_role('button',name='Проверка устройств',exact=True).count()==0
             nav.get_by_role('link',name='Рабочие станции',exact=True).click()
-            assert page.get_by_role('button',name='Снять выбор LAB-01',exact=True).get_attribute('aria-pressed')=='true'
+            expect(page.get_by_role('checkbox',name='Снять отметку LAB-01',exact=True)).to_be_checked()
             assert page.get_by_role('button',name='Рассчитать план обновлений',exact=True).count()==0
             assert page.get_by_role('button',name='Проверить SHA-256',exact=True).count()==0
             page.keyboard.press('Control+k')
@@ -1323,7 +1388,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(policy).to_contain_text('Исключено ПК с Linux · 1')
             expect(policy).to_contain_text('Для Linux доступна только подсветка')
             expect(policy.locator('.policy-machines button')).to_have_count(3)
-            policy.get_by_role('button',name='Снять выбор',exact=True).click()
+            policy.locator('.policy-machines button').first.press('Escape')
             all_pcs=policy.get_by_role('button',name='Все ПК',exact=True)
             all_pcs.click()
             all_pcs.click()
@@ -1585,14 +1650,14 @@ with tempfile.TemporaryDirectory() as temp:
             pager=page.get_by_role('group',name='Страницы парка ПК')
             pager.get_by_text('1–12 из 13',exact=True).wait_for()
             page.get_by_role('button',name=re.compile('^Только Service')).click()
-            page.get_by_text('Показано 12 из 13',exact=False).wait_for()
+            expect(page.locator('.fleet-tools>h2')).to_have_text('12 из 13 ПК')
             assert page.locator('.fleet-tile[data-connection="service"]').count()==12
             assert page.locator('.compact-fleet .fleet-tile').first.bounding_box()['height']<120
             page.get_by_role('button',name='Карточки',exact=True).click()
             page.locator('.fleet-card-grid:not(.compact-fleet)').wait_for()
-            # Cards in one row must share action baselines; partial pages retain the same width.
+            # Cards in one row must share footer baselines; partial pages retain the same width.
             first_width=page.locator('.fleet-tile').first.bounding_box()['width']
-            assert page.locator('.fleet-tile').evaluate_all("""nodes=>{const rows=new Map();for(const n of nodes){const top=Math.round(n.getBoundingClientRect().top);const y=n.querySelector('.fleet-tile-actions').getBoundingClientRect().top;if(rows.has(top)&&Math.abs(rows.get(top)-y)>2)return false;rows.set(top,y);}return true;}""")
+            assert page.locator('.fleet-tile').evaluate_all("""nodes=>{const rows=new Map();for(const n of nodes){const top=Math.round(n.getBoundingClientRect().top);const y=n.querySelector('.fleet-tile-bottom').getBoundingClientRect().top;if(rows.has(top)&&Math.abs(rows.get(top)-y)>2)return false;rows.set(top,y);}return true;}""")
             reveal_fleet_filters()
             assert page.locator('.fleet-filters').evaluate("""el=>{const items=el.querySelectorAll('[role=combobox]');return items.length===4&&Array.from(items).every(n=>Math.abs(n.getBoundingClientRect().bottom-items[0].getBoundingClientRect().bottom)<2)}""")
             page.get_by_role('button',name=re.compile('^Все станции')).click()
@@ -2113,21 +2178,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Скачать без SSH').wait_for()
             assert page.get_by_role('button',name='Скачать без SSH').is_disabled()
             assert page.get_by_role('button',name='Настроить политику SSH').is_disabled()
-            platform=page.get_by_role('group',name='Система станции')
-            platform.get_by_role('button',name='Linux x64').click()
-            linux_setup=page.locator('.linux-setup')
-            filename='F5-DeviceOps-'+release+'-linux-x64'
-            expect(linux_setup.get_by_role('link')).to_have_attribute('href','https://github.com/ZeroFantom/F5-DeviceOps/releases/download/v'+release+'/'+filename)
-            expect(linux_setup.locator('pre')).to_have_text('chmod u+x ./'+filename+'\n./'+filename+' --agent --enroll ./F5-Club-Updater.zip')
-            expect(linux_setup).not_to_contain_text('--both')
-            expect(page.get_by_role('button',name='Скачать ZIP для регистрации')).to_be_visible()
-            for width in (320,768,1440):
-                page.set_viewport_size({'width':width,'height':850})
-                assert linux_setup.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
-            platform.get_by_role('button',name='Сервер + агент Linux').click()
-            expect(linux_setup.locator('pre')).to_have_text('chmod u+x ./'+filename+'\n./'+filename+' --both')
-            expect(page.get_by_role('button',name='Скачать ZIP для регистрации')).to_have_count(0)
-            platform.get_by_role('button',name='Windows').click()
+            expect(page.get_by_role('button',name='Linux x64')).to_have_count(0)
+            expect(page.locator('a[href*="linux-x64"]')).to_have_count(0)
             fixtures['admin/bootstrap'].update(sshPublicKey='ssh-ed25519 fixture-public',sshSetup={'client':'ready','identity':'available','hostTrust':'empty','reason':None})
             page.get_by_role('button',name='Настроить политику SSH').click(timeout=15000)
             page.get_by_label('Обычный пользователь агента').fill('USER')

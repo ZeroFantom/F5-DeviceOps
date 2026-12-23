@@ -14,6 +14,10 @@ type Issue=StationIssue|ServerIssue;
 const titles:Record<string,string>={
  'rgb-restore-board-failed':'Не удалось восстановить цвет платы за 3 попытки',
  'rgb-restore-dram-failed':'Не удалось восстановить цвет памяти за 3 попытки',
+ 'chrome-driver-ready':'ChromeDriver готов к работе',
+ 'chrome-driver-failed':'Не удалось подготовить ChromeDriver',
+ 'rgb-sdk-failed':'Не удалось подготовить SDK Logitech или Visual C++',
+ 'rgb-sdk-reboot':'Visual C++ · нужна перезагрузка',
  'rgb-package-failed':'Подготовка OpenRGB или PawnIO не завершена',
  'rgb-pawn-reboot':'PawnIO · нужна перезагрузка',
  'rgb-openrgb-fallback':'Подсветка ПК переключена на OpenRGB',

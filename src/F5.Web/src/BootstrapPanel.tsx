@@ -1,6 +1,6 @@
 import {askConfirm} from './ActionDialog';
-import {useState,type ReactNode} from 'react';
-import {Copy, Download, KeyRound, MonitorCog} from 'lucide-react';
+import {useState} from 'react';
+import {Download, KeyRound, MonitorCog} from 'lucide-react';
 import {useResource} from './TelemetryUi';
 import type {PageProps} from './TelemetryUi';
 import {BlockReason,Feedback,useMutation} from './AdminUi';
@@ -17,41 +17,10 @@ interface Bootstrap {
 }
 
 const username=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,19}$/;
-function LinuxSetup({local,children}:{local:boolean;children:ReactNode}){
- const [feedback,setFeedback]=useState('');
- const version=document.documentElement.dataset.release;
- if(!version||!/^\d+\.\d+\.\d+$/.test(version))return <p role="alert">Не удалось определить версию F5. Обновите страницу.</p>;
- const file='F5-DeviceOps-'+version+'-linux-x64';
- const commands='chmod u+x ./'+file+'\n./'+file+(local?' --both':' --agent --enroll ./F5-Club-Updater.zip');
- async function copy(){
-  try{await navigator.clipboard.writeText(commands);setFeedback('Команды скопированы.');}
-  catch{setFeedback('Выделите команды и скопируйте их вручную.');}
- }
- return <div className="settings-columns linux-setup">
-  <article className="settings-card settings-form">
-   <h3>{local?'Сервер и агент на одном ПК':'Агент на отдельном ПК'}</h3>
-   <p>Скачайте <a href={'https://github.com/ZeroFantom/F5-DeviceOps/releases/download/v'+version+'/'+file} target="_blank" rel="noopener noreferrer">{file}</a> для Ubuntu, Kubuntu и других дистрибутивов Linux x64.</p>
-   {local?<p>После первичной настройки сервера локальный агент подключится автоматически, без ZIP.</p>:children}
-   <small>Для запуска с окном разрешите выполнение файла и откройте его без параметров. {local?'Выберите «Сервер и агент».':'Выберите «Агент» → «Выбрать комплект» и укажите ZIP клуба.'}</small>
-  </article>
-  <article className="settings-card settings-form">
-   <h3>Запуск из терминала</h3>
-   <p>{!local&&'Положите ZIP рядом с программой, не распаковывая его. '}Откройте терминал в папке с файлом и запустите F5 от обычного пользователя.</p>
-   <pre>{commands}</pre>
-   <div className="toolbar">
-    <button className="secondary" type="button" onClick={()=>void copy()}><Copy size={15} aria-hidden/>Скопировать команды</button>
-    <small role="status">{feedback}</small>
-   </div>
-   <small>{local?<>С <code>--both</code> агент работает без окна. Для запуска только сервера с веб-панелью укажите <code>--server</code>.</>:<>После регистрации используйте <code>--agent</code> без ZIP. Для фонового режима добавьте <code>--headless</code>.</>}</small>
-  </article>
- </div>;
-}
 export function BootstrapPanel(props:PageProps&{club:string}){
  const data=useResource<Bootstrap>('/bootstrap',props,3000),m=useMutation(props),b=data.data,setup=b?.sshSetup;
  const [editing,setEditing]=useState(false),[agentUser,setAgentUser]=useState(''),[sshAdmin,setSshAdmin]=useState(''),[releaseKey,setReleaseKey]=useState('');
  const [useGitHubPackage,setUseGitHubPackage]=useState(true);
- const [platform,setPlatform]=useState<'windows'|'linux'|'local'>('windows');
- const linux=platform!=='windows',local=platform==='local';
  const publicKey=b?.sshPublicKey||b?.suggestions?.sshPublicKey||'';
  const clientReady=setup?.client==='ready',keyReady=setup?.identity==='available'&&!!publicKey;
  const policy=b?.defaults;
@@ -102,26 +71,17 @@ export function BootstrapPanel(props:PageProps&{club:string}){
  }
  const kit=<>
   <div><button type="button" className={policy?undefined:'secondary'} disabled={m.busy||!!blocked} onClick={()=>void download()}>
-   <Download aria-hidden size={16}/> {linux?'Скачать ZIP для регистрации':policy?'Скачать Updater клуба':'Скачать без SSH'}
+   <Download aria-hidden size={16}/> {policy?'Скачать Updater клуба':'Скачать без SSH'}
   </button></div>
   <BlockReason reason={blocked}/>
   <small>До 100 ПК за 24 часа. Новый комплект отзывает предыдущее приглашение. Перезапуск сервера с прежними настройками его сохраняет.</small>
  </>;
  return <section className="panel wizard-panel">
   <div className="section-heading">
-   <h2>{linux?'F5 для Linux x64':'Первое подключение через Updater'}</h2>
-   {!linux&&<span className={!registrationReason&&sshReady?'online':'muted'}>{registrationReason?'Подготовка сервера':sshReady?'Готово с SSH':'Готово без SSH'}</span>}
-  </div>
-  <div className="toolbar" role="group" aria-label="Система станции">
-   <button type="button" disabled={editing||m.busy} aria-pressed={!linux} className={linux?'secondary':undefined} onClick={()=>setPlatform('windows')}>Windows</button>
-   <button type="button" disabled={editing||m.busy} aria-pressed={platform==='linux'} className={platform==='linux'?undefined:'secondary'} onClick={()=>setPlatform('linux')}>Linux x64</button>
-   <button type="button" disabled={editing||m.busy} aria-pressed={local} className={local?undefined:'secondary'} onClick={()=>setPlatform('local')}>Сервер + агент Linux</button>
+   <h2>Первое подключение через Updater</h2>
+   <span className={!registrationReason&&sshReady?'online':'muted'}>{registrationReason?'Подготовка сервера':sshReady?'Готово с SSH':'Готово без SSH'}</span>
   </div>
   <Feedback error={data.error||m.error} notice={m.notice}/>
-  {linux?<LinuxSetup key={platform} local={local}>
-   {kit}
-   {policy&&!sshReady&&<small>Откройте «Windows» для проверки политики SSH.</small>}
-  </LinuxSetup>:<>
   <div className="readiness-grid">
    <article><small>Клуб</small><strong>{props.club||'Не выбран'}</strong></article>
    <article><small>Локальный HTTPS</small><strong className={b?.origin?'online':'muted'}>{b?.origin?'Готов':'Ожидание'}</strong></article>
@@ -178,6 +138,5 @@ export function BootstrapPanel(props:PageProps&{club:string}){
    <p>На ПК с F5 Server запустите тот же комплект. В «Рабочих станциях» появится метка «Сервер». Подключение к самому себе по SSH не требуется.</p>
    <p>При сбое установщик покажет последние строки журнала. Полный журнал последнего запуска хранится в <code>{String.raw`%ProgramFiles%\F5 DeviceOps Bootstrap\Current\install.log`}</code>.</p>
   </details>
-  </>}
  </section>;
 }

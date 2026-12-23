@@ -2,6 +2,7 @@ import {ActionTabs,TaskDirectory} from './Navigation';
 import {TargetScope} from './TargetScope';
 import {useWorkspace} from './Workspace';
 import {HallSurface,DutySurface,type SeatInfo} from './FleetSurfaces';
+import {FleetSelection,SelectionMark} from './FleetSelection';
 import {useFleetOrder} from './FleetOrder';
 import {askConfirm,askText} from './ActionDialog';
 import {SimpleStats} from './SimpleMode';
@@ -16,7 +17,7 @@ import {DataTable,ViewSwitch} from './DataTable';
 import {Device} from './PolicyColors';
 import './StationLighting.css';
 import {StationModel} from './StationModel';
-import {Check,Plus,ChevronRight,Layers,Terminal,Usb,Unplug,Palette,ChevronDown,RefreshCw,SlidersHorizontal,MonitorCheck,MonitorOff,MonitorCog,MonitorPlay,PanelsTopLeft,Activity,CircleStop,Server} from 'lucide-react';
+import {CircleAlert,ChevronRight,Layers,Terminal,Usb,Unplug,Palette,ChevronDown,RefreshCw,SlidersHorizontal,MonitorCheck,MonitorOff,MonitorCog,MonitorPlay,PanelsTopLeft,Activity,CircleStop,Server} from 'lucide-react';
 import {WebsitePanel} from './WebsitePanel';
 import {HardwarePanel} from './HardwarePanel';
 import {TrafficPanel} from './TrafficPanel';
@@ -123,8 +124,8 @@ function modeSummary(pc:Pc){
 function browserReady(pc:Pc,scope:string){const modes=pc.browserModes;return !linuxMode(pc)&&pc.serviceOnline&&!active(pc)&&modes?.length===4&&browsers.slice(1).every(([key])=>modes.filter(b=>b.key===key).length===1)&&modes.filter(b=>scope==='all'||b.key===scope).every(b=>['normal','forced','disabled'].includes(b.state));}
 const selectable=(p:Pc)=>stationAvailable(p)&&!active(p);
 const connection=(p:Pc)=>linuxMode(p)?(p.online?'full':'offline'):p.online&&p.serviceOnline?'full':p.serviceOnline?'service':p.online?'agent':'offline';
-const statIcons={all:PanelsTopLeft,full:MonitorCheck,"agent-offline":MonitorCog,"agent-only":MonitorPlay,offline:MonitorOff,busy:Activity};
-const connectionLabels={full:'Оба компонента в сети',service:'Только служба',agent:'Только агент',offline:'Нет связи'} as const;
+const statIcons={all:PanelsTopLeft,full:MonitorCheck,"agent-offline":MonitorCog,"agent-only":MonitorPlay,offline:MonitorOff,busy:Activity,disconnected:Unplug};
+const connectionLabels={full:'В сети',service:'Только служба',agent:'Только агент',offline:'Нет связи'} as const;
 const orderNames=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
 const links=(pc:Pc,fresh:boolean)=>fresh&&pc.serviceOnline&&!linuxMode(pc)?pc.peripheralLinks:null;
 const validScore=(p:Pc)=>typeof p.health?.score==='number'&&Number.isFinite(p.health.score)?Math.max(0,Math.min(100,p.health.score)):null;
@@ -134,45 +135,45 @@ function ServerBadge(){
 }
 function StationTile({pc:p,opened,selected,disabled,fresh,onOpen,onSelect,cancel,simple,place}:{place:ReturnType<ReturnType<typeof useFleetOrder>['tile']>;pc:Pc;simple:boolean;cancel?:CancelJob;opened:boolean;selected:boolean;disabled:boolean;fresh:boolean;onOpen:()=>void;onSelect:()=>void}){
  const linux=linuxMode(p),state=connection(p),score=validScore(p),job=currentJob(p),network=fresh?p.networkBadges:null;
+ const last=fresh?p.jobs.at(-1):undefined;
+ const failed=last?.state==='failed'&&!job?<span className="seat-failed" title={'Ошибка · '+jobTitle(last)}><CircleAlert size={14}/>Ошибка задания</span>:null;
  const title=[p.serverHost&&serverRole,networkDescription(network),missingLabel(links(p,fresh))].filter(Boolean).join('\n');
  if(simple){
   const summary=linux?'Linux':p.snapshot?.agentVersion===p.serviceVersion&&p.serviceVersion?'v'+p.serviceVersion:null;
   const note=[title,p.club,summary,p.snapshot?.machine!==p.name&&p.snapshot?.machine,
    'Последняя связь с агентом · '+date(p.lastSeen),modeSummary(p)].filter(Boolean).join('\n');
-  const label=selected?'Снять выбор ':'Выбрать ';
-  return <article {...place.attrs} className="simple-seat" data-connection={fresh?state:'unknown'} data-selected={selected}>
-   <button type="button" className="seat-open" disabled={disabled} onClick={onOpen} aria-label={p.name+' · открыть компьютер'} aria-description={note} title={note}>
+  return <article {...place.attrs} data-pick-id={p.id} data-pickable={fresh&&selectable(p)} className="simple-seat" data-connection={fresh?state:'unknown'} data-selected={selected}>
+   <button type="button" data-pick-open aria-keyshortcuts="Space" aria-pressed={selected} className="seat-open" disabled={disabled} onClick={onOpen} aria-label={p.name+' · открыть компьютер'} aria-description={note} title={note}>
     <span className="seat-name"><StationModel/><span><strong>{p.name}</strong>
      <small><i/>{fresh?state==='full'?'В сети':connectionLabels[state]:'Нет данных'}</small></span></span>
-    <span className="seat-signals">
+    <span className="seat-signals">{failed}
      {p.serverHost&&<ServerBadge/>}<DownloadBadge id={p.id}/><MissingDevices report={links(p,fresh)}/><NetworkBadges data={network}/>
      {modeSummary(p)&&<span className="policy-badge" title={modeSummary(p)}>Свой режим</span>}
     </span>
     <span className="seat-health">{fresh&&score!=null?<><progress max={100} value={score} aria-label={'Здоровье '+p.name}/><b>{score}%</b></>:<small>{state==='offline'?'Связь · '+date(p.lastSeen):''}</small>}</span>
     <span className="seat-version" data-warn={versionMismatch(p,fresh)}>{job&&fresh?<b>{jobStatus(job)} · {jobTitle(job)}</b>:versionMismatch(p,fresh)?'Разные версии':linux?'Linux':null}<ChevronRight size={14} aria-hidden/></span>
    </button>
-   <button type="button" className="seat-select secondary" aria-label={label+p.name} title={label+p.name} aria-pressed={selected}
-    disabled={disabled||!selected&&(!fresh||!selectable(p))} onClick={onSelect}>{selected?<Check size={18}/>:<Plus size={18}/>}</button>
+   {selected&&<SelectionMark name={p.name} disabled={disabled} remove={onSelect}/>}
    {fresh&&job&&<CancelJobButton station={p} job={job} cancel={cancel} compact/>}
    {place.grip}
   </article>;
  }
- return <article {...place.attrs} className={'fleet-tile '+(opened?'opened ':'')+(selected?'chosen':'')} data-connection={fresh?state:'unknown'}>
- <button type="button" className="fleet-tile-main" title={title} aria-description={title} disabled={disabled} onClick={onOpen} aria-label={p.name+' · открыть компьютер'} aria-current={opened?'true':undefined}>
- <div className="fleet-tile-heading"><span className="fleet-monitor"><StationModel/></span><div className="fleet-tile-name"><div className="station-title-line"><strong title={p.name}>{p.name}</strong>{p.serverHost&&<ServerBadge/>}</div><DownloadBadge id={p.id}/>{modeSummary(p)&&<span className="policy-badge" title={modeSummary(p)}>Свой режим</span>}{p.snapshot?.machine!==p.name&&<small title={p.snapshot?.machine||p.club}>{p.snapshot?.machine||p.club}</small>}</div><span className="fleet-state"><i/>{fresh?(linux&&p.online?'Агент Linux в сети':connectionLabels[state]):'Нет свежих данных'}</span><NetworkBadges data={network}/><MissingDevices report={links(p,fresh)}/></div>
- <div className="fleet-components"><span><i data-up={fresh&&p.online}/>Agent <b>{fresh?(p.online?'В сети':'Офлайн'):'—'}</b></span><span>{linux?<><i data-up={fresh&&p.online}/>Режим <b>{linux==='headless'?'Терминал':'С окном'}</b></>:<><i data-up={fresh&&p.serviceOnline}/>Service <b>{fresh?(p.serviceOnline?'В сети':'Офлайн'):'—'}</b></>}</span></div>
+ return <article {...place.attrs} data-pick-id={p.id} data-pickable={fresh&&selectable(p)} className={'fleet-tile '+(opened?'opened ':'')+(selected?'chosen':'')} data-connection={fresh?state:'unknown'}>
+ <button type="button" data-pick-open aria-keyshortcuts="Space" aria-pressed={selected} className="fleet-tile-main" title={title} aria-description={title} disabled={disabled} onClick={onOpen} aria-label={p.name+' · открыть компьютер'} aria-current={opened?'true':undefined}>
+ <div className="fleet-tile-heading"><span className="fleet-monitor"><StationModel/></span><div className="fleet-tile-name"><div className="station-title-line"><strong title={p.name}>{p.name}</strong>{p.serverHost&&<ServerBadge/>}</div><DownloadBadge id={p.id}/>{modeSummary(p)&&<span className="policy-badge" title={modeSummary(p)}>Свой режим</span>}{p.snapshot?.machine!==p.name&&<small title={p.snapshot?.machine||p.club}>{p.snapshot?.machine||p.club}</small>}</div><span className="fleet-state"><i/>{fresh?(linux&&p.online?'Агент Linux в сети':connectionLabels[state]):'Нет свежих данных'}</span><div className="station-flags"><NetworkBadges data={network}/><MissingDevices report={links(p,fresh)}/>{failed}</div></div>
  <div className="fleet-versions" data-mismatch={versionMismatch(p,fresh)}>
-  <span>Agent <b>{p.snapshot?.agentVersion||'—'}</b></span>{linux?<span>Linux <b>{linux==='headless'?'CLI':'GUI'}</b></span>:<span>Service <b>{p.serviceVersion||'—'}</b></span>}
+  <span title={fresh?(p.online?'Агент в сети':'Агент не в сети'):undefined}>Agent <b>{p.snapshot?.agentVersion||'—'}</b></span>{linux?<span>Linux <b>{linux==='headless'?'CLI':'GUI'}</b></span>:<span title={fresh?(p.serviceOnline?'Служба в сети':'Служба не в сети'):undefined}>Service <b>{p.serviceVersion||'—'}</b></span>}
   {observedUpdater(p,fresh)&&<span>Updater <b>{observedUpdater(p,fresh)}</b></span>}
   {versionMismatch(p,fresh)&&<small>{updaterMismatch(p,fresh)&&p.snapshot?.agentVersion===p.serviceVersion?'Версия Updater отличается':'Разные версии'}</small>}
  </div>
- <div className="fleet-health">{linux?<span>Устройства <b>{p.snapshot?.devices?.length??0}</b></span>:<><span>Здоровье <b>{number(score,'%')}</b></span>{score!=null?<progress max={100} value={score} aria-label={'Оценка здоровья '+p.name}/>:<small className="fleet-health-empty">Нет измерений</small>}</>}</div>
+ <div className="fleet-health">{linux?<span>Устройства <b>{p.snapshot?.devices?.length??0}</b></span>:<><span><span className="score-label">Здоровье</span> <b>{number(score,'%')}</b></span>{score!=null?<progress max={100} value={score} aria-label={'Оценка здоровья '+p.name}/>:<small className="fleet-health-empty">Нет измерений</small>}</>}</div>
  <div className="fleet-tile-bottom">{job&&fresh?<div className="station-job-summary" data-pending={job.cancelRequested}>
    <strong>{jobStatus(job)}</strong><small title={jobTitle(job)}>{jobTitle(job)}</small>
    <Progress job={job}/>
-  </div>:<small>Последний Agent: {date(p.lastSeen)}</small>}<span aria-hidden="true">›</span></div>
- </button><div className="fleet-tile-actions"><button type="button" className="secondary fleet-select" aria-pressed={selected} disabled={disabled||!selected&&(!fresh||!selectable(p))} aria-label={(selected?'Снять выбор ':'Выбрать ')+p.name} onClick={onSelect}><span aria-hidden="true">{selected?'✓':'＋'}</span>{selected?'Выбран':'Выбрать'}</button>
- {fresh&&job&&<CancelJobButton station={p} job={job} cancel={cancel} compact/>}</div>
+  </div>:<small><span className="timestamp-label">Последний Agent · </span>{date(p.lastSeen)}</small>}<span aria-hidden="true">›</span></div>
+ </button>
+ {selected&&<SelectionMark name={p.name} disabled={disabled} remove={onSelect}/>}
+ {fresh&&job&&<div className="fleet-tile-actions"><CancelJobButton station={p} job={job} cancel={cancel} compact/></div>}
  {place.grip}</article>;
 }
 function Progress({job}:{job:Job}){const match=job.progress?.match(/(?:^|\D)(\d{1,3})%/);const value=job.state==='completed'?100:job.state==='queued'?0:job.state==='delivered'&&match?Math.min(99,Number(match[1])):undefined;return <>{['queued','delivered','completed'].includes(job.state)&&<progress aria-label={jobStatus(job)} max={100} value={value}/>}</>;}
@@ -243,7 +244,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const [filtersOpen,setFiltersOpen]=useState(false);
  const [networkFilter,setNetworkFilter]=useState<NetworkFilter[]>([]);
  const disconnected=rows.filter(p=>missingLinks(links(p,!fleet.error)).length>0);
- const visible=rows.filter(p=>networkMatch(fleet.error?null:p.networkBadges,networkFilter)&&(filter==='all'||filter==='partial'&&['agent','service'].includes(connection(p))||filter==='disconnected'&&disconnected.includes(p)||filter==='mismatch'&&versionMismatch(p,!fleet.error)||filter==='selected'&&ids.includes(p.id)||filter==='online'&&stationAvailable(p)||filter==='full'&&connection(p)==='full'||filter==='agent-only'&&connection(p)==='agent'||filter==='linux'&&linuxMode(p)||filter==='offline'&&connection(p)==='offline'||filter==='agent-offline'&&connection(p)==='service'||filter==='busy'&&active(p)||filter==='service-offline'&&!p.serviceOnline&&!linuxMode(p))&&(!groupId||(groupId==='ungrouped'?!groups.data?.groups.some(g=>g.agentIds.includes(p.id)):groups.data?.groups.some(g=>g.id===groupId&&g.agentIds.includes(p.id))))&&(!search||p.id===search)).sort((a,b)=>{if(sort==='health'){const av=validScore(a),bv=validScore(b);if(av!==bv)return av==null?1:bv==null?-1:av-bv;}if(sort==='connection'){const ranks={offline:0,service:1,agent:2,full:3};const d=ranks[connection(a)]-ranks[connection(b)];if(d)return d;}return arrangement.compare(a,b)||orderNames.compare(a.name,b.name)||a.id.localeCompare(b.id);});
+ const visible=rows.filter(p=>networkMatch(fleet.error?null:p.networkBadges,networkFilter)&&(filter==='all'||filter==='partial'&&['agent','service'].includes(connection(p))||filter==='disconnected'&&disconnected.includes(p)||filter==='mismatch'&&versionMismatch(p,!fleet.error)||filter==='selected'&&ids.includes(p.id)||filter==='online'&&stationAvailable(p)||filter==='full'&&connection(p)==='full'||filter==='agent-only'&&connection(p)==='agent'||filter==='offline'&&connection(p)==='offline'||filter==='agent-offline'&&connection(p)==='service'||filter==='busy'&&active(p)||filter==='service-offline'&&!p.serviceOnline&&!linuxMode(p))&&(!groupId||(groupId==='ungrouped'?!groups.data?.groups.some(g=>g.agentIds.includes(p.id)):groups.data?.groups.some(g=>g.id===groupId&&g.agentIds.includes(p.id))))&&(!search||p.id===search)).sort((a,b)=>{if(sort==='health'){const av=validScore(a),bv=validScore(b);if(av!==bv)return av==null?1:bv==null?-1:av-bv;}if(sort==='connection'){const ranks={offline:0,service:1,agent:2,full:3};const d=ranks[connection(a)]-ranks[connection(b)];if(d)return d;}return arrangement.compare(a,b)||orderNames.compare(a.name,b.name)||a.id.localeCompare(b.id);});
  const current=Math.min(page,Math.max(0,Math.ceil(visible.length/size)-1)),pageRows=overview?visible.slice(current*size,(current+1)*size):visible;
  const [changes,setChanges]=useState<Record<string,string>>({});
  const browserChanges=browsers.slice(1).flatMap(([key])=>changes[key]&&changes[key]!=='skip'?[{key,state:changes[key]}]:[]);
@@ -375,7 +376,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const fresh=!fleet.error&&fleet.data!=null;
  const hiddenFilters=Number(!!search)+Number(!!groupId)+Number(sort!=='name'&&sort!=='custom')+networkFilter.length+Number(filter!=='all');
  const clearFilters=()=>{setFilter('all');setSearch('');setGroupId('');setSort('name');setNetworkFilter([]);};
- const summaries=[{key:'all',label:'Все станции',value:rows.length},{key:'full',label:'Полностью в сети',value:counts.full},{key:'agent-offline',label:'Только Service',value:counts.service},{key:'agent-only',label:'Только Agent',value:counts.agent},{key:'offline',label:'Офлайн',value:counts.offline},{key:'busy',label:'Активные задания',value:rows.filter(active).length}];
+ const summaries=[{key:'all',label:'Все станции',value:rows.length},{key:'full',label:'В сети',value:counts.full},{key:'agent-offline',label:'Только Service',value:counts.service},{key:'agent-only',label:'Только Agent',value:counts.agent},{key:'offline',label:'Офлайн',value:counts.offline},{key:'busy',label:'Задания',value:rows.filter(active).length},...(disconnected.length||filter==='disconnected'?[{key:'disconnected',label:'Отключения',value:disconnected.length}]:[])];
  function chooseKind(next:string){setKind(next);setRestartMode('ask');}
  async function batch(){
   if(processClose||notice)return; // Live process control and guest notices never enter the job queue.
@@ -443,8 +444,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    failed:fresh&&last?.state==='failed'?'Ошибка · '+jobTitle(last):'',
    version:p.snapshot?.agentVersion||'—',lastSeen:date(p.lastSeen)};
  }
- const selectPage=<button type="button" className="secondary" disabled={!pageRows.some(p=>selectable(p)&&!ids.includes(p.id))||m.busy||!fresh||ids.length>=100} onClick={()=>setSelected(old=>[...new Set([...old,...pageRows.filter(selectable).map(p=>p.id)])].slice(0,100))}>{overview?'Выбрать страницу':'Выбрать доступные'}</button>;
- const scope=(inList:boolean)=><TargetScope stations={rows} groups={groups.error?[]:groups.data?.groups||[]}
+ const scope=(inList:boolean)=><TargetScope page={inList&&overview?pageRows:undefined} stations={rows} groups={groups.error?[]:groups.data?.groups||[]}
   visible={inList?visible:[...rows].sort((a,b)=>orderNames.compare(a.name,b.name))} allowed={selectable} disabled={!fresh||m.busy}
   change={setSelected} manage={()=>openView('groups')}/>;
  if(view==='club')return <TaskDirectory id="club"/>;
@@ -455,36 +455,45 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   {simple?<WorkspaceTabs id="fleet" label="Рабочее пространство парка" tabs={view==='groups'?[...simpleTabs,['groups','Группы и зоны',Layers]]:simpleTabs} value={view} onChange={v=>openView(v)}/>:
    <ActionTabs view={view} change={key=>{if(key==='studio')location.hash=key;else openView(key as FleetView);}}/>}
   {view==='commands'&&!single&&scope(false)}
-  {view!=='rollout'&&view!=='fleet'&&ids.length>0&&(!simple||view!=='commands')&&<div className="fleet-context"><span>{ids.length} ПК выбрано</span>
-   <button type="button" className="secondary" disabled={m.busy} onClick={()=>setSelected([])}>Очистить выбор</button>
-  </div>}
+
  </div>}
  <Feedback error={fleet.error||m.error} notice={m.notice}/>
  {fresh&&missing>0&&<div className="fleet-warning" role="status">Из списка станций удалено ПК · {missing}<button className="secondary" disabled={m.busy} onClick={()=>setSelected(ids)}>Снять их выбор</button></div>}
  <WorkspaceTabPanel id="fleet" value={view} label={panelLabel||undefined}>
- {view==='fleet'&&<div className="settings-stack">
- {overview&&!simple&&<div className="fleet-summary" role="group" aria-label="Быстрые фильтры парка">{summaries.map(s=>{const Icon=statIcons[s.key as keyof typeof statIcons];return <button type="button" className="fleet-summary-card" key={s.key} data-filter={s.key} aria-pressed={filter===s.key} onClick={()=>setFilter(s.key)}><Icon aria-hidden="true" size={16}/><span>{s.label}</span><strong>{fresh?s.value:'—'}</strong></button>})}</div>}
+ {view==='fleet'&&<section className="panel fleet-list" aria-label="Компьютеры">
+
+ {overview&&!simple&&<div className="fleet-summary" role="group" aria-label="Быстрые фильтры парка">{summaries.map(s=>{const Icon=statIcons[s.key as keyof typeof statIcons];return <button type="button" className="fleet-summary-card" key={s.key} data-filter={s.key} data-empty={!fresh||s.value===0}
+ aria-label={s.key==='disconnected'?'Отключены устройства · '+s.value+' ПК':undefined}
+ title={s.key==='disconnected'?'Отключены устройства':undefined}
+ aria-pressed={filter===s.key} onClick={()=>setFilter(filter===s.key?'all':s.key)}><Icon aria-hidden="true" size={16}/><span>{s.label}</span><strong>{fresh?s.value:'—'}</strong></button>})}</div>}
  {overview&&simple&&<SimpleStats total={rows.length} full={counts.full} partial={counts.agent+counts.service} offline={counts.offline}
   missing={disconnected.length} filter={filter} change={setFilter} fresh={fresh}/>}
- <section className="panel fleet-list"><div className="section-heading">
-  <div className="fleet-list-title"><h2>{!overview?(layout==='hall'?'План зала':'Сводка смены'):'Компьютеры'} <small>{visible.length!==rows.length&&!ids.length?'Показано '+visible.length+' из '+rows.length:visible.length}</small></h2>{selectPage}</div>
-  <div className="toolbar fleet-views">
-  {scope(true)}
-  <button type="button" className="secondary toggle-filters" aria-expanded={filtersOpen} aria-controls={simple?"simple-filters":"fleet-filters"} onClick={()=>setFiltersOpen(old=>!old)}>
-   <SlidersHorizontal size={15} aria-hidden/>Фильтры{hiddenFilters>0?' · '+hiddenFilters:''}</button>
-  {!simple&&(disconnected.length>0||filter==='disconnected')&&<button type="button" className="secondary link-filter" aria-pressed={filter==='disconnected'} onClick={()=>setFilter(filter==='disconnected'?'all':'disconnected')}><Unplug size={15} aria-hidden/>Отключены устройства · {disconnected.length} ПК</button>}
-
-  {groupId&&<button className="secondary active-group" type="button" title="Снять фильтр группы" onClick={()=>setGroupId('')}>{groups.data?.groups.find(g=>g.id===groupId)?.name||'Без группы'} ×</button>}
-  {overview&&<>{arrangement.status}<ViewSwitch cards={cards} change={changeView} label="Вид парка"/></>}
-  </div></div>
+ <div className="fleet-controls">
+  <div className="fleet-tools">
+   <h2>{visible.length}{visible.length!==rows.length?' из '+rows.length:''} ПК</h2>
+   <button type="button" className="secondary toggle-filters" aria-expanded={filtersOpen} aria-controls={simple?"simple-filters":"fleet-filters"} onClick={()=>setFiltersOpen(old=>!old)}>
+    <SlidersHorizontal size={15} aria-hidden/>Фильтры{hiddenFilters>0?' · '+hiddenFilters:''}</button>
+   {scope(true)}
+  </div>
+  {ids.length>0?<div className="fleet-selected">
+   <span role="status">Выбрано · {ids.length}</span>
+   <button type="button" className="secondary" disabled={m.busy||!fresh} onClick={()=>openView('rollout')}>Назначить политику</button>
+   <button type="button" disabled={m.busy||!fresh} onClick={()=>openView('commands')}>К командам · {ids.length}</button>
+  </div>:<small className="pick-help">Зажмите ПК или проведите по нескольким</small>}
+  {overview&&<div className="toolbar fleet-views">{arrangement.status}<ViewSwitch cards={cards} change={changeView} label="Вид парка"/></div>}
+ </div>
+ {groupId&&<button className="secondary active-group" type="button" title="Снять фильтр группы" onClick={()=>setGroupId('')}>{groups.data?.groups.find(g=>g.id===groupId)?.name||'Без группы'} ×</button>}
   <div className={simple?'simple-filter-panel':'fleet-filter-fields'} id={simple?'simple-filters':'fleet-filters'} hidden={!filtersOpen}>
-  <div className="toolbar fleet-filters"><StationSelect stations={rows} label="Компьютер" empty="Все ПК" value={search} disabled={!fresh} onChange={setSearch}/><SelectField label="Группа" value={groupId} onChange={v=>{setGroupId(v);setSelected([]);}} options={[...choices([['','Все группы'],['ungrouped','Без группы']]),...(groups.data?.groups||[]).map(g=>({value:g.id,label:g.name}))]}/><SelectField label="Состояние" value={filter} onChange={setFilter} options={choices([['all','Все ПК'],['disconnected','Отключены устройства'],['mismatch','Разные версии'],['selected','Выбранные ПК'],['full','Полностью в сети'],['partial','Частично в сети'],['linux','Linux'],['online','Хотя бы один в сети'],['offline','Полностью офлайн'],['agent-offline','Только служба'],['agent-only','Только агент'],['service-offline','Служба не в сети'],['busy','Заняты заданиями']])}/>{overview&&<SelectField label="Сортировка" value={sort} onChange={value=>{setPage(0);setSort(value);}} options={choices([...(arrangement.custom?[['custom','Свой порядок'] as const]:[]),['name','По имени'],['connection','Проблемы связи'],['health','Здоровье · низкое первым']])}/>}</div>
+  <div className="toolbar fleet-filters"><StationSelect stations={rows} label="Компьютер" empty="Все ПК" value={search} disabled={!fresh} onChange={setSearch}/><SelectField label="Группа" value={groupId} onChange={v=>{setGroupId(v);setSelected([]);}} options={[...choices([['','Все группы'],['ungrouped','Без группы']]),...(groups.data?.groups||[]).map(g=>({value:g.id,label:g.name}))]}/><SelectField label="Состояние" value={filter} onChange={setFilter} options={choices([['all','Все ПК'],['disconnected','Отключены устройства'],['mismatch','Разные версии'],['selected','Выбранные ПК'],['full','Полностью в сети'],['partial','Частично в сети'],['online','Хотя бы один в сети'],['offline','Полностью офлайн'],['agent-offline','Только служба'],['agent-only','Только агент'],['service-offline','Служба не в сети'],['busy','Заняты заданиями']])}/>{overview&&<SelectField label="Сортировка" value={sort} onChange={value=>{setPage(0);setSort(value);}} options={choices([...(arrangement.custom?[['custom','Свой порядок'] as const]:[]),['name','По имени'],['connection','Проблемы связи'],['health','Здоровье · низкое первым']])}/>}</div>
   <div className="simple-filter-actions"><NetworkFilters reports={fresh?rows.map(p=>p.networkBadges):[]} value={networkFilter} change={setNetworkFilter}/>
    <button type="button" className="secondary" onClick={clearFilters}>Сбросить фильтры</button></div></div>
  {hiddenCount>0&&<div className="fleet-warning" role="status">Вне фильтра выбрано {hiddenCount}. Они останутся в списке получателей.
   <button className="secondary" disabled={m.busy} onClick={()=>setSelected(ids.filter(id=>visible.some(p=>p.id===id)))}>Оставить по фильтру</button></div>}
- {ids.length>0&&<div className="fleet-selection"  data-has-selection={!!ids.length}><span>{simple?'Выбрано ПК · '+ids.length:<>Показано {visible.length} из {rows.length}{ids.length?' · выбрано '+ids.length:''}</>}</span><div className="toolbar"><button type="button" className="secondary" disabled={!ids.length||m.busy} onClick={()=>setSelected([])}>Снять выбор</button><button type="button" className="secondary" disabled={m.busy||!fresh} onClick={()=>openView('rollout')}>Назначить политику</button><button type="button" disabled={!ids.length||m.busy||!fresh} onClick={()=>openView('commands')}>К командам · {ids.length}</button></div></div>}
- {fleet.loading&&!fleet.data?<p role="status">Загрузка…</p>:!visible.length?<div>Нет компьютеров по текущему фильтру. {simple&&<button className="secondary" type="button" onClick={clearFilters}>Сбросить</button>}</div>:!overview?<Surface {...props} simple={simple} seats={visible.map(describeSeat)} disabled={m.busy} open={openDetail} toggle={toggleStation}/>:<div ref={arrangement.grid} className={'fleet-card-grid'+(cards?'':' compact-fleet')}>{pageRows.map(p=><StationTile place={arrangement.tile(p,visible)} simple={simple} key={p.id} pc={p} opened={p.id===detailId} selected={ids.includes(p.id)} disabled={m.busy} fresh={fresh} onOpen={()=>openDetail(p.id)} onSelect={()=>toggleStation(p.id)} cancel={cancel}/>)}</div>}{overview&&visible.length>0&&<Pagination total={visible.length} page={current} size={size} onPage={setPage} onSize={setSize} label="Страницы парка ПК"/>}</section></div>}
+ {overview&&!simple&&!cards&&visible.length>0&&<div className="fleet-columns" aria-hidden="true">
+  <span>Станция</span><span>Версии</span><span>Здоровье</span><span>Связь с агентом</span>
+ </div>}
+ <FleetSelection selected={selected} change={setSelected} disabled={m.busy}>
+ {fleet.loading&&!fleet.data?<p role="status">Загрузка…</p>:!visible.length?<div>Нет компьютеров по текущему фильтру. {simple&&<button className="secondary" type="button" onClick={clearFilters}>Сбросить</button>}</div>:!overview?<Surface {...props} simple={simple} seats={visible.map(describeSeat)} disabled={m.busy} open={openDetail} toggle={toggleStation}/>:<div ref={arrangement.grid} className={'fleet-card-grid'+(cards?'':' compact-fleet')}>{pageRows.map(p=><StationTile place={arrangement.tile(p,visible)} simple={simple} key={p.id} pc={p} opened={p.id===detailId} selected={ids.includes(p.id)} disabled={m.busy} fresh={fresh} onOpen={()=>openDetail(p.id)} onSelect={()=>toggleStation(p.id)} cancel={cancel}/>)}</div>}</FleetSelection>{overview&&visible.length>0&&<Pagination total={visible.length} page={current} size={size} onPage={setPage} onSize={setSize} label="Страницы парка ПК"/>}</section>}
  {view==='devices'&&pc&&!linux&&<DownloadReview {...props} id={pc.id}/>}
  {view==='devices'&&<section className="panel simple-devices"><div className="section-heading"><h2>Устройства станции</h2></div>
  {pc&&running&&<CurrentJob station={pc} job={running} cancel={cancel}/>}
