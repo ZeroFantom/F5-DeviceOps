@@ -18,7 +18,7 @@
 .care-key{color:#e2d6ff;font-weight:600}
 .care-key kbd{font:inherit;border:1px solid #756798;border-bottom-width:3px;padding:3px 9px;border-radius:6px;background:#b9a2ff18}
 @media (prefers-reduced-motion:no-preference){
- .desk-photos button,.desk-photos i,.desk-photo-source button,.ui-tabs button,.desk-modes button{transition:background-color .17s,border-color .17s,color .17s,box-shadow .17s}
+ .desk-photos button,.desk-photos i,.desk-photo-source button,.desk-modes button{transition:background-color .17s,border-color .17s,color .17s,box-shadow .17s}
  .desk-photos button[aria-pressed=true] i svg,.desk-progress [aria-current] b,.fleet-select[aria-pressed=true] svg{animation:f5-selection .23s ease-out}
  .desk-progress::after{transition:width .24s cubic-bezier(.22,.7,.25,1)}
  .desk-photos,.desk-overview,.desk-results,.desk-capture,.ai-runtime,.ui-tab-panel:not([hidden]){animation:f5-enter .18s ease-out}
