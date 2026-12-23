@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 internal sealed class DeviceUseStore {
     internal record Switch(bool Enabled);
     internal record Acknowledge(string Control,long Evidence);
-    internal record Metric(string Control,int Observations,int Down,int AffectedMinutes);
+    internal record Metric(string Control,int Observations,int Down,int AffectedMinutes,int Episodes,int LongestMinutes);
     internal record Alert(string Control,string Priority,string Reason,long Evidence);
     internal sealed record Station(string Id,string Name,bool Enabled){
         public int Samples {get;set;}
@@ -66,35 +66,17 @@ internal sealed class DeviceUseStore {
         var acknowledgments=new Dictionary<(string,string),long>();
         using(var cmd=Database.Command(c,t,"SELECT station,control,evidence FROM device_use_ack"))
         using(var r=cmd.ExecuteReader())while(r.Read())acknowledgments[(r.GetString(0),r.GetString(1))]=r.GetInt64(2);
-        // Aggregate only complete UTC minutes. An acknowledgement removes earlier episodes from thresholds.
+        // Scan only this day's completed minutes, aggregating on the server.
+        var analysis=stations.Values.Where(s=>s.Enabled).ToDictionary(s=>s.Id,s=>new DeviceUseAnalysis(s,acknowledgments));
         using(var cmd=Database.Command(c,t,"""
-            WITH window AS (SELECT * FROM device_use_minute WHERE minute >= $start AND minute < $end),
-            readings AS (
-                SELECT station,minute,json_extract($names,'$['||j.key||']') AS sensor,samples AS observations,CAST(j.value AS INTEGER) AS down,
-                    (samples>=10 AND j.value=samples) AS signal FROM window,json_each(downs) AS j
-                UNION ALL SELECT station,minute,'mic',1,1-mic,1-mic FROM window WHERE mic>=0
-            )
-            SELECT r.station,r.sensor,SUM(observations),SUM(down),
-                SUM(CASE WHEN signal THEN 1 ELSE 0 END),
-                COUNT(CASE WHEN signal AND minute*60000>IFNULL(a.evidence,0) THEN 1 END),
-                MIN(CASE WHEN signal AND minute*60000>IFNULL(a.evidence,0) THEN minute END),
-                MAX(CASE WHEN signal AND minute*60000>IFNULL(a.evidence,0) THEN minute END)
-            FROM readings r LEFT JOIN device_use_ack a ON a.station=r.station AND a.control=r.sensor
-            GROUP BY r.station,r.sensor
-            """,("$start",Minute(now)-1440),("$end",Minute(now)),("$names",Database.Json(DeviceUse.Controls))))
+            SELECT station,minute,samples,downs,mic FROM device_use_minute
+            WHERE minute >= $start AND minute < $end ORDER BY station,minute
+            """,("$start",Minute(now)-1440),("$end",Minute(now))))
         using(var r=cmd.ExecuteReader())while(r.Read()){
-            if(!stations.TryGetValue(r.GetString(0),out var station))continue;
-            var sensor=r.GetString(1);var mic=sensor=="mic";
-            var name=mic?"microphone":sensor;
-            int observations=r.GetInt32(2),affected=r.GetInt32(4),fresh=r.GetInt32(5);
-            if(sensor=="mouse-left")station.Samples=observations;
-            station.Controls.Add(new(name,observations,r.GetInt32(3),affected));
-            if(fresh<3||r.GetInt64(7)-r.GetInt64(6)<15||!mic&&r.GetInt32(3)<observations*0.9)continue;
-            var priority=mic&&fresh>=10&&r.GetInt64(7)-r.GetInt64(6)>=30?"urgent":"planned";
-            var reason=mic?$"В {fresh} минутах игры выход звука был доступен, а устройство записи по умолчанию не ответило. Проверьте гарнитуру и выбор входа.":
-                $"В {fresh} минутах игры переключатель был нажат при каждом замере. Проверьте возврат кнопки в локальном тесте.";
-            station.Alerts.Add(new(sensor,priority,reason,r.GetInt64(7)*60000));
+            if(analysis.TryGetValue(r.GetString(0),out var current))
+                current.Add(r.GetInt64(1),r.GetInt32(2),Database.Decode<int[]>(r.GetString(3)),r.GetInt32(4));
         }
+        foreach(var current in analysis.Values)current.Finish();
         t.Commit();
         foreach(var row in PeripheralFaults.Collect(db,pcs,now.AddHours(-24),now)){
             var fault=row.Evidence;var station=stations[row.StationId];var time=fault.At.ToUnixTimeMilliseconds();

@@ -1,3 +1,4 @@
+import {setupLabel} from './LocalAi';
 import {useState} from 'react';
 import {Bot,MessagesSquare,Play,Square} from 'lucide-react';
 import {AdminAiChat} from './AdminAiPanel';
@@ -67,13 +68,14 @@ export function AiSettingsPanel(props:PageProps){
 
 interface GuestStation {
  id:string;name:string;online:boolean;enabled:boolean;automatic:boolean;autoDownload:boolean;
- profile:{key:string;model:string;output:number;context:number};runtime?:string|null;runtimeProfile?:string|null;
+ profile:{key:string;model:string;output:number;context:number};runtime?:string|null;runtimeProfile?:string|null;setupStage?:string;
 }
 const profiles=choices([['auto','Автоподбор'],['economy','Qwen 2.5 · 1.5B · эко'],['standard','Qwen 2.5 · 1.5B'],['enhanced','Qwen 2.5 · 7B']]);
 const runtimeLabels:Record<string,string>={loaded:'Загружена',busy:'Занята',unloaded:'Не загружена',disabled:'Остановлена'};
 function modelState(pc:GuestStation){
  if(!pc.online)return 'Нет связи';
  if(!pc.enabled)return 'Выключена';
+ if(setupLabel(pc.setupStage))return setupLabel(pc.setupStage);
  if(pc.runtime==='loaded'&&pc.runtimeProfile==='gaming')return 'Игровой режим';
  if(pc.runtime==='loaded'&&pc.runtimeProfile&&pc.runtimeProfile!==pc.profile.key)return 'Другой профиль';
  return runtimeLabels[pc.runtime||'']||'Нет данных';

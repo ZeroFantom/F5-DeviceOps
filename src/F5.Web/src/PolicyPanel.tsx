@@ -92,7 +92,7 @@ function Summary({review}:{review:Review}){
    {r.notes.length>0&&<small>{r.notes.join(' · ')}</small>}
   </div>)}</div>
   {review.recipients.some(r=>r.color||r.browser)&&<small>Браузеры и подсветка дождутся ПК до 24 ч. Личные исключения браузеров сохранятся. Новый режим действует после перезапуска браузера.</small>}
-  {review.recipients.some(r=>r.wall||r.layout)&&<small>Рабочий стол и обои применятся на доступном рабочем столе. Очередь действует 20 мин.</small>}
+  {review.recipients.some(r=>r.wall||r.layout)&&<small>Рабочий стол и обои отправятся сразу на доступные ПК. На ПК вне сети задание не сохраняется.</small>}
  </>;
 }
 
@@ -118,7 +118,7 @@ export function PolicyPanel(props:Props){
   desk.uploading?'Подготавливаем обои…':!hasPolicy&&!needDesk?'Выберите настройки для назначения':
   hasPolicy&&(!plans.data||plans.error)?'Нет свежих данных о назначениях':
   needDesk&&(!layouts.data||layouts.error)?'Нет свежих данных о рабочих столах':
-  desk.sourceId&&(!saved||!rows.some(r=>r.id===desk.sourceId)||!saved.grid.icons.length||saved.capturedAt!==desk.capturedAt||desk.content&&!saved.canCopy)?'Обновите выбор эталона':
+  desk.sourceId&&(!saved||!rows.some(r=>r.id===desk.sourceId)||(!desk.skipGrid&&!saved.grid.icons.length)||(desk.skipGrid&&!desk.profileBackgrounds)||saved.capturedAt!==desk.capturedAt||desk.content&&!saved.canCopy)?'Обновите выбор эталона':
   [lights.pc,lights.mouse].some(c=>c.enabled&&!validColor(c.value))?'Проверьте значения цветов':null;
  const list=[...(plans.data||[])].sort((a,b)=>Number(active(b))-Number(active(a))||Date.parse(b.created)-Date.parse(a.created));
  const tasks=[...(layouts.data?.tasks||[])].reverse().sort((a,b)=>Number(ongoing(b.state))-Number(ongoing(a.state)));
@@ -205,8 +205,8 @@ export function PolicyPanel(props:Props){
     <h3>Рабочий стол и обои</h3>
     {!tasks.length&&<small>Заданий пока нет</small>}
     {tasks.map(t=><article className="policy-step" key={t.id}>
-     <b>{name(t.agentId)} · {t.kind.startsWith('wallpaper')?'Обои':t.kind.startsWith('capture')?'Снимок сетки':t.kind.startsWith('repair')?'Ремонт ярлыков':'Раскладка'}</b>
-     <small data-state={t.state}>{stateLabel[t.state]||t.state}</small>
+     <b>{name(t.agentId)} · {t.kind==='wallpaper-lock'?'Фон блокировки':t.kind.startsWith('wallpaper')?'Обои':t.kind.startsWith('capture')?'Снятие эталона':t.kind.startsWith('repair')?'Ремонт ярлыков':'Раскладка'}</b>
+     <small data-state={t.state}>{t.state==='queued'?'Отправляем':t.state==='delivered'?'Выполняется':stateLabel[t.state]||t.state}</small>
      {t.state==='queued'&&<button className="secondary" disabled={m.busy} onClick={()=>cancel(t.agentId,'/desktop/tasks/'+t.id+'/cancel',{confirm:true,agentId:t.agentId},'Убрать это задание из очереди')}>Отменить</button>}
      {t.summary&&<small>{t.summary}</small>}
     </article>)}

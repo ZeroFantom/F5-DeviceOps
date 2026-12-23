@@ -28,6 +28,7 @@ internal static class EntryPoint {
                 F5.Shared.DesktopLayout.SelfTest();
                 DesktopRead.SelfTest();
                 DesktopContentTransfer.CaptureSelfTest();
+                DesktopBackgroundCapture.SelfTest();
                 DesktopPrograms.SelfTest();
                 stage="window placement";Ui.LayoutSelfTest();
                 // Geometry.Parse uses the platform render interface. Initialise Avalonia
@@ -38,6 +39,7 @@ internal static class EntryPoint {
                 stage="Neon vector icons";NeonUi.SelfTest();
                 Console.WriteLine("PASS: Neon vector icons");
                 stage="Agent button themes";AgentButtonTheme.SelfTest();
+                stage="guest club";GuestClubPage.SelfTest();
                 return 0;
             }catch(Exception e){Console.Error.WriteLine($"FAIL: {stage}: {e}");return 1;}
         }

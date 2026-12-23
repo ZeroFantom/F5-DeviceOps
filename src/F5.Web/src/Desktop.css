@@ -112,3 +112,14 @@
  .desktop-editor aside{grid-template-columns:minmax(0,1fr)}
  .desk-stage-footer small:last-child{display:none}
 }
+.desk-capture,.desk-photo-source,.desk-photos span,.desk-photos>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.desk-capture{gap:16px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--inset)}
+.desk-capture>div:first-child{display:grid;gap:4px;flex:1 1 270px}
+.desk-photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.desk-photos>button,.desk-photos>div{height:auto;min-width:0;background:var(--inset);color:#c8c8d8;border:1px solid var(--line);border-radius:12px;padding:10px;justify-content:center}
+.desk-photos>button{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);justify-items:center}
+.desk-photos canvas{border-radius:6px;max-width:100%;width:100%;height:clamp(115px,16vw,222px);object-fit:contain}
+.desk-photos i{width:18px;height:18px;border:1px solid #87809c;border-radius:5px;display:grid;place-items:center}
+.desk-photos button[aria-pressed=true] i{background:#c0aaff;border-color:transparent;color:#211d32}
+.desk-photo-source button[aria-pressed=true],.desk-photos button[aria-pressed=true]{border-color:#ad92f5;color:#f5edff;background:#b9a2ff1a}
+@media(max-width:600px){.desk-photos{grid-template-columns:minmax(0,1fr)}.desk-capture>button{width:100%}}

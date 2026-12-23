@@ -42,14 +42,17 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         var restartMonitoring=RestartEventCollector.Run(cfg.Id,Path.Combine(Operations.Root,"journal"),Post,log,stoppingToken);
         var monitoring=ServiceBackgroundTasks.MonitorHardware(hardwareCollector,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
         var network=new NetworkMonitor();
-        using var publicHttp=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(4)};
+        var learning=new F5.Network.AltLearning();
+        string? activeGuestRequest=null;
+        using var publicHttp=new HttpClient(new SocketsHttpHandler{AllowAutoRedirect=false,PooledConnectionLifetime=TimeSpan.FromSeconds(4)}){Timeout=TimeSpan.FromSeconds(4)};
         var trace=network.Trace(stoppingToken);
         var keepAlive=new CabinetKeepAlive(u);
         var cabinetMonitoring=keepAlive.Run(log,stoppingToken);
 
         Task? sdkCheck=null;
         int maintenanceActive=0;
-        var networkMonitoring=ServiceBackgroundTasks.MonitorNetwork(network,publicHttp,()=>Volatile.Read(ref maintenanceActive)==0,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
+        var addressReports=new StationAddressReports(cfg.Id,Post,log,stoppingToken);
+        var networkMonitoring=ServiceBackgroundTasks.MonitorNetwork(network,publicHttp,addressReports.Updated,()=>Volatile.Read(ref maintenanceActive)==0,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
         using var softwareGate=new SemaphoreSlim(1,1);
         Task<string> RefreshSoftware()=>ServiceBackgroundTasks.RefreshSoftware(softwareGate,Post,journal,stoppingToken);
 
@@ -110,11 +113,16 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 }
                 heartbeatPending=true;
                 var automationStatus=migrationPaused?"paused":WorkerLaunch.Status();
-                using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),automationStatus=="ready",migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:zapret.CanPrepare,NetworkProbe:new(zapret.Evidence,warp.Evidence),ZapretStageReady:true,CombinedNetworkReady:true,ExtendedWebsiteRules:true,ClubNetworkInstallers:central.CanFetchNetwork,WarpFallbackReady:warp.CanPrepare,WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport,Compatibility:StationCompatibility.Fresh(compatibility,DateTimeOffset.UtcNow)?compatibility:null,RestartConsentReady:true,LauncherWorkflowReady:automationStatus=="on-demand"||automationStatus=="ready"&&LauncherClientUpdate.WorkerReady(),BrowserModes:BrowserPolicy.Report(),Updater:UpdaterEvidence.Observe(Operations.Root),AutomationStatus:automationStatus,LauncherOpenReady:!migrationPaused&&AppDispatch.CanOpen,DesktopAppsReady:!migrationPaused&&AppDispatch.Ready,AppsStatus:migrationPaused?"paused":AppDispatch.Status));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,"service-health.json"),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
+                var altChecks=learning.Pending();
+                using var resp=await Post("heartbeat",new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),automationStatus=="ready",migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:zapret.CanPrepare,NetworkProbe:new(zapret.Evidence,warp.Evidence),ZapretStageReady:true,CombinedNetworkReady:true,ExtendedWebsiteRules:true,ClubNetworkInstallers:central.CanFetchNetwork,WarpFallbackReady:warp.CanPrepare,WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport,Compatibility:StationCompatibility.Fresh(compatibility,DateTimeOffset.UtcNow)?compatibility:null,RestartConsentReady:true,LauncherWorkflowReady:automationStatus=="on-demand"||automationStatus=="ready"&&LauncherClientUpdate.WorkerReady(),BrowserModes:BrowserPolicy.Report(),Updater:UpdaterEvidence.Observe(Operations.Root),AutomationStatus:automationStatus,LauncherOpenReady:!migrationPaused&&AppDispatch.CanOpen,DesktopAppsReady:!migrationPaused&&AppDispatch.Ready,AppsStatus:migrationPaused?"paused":AppDispatch.Status,AltCatalog:AltCheck.Catalog,AltChecks:altChecks));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,"service-health.json"),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
                 heartbeatPending=false;failedHeartbeats=0;connectionRetry.Reset();
+                learning.Ack(altChecks);
+                Volatile.Write(ref activeGuestRequest,data.Job?.Origin==GuestConnection.Origin?data.Job.Id:null);
                 keepAlive.Update(data.CabinetRelays);
                 // Never reuse a previous affirmative answer across an offline or stale session.
                 Volatile.Write(ref zapretUntil,data.ZapretAllowed?Environment.TickCount64+45_000:0);
+                if(!migrationPaused&&data.Job==null)
+                    learning.Observe(()=>Volatile.Read(ref connected)&&Volatile.Read(ref maintenanceActive)==0,ZapretAllowed,stoppingToken);
                 if(work is {IsCompleted:false}&&cancellation?.Observe(data)==true)
                     Volatile.Write(ref progress,"Запрошена отмена. Ждём безопасной остановки текущего действия.");
                 if(!Volatile.Read(ref connected)){journal.Add("connected");Volatile.Write(ref connected,true);}
@@ -149,6 +157,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                     cancellation=new JobCancellation(j);
                     cancellation.Observe(data);
                     var cancel=cancellation.Token;
+                    var plan=new F5.Network.AltPlan(learning,data.AltHints,j.Kind=="fix-apex-warp");
+                    bool MayConnect()=>ZapretAllowed()&&(j.Origin!=GuestConnection.Origin||Volatile.Read(ref activeGuestRequest)==j.Id);
                     Volatile.Write(ref maintenanceActive,1);journal.Add("job-started",j.Id);
                     Volatile.Write(ref progress,cancel.IsCancellationRequested?"Запрошена отмена":"Подготовка");
                     work=Task.Run(async()=>{
@@ -157,7 +167,9 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                             var now=Environment.TickCount64;var last=Interlocked.Read(ref lastProgressWake);
                             if(now-last>=2000&&Interlocked.CompareExchange(ref lastProgressWake,now,last)==last)Wake();
                         },()=>ServiceBackgroundTasks.RefreshSoftware(softwareGate,Post,journal,stoppingToken,
-                            j.Kind=="update-software-scan"?j.Id:null,j.Kind=="update-software-scan"?cancel:default),cfg.Id,cancel,ZapretAllowed);
+                            j.Kind=="update-software-scan"?j.Id:null,j.Kind=="update-software-scan"?cancel:default),cfg.Id,cancel,MayConnect,plan);
+                        if(j.Kind==MaintenanceJobs.PreparationRecheck&&result.State=="completed")
+                            await addressReports.SendRecheck();
                         if(MaintenanceJobs.NeedsAutomation(j.Kind)&&result.State=="completed"){
                             Volatile.Write(ref progress,"Обновление инвентаризации после установки");
                             try{await RefreshSoftware();}catch(Exception){journal.Add("software-failed");}
@@ -211,6 +223,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         await restartMonitoring;
         await peripheralMonitoring;
         await networkMonitoring;
+        await addressReports.Stop();
         await trace;
         await cabinetMonitoring;
         await softwareMonitoring;

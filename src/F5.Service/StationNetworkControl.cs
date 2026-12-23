@@ -125,6 +125,7 @@ internal sealed class StationNetworkControl {
             return await output;
         }catch{try{process.Kill(true);}catch{}throw;}
     }
+    public void Invalidate(){refreshAt=0;snapshot=null;}
     public async Task<StationNetwork?> Read(CancellationToken ct){
         if(Environment.TickCount64>=refreshAt){
             refreshAt=Environment.TickCount64+60000;

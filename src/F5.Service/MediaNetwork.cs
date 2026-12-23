@@ -10,10 +10,12 @@ namespace F5.Network;
 // a BAT file, shell, installer or service manager. Keep the scope to the two requested sites.
 internal static class MediaNetwork {
     static readonly string Root=Path.Combine(Operations.Root,"media",ZapretPackageStage.Version);
-    static readonly string[] Profiles=Enumerable.Range(1,14).Select(i=>i==1?"ALT":"ALT"+i).ToArray();
+    static readonly string[] Profiles=AltCheck.Profiles.ToArray();
     const string Discord="discord.com,discord.gg,discordapp.com,discordapp.net,discord.media,discordcdn.com";
     const string YouTube="youtube.com,youtu.be,googlevideo.com,ytimg.com,youtube-nocookie.com,youtubei.googleapis.com";
-    static OwnedProcess? current;
+    static volatile OwnedProcess? current;
+    internal static string? ActiveName=>current is {Alive:true} running?running.Name:null;
+    internal static string? OwnedName(int pid)=>current is {Alive:true} running&&running.Id==pid?running.Name:null;
     static string? directory;
 
     static string Cache(string kind)=>Path.Combine(Root,kind==DesktopApps.Discord?"discord.alt":"youtube.alt");
@@ -29,8 +31,10 @@ internal static class MediaNetwork {
         try{File.WriteAllText(temp,name);File.Move(temp,path,true);}finally{File.Delete(temp);}
     }
 
-    static async Task<string?> Select(string? saved,Func<string,Task<bool>> test,CancellationToken ct){
-        foreach(var name in Profiles.OrderByDescending(x=>x==saved)){
+    static async Task<string?> Select(string? saved,Func<string,Task<bool>> test,CancellationToken ct,string[]? preferred=null){
+        // Hints only reorder this version's fixed catalog. Always verify on this station.
+        var order=(preferred??[]).Where(Profiles.Contains).Concat(Profiles.OrderByDescending(x=>x==saved)).Distinct();
+        foreach(var name in order){
             ct.ThrowIfCancellationRequested();
             if(await test(name))return name;
         }
@@ -77,7 +81,7 @@ internal static class MediaNetwork {
         return result.ToArray();
     }
 
-    static async Task<bool> Reachable(string kind,CancellationToken ct){
+    internal static async Task<bool> Reachable(string kind,CancellationToken ct){
         // A new connection per probe. Never reuse a previous profile's pool, cookies or sessions.
         using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(4)};
         http.DefaultRequestHeaders.UserAgent.ParseAdd("F5-DeviceOps/1.0");
@@ -127,16 +131,16 @@ internal static class MediaNetwork {
         return new(name,info);
     }
     // A network-only request must not open a browser or start an interactive application.
-    internal static async Task<string> PrepareProfile(bool restart,Action<string> progress,CancellationToken ct,Func<bool> zapretAllowed,CancellationToken cancel){
+    internal static async Task<string> PrepareProfile(bool restart,Action<string> progress,CancellationToken ct,Func<bool> zapretAllowed,CancellationToken cancel,AltPlan plan){
         cancel.ThrowIfCancellationRequested();
         ApexNetwork.RequireRegion(zapretAllowed);
         var kind=WebsitePolicyAgent.AllowsMedia(DesktopApps.Discord)?DesktopApps.Discord:DesktopApps.Youtube;
         if(!WebsitePolicyAgent.AllowsMedia(kind))throw new InvalidOperationException("Оба сайта проверки ограничены правилами клуба.");
         if(restart&&Foreign())throw new InvalidOperationException("Внешний профиль можно перезапустить только через утверждённую службу.");
         if(restart&&current is {Alive:true})End();
-        return await Prepare(kind,progress,()=>WebsitePolicyAgent.AllowsMedia(kind),ct,zapretAllowed,cancel);
+        return await Prepare(kind,progress,()=>WebsitePolicyAgent.AllowsMedia(kind),ct,zapretAllowed,cancel,plan);
     }
-    internal static async Task<string> Prepare(string kind,Action<string> progress,Func<bool> available,CancellationToken ct,Func<bool> zapretAllowed,CancellationToken cancel){
+    internal static async Task<string> Prepare(string kind,Action<string> progress,Func<bool> available,CancellationToken ct,Func<bool> zapretAllowed,CancellationToken cancel,AltPlan plan){
         cancel.ThrowIfCancellationRequested();
         ApexNetwork.RequireRegion(zapretAllowed);
         if(!DesktopApps.Media(kind))throw new InvalidOperationException("Неизвестное приложение.");
@@ -148,6 +152,7 @@ internal static class MediaNetwork {
             throw new InvalidOperationException("Обнаружен сторонний Zapret. Остановите его вручную перед подбором. F5 не изменял его.");
         }
         if(current is {Alive:true} running&&await Reachable(kind,ct)&&running.Alive){
+            if(!Foreign())plan.Checked(kind,running.Name,true);
             Remember(kind,running.Name);return target+" доступен · "+running.Name+".";
         }
         var previous=current is {Alive:true}?current.Name:null;
@@ -158,20 +163,26 @@ internal static class MediaNetwork {
         }
         cancel.ThrowIfCancellationRequested();
         ApexNetwork.RequireRegion(zapretAllowed);
-        var cached=Cached(kind);
+        var cached=Cached(kind);var preferred=plan.Preferred(kind);
         bool changing=false;
         try{
             var match=await Select(cached,async name=>{
+                cancel.ThrowIfCancellationRequested();
                 ApexNetwork.RequireRegion(zapretAllowed);
-                if(!available())throw new InvalidOperationException("Сеанс закрыт, подбор прекращён.");
+                if(!WebsitePolicyAgent.AllowsMedia(kind)||!available())throw new InvalidOperationException("Сеанс закрыт, подбор прекращён.");
                 if(Foreign())throw new InvalidOperationException("Запущен сторонний сетевой профиль.");
                 changing=true;
                 End();
-                progress("Проверка "+target+" · "+name+(cached==name?" · сохранённый профиль":""));
+                progress("Проверка "+target+" · "+name+(preferred.Contains(name)?" · по результатам клуба":cached==name?" · сохранённый профиль":""));
                 current=Start(name,zapretAllowed);
                 await Task.Delay(900,ct);
-                return current.Alive&&await Reachable(kind,ct)&&current.Alive;
-            },ct);
+                var ok=current.Alive&&await Reachable(kind,ct)&&current.Alive;
+                cancel.ThrowIfCancellationRequested();
+                ApexNetwork.RequireRegion(zapretAllowed);
+                if(Foreign())throw new InvalidOperationException("Появился другой профиль. Проверка остановлена.");
+                plan.Checked(kind,name,ok);
+                return ok;
+            },ct,preferred);
             if(match==null)throw new InvalidOperationException("Профиль для "+target+" не найден. Проверьте сеть и системные требования Zapret.");
             Remember(kind,match);return target+" доступен · "+match+".";
         }catch{
@@ -222,7 +233,13 @@ internal static class MediaNetwork {
         }
     }
     internal static async Task SelfTest(){
+        AltLearning.SelfTest();
+        var plan=new AltPlan(new(),new(AltCheck.Catalog,["ALT7","ALT7","../bad"],["ALT5"],["ALT8"]),true);
         var tried=new List<string>();
+        var club=await Select("ALT4",name=>{tried.Add(name);return Task.FromResult(name=="ALT4");},CancellationToken.None,plan.Preferred(DesktopApps.Discord));
+        if(club!="ALT4"||!tried.SequenceEqual(["ALT8","ALT7","ALT4"])||
+            !plan.Preferred(DesktopApps.Youtube).SequenceEqual(["ALT8","ALT5"]))throw new Exception("Club ALT priorities");
+        tried.Clear();
         var winner=await Select("ALT4",name=>{tried.Add(name);return Task.FromResult(name=="ALT2");},CancellationToken.None);
         if(winner!="ALT2"||!tried.SequenceEqual(["ALT4","ALT","ALT2"]))throw new Exception("Profile priority");
         tried.Clear();

@@ -4,7 +4,7 @@ import {useResource,date} from './TelemetryUi';
 import type {PageProps} from './TelemetryUi';
 interface Device {instance:string;kind:string;name:string;errorCode:number|null}
 interface Presence {at:string|null;state:string;devices:Device[];changes:{at:string;kind:string;device:Device}[]}
-const kinds:Record<string,string>={mouse:'Мышь',keyboard:'Клавиатура','audio-endpoint':'Аудиоустройство'};
+const kinds:Record<string,string>={monitor:'Монитор',mouse:'Мышь',keyboard:'Клавиатура','audio-endpoint':'Аудиоустройство'};
 const changes:Record<string,string>={'newly-observed':'Обнаружено','no-longer-observed':'Больше не видно','present-after-gap':'Появилось после перерыва','absent-after-gap':'Отсутствует после перерыва','metadata-changed':'Изменились сведения'};
 export function PeripheralPresencePanel(props:PageProps&{stationId:string}){
  const r=useResource<Presence>(props.stationId?'/agents/'+encodeURIComponent(props.stationId)+'/peripheral-presence':null,props,30000),p=r.data;

@@ -58,20 +58,48 @@ internal sealed partial class LocalWindow {
         try{return new("completed",await OpenRgbSdk.ApplyRemote(job.Color,Permitted));}catch(Exception){return new("failed","OpenRGB: результат не подтверждён; обновите список и проверьте цвет визуально. Автоповтора нет.");}
     }
 
+    async Task SendDesktopResult(){
+        if(desktopPending==null||exiting)return;
+        using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);
+        if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 404 or 409)desktopPending=null;
+        else if((int)sent.StatusCode is 400 or 413){
+            desktopPending=new(desktopPending.Id,false,"Сервер отклонил размер или формат результата.");
+            using var rejected=await Send(HttpMethod.Post,"desktop/result",desktopPending);
+            if(rejected.IsSuccessStatusCode||(int)rejected.StatusCode is 400 or 404 or 409 or 413)desktopPending=null;
+        }
+    }
     async Task DesktopWork(){
         if(exiting)return;
-        if(desktopPending!=null){using var sent=await Send(HttpMethod.Post,"desktop/result",desktopPending);if(sent.IsSuccessStatusCode||(int)sent.StatusCode is 400 or 404 or 409 or 413)desktopPending=null;return;}
-        if(!RemoteReady||remoteJobPending||active!=null||serviceJob!=null||localBusy||!DesktopShell.CommandReady()){desktopJobPending=false;return;}
-        using var response=await Send(HttpMethod.Get,"desktop/work?shortcuts=1");
-        if((int)response.StatusCode==204||!response.IsSuccessStatusCode){desktopJobPending=false;return;}
+        await SendDesktopResult();
+        if(desktopPending!=null||exiting)return;
+        using var response=await Send(HttpMethod.Get,LocalTransport.DesktopWorkPath);
+        if((int)response.StatusCode==204)return;
+        response.EnsureSuccessStatusCode();
         var job=await response.Content.ReadFromJsonAsync<DesktopTask>(cancellationToken:lifetime.Token);
-        if(exiting)return;
-        if(job==null||!Guid.TryParseExact(job.Id,"N",out _)||job.ExpiresAt<=DateTimeOffset.UtcNow){desktopJobPending=false;return;}
+        if(exiting||job==null||!Guid.TryParseExact(job.Id,"N",out _))return;
         desktopJobPending=true;
-        // Preempt only on a real delivered job. The server repeats delivered jobs until result or expiry.
-        if(guest.ActionRunning){guest.PauseGuestActions();return;}
-        if(!RemoteReady||!DesktopShell.CommandReady()){desktopJobPending=false;return;}
-        if(!desktopDone.Add(job.Id)){desktopPending=new(job.Id,false,"Повторное выполнение заблокировано");return;}if(desktopDone.Count>1000)desktopDone.Clear();
+        try{
+            if(job.ExpiresAt<=DateTimeOffset.UtcNow)desktopPending=new(job.Id,false,"Срок задания истёк. Проверьте часы станции.");
+            else if(!RemoteReady||!DesktopShell.CommandReady())desktopPending=new(job.Id,false,"Разблокируйте рабочий стол Windows и повторите задание.");
+            else if(remoteJobPending||active!=null||serviceJob!=null||localBusy||testing||replay is {IsCompleted:false})
+                desktopPending=new(job.Id,false,"ПК занят другой операцией. Повторите после её завершения.");
+            else if(!desktopDone.Add(job.Id))desktopPending=new(job.Id,false,"Повторное выполнение заблокировано.");
+            else{
+                if(desktopDone.Count>1000){desktopDone.Clear();desktopDone.Add(job.Id);}
+                if(guest.ActionRunning){
+                    guest.PauseGuestActions();
+                    for(var n=0;guest.ActionRunning&&n<10;n++)await Task.Delay(100,lifetime.Token);
+                }
+                if(guest.ActionRunning||!RemoteReady||!DesktopShell.CommandReady())
+                    desktopPending=new(job.Id,false,"Рабочий стол недоступен. Повторите задание после завершения текущего действия.");
+                else await ExecuteDesktop(job);
+            }
+            if(desktopPending!=null)journal.Add(desktopPending.Success?"desktop-operation-completed":"desktop-operation-failed",job.Id);
+            // Do not wait for another heartbeat to acknowledge or trigger the next step.
+            await SendDesktopResult();
+        }finally{desktopJobPending=false;}
+    }
+    async Task ExecuteDesktop(DesktopTask job){
         try{
             desktopPending=job.Kind switch{
                 "capture" or "capture-content"=>await CaptureDesktop(job),
@@ -89,16 +117,22 @@ internal sealed partial class LocalWindow {
             WriteLog($"Desktop {job.Kind}: {e.GetType().Name} 0x{e.HResult:X8}");
             desktopPending=new(job.Id,false,stage+" · "+DesktopRead.Describe(e,job.Kind.Contains("content")));
         }
-        desktopJobPending=false;
-        journal.Add(desktopPending.Success?"desktop-operation-completed":"desktop-operation-failed",job.Id);
     }
     async Task<DesktopTaskResult> CaptureDesktop(DesktopTask job){
         var source=DesktopShell.Capture(out var skipped);
-        var (grid,links)=await Task.Run(()=>DesktopContentTransfer.Capture(source));
-        if(!DesktopShell.CommandReady())return new(job.Id,false,"ПК занят, эталон не отправлен.");
+        var ct=lifetime.Token;
+        var (grid,links)=await Task.Run(()=>DesktopContentTransfer.Capture(source,job.CaptureBackgrounds!=null),ct);
+        if(!DesktopShell.CommandReady())return new(job.Id,false,"Рабочий стол заблокирован, эталон не отправлен.");
+        var (images,notes)=await Task.Run(()=>DesktopBackgroundCapture.Read(job.CaptureBackgrounds,ct),ct);
+        if(!RemoteReady||!DesktopShell.CommandReady())return new(job.Id,false,"Сеанс изменился, эталон не отправлен.");
+        if(grid.Icons.Length==0&&images==null)return new(job.Id,false,"Нет доступных ярлыков или фонов. Предыдущий эталон сохранён.");
         var summary=$"Получено ярлыков · {grid.Icons.Length}. С иконками · {grid.Icons.Count(i=>i.OriginalIconPng!=null)}.";
         if(skipped>0)summary+=$" Неоднозначные или недоступные позиции · {skipped}.";
-        return new(job.Id,true,summary,grid,job.Kind=="capture-content"?links:null);
+        if(notes.Length>0)summary+=" "+notes;
+        var result=new DesktopTaskResult(job.Id,true,summary,grid,job.Kind=="capture-content"?links:null,Backdrops:images);
+        if(JsonSerializer.SerializeToUtf8Bytes(result,JsonSerializerOptions.Web).Length>LocalTransport.DesktopResultLimit)
+            return new(job.Id,false,"Эталон слишком большой. Попробуйте снять его с одним фоном.");
+        return result;
     }
     async Task<DesktopTaskResult> ApplyGrid(DesktopTask job){
         try{DesktopShell.RequireManualLayout();}
@@ -123,7 +157,7 @@ internal sealed partial class LocalWindow {
             var marker=Path.Combine(installed,UpdatePause.FileName);if(!File.Exists(marker)||new FileInfo(marker).Length>1024||(File.GetAttributes(marker)&FileAttributes.ReparsePoint)!=0)return false;
             var request=System.Text.Json.JsonSerializer.Deserialize<UpdatePause>(File.ReadAllText(marker));
             if(request==null||!request.Valid(DateTimeOffset.UtcNow)||
-                !request.AllowsExit(EntryPoint.Managed,Unlocked,!request.Installer&&DesktopShell.Idle(),
+                !request.AllowsExit(EntryPoint.Managed,Unlocked,!request.Installer&&DesktopShell.ReadyWithoutGame(),
                     request.Installer&&GuestResources.GameRunning()))return false;
             StopForShutdown();desktop.Shutdown();return true;
         }catch{return false;}

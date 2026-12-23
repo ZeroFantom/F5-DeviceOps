@@ -76,6 +76,24 @@ public static class PeripheralNames {
         var vendor=id[..4] switch{"046D"=>"Logitech","0951"=>"Kingston","1532"=>"Razer","1038"=>"SteelSeries","03F0"=>"HP","1B1C"=>"Corsair",_=>"USB"};
         return $"{fallback} · {vendor} {id}";
     }
+    // A vendor can expose a virtual mouse and keyboard even with the USB cable removed.
+    // Follow only the local device tree, stopping at a known physical bus or software root.
+    public static bool SoftwareHid(string instance){
+        if(!OperatingSystem.IsWindows()||!instance.StartsWith(@"HID\",StringComparison.OrdinalIgnoreCase))return false;
+        try{
+            if(CM_Locate_DevNodeW(out var node,instance,0)!=0)return false;
+            for(int depth=0;depth<8;depth++){
+                if(CM_Get_Parent(out var parent,node,0)!=0)return false;
+                var text=new StringBuilder(512);
+                if(CM_Get_Device_IDW(parent,text,512,0)!=0)return false;
+                string bus=text.ToString().Split('\\',2)[0].ToUpperInvariant();
+                if(bus is "USB" or "BTHENUM" or "BTHLEDEVICE" or "BTH" or "I2C" or "ACPI" or "PCI")return false;
+                if(bus is "ROOT" or "SWD" or "VMBUS")return true;
+                node=parent;
+            }
+        }catch(Exception e) when(e is DllNotFoundException or EntryPointNotFoundException or ArgumentException){}
+        return false;
+    }
     public static string Resolve(string? kind,string? instance,string? name){
         var fallback=name??"";
         if(kind?.ToUpperInvariant() is not ("MOUSE" or "KEYBOARD" or "AUDIOENDPOINT" or "MEDIA" or "HIDCLASS")||

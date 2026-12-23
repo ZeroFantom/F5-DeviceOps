@@ -1,4 +1,4 @@
-import {SshConsole,type SshEvidence} from './SshConsole';
+import {SshConsole,sshConflict,sshEvidenceIssue,type SshEvidence} from './SshConsole';
 import {EventTime,EventType,EventProcess,JobAttribution,type RestartDetail} from './RestartDetails';
 import {DataTable} from './DataTable';
 import {ArrowLeft,ChevronRight,Cpu,Gpu as GpuIcon,MemoryStick,HardDrive,CircuitBoard,Monitor,Mouse,GitCompareArrows,ScanLine,KeyRound,Network} from 'lucide-react';
@@ -208,12 +208,12 @@ function Configuration({id,...props}:PageProps&{id:string}){
 }
 function SshCandidatePanel(props:PageProps&{stationId:string}){
  const path='/agents/'+encodeURIComponent(props.stationId)+'/ssh-candidate';
- const result=useResource<SshEvidence&{state:string;ip:string|null;machine:string|null;fingerprint:string|null;at:string|null;probeState:string|null;lastProbe:string|null;autoPending?:boolean;probeOrigin?:string|null;lastEvidenceAt?:string|null;recoveryAttempt?:string|null;recoveryOutcome?:string|null;conflictObservation?:{ip:string;machine:string;fingerprint:string;at:string}|null}>(path,props,15000),r=result.data;
+ const result=useResource<SshEvidence&{state:string;ip:string|null;machine:string|null;fingerprint:string|null;at:string|null;probeState:string|null;lastProbe:string|null;autoPending?:boolean;probeOrigin?:string|null;lastEvidenceAt?:string|null;recoveryAttempt?:string|null;recoveryOutcome?:string|null}>(path,props,15000),r=result.data;
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const [diagnostic,setDiagnostic]=useState<{checkedAt:string;interactiveLogons?:string;service:string;agentFiles:string;serviceFiles:string;agentSha256?:string|null;serviceSha256?:string|null;updaterSha256?:string|null;agentReferenceVersion?:string|null;serviceReferenceVersion?:string|null;updaterReferenceVersion?:string|null;updaterObservedVersion?:string|null;agentIntegrity?:string;serviceIntegrity?:string;updaterIntegrity?:string;fingerprint:string;ip:string|null}|null>(null);
  const fresh=(at:string|null|undefined)=>!!at&&Number.isFinite(Date.parse(at))&&Date.now()-Date.parse(at)<=600000&&Date.parse(at)<=Date.now()+120000;
  const canCheck=r?.state==='candidate'&&r.probeState!=='unconfirmed'&&fresh(r.at);
- const canRecover=r?.state==='conflict'&&!!r.conflictObservation&&fresh(r.conflictObservation.at)&&(!r.lastEvidenceAt||Date.parse(r.lastEvidenceAt)<=Date.parse(r.conflictObservation.at));
+ const canRecover=r?.state==='conflict'&&!r.conflict?.blocked&&!r.evidenceIssue&&!!r.conflictObservation&&fresh(r.conflictObservation.at)&&(!r.lastEvidenceAt||Date.parse(r.lastEvidenceAt)<=Date.parse(r.conflictObservation.at));
  const canDiagnose=r?.state==='candidate'&&r.probeState==='verified'&&!!r.fingerprint&&fresh(r.at)&&fresh(r.lastProbe);
  async function diagnose(){
   if(busy||!canDiagnose||!r?.fingerprint||!window.confirm('Выполнить SSH-диагностику выбранной станции? Только чтение, без восстановления и изменений.'))return;
@@ -228,7 +228,9 @@ function SshCandidatePanel(props:PageProps&{stationId:string}){
  }
  async function recover(){
   const observed=r?.conflictObservation;if(busy||!canRecover||!observed||!r?.fingerprint)return;
-  if(!window.confirm('Подтвердите сверенные на станции отпечатки: '+r.fingerprint+' → '+observed.fingerprint+' . Замена только после проверки имени, GUID и прав.'))return;
+  const question=r.conflict?.reason==='ip'?'Проверить адрес '+observed.ip+' для '+observed.machine+' с сохранённым ключом?':
+   'Отпечаток '+observed.fingerprint+' сверен на '+observed.machine+' ('+observed.ip+')?';
+  if(!window.confirm(question+' Привязка изменится только после проверки имени, GUID и прав администратора.'))return;
   setBusy(true);setError('');try{await writeAdmin(path+'/recover',props.session,{confirm:true,previousFingerprint:r.fingerprint,newFingerprint:observed.fingerprint,observedAt:observed.at});}catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(messageOf(e));}finally{result.refresh();setBusy(false);}
  }
  const status=(v:string|null)=>({'checking':'Проверяется','verified':'Вход, GUID и права администратора подтверждены','read-only':'Вход без прав администратора','windows-server':'Это Windows Server, не игровая станция','trust-review':'Требуется проверка существующего доверия','unsupported':'SSH-клиент или ключ недоступен','denied':'Вход или идентичность не подтверждены','invalidated':'Результат отклонён: изменились условия проверки','unconfirmed':'Свежий отчёт не подтверждает SSH; требуется перепроверка станции'} as Record<string,string>)[v||'']||'Не проверено';
@@ -237,7 +239,7 @@ function SshCandidatePanel(props:PageProps&{stationId:string}){
   <div className="prep-access-bar">
    <div><strong>Вход по SSH</strong>
     {result.error?<p role="alert">{result.error}</p>:!r?<small>Получаем данные…</small>:r.state==='not-observed'?<small>Нет подтверждённой привязки ключа станции.</small>:
-     <small>{r.state==='conflict'?'Конфликт ключа или адреса. Сверьте отпечатки перед заменой.':delayed?'Ответ не получен. Автоповтор отключён.':status(r.probeState)}{r.lastProbe?' · '+date(r.lastProbe):''}</small>}
+     <small>{r.state==='conflict'?sshConflict(r):r.probeState==='unconfirmed'?sshEvidenceIssue(r):delayed?'Ответ не получен. Автоповтор отключён.':status(r.probeState)}{r.state!=='conflict'&&r.lastProbe?' · '+date(r.lastProbe):''}</small>}
    </div>
    {r&&!result.error&&r.state!=='not-observed'&&<div className="prep-links">
     <button className="secondary" disabled={busy||!canCheck} onClick={()=>void check()}>{busy?'Проверка…':'Проверить SSH-подключение'}</button>
@@ -245,12 +247,21 @@ function SshCandidatePanel(props:PageProps&{stationId:string}){
    </div>}
   </div>
   {r&&!result.error&&r.state!=='not-observed'&&<>
-   <SshConsole {...props} data={r} unavailable={busy?"Выполняется проверка":""}/>
+   {r.state!=='conflict'&&r.probeState!=='unconfirmed'&&<SshConsole {...props} data={r} unavailable={busy?"Выполняется проверка":""}/>}
    {r.autoPending&&<small>Ожидается автоматическая проверка входа.</small>}
    {r.probeState==='unconfirmed'&&<p role="status">Ключ сохранён. Для входа и восстановления нужен новый подтверждённый отчёт.</p>}
-   <details>
+   <details open={r.state==='conflict'}>
     <summary>Подробнее · привязка ключа SSH</summary>
-    <p>{r.machine} · {r.ip} · {r.at?date(r.at):'—'}</p><p>Отпечаток сохранённой привязки: <code>{r.fingerprint}</code></p>{r.conflictObservation&&<div><p>Последнее конфликтное наблюдение: {r.conflictObservation.machine} · {r.conflictObservation.ip} · {date(r.conflictObservation.at)}</p><p>Наблюдаемый отпечаток: <code>{r.conflictObservation.fingerprint}</code></p><p>Это наблюдение, не подтверждение нового доверия. Развёртывание по нему недоступно.</p><button className="secondary" disabled={busy||!canRecover} onClick={()=>void recover()}>Подтвердить и проверить замену привязки</button>{r.recoveryOutcome&&<p>Последняя попытка восстановления: {status(r.recoveryOutcome)}{r.recoveryAttempt?' · '+date(r.recoveryAttempt):''}</p>}</div>}
+    <p>Сохранено · {r.machine} · {r.ip} · {date(r.at)}</p>
+    <code className="ssh-pin">{r.fingerprint}</code>
+    {r.conflictObservation&&<div>
+     <p>Сейчас · {r.conflictObservation.machine} · {r.conflictObservation.ip} · {date(r.conflictObservation.at)}</p>
+     {r.fingerprint!==r.conflictObservation.fingerprint&&<code className="ssh-pin">{r.conflictObservation.fingerprint}</code>}
+     {canRecover&&<button className="secondary" disabled={busy} onClick={()=>void recover()}>
+      {r.conflict?.reason==='ip'?'Проверить новый адрес':'Подтвердить и проверить замену привязки'}</button>}
+     {r.recoveryOutcome&&<p>Проверка замены · {status(r.recoveryOutcome)}{r.recoveryAttempt?' · '+date(r.recoveryAttempt):''}</p>}
+    </div>}
+    {r.state==='conflict'&&!canRecover&&<p>{r.conflict?.reason?.startsWith('duplicate-')?'Устраните совпадение и перепроверьте конфигурацию обеих станций.':'Нажмите «Перепроверить конфигурацию» для получения свежего отчёта.'}</p>}
     <p>Последняя проверка · {status(r.probeState)}{r.probeOrigin==='initial'?' · при установке':r.probeOrigin==='manual'?' · вручную':''}</p>
     <p>Для диагностики нужен свежий подтверждённый вход. Привязка не используется для развёртывания. Файл known_hosts остаётся без изменений.</p>
    </details>

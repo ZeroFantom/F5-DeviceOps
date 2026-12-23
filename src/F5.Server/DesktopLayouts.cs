@@ -1,21 +1,5 @@
 using F5.Shared;
 
-sealed partial class Store {
-    // AgentView hides StationTools while offline. Use the actual Agent heartbeat,
-    // never registration, a Service poll or legacy local PIN readiness.
-    internal string[] OfflineDesktopReady(){
-        lock(gate){
-            var cutoff=DateTimeOffset.UtcNow.AddSeconds(-45);
-            var candidates=records.Where(a=>a.LastSeen is {} seen&&seen>DateTimeOffset.UnixEpoch&&seen<=cutoff&&
-                a.StationTools&&a.RemoteCommands&&a.Snapshot?.AgentVersion==ReleaseVersion.Current).ToArray();
-            if(candidates.Length==0)return [];
-            var club=ClubState();
-            if(club.Conflict||string.IsNullOrWhiteSpace(club.Name))return [];
-            return candidates.Where(a=>a.Club==club.Name).Select(a=>a.Id).ToArray();
-        }
-    }
-}
-
 sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database database){
     readonly object gate=new();
     Dictionary<string,DesktopLayoutProfile> profiles=Load(database);
@@ -40,16 +24,75 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
         }
         return safe;
     }
-    void SaveProfiles(Dictionary<string,DesktopLayoutProfile> next){using var c=database.Open();using var t=c.BeginTransaction();var json=Database.Json(next.Values.ToArray());if(json.Length>30*1024*1024)throw new InvalidDataException("Лимит хранилища эталонов рабочего стола.");Database.Put(c,t,"settings",SettingsKey,json);t.Commit();profiles=next;}
+    static string ImagesKey(string id)=>"desktop-layout-images:"+id;
+    // Keep the large JPEGs out of summaries and the shared profile document. Update both
+    // records in the same transaction so a new revision never points to old images.
+    void SaveProfiles(Dictionary<string,DesktopLayoutProfile> next,string? captured=null,DesktopBackdrops? images=null){
+        var json=Database.Json(next.Values.ToArray());
+        if(json.Length>30*1024*1024)throw new InvalidDataException("Лимит хранилища эталонов рабочего стола.");
+        using var c=database.Open();using var t=c.BeginTransaction();
+        Database.Put(c,t,"settings",SettingsKey,json);
+        foreach(var id in profiles.Keys.Except(next.Keys))
+            Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",ImagesKey(id)));
+        if(captured!=null){
+            if(images!=null)Database.Put(c,t,"settings",ImagesKey(captured),Database.Json(images));
+            else Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",ImagesKey(captured)));
+        }
+        t.Commit();
+        profiles=next;
+    }
+    DesktopBackdrops? ReadImages(DesktopLayoutProfile p){
+        if(!p.HasDesktop&&!p.HasLock)return null;
+        using var c=database.Open();
+        var pair=EquipmentHistory.Read<DesktopBackdrops>(c,null,ImagesKey(p.SourceId));
+        return pair!=null&&pair.ValidFor("both")&&p.HasDesktop==(pair.Desktop!=null)&&p.HasLock==(pair.Lock!=null)?pair:null;
+    }
+
     long sequence;
-    sealed record Entry(string AgentId,DesktopTask Task,long Order,string State="queued",string? Summary=null,DateTimeOffset? RefreshVersion=null,string? DeferredClub=null);
+    sealed record Entry(string AgentId,DesktopTask Task,long Order,DateTimeOffset CreatedAt,string Club,string State="queued",string? Summary=null,DateTimeOffset? RefreshVersion=null);
     readonly Dictionary<string,Entry> jobs=new(StringComparer.Ordinal);
     const int MaxJobs=500,MaxProfiles=100;
-    void Prune(){var now=DateTimeOffset.UtcNow;foreach(var id in jobs.Where(x=>!store.Exists(x.Value.AgentId)||x.Value.Task.ExpiresAt.AddMinutes(30)<=now).Select(x=>x.Key).ToArray())jobs.Remove(id);foreach(var id in jobs.Where(x=>x.Value.Task.ExpiresAt<=now&&x.Value.State is "queued" or "delivered").Select(x=>x.Key).ToArray())jobs[id]=jobs[id] with{State="expired"};var deleted=profiles.Keys.Where(id=>!store.Exists(id)).ToArray();if(deleted.Length>0){var next=new Dictionary<string,DesktopLayoutProfile>(profiles,StringComparer.Ordinal);foreach(var id in deleted)next.Remove(id);SaveProfiles(next);}}
-    bool Ready(AgentView? a)=>a!=null&&a.Online&&a.StationToolsReady&&(a.RemoteCommands||a.AdminPinReady&&a.AdminPinConfigured);
+    // The wake is immediate. Allow one fallback heartbeat before reporting a missing Agent.
+    static readonly TimeSpan DeliveryWindow=TimeSpan.FromSeconds(10),ResultWindow=TimeSpan.FromMinutes(2);
+    void Prune(){
+        var now=DateTimeOffset.UtcNow;
+        foreach(var e in jobs.Values.ToArray()){
+            if(!store.Exists(e.AgentId)||e.Task.ExpiresAt.AddMinutes(30)<=now){jobs.Remove(e.Task.Id);continue;}
+            if(e.Task.ExpiresAt<=now&&e.State is "queued" or "delivered"){
+                jobs[e.Task.Id]=Finish(e,"expired",e.State=="delivered"?
+                    "Agent не вернул результат. Проверьте состояние ПК перед повтором.":
+                    "Agent не принял задание вовремя. Проверьте связь и версии Agent и Service.");
+                signals.Fleet();
+            }
+        }
+        var deleted=profiles.Keys.Where(id=>!store.Exists(id)).ToArray();
+        if(deleted.Length>0){
+            var next=new Dictionary<string,DesktopLayoutProfile>(profiles,StringComparer.Ordinal);
+            foreach(var id in deleted)next.Remove(id);
+            SaveProfiles(next);
+        }
+    }
+    static Entry Finish(Entry e,string state,string summary)=>e with{
+        State=state,Summary=summary,Task=e.Task with{Background=null,Grid=null,Content=null,Renames=null}
+    };
+    void SetDeadline(string id,DateTimeOffset until){
+        foreach(var e in jobs.Values.Where(x=>x.AgentId==id&&x.State is "queued" or "delivered").ToArray())
+            jobs[e.Task.Id]=e with{Task=e.Task with{ExpiresAt=until}};
+    }
+    void Advance(string id){
+        if(Busy(id)){
+            SetDeadline(id,DateTimeOffset.UtcNow+DeliveryWindow);
+            signals.Wake(id,false);
+        }
+        signals.Fleet();
+    }
+    // Only authenticated admin jobs with the remote capability. Local PIN state
+    // neither grants permission nor delays work on the interactive Windows desktop.
+    static bool Ready(AgentView? a)=>a is {Online:true,StationToolsReady:true,RemoteCommands:true};
     bool Busy(string id)=>jobs.Values.Any(j=>j.AgentId==id&&j.State is "queued" or "delivered");
     IResult Queue(string[] ids,string kind,DesktopGrid? grid=null,string? source=null,DesktopContent? content=null,
-        DesktopRename[]? renames=null,DesktopBackground? image=null,bool applySource=false,string? repair=null,DateTimeOffset? refreshVersion=null,bool waitForAgent=false){
+        DesktopRename[]? renames=null,DesktopBackground[]? images=null,bool applySource=false,string? repair=null,
+        DateTimeOffset? refreshVersion=null,string? captureBackgrounds=null){
         if(ids is not {Length:>=1 and <=100}||ids.Any(id=>!TransferPolicyId(id)))return Results.BadRequest();
         lock(gate){
             Prune();
@@ -57,34 +100,42 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
             var unique=ids.Distinct().ToArray();
             if(source!=null&&(!store.Exists(source)||(applySource?unique.Length!=1||unique[0]!=source:unique.Contains(source))))
                 return Results.BadRequest(new{error="Проверьте выбор эталона и получателей."});
-            var offline=waitForAgent?store.OfflineDesktopReady().ToHashSet(StringComparer.Ordinal):null;
-            bool Eligible(AgentView? pc)=>Ready(pc)||pc is {Online:false}&&offline?.Contains(pc.Id)==true;
-            if(unique.Any(id=>!Eligible(fleet.FirstOrDefault(x=>x.Id==id))||Busy(id)))
-                return Results.Conflict(new{error="Проверьте связь с выбранными ПК и завершение предыдущих заданий."});
+            if(unique.Any(id=>!Ready(fleet.FirstOrDefault(x=>x.Id==id))||Busy(id)))
+                return Results.Conflict(new{error="Для немедленного запуска нужен доступный Agent без другого задания рабочего стола."});
             if(kind!="repair"&&unique.Any(id=>fleet.First(x=>x.Id==id).Snapshot?.AgentVersion!=ReleaseVersion.Current))
                 return Results.Conflict(new{error="Обновите Agent. Прежние версии могут передать файлы и снимок экрана."});
             if(unique.Any(id=>store.ClubOf(id)!=store.ClubOf(source??unique[0])))
                 return Results.BadRequest(new{error="Перенос разрешён внутри одного клуба."});
-            var count=1+(repair==null?0:1)+(grid!=null&&image!=null?1:0);
-            if(jobs.Count+count*unique.Length>MaxJobs)return Results.StatusCode(429);
-            var expires=DateTimeOffset.UtcNow.AddMinutes(20);
+            var count=(kind=="images"?0:1)+(repair==null?0:1)+(images?.Length??0);
+            if(count==0)return Results.BadRequest();
+            // Keep the limit on live work, discarding the oldest finished rows first.
+            var excess=jobs.Count+count*unique.Length-MaxJobs;
+            if(excess>0){
+                var old=jobs.Values.Where(j=>j.State is not ("queued" or "delivered")).OrderBy(j=>j.Order).Take(excess).ToArray();
+                if(old.Length<excess)return Results.StatusCode(429);
+                foreach(var e in old)jobs.Remove(e.Task.Id);
+            }
+            var now=DateTimeOffset.UtcNow;
             void Add(string id,string action,DesktopGrid? icons=null,DesktopBackground? background=null){
-                var task=new DesktopTask(Guid.NewGuid().ToString("N"),action,icons,expires,icons==null?null:content,icons==null?null:renames,background);
-                var deferredClub=offline?.Contains(id)==true?fleet.First(a=>a.Id==id).Club:null;
-                jobs.Add(task.Id,new(id,task,++sequence,RefreshVersion:refreshVersion,DeferredClub:deferredClub));
+                var task=new DesktopTask(Guid.NewGuid().ToString("N"),action,icons,now+DeliveryWindow,
+                    icons==null?null:content,icons==null?null:renames,background,captureBackgrounds);
+                jobs.Add(task.Id,new(id,task,++sequence,now,fleet.First(a=>a.Id==id).Club,RefreshVersion:refreshVersion));
             }
             foreach(var id in unique){
                 if(repair!=null)Add(id,repair);
-                Add(id,renames is {Length:>0}?kind+"-edited":kind,grid,grid==null?image:null);
-                if(grid!=null&&image!=null)Add(id,"wallpaper-"+image.Target,background:image);
+                if(kind!="images")Add(id,renames is {Length:>0}?kind+"-edited":kind,grid);
+                foreach(var image in images??[])Add(id,"wallpaper-"+image.Target,background:image);
             }
             foreach(var id in unique)signals.Wake(id,false);
+            signals.Fleet();
             return Results.NoContent();
         }
     }
     IResult Capture(DesktopCaptureRequest r){
+        if(r.CaptureBackgrounds is not (null or "desktop" or "lock" or "both")||
+            r.CaptureBackgrounds!=null&&(!r.Confirm||r.RefreshMetadata))return Results.BadRequest();
         if(r.IncludeContent&&!r.Confirm)return Results.BadRequest(new{error="Подтвердите копирование ярлыков."});
-        if(!r.RefreshMetadata)return Queue([r.SourceId],r.IncludeContent?"capture-content":"capture");
+        if(!r.RefreshMetadata)return Queue([r.SourceId],r.IncludeContent?"capture-content":"capture",captureBackgrounds:r.CaptureBackgrounds);
         if(!r.IncludeContent||r.CapturedAt==null||!TransferPolicyId(r.SourceId))return Results.BadRequest();
         lock(gate){
             Prune();
@@ -94,27 +145,36 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
         }
     }
     sealed record Rollout(string[] AgentIds,bool Confirm,string? SourceId=null,DateTimeOffset? CapturedAt=null,
-        bool IncludeContent=false,string[]? ExcludeIcons=null,bool ApplySource=false,bool Repair=false,bool QuarantineMissing=false,DesktopBackground? Background=null,bool WaitForAgent=false);
+        bool IncludeContent=false,string[]? ExcludeIcons=null,bool ApplySource=false,bool Repair=false,bool QuarantineMissing=false,
+        DesktopBackground? Background=null,string? ProfileBackgrounds=null,bool SkipGrid=false);
     IResult Schedule(Rollout? r){
-        if(r is not {Confirm:true}||r.QuarantineMissing&&!r.Repair||r.Background!=null&&!DesktopAppearance.ValidBackground(r.Background))
+        if(r is not {Confirm:true}||r.QuarantineMissing&&!r.Repair||r.Background!=null&&!DesktopAppearance.ValidBackground(r.Background)||
+            r.ProfileBackgrounds is not (null or "desktop" or "lock" or "both")||
+            r.ProfileBackgrounds!=null&&(r.Background!=null||r.SourceId==null)||r.SkipGrid&&(r.ProfileBackgrounds==null||r.IncludeContent||r.ExcludeIcons!=null))
             return Results.BadRequest(new{error="Проверьте параметры рабочего стола и формат обоев."});
-        if(r.WaitForAgent&&r.Repair)return Results.BadRequest(new{error="Ожидание подключения доступно только для раскладки и обоев, без ремонта."});
         var repair=r.Repair?(r.QuarantineMissing?"repair":"repair-only"):null;
         if(r.SourceId!=null){
             if(r.CapturedAt==null)return Results.BadRequest();
-            return Apply(new(r.SourceId,r.AgentIds,true,r.IncludeContent,r.ExcludeIcons,r.CapturedAt,r.ApplySource),repair,r.Background,r.WaitForAgent);
+            return Apply(new(r.SourceId,r.AgentIds,true,r.IncludeContent,r.ExcludeIcons,r.CapturedAt,r.ApplySource),
+                repair,r.Background,r.ProfileBackgrounds,r.SkipGrid);
         }
         if(r.ApplySource||r.IncludeContent||r.CapturedAt!=null||r.ExcludeIcons!=null)return Results.BadRequest();
-        if(r.Background!=null)return Queue(r.AgentIds,"wallpaper-"+r.Background.Target,image:r.Background,repair:repair,waitForAgent:r.WaitForAgent);
+        if(r.Background!=null)return Queue(r.AgentIds,"images",images:[r.Background],repair:repair);
         return repair==null?Results.BadRequest():Queue(r.AgentIds,repair);
     }
     static bool TransferPolicyId(string? id)=>Guid.TryParseExact(id,"N",out _);
-    IResult Apply(DesktopApplyRequest r,string? repair=null,DesktopBackground? image=null,bool waitForAgent=false){
+    IResult Apply(DesktopApplyRequest r,string? repair=null,DesktopBackground? image=null,string? profileBackgrounds=null,bool skipGrid=false){
         if(!r.Confirm||!TransferPolicyId(r.SourceId))return Results.BadRequest();
         lock(gate){
             Prune();
             if(!profiles.TryGetValue(r.SourceId,out var p))return Results.NotFound();
             if(r.CapturedAt!=null&&p.CapturedAt!=r.CapturedAt)return Results.Conflict(new{error="Эталон изменился. Просмотрите его заново."});
+            DesktopBackground[]? images=image==null?null:[image];
+            if(profileBackgrounds!=null){
+                images=ReadImages(p)?.Select(profileBackgrounds);
+                if(images==null)return Results.Conflict(new{error="Выбранных изображений нет в эталоне. Снимите его заново."});
+                if(skipGrid)return Queue(r.AgentIds,"images",source:r.SourceId,images:images,applySource:r.ApplySource,repair:repair);
+            }
             if(r.IncludeContent&&p.Content==null)return Results.Conflict(new{error="Снимите эталон заново, чтобы копировать ярлыки."});
             if(r.ExcludeIcons is {Length:>500})return Results.BadRequest();
             var excluded=(r.ExcludeIcons??[]).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -132,31 +192,35 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
                 return Results.Conflict(new{error="Проверьте версию изменённого эталона."});
             var content=r.IncludeContent?p.Content:null;
             if(content!=null)content=new(content.Entries.Where(e=>!excluded.Contains(e.Path)).ToArray());
-            return Queue(r.AgentIds,r.IncludeContent?"apply-content":"apply",grid,r.SourceId,content,aliases,image,r.ApplySource,repair,waitForAgent:waitForAgent);
+            return Queue(r.AgentIds,r.IncludeContent?"apply-content":"apply",grid,r.SourceId,content,aliases,images,r.ApplySource,repair);
         }
     }
-    IResult Poll(string id,bool supportsShortcuts){
+    IResult Poll(string id,bool supportsShortcuts,bool supportsImages=false){
         lock(gate){
             Prune();
             var agent=store.Views().FirstOrDefault(a=>a.Id==id);
             if(!Ready(agent))return Results.NoContent();
             var e=jobs.Values.Where(j=>j.AgentId==id&&j.State is "queued" or "delivered").MinBy(j=>j.Order);
             if(e==null)return Results.NoContent();
-            if(e.DeferredClub!=null&&(agent!.Club!=e.DeferredClub||!agent.RemoteCommands)){
-                jobs[e.Task.Id]=e with{State="failed",Summary="Изменился клуб или Agent больше не принимает удалённые команды."};
+            if(agent!.Club!=e.Club){
+                jobs[e.Task.Id]=Finish(e,"failed","Изменился клуб станции.");
                 signals.Fleet();
                 return Results.NoContent();
             }
             // Even pre-release builds may share the same version. Never dispatch a
             // capture to a client that might send an image or ordinary file bytes.
             if(e.Task.Kind!="repair"&&agent!.Snapshot?.AgentVersion!=ReleaseVersion.Current||
-               !supportsShortcuts&&e.Task.Kind is ("capture" or "capture-content")){
-                jobs[e.Task.Id]=e with{State="failed",Summary="Для этой операции нужен обновлённый Agent с поддержкой ярлыков."};
+               !supportsShortcuts&&e.Task.Kind is ("capture" or "capture-content")||e.Task.CaptureBackgrounds!=null&&!supportsImages){
+                jobs[e.Task.Id]=Finish(e,"failed","Обновите Agent и Service для работы с эталонами.");
                 signals.Fleet();
                 return Results.NoContent();
             }
-            jobs[e.Task.Id]=e with{State="delivered"};
-            return Results.Ok(e.Task);
+            if(e.State=="queued"){
+                jobs[e.Task.Id]=e with{State="delivered"};
+                SetDeadline(id,DateTimeOffset.UtcNow+ResultWindow);
+                signals.Fleet();
+            }
+            return Results.Ok(jobs[e.Task.Id].Task);
         }
     }
     sealed record CancelRequest(string AgentId,bool Confirm);
@@ -168,7 +232,7 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
             if(!jobs.TryGetValue(id,out var entry)||entry.AgentId!=request.AgentId)return Results.NotFound();
             if(entry.State=="cancelled")return Results.NoContent();
             if(entry.State!="queued")return Results.Conflict(new{error="Задание уже передано или завершено."});
-            jobs[id]=entry with{State="cancelled",Summary="Отменено до передачи на ПК."};
+            jobs[id]=Finish(entry,"cancelled","Отменено до передачи на ПК.");
             signals.Fleet();
             return Results.NoContent();
         }
@@ -178,7 +242,8 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
         if(!TransferPolicyId(r.Id)||r.Summary is not {Length:>=1 and <=3000})return Results.BadRequest();
         lock(gate){Prune();if(!jobs.TryGetValue(r.Id,out var e)||e.AgentId!=id)return Results.NotFound();if(e.State is "completed" or "failed")return Results.NoContent();if(e.State!="delivered")return Results.Conflict();
             if(e.Task.Kind is ("capture" or "capture-content")&&r.Success){
-                if(!DesktopLayout.ShortcutsOnly(r.Grid)||r.Grid!.Icons.Length==0||r.Grid.Icons.Any(i=>i.Customized)||
+                if(r.Backdrops!=null&&!r.Backdrops.ValidFor(e.Task.CaptureBackgrounds)||
+                    !DesktopLayout.ShortcutsOnly(r.Grid)||r.Grid!.Icons.Length==0&&r.Backdrops==null||r.Grid.Icons.Any(i=>i.Customized)||
                     (e.Task.Kind=="capture-content"?!DesktopContentRules.Valid(r.Content):r.Content!=null)||
                     r.Content?.Entries.Any(link=>!r.Grid.Icons.Any(icon=>icon.Key==link.Path))==true)return Results.BadRequest();
                 var a=store.Views().FirstOrDefault(x=>x.Id==id);
@@ -197,15 +262,16 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
                     }
                     var icons=next[id].Grid.Icons;
                     r=r with{Summary=$"Значки в эталоне · {icons.Count(i=>i.OriginalIconPng!=null||i.IconPng!=null)} из {icons.Length}. Раскладка сохранена."};
-                }else next[id]=new(id,a.Name,DateTimeOffset.UtcNow,r.Grid,r.Content,r.Content?.Entries.Length??0);
-                try{SaveProfiles(next);}catch(InvalidDataException){
+                }else next[id]=new(id,a.Name,DateTimeOffset.UtcNow,r.Grid,r.Content,r.Content?.Entries.Length??0,
+                    HasDesktop:r.Backdrops?.Desktop!=null,HasLock:r.Backdrops?.Lock!=null);
+                try{SaveProfiles(next,e.RefreshVersion==null?id:null,r.Backdrops);}catch(InvalidDataException){
                     jobs[r.Id]=e with{State="failed",Summary="Исчерпан лимит хранилища эталонов. Предыдущий эталон сохранён."};
                     signals.Fleet();return Results.NoContent();
                 }}
-            else if(r.Grid!=null||r.Content!=null)return Results.BadRequest();
-            jobs[r.Id]=e with{State=r.Success?"completed":"failed",Summary=r.Summary};signals.Fleet();return Results.NoContent();}
+            else if(r.Grid!=null||r.Content!=null||r.Backdrops!=null)return Results.BadRequest();
+            jobs[r.Id]=Finish(e,r.Success?"completed":"failed",r.Summary);Advance(id);return Results.NoContent();}
     }
-    internal static void OfflineSelfTest(){
+    internal static void DispatchSelfTest(){
         var root=Directory.CreateTempSubdirectory("f5-offline-layouts-");
         try{
             var db=new Database(root.FullName);
@@ -231,30 +297,35 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
             var grid=new DesktopGrid(1920,1080,80,80,[new("Test.lnk",10,10)]);
             layouts.profiles[source.Id]=new(source.Id,source.Name,now,grid);
             var wallpaper=new DesktopBackground("both",Convert.FromBase64String("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAn/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJVAA//Z"));
+            var photoProfile=layouts.profiles[source.Id] with{HasDesktop=true,HasLock=true};
+            layouts.SaveProfiles(new(){[source.Id]=photoProfile},source.Id,new(wallpaper.Jpeg,wallpaper.Jpeg));
+            var reopened=new DesktopLayouts(store,new RealtimeSignals(store,"fixture"),db);
+            var pair=reopened.ReadImages(reopened.profiles[source.Id]);
+            if(pair?.Desktop==null||pair.Lock==null||!pair.Desktop.SequenceEqual(wallpaper.Jpeg)||!pair.Lock.SequenceEqual(wallpaper.Jpeg))
+                throw new Exception("Desktop profile image persistence");
+            reopened.SaveProfiles(new());
+            if(reopened.ReadImages(photoProfile)!=null)throw new Exception("Orphan desktop profile images");
+            Console.WriteLine("PASS: reference backgrounds persist across reopen and are removed with the profile");
             var plan=new Rollout([target.Id],true,source.Id,now,Background:wallpaper);
             static void Expect(IResult result,int code){
                 if((result as IStatusCodeHttpResult)?.StatusCode!=code)throw new Exception("Unexpected desktop status, expected "+code);
             }
-            if(!store.OfflineDesktopReady().SequenceEqual([target.Id]))throw new Exception("Offline desktop eligibility");
             Expect(layouts.Schedule(plan),409);
             var backgroundOnly=new Rollout([target.Id],true,Background:wallpaper);
             Expect(layouts.Schedule(backgroundOnly),409);
             Expect(layouts.Apply(new(source.Id,[target.Id],true)),409);
             Expect(layouts.Capture(new(target.Id)),409);
             Expect(layouts.Schedule(new([target.Id],true,Repair:true)),409);
-            plan=plan with{WaitForAgent=true};
-            Expect(layouts.Schedule(plan with{Repair=true}),400);
+            store.Poll(target.Id,snapshot,false,stationTools:true,remoteCommands:true);
             Expect(layouts.Schedule(plan with{CapturedAt=now.AddDays(-1)}),409);
             foreach(var bad in invalid)Expect(layouts.Schedule(plan with{AgentIds=[target.Id,bad.Id]}),409);
             if(layouts.jobs.Count!=0)throw new Exception("Partial desktop queue");
             Expect(layouts.Schedule(plan),204);
             Expect(layouts.Schedule(plan),409);
-            Expect(layouts.Poll(target.Id,true),204);
-            if(layouts.jobs.Count!=2||layouts.jobs.Values.Any(j=>j.State!="queued"||j.Task.ExpiresAt<now.AddMinutes(20)||
-                j.Task.ExpiresAt>DateTimeOffset.UtcNow.AddMinutes(20)))throw new Exception("Offline desktop TTL or early delivery");
-            // An expired wallpaper-only request must never reach a reconnecting Agent.
+            if(layouts.jobs.Count!=2||layouts.jobs.Values.Any(j=>j.State!="queued"||j.Task.ExpiresAt-j.CreatedAt!=DeliveryWindow))
+                throw new Exception("Desktop delivery window");
             var expired=new DesktopLayouts(store,new RealtimeSignals(store,"fixture"),db);
-            Expect(expired.Schedule(backgroundOnly with{WaitForAgent=true}),204);
+            Expect(expired.Schedule(backgroundOnly),204);
             var queued=expired.jobs.Values.Single();
             expired.jobs[queued.Task.Id]=queued with{Task=queued.Task with{ExpiresAt=now.AddSeconds(-1)}};
             var cancel=new CancelRequest(target.Id,true);
@@ -287,13 +358,7 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
             }
             Console.WriteLine("PASS: desktop task cancellation before delivery only, station binding, idempotency and history");
             Expect(layouts.Poll(target.Id,true),204);
-            using(var c=db.Open())using(var t=c.BeginTransaction()){
-                var other=Station() with{Club="OTHER"};
-                Database.Put(c,t,"agents",other.Id,Database.Json(other));
-                t.Commit();
-            }
-            if(new Store(db).OfflineDesktopReady().Length!=0)throw new Exception("Offline desktop club mismatch");
-            Console.WriteLine("PASS: explicit offline desktop rollout, Agent capabilities, club, busy, TTL and online-only delivery");
+            Console.WriteLine("PASS: desktop wake, prompt failure, ordered steps, no delayed delivery to offline PCs");
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();root.Delete(true);}
     }
 
@@ -309,11 +374,12 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
             lock(gate){
                 Prune();
                 var list=profiles.Values.Where(p=>detail==null||p.SourceId==detail).Select(p=>new{
-                    p.SourceId,p.SourceName,p.CapturedAt,p.ContentCount,canCopy=p.Content!=null,
+                    p.SourceId,p.SourceName,p.CapturedAt,p.ContentCount,canCopy=p.Content!=null,p.HasDesktop,p.HasLock,
+                    backdrops=detail!=null?ReadImages(p):null,
                     grid=detail!=null?p.Grid:p.Grid with{Programs=null,Icons=p.Grid.Icons.Select(i=>new DesktopIcon(i.Key,i.X,i.Y)).ToArray()}
                 }).ToArray();
-                var tasks=jobs.Values.OrderBy(j=>j.Order).Select(e=>new DesktopTaskView(e.Task.Id,e.AgentId,e.Task.Kind,e.State,e.Summary,e.Task.ExpiresAt)).ToArray();
-                return detail==null?Results.Ok(new{profiles=list,tasks,offlineReady=store.OfflineDesktopReady()}):Results.Ok(new{profiles=list,tasks});
+                var tasks=jobs.Values.OrderBy(j=>j.Order).Select(e=>new DesktopTaskView(e.Task.Id,e.AgentId,e.Task.Kind,e.State,e.Summary,e.Task.ExpiresAt,e.CreatedAt)).ToArray();
+                return Results.Ok(new{profiles=list,tasks});
             }
         });
         admin.MapPost("/desktop/rollout",async Task<IResult>(HttpContext ctx)=>Schedule(await ReadAdmin<Rollout>(ctx,5*1024*1024)));
@@ -337,11 +403,11 @@ sealed class DesktopLayouts(Store store,RealtimeSignals signals,Database databas
         });
         admin.MapPost("/desktop/apply",(DesktopApplyRequest r)=>Apply(r));
         admin.MapPost("/desktop/repair",(DesktopRepairRequest r)=>r.Confirm?Queue(r.AgentIds,r.TaskKind()):Results.BadRequest());
-        agent.MapGet("/desktop/work",(HttpContext c,string id)=>store.Auth(id,bearer(c))?Poll(id,c.Request.Query["shortcuts"]=="1"):Results.Unauthorized());
+        agent.MapGet("/desktop/work",(HttpContext c,string id)=>store.Auth(id,bearer(c))?Poll(id,c.Request.Query["shortcuts"]=="1",c.Request.Query["backgrounds"]=="1"):Results.Unauthorized());
         agent.MapPost("/desktop/result",async Task<IResult>(HttpContext c,string id)=>{
             if(!store.Auth(id,bearer(c)))return Results.Unauthorized();
             var limit=c.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
-            if(limit is {IsReadOnly:false})limit.MaxRequestBodySize=8*1024*1024;
+            if(limit is {IsReadOnly:false})limit.MaxRequestBodySize=LocalTransport.DesktopResultLimit;
             if(!c.Request.HasJsonContentType())return Results.BadRequest();
             try{
                 var result=await c.Request.ReadFromJsonAsync<DesktopTaskResult>(c.RequestAborted);

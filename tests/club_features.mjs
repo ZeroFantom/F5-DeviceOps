@@ -25,7 +25,7 @@ async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==
 const guestSessions=new Map();
 async function call(path,method='GET',auth=key,body,expected=200,guestToken=undefined){
     const [,station,route]=path.split('/');
-    const scoped=path.startsWith('agent/')&&['guest-pool','game-rooms','guest-browser-request','guest-ticket','guest-ideas','guest-bonus-estimate','guest-knowledge','guest-scenario-library','guest-graph-library','guest-friends','gaming-profile'].includes(route);
+    const scoped=path.startsWith('agent/')&&['guest-club','guest-faceit','guest-network','guest-pool','game-rooms','guest-browser-request','guest-ticket','guest-ideas','guest-bonus-estimate','guest-knowledge','guest-scenario-library','guest-graph-library','guest-friends','gaming-profile'].includes(route);
     const token=guestToken===undefined?(scoped?guestSessions.get(station):undefined):guestToken;
     const res=await fetch(base+'/api/v1/'+path,{method,signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+auth,...(token?{'X-F5-Guest-Session':token}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
     const raw=await res.text();assert.equal(res.status,expected,method+' '+path+' '+raw.slice(0,500));
@@ -41,6 +41,11 @@ try{
     const a=await call('admin/agents','POST',key,{name:'LAB-01',club:'LAB'}),b=await call('admin/agents','POST',key,{name:'LAB-02',club:'LAB'});
     const agent=(pc,body,token=pc.token,code=200)=>call('agent/'+pc.id+'/heartbeat','POST',token,body,code);
     const service=(pc,body={version:'1.0.0'},token=pc.serviceToken,code=200)=>call('service/'+pc.id+'/heartbeat','POST',token,body,code);
+    const sshEvidence={schema:1,stationId:a.id,at:new Date().toISOString(),sshPolicy:'unknown',sshService:'running',firmwareProfile:'unknown',wakeOnLan:'unknown'};
+    const observationRoute='service/'+a.id+'/ssh-observation';
+    await call(observationRoute,'POST',a.token,sshEvidence,401);
+    await call(observationRoute,'POST',a.serviceToken,{...sshEvidence,stationId:b.id},400);
+    await call(observationRoute,'POST',a.serviceToken,sshEvidence,403); // HTTP fixture cannot assert a LAN SSH identity
     const devicePolicy='admin/agents/'+a.id+'/device-use';
     const deviceRecord='agent/'+a.id+'/device-use/record';
     const reading={minute:Math.floor(Date.now()/60000)-1,samples:12,down:Array(10).fill(0),mic:1};
@@ -160,7 +165,7 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
         const path='admin/jobs/batch';
         const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
-        const ready={version:'1.1.31',firmwareRestartReady:true,restartConsentReady:true};
+        const ready={version:'1.1.32',firmwareRestartReady:true,restartConsentReady:true};
         await call(path,'POST',pc.token,req,401);
         await call(path,'POST',key,{...req,confirmRestart:false},400);
         await call(path,'POST',key,{...req,agentIds:[pc.id,b.id]},400);
@@ -234,7 +239,7 @@ try{
     const pending=async pc=>(await agent(pc,{})).guest.notices;
     {
         const offline=await call('admin/agents','POST',key,{name:'LAB-Notice',club:'LAB'});
-        await service(offline,{version:'1.1.31'});
+        await service(offline,{version:'1.1.32'});
         assert.equal((await noticeAgent(a,'1.1.18')).guest.enabled,false);
         assert.equal((await noticeAgent(b,'1.1.17')).guest.enabled,false);
         await call(noticePath,'POST',a.token,notice,401);
@@ -328,6 +333,17 @@ try{
     await call(guestPath(a)+'guest-account/register','POST',b.token,guestCredentials,401);
     const guestProfile=await call(guestPath(a)+'guest-account/register','POST',a.token,guestCredentials);
     assert.equal(guestProfile.profile.nick,'TestPlayer');
+    const connection=guestPath(a)+'guest-network';
+    await call(connection,'POST',a.token,{target:'discord'},403);
+    await call('admin/guest-support/network','POST',key,uiPolicy,204);
+    await call(connection,'POST',a.token,{target:'discord'},403,null);
+    await call(connection,'POST',b.token,{target:'discord'},401,guestProfile.token);
+    await call(connection,'POST',a.token,{target:'restart-pc'},400);
+    await call(connection,'POST',a.token,{target:'warp',jobId:uuid()},400);
+    await call(connection,'POST',a.token,{jobId:uuid()},404);
+    await call(connection,'POST',a.token,{target:'discord'},409);
+    await call('admin/guest-support/network','POST',key,hideWidget,204);
+    console.log('PASS: guest profile network permission, account and station binding, fixed goals and unavailable target');
     await call(widget,'POST',key,uiPolicy,204);
     assert.equal((await agent(a,{})).guest.desktopWidget,true);
     await call(guestPath(a)+'guest-account/renew','POST',a.token,{token:guestProfile.token});
@@ -442,6 +458,25 @@ try{
     assert.equal(reset.wear[0].count,null);assert.equal(reset.wear[0].generation,1);assert.equal(reset.maintenance.at(-1).previousCount,12000000);
     const latest=await call('admin/peripheral-assets/maintenance','POST',key,{...maintenance,revision:8,count:25});
     assert.equal(latest.wear[0].count,25);
+    await service(a);
+    const links=async()=> (await call('admin/agents')).find(x=>x.id===a.id).peripheralLinks;
+    assert.equal(await links(),null);
+    const time=Date.now();
+    const update=(offset,connections,devices=[])=>call(pnpPath,'POST',a.serviceToken,{at:new Date(time+offset).toISOString(),devices,connections},204);
+    const all={mouse:true,keyboard:true,monitor:true,headset:true};
+    const screen={...pnp,kind:'monitor',name:'Display',instance:'f'.repeat(64)};
+    await update(1,all,[screen,pnp]);
+    assert.ok((await links()).devices.every(x=>x.connected));
+    await update(2,{...all,monitor:false,mouse:false,headset:null,genericSpeakers:true});
+    const missing=(await links()).devices.filter(x=>x.connected===false);
+    assert.deepEqual(missing.map(x=>x.kind),['mouse','monitor','headset']);
+    assert.ok(missing.every(x=>Date.parse(x.since)>0));
+    await update(3,{...all,keyboard:false},[screen,pnp]);
+    assert.deepEqual((await links()).devices.filter(x=>!x.connected).map(x=>x.kind),['keyboard']);
+    await update(4,all,[screen,pnp]);
+    assert.ok((await links()).devices.every(x=>x.connected));
+    console.log('PASS: fleet peripheral link status, older service, multiple disconnects and reconnect');
+
 
     }
     const gaming={version:1,game:'cs2',width:1280,height:960,hz:240,scaling:'stretch',dpi:800,pollingRate:1000,pointerSpeed:10,sensitivity:1};
@@ -565,14 +600,33 @@ try{
     await call(guestPath(b)+'game-rooms/lobby','GET',b.token,undefined,403,signedIn.token);
     await call(guestPath(b)+'guest-friends','GET',b.token,undefined,403);
     const friend=await call(guestPath(b)+'guest-account/register','POST',b.token,{nick:'FriendPlayer',password:'fixture-friend-password'});
+    const clubChat=pc=>guestPath(pc)+'guest-club';
+    await agent(a,{});await agent(b,{});
+    await call(clubChat(a),'GET',a.token,undefined,403,null);
+    await call(clubChat(b),'POST',b.token,{text:'Stale token'},403,signedIn.token);
+    await call(clubChat(a),'POST',a.token,{text:'  '},400);
+    await call(clubChat(b),'POST',b.token,{text:'Есть кто в CS2?',nick:'Someone else'},204);
+    const clubFeed=await call(clubChat(a),'GET',a.token);
+    assert.ok(clubFeed.players.some(p=>p.nick==='FriendPlayer'&&!p.faceit));
+    assert.equal(clubFeed.messages.at(-1).profileId,friend.profile.id);
+    assert.equal(clubFeed.messages.at(-1).nick,'FriendPlayer');
+    assert.ok(!JSON.stringify(clubFeed).includes(friend.token));
+    await call(guestPath(a)+'guest-faceit','POST',a.token,{action:'publish'},400);
+    await call(guestPath(a)+'guest-faceit','POST',a.token,{action:'start'},403,null);
+    await call(guestPath(a)+'guest-faceit','POST',a.token,{action:'confirm',confirmation:'fake'},409);
+    await call(guestPath(a)+'guest-friends/request','POST',a.token,{nick:clubFeed.messages.at(-1).nick},204);
+    assert.equal((await call(clubChat(a),'GET',a.token)).messages.at(-1).friendship,'outgoing');
+    assert.ok((await call(clubChat(b),'GET',b.token)).players.some(p=>p.friendship==='incoming'&&p.nick==='TestPlayer'));
     await call(guestPath(a)+'guest-friends/request','POST',a.token,{nick:'TestPlayer'},400);
-    await call(guestPath(a)+'guest-friends/request','POST',a.token,{nick:'friendplayer'},204);
+
     await call(guestPath(a)+'guest-friends/request','POST',a.token,{nick:'FriendPlayer'},409);
     assert.equal((await call(guestPath(a)+'guest-friends','GET',a.token))[0].state,'outgoing');
     assert.equal((await call(guestPath(b)+'guest-friends','GET',b.token))[0].state,'incoming');
     await call(guestPath(a)+'guest-friends/decision','POST',a.token,{profileId:friend.profile.id,action:'accept'},409);
     await call(guestPath(b)+'guest-friends/decision','POST',b.token,{profileId:guestProfile.profile.id,action:'accept'},204);
     assert.equal((await call(guestPath(a)+'guest-friends','GET',a.token))[0].state,'friend');
+    assert.equal((await call(clubChat(a),'GET',a.token)).messages.at(-1).friendship,'friend');
+    console.log('PASS: club timeline, member presence, scoped guest token, confirmed friend from chat, hidden FACEIT');
     await call(guestPath(b)+'guest-account/logout','POST',b.token,{token:friend.token},204);
     assert.equal((await call(guestPath(a)+'guest-friends','GET',a.token))[0].online,false);
     await call(guestPath(a)+'game-rooms/invite-friend','POST',a.token,{profileId:friend.profile.id,confirmed:true},404);

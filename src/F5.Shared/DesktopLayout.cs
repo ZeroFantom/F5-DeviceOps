@@ -11,18 +11,18 @@ public record DesktopIcon(string Key,int X,int Y,
 }
 public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]DesktopProgram[]? Programs=null);
-public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null,DesktopRename[]? Renames=null);
-public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null,DesktopRename[]? Renames=null,DesktopBackground? Background=null);
+public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null,DesktopRename[]? Renames=null,bool HasDesktop=false,bool HasLock=false);
+public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null,DesktopRename[]? Renames=null,DesktopBackground? Background=null,string? CaptureBackgrounds=null);
 public record DesktopRename(string From,string To);
 public record DesktopEditIcon(string Key,int X,int Y,string? NewKey=null,string? Target=null,byte[]? IconPng=null,bool? UseTargetIcon=null);
 public record DesktopEditRequest(string SourceId,DateTimeOffset CapturedAt,DesktopEditIcon[] Icons);
-public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null,byte[]? Preview=null);
-public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false,bool RefreshMetadata=false,DateTimeOffset? CapturedAt=null);
+public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null,byte[]? Preview=null,DesktopBackdrops? Backdrops=null);
+public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false,bool RefreshMetadata=false,DateTimeOffset? CapturedAt=null,string? CaptureBackgrounds=null);
 public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false,string[]? ExcludeIcons=null,DateTimeOffset? CapturedAt=null,bool ApplySource=false);
 public record DesktopRepairRequest(string[] AgentIds,bool Confirm,bool QuarantineMissing=true){
     public string TaskKind()=>QuarantineMissing?"repair":"repair-only";
 }
-public record DesktopTaskView(string Id,string AgentId,string Kind,string State,string? Summary,DateTimeOffset ExpiresAt);
+public record DesktopTaskView(string Id,string AgentId,string Kind,string State,string? Summary,DateTimeOffset ExpiresAt,DateTimeOffset CreatedAt);
 public record DesktopDashboard(DesktopLayoutProfile[] Profiles,DesktopTaskView[] Tasks);
 public static class DesktopLayout {
     public static bool ValidKey(string? k)=>k is {Length:>0 and <=240}&&!k.Any(char.IsControl);
@@ -49,7 +49,7 @@ public static class DesktopLayout {
                 OriginalTarget=DesktopAppearance.ValidTarget(i.Key,i.OriginalTarget)?i.OriginalTarget:null,
                 Target=DesktopAppearance.ValidTarget(i.Key,i.Target)?i.Target:null
             }).ToArray();
-        if(icons.Length==0)return null;
+        if(icons.Length==0&&!profile.HasDesktop&&!profile.HasLock)return null;
         var grid=profile.Grid with{Icons=icons};
         var keys=icons.Select(i=>i.Key).ToHashSet(Names);
         var aliases=profile.Renames?.Where(r=>r!=null&&keys.Contains(r.To)&&Shortcut(r.From)).ToArray();

@@ -1,4 +1,4 @@
-import {SshConsole,type SshEvidence} from './SshConsole';
+import {SshConsole,sshConflict,type SshEvidence} from './SshConsole';
 import {NavAction,SelectField} from './WorkspaceUi';
 import {ChevronDown,CircleHelp} from 'lucide-react';
 import {Pagination} from './Pagination';
@@ -44,7 +44,7 @@ function SshReport({observation,error,ip}:{observation:SshObservation|null;error
  if(error)return <small role="alert">Сведения о SSH недоступны. {error}</small>;
  if(!observation)return <small role="status">Загрузка отчёта службы…</small>;
  if(observation.state==='not-observed')return <small>Служба ещё не подтвердила настройку OpenSSH.</small>;
- if(observation.state==='conflict')return <small className="remote-warning">Конфликт ключа или адреса. Сверьте привязку в разделе подготовки ПК.</small>;
+ if(observation.state==='conflict')return <small className="remote-warning">{sshConflict(observation)}</small>;
  if(observation.ip&&observation.ip!==ip)return <small>Последний отчёт SSH получен с другого адреса.</small>;
  const status=probeLabels[observation.probeState||'']||(observation.autoPending?'Ожидается проверка':'Проверки ещё не было');
  return <div className="remote-report">

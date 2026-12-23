@@ -3,7 +3,7 @@ using F5.Shared;
 sealed partial class ClubAnalytics {
     readonly Database db;
     const int Retention=90;
-    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null,string? IdleWindow=null,string? RecoveryWindow=null);
+    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null,string? RecoveryWindow=null);
     public sealed record UsageRank(string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts,int Stations);
     public sealed record TrafficRank(string Id,string Name,long DownloadBytes,long UploadBytes,double PeakDownloadMbps,double PeakUploadMbps,long MeasuredSeconds);
     public sealed record StationActivity(string Id,string Name,long ActiveSeconds,long GameSeconds);
@@ -51,7 +51,6 @@ sealed partial class ClubAnalytics {
         var sample=Database.Decode<Previous>(json);
         return sample?.Running!=null&&sample.At<=now&&now-sample.At<=TimeSpan.FromSeconds(25)?sample:null;
     }
-    internal string? IdleWindow(string id,DateTimeOffset now)=>FreshUsage(id,now)?.IdleWindow;
     internal string? RecoveryWindow(string id,DateTimeOffset now)=>FreshUsage(id,now)?.RecoveryWindow;
     internal string GameActivity(string id,DateTimeOffset now){
         var sample=FreshUsage(id,now);
@@ -129,15 +128,13 @@ sealed partial class ClubAnalytics {
             Database.Execute(c,t,"INSERT OR IGNORE INTO analytics_frames(id,app,at,payload) VALUES($id,$app,$at,$p)",
                 ("$id",id),("$app",UsageCatalog.Key(frame.Name)),("$at",Database.Time(now)),("$p",Database.Json(frame)));
         ObserveSessions(c,t,id,sample,now,names,foreground,continuous,seconds,old?.Foreground,map);
-        // Old agents cannot distinguish a failed GetLastInputInfo call from an idle station.
+        // Timing of user input is an analytics signal only. Both launcher and game
+        // maintenance use the current desktop report. Legacy senders provide only a
+        // positive availability flag, which must never override an explicit false.
         bool noGame=!names.Any(n=>n.StartsWith("game:",StringComparison.Ordinal));
-        var idleWindow=sample.Idle&&sample.MaintenanceIdle&&noGame
-            ? (continuous?old?.IdleWindow:null)??Guid.NewGuid().ToString("N") : null;
-        // Only a manually requested recovery with local confirmation can use active input.
-        // Old agents still need verified idle. An explicit false also covers locked desktops.
-        var recoveryWindow=noGame&&(sample.GameRecoveryAvailable??(idleWindow!=null))
+        var recoveryWindow=noGame&&(sample.GameRecoveryAvailable??sample.MaintenanceIdle)
             ? (continuous?old?.RecoveryWindow:null)??Guid.NewGuid().ToString("N") : null;
-        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map,dota,idleWindow,recoveryWindow))));t.Commit();
+        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map,dota,recoveryWindow))));t.Commit();
     }
     public sealed record FramePoint(DateTimeOffset At,string StationId,string Station,int Frames,double Fps,double MeanFrameMs,double P99FrameMs,double Low1Fps,double? Low01Fps);
     internal FramePoint[] ReadFrames(AgentView[] stations,string name,int hours,DateTimeOffset now){
@@ -358,24 +355,19 @@ sealed partial class ClubAnalytics {
         var dir=Path.Combine(Path.GetTempPath(),"f5-analytics-"+Guid.NewGuid().ToString("N"));try{
             var db=new Database(dir);var a=new ClubAnalytics(db);var now=new DateTimeOffset(2026,1,1,12,0,0,TimeSpan.Zero);var id=Guid.NewGuid().ToString("N");var run=Guid.NewGuid().ToString("N");
             var other=Guid.NewGuid().ToString("N");
-            void IdleTest(long seq,bool idle,bool verified,params string[] running)=>a.Observe(other,new(run,seq,running,null,idle,MaintenanceIdle:verified),now.AddSeconds(seq*10));
-            IdleTest(1,true,false);
-            if(a.IdleWindow(other,now.AddSeconds(10))!=null)throw new Exception("Unverified idle input");
-            IdleTest(2,true,true);
-            var token=a.IdleWindow(other,now.AddSeconds(20));
-            IdleTest(3,true,true);
-            if(token==null||a.IdleWindow(other,now.AddSeconds(30))!=token||a.IdleWindow(other,now.AddSeconds(56))!=null)throw new Exception("Idle window continuity");
-            IdleTest(4,false,true);
-            if(a.IdleWindow(other,now.AddSeconds(40))!=null)throw new Exception("Input cancels maintenance");
-            IdleTest(5,true,true,"cs2");
-            if(a.IdleWindow(other,now.AddSeconds(50))!=null)throw new Exception("Game cancels maintenance");
+            a.Observe(other,new(run,1,[],null,true),now.AddSeconds(10));
+            if(a.RecoveryWindow(other,now.AddSeconds(10))!=null)throw new Exception("Missing desktop evidence");
+            a.Observe(other,new(run,2,[],null,true,MaintenanceIdle:true),now.AddSeconds(20));
+            if(a.RecoveryWindow(other,now.AddSeconds(20))==null)throw new Exception("Legacy affirmative report");
+            a.Observe(other,new(run,3,[],null,true,MaintenanceIdle:true,GameRecoveryAvailable:false),now.AddSeconds(30));
+            if(a.RecoveryWindow(other,now.AddSeconds(30))!=null)throw new Exception("Locked desktop overrides legacy flag");
             void RecoveryTest(long seq,bool ready,params string[] running)=>a.Observe(other,
                 new(run,seq,running,null,false,GameRecoveryAvailable:ready),now.AddSeconds(seq*10));
             RecoveryTest(6,true);
             var active=a.RecoveryWindow(other,now.AddSeconds(60));
             RecoveryTest(7,true,"lghub");
-            if(active==null||a.RecoveryWindow(other,now.AddSeconds(70))!=active||a.IdleWindow(other,now.AddSeconds(70))!=null||
-                a.RecoveryWindow(other,now.AddSeconds(96))!=null)throw new Exception("Recovery and idle must be independent");
+            if(active==null||a.RecoveryWindow(other,now.AddSeconds(70))!=active||
+                a.RecoveryWindow(other,now.AddSeconds(96))!=null)throw new Exception("Active keyboard input must not delay maintenance");
             RecoveryTest(8,true,"cs2");
             if(a.RecoveryWindow(other,now.AddSeconds(80))!=null)throw new Exception("Game must cancel recovery");
             RecoveryTest(9,false);

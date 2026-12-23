@@ -33,7 +33,8 @@ static class Operations {
     }
 
     /// <summary>Выполняет только разрешённую операцию службы с сохранённым маркером задания.</summary>
-    internal static async Task<JobResult> Run(Job j,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware,string? stationId,CancellationToken cancel,Func<bool> zapretAllowed) {
+    internal static async Task<JobResult> Run(Job j,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware,string? stationId,CancellationToken cancel,Func<bool> zapretAllowed,F5.Network.AltPlan plan) {
+        if(j.Origin==GuestConnection.Origin&&!GuestConnection.Valid(j))return new("declined","Недопустимый гостевой запрос.");
         if(!MaintenanceJobs.Privileged(j.Kind)||!MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("declined","Недопустимое или устаревшее задание.");
         if(File.Exists(Path.Combine(Root,"automation","studio.claim")))return new("declined","Выполняется запись сценария или требуется ручная проверка.");
         if(MaintenanceJobs.Restart(j.Kind))return await RestartOperation.Run(j,progress,cancel);
@@ -55,7 +56,7 @@ static class Operations {
             using var worker=j.Kind is "update-ghub" or "update-nvidia-app" or "update-nvidia-driver" ? null : await WorkerLaunch.Prepare(j,progress,cancel);
             cancel.ThrowIfCancellationRequested();
             if(j.Kind=="fix-boot-diagnose")result=await BootHealth.Run(progress);else if(j.Kind=="fix-windows-diagnose")result=await WindowsHealth.Run(progress);else if(MaintenanceJobs.Servicing(j.Kind))result=await WindowsServicing.Run(j,progress,cancel);else {var summary=j.Kind switch {
-            _ when DesktopApps.Valid(j.Kind)=>await AppDispatch.Run(j,progress,refreshSoftware,cancel,zapretAllowed),
+            _ when DesktopApps.Valid(j.Kind)=>await AppDispatch.Run(j,progress,refreshSoftware,cancel,zapretAllowed,plan),
             MaintenanceJobs.PreparationRecheck=>await RecheckPreparation(stationId,progress),
             "update-software-scan"=>await refreshSoftware(),
             "update-steam"=>await SteamUpdate.Run(j.Id,central,progress,cancel),
@@ -69,7 +70,7 @@ static class Operations {
             "fix-storage-health"=>await StorageHealth.Run(progress),
             "fix-network-stage-zapret"=>await F5.Network.ZapretPackageStage.Run(progress,cancel),
             _ when MaintenanceJobs.NetworkStop(j.Kind)=>await F5.Network.NetworkStop.Run(j.Kind,progress),
-            _ when MaintenanceJobs.NetworkFix(j.Kind)=>await F5.Network.NetworkSetup.Run(j,central,progress,zapretAllowed,cancel),
+            _ when MaintenanceJobs.NetworkFix(j.Kind)=>await F5.Network.NetworkSetup.Run(j,central,progress,zapretAllowed,cancel,plan),
             BrowserModes.OverrideCommand=>BrowserPolicy.Change(j.BrowserChanges),
             "browser-normal"=>BrowserPolicy.Club("legacy",0),"browser-private"=>BrowserPolicy.Club("legacy",2),"browser-no-private"=>BrowserPolicy.Club("legacy",1),
             _ when BrowserModes.TryCommand(j.Kind,out var scope,out var mode)=>BrowserPolicy.Club(scope,mode),

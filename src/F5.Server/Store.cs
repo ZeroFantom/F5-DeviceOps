@@ -497,12 +497,20 @@ sealed partial class Store {
         }
     }
     public AdminPinStatus PinStatus(string id,string? token){lock(gate){var configured=records.Any(a=>a.Id==id&&PinConfigured(a));if(!configured||!AdminPins.ValidSession(token)||!pinGrants.TryGetValue(id,out var grant))return new(configured,false);if(grant.ExpiresAt<=DateTimeOffset.UtcNow){pinGrants.Remove(id);return new(configured,false);}return new(true,CryptographicOperations.FixedTimeEquals(Convert.FromHexString(grant.Hash),Convert.FromHexString(AdminPins.Hash(token!))));}}
+    internal (string Id,string Name)[] ClubOnline(string club){
+        lock(gate){
+            var now=DateTimeOffset.UtcNow;
+            return records.Where(a=>a.Club.Equals(club,StringComparison.OrdinalIgnoreCase)&&a.LastSeen is {} t&&now-t<TimeSpan.FromSeconds(45))
+                .Select(a=>(a.Id,a.Name)).ToArray();
+        }
+    }
+    internal HashSet<string> ClubStationIds(string club){lock(gate)return records.Where(a=>a.Club==club).Select(a=>a.Id).ToHashSet(StringComparer.Ordinal);}
     public string? ClubOf(string id){lock(gate)return records.Find(x=>x.Id==id)?.Club;}
     internal bool ActiveNetworkJob(string id,string jobId,string product){
         lock(gate){
             var station=records.Find(a=>a.Id==id);
             return station!=null&&ExpiredCopy(station).Jobs.Any(j=>j.Id==jobId&&j.State=="delivered"&&
-                NetworkInstaller.InScope(j.Kind,product)&&(!MaintenanceJobs.StartsZapret(j.Kind)||ZapretAllowed(id)));
+                j.Origin!=GuestConnection.Origin&&NetworkInstaller.InScope(j.Kind,product)&&(!MaintenanceJobs.StartsZapret(j.Kind)||ZapretAllowed(id)));
         }
     }
     public string? ActiveInstall(string id,string jobId){lock(gate){var a=records.Find(x=>x.Id==id);return a?.Jobs.FirstOrDefault(j=>j.Id==jobId&&j.State=="delivered"&&CentralAssets.KindValid(j.Kind))?.Kind;}}
@@ -565,10 +573,15 @@ sealed partial class Store {
     /// <param name="color">Дополнительный параметр поддерживаемой операции, в том числе цвет или ID резервной копии.</param>
     /// <returns>Новое задание, отказ с пустым ID либо null для неизвестной станции.</returns>
     public Job? Queue(string id,string kind,string? color=null,string? origin=null,string? actor=null,bool urgentRestart=false,string? restartReason=null,bool silentRestart=false,BrowserChange[]? browserChanges=null) { lock(gate) { var a=records.Find(a=>a.Id==id); if(a==null)return null; a=ExpiredCopy(a); if(PendingConflict(a,kind)||RecordingActive?.Invoke(id)==true)return new("",kind,DateTimeOffset.UtcNow,"busy"); if(kind==BrowserModes.OverrideCommand&&(origin!="admin-api"||!ServiceOnline(a)||!BrowserModes.CanOverride(a.BrowserModes,browserChanges)))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
+        if(origin==GuestConnection.Origin){
+            if(GuestConnection.Command(actor)!=kind||color!=null||LinuxStation(a)||!ServiceOnline(a)||!a.FixesReady||
+                a.ServiceVersion!=ReleaseVersion.Current||!a.ApexNetworkReady||actor=="warp"&&!a.WarpFallbackReady)
+                return new("",kind,DateTimeOffset.UtcNow,"not-ready");
+        }
         if(MaintenanceJobs.MsiColor(kind)){
             if(origin is not ("admin-api" or "telegram")||LinuxStation(a)||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
                 return new("",kind,DateTimeOffset.UtcNow,"not-ready");
-            if(a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31")||a.Snapshot.Rgb?.SetupAvailable!=true)
+            if(a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32")||a.Snapshot.Rgb?.SetupAvailable!=true)
                 return new("",kind,DateTimeOffset.UtcNow,"old-agent");
         }
         if(MaintenanceJobs.LightingSetup(kind)){
@@ -647,7 +660,7 @@ sealed partial class Store {
     /// <param name="pinProtection">Поддержка защиты PIN.</param>
     /// <param name="stationTools">Поддержка локальных инструментов станции.</param>
     /// <returns>Доставляемое задание либо null. Доставка не означает успешное исполнение.</returns>
-    public Job? Poll(string id,Snapshot? s,bool service,ServiceHeartbeat? heartbeat=null,bool pause=false,string? adminSession=null,bool pinProtection=false,bool stationTools=false,bool remoteCommands=false,bool fromServerHost=false) { lock(gate) { var i=records.FindIndex(a=>a.Id==id); if(i<0)return null; var a=records[i]; a=Copy(ExpiredCopy(a));
+    public Job? Poll(string id,Snapshot? s,bool service,ServiceHeartbeat? heartbeat=null,bool pause=false,string? adminSession=null,bool pinProtection=false,bool stationTools=false,bool remoteCommands=false,bool fromServerHost=false,string? guestPermit=null) { lock(gate) { var i=records.FindIndex(a=>a.Id==id); if(i<0)return null; var a=records[i]; a=Copy(ExpiredCopy(a));
         // Reconfirm the server role on authenticated Service contact, including older registrations.
         if(service){
             var local=fromServerHost&&ServerName(a.Snapshot?.Machine??a.Name);
@@ -669,7 +682,7 @@ sealed partial class Store {
         a=DispatchPolicy(a,service);
         var n=a.Jobs.FindIndex(j=>j.State=="delivered" && MaintenanceJobs.Privileged(j.Kind)==service); if(service&&n>=0&&heartbeat?.JobId==a.Jobs[n].Id&&heartbeat.Progress!=null&&a.Jobs[n].Progress!=heartbeat.Progress){a.Jobs[n]=a.Jobs[n] with { Progress=heartbeat.Progress };Changed?.Invoke();} Job? job=n>=0?a.Jobs[n]:null; if(job!=null&&service&&job.Kind==MaintenanceJobs.BrowserRollback&&heartbeat?.BrowserRollbackReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.GameNetwork(job.Kind)&&heartbeat?.GameNetworkReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.BootHealth(job.Kind)&&heartbeat?.BootHealthReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.StorageHealth(job.Kind)&&heartbeat?.StorageHealthReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.Servicing(job.Kind)&&heartbeat?.WindowsServicingReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.WindowsHealth(job.Kind)&&heartbeat?.WindowsHealthReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.PackageStage(job.Kind)&&heartbeat?.ZapretStageReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.Fix(job.Kind)&&heartbeat?.FixesReady!=true){Save(a);return null;} if(job!=null&&service&&job.Kind=="update-steam"&&!MaintenanceJobs.SupportsSteamUpdate(heartbeat?.Version)){Save(a);return null;} if(job!=null&&service&&job.RestartConsent=="ask"&&heartbeat?.RestartConsentReady!=true){Save(a);return null;} if(job!=null&&service&&MaintenanceJobs.Restart(job.Kind)&&!MaintenanceJobs.SupportsRestart(heartbeat?.Version)){Save(a);return null;} if(job!=null&&service&&job.Kind=="update-software-scan"&&!MaintenanceJobs.SupportsSoftwareRefresh(heartbeat?.Version)){Save(a);return null;} if(job!=null&&service&&job.Kind.StartsWith("update-")&&!ReleaseVersion.ServiceCompatible(heartbeat?.Version)){Save(a);return null;} n=a.Jobs.FindIndex(j=>j.State=="queued" && MaintenanceJobs.Privileged(j.Kind)==service);
         if(!service&&MaintenanceJobs.MsiColor(job?.Kind??(n>=0?a.Jobs[n].Kind:null))&&
-           (LinuxStation(a)||a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31")||a.Snapshot.Rgb?.SetupAvailable!=true)){
+           (LinuxStation(a)||a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32")||a.Snapshot.Rgb?.SetupAvailable!=true)){
             if(job==null&&n>=0)a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Агент не поддерживает управление MSI Center.",Updated=DateTimeOffset.UtcNow};
             Save(a);Changed?.Invoke();return null;
         }
@@ -680,6 +693,12 @@ sealed partial class Store {
                 Save(a);Changed?.Invoke();
             }else Save(a);
             return null;
+        }
+        if(service&&(job??(n>=0?a.Jobs[n]:null)) is {Origin:GuestConnection.Origin} guestJob&&
+            (guestJob.Id!=guestPermit||!GuestConnection.Valid(guestJob)||a.ServiceVersion!=ReleaseVersion.Current||
+             job==null&&DateTimeOffset.UtcNow-guestJob.Created>TimeSpan.FromSeconds(15))){
+            if(job==null){a.Jobs[n]=guestJob with{State="declined",Result="Гостевой доступ к сети больше не подтверждён.",Updated=DateTimeOffset.UtcNow};Changed?.Invoke();}
+            Save(a);return null;
         }
         // A station can change its public address between request and dispatch.
         // Do not redeliver a blocked command or relabel work that may be running.

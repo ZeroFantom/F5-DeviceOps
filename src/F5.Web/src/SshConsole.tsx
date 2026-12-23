@@ -6,11 +6,36 @@ import './ssh-console.css';
 
 export interface SshEvidence {
  state:string;ip?:string|null;machine?:string|null;at?:string|null;probeState?:string|null;
- lastProbe?:string|null;fingerprint?:string|null;conflictObservation?:unknown;
+ lastProbe?:string|null;fingerprint?:string|null;conflictObservation?:{ip:string;machine:string;fingerprint:string;at:string}|null;
+ conflict?:{reason:string;otherMachine?:string|null;blocked:boolean}|null;evidenceIssue?:string|null;
  console?:{adminUser:string;ip:string;machine:string;expiresAt:string}|null;
 }
 interface Props extends PageProps {stationId:string;machine?:string|null;ip?:string;unavailable?:string}
 
+export function sshConflict(r:SshEvidence){
+ const current=r.conflictObservation;
+ const other=r.conflict?.otherMachine||'другой ПК';
+ switch(r.conflict?.reason){
+  case 'duplicate-key':return 'Один ключ хоста у двух станций. Вторая станция · '+other+'. Проверьте уникальность ключей Windows.';
+  case 'duplicate-ip':return 'IP '+(current?.ip||r.ip)+' также указан у '+other+'. Проверьте адреса обеих станций.';
+  case 'ip':return 'Изменился IP · '+r.ip+' → '+current?.ip+'. Ключ ПК совпадает.';
+  case 'machine':return 'Изменилось имя ПК · '+r.machine+' → '+current?.machine+'.';
+  case 'host-key':return 'Изменился ключ хоста '+(current?.machine||r.machine||'')+'. Сверьте новый отпечаток на ПК.';
+  case 'server-key':return 'Сменился ключ сервера управления. Проверьте политику SSH.';
+  case 'admin':return 'Изменилась учётная запись SSH. Проверьте политику клуба.';
+  default:return 'Нужен свежий отчёт о ключе и адресе станции.';
+ }
+}
+export function sshEvidenceIssue(r:SshEvidence){
+ const issues:Record<string,string>={
+  'host-unavailable':'Станция не подтвердила ключ хоста. Проверьте службу sshd.',
+  'policy-unavailable':'Настройки SSH клуба недоступны.',
+  'address-unavailable':'Не удалось проверить локальный IP станции.',
+  'server-key':'Ключ сервера на ПК отличается от ключа в политике клуба.',
+  admin:'Учётная запись SSH на ПК отличается от указанной в политике клуба.'
+ };
+ return issues[r.evidenceIssue||'']||'Нужный ключ и вход пока не подтверждены.';
+}
 function privateIp(ip:string){
  if(!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip))return false;
  const bytes=ip.split('.').map(Number),[a,b]=bytes;
@@ -18,7 +43,7 @@ function privateIp(ip:string){
 }
 function command(r:SshEvidence|null,props:Props,now:number){
  const c=r?.console;
- if(!c||!r||props.unavailable||r.state!=='candidate'||r.probeState!=='verified'||r.conflictObservation||
+ if(!c||!r||props.unavailable||r.state!=='candidate'||r.probeState!=='verified'||r.conflictObservation||r.conflict||r.evidenceIssue||
   typeof c.adminUser!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,19}$/.test(c.adminUser)||
   typeof c.ip!=='string'||!privateIp(c.ip)||r.ip!==c.ip||props.ip&&c.ip!==props.ip||
   typeof c.machine!=='string'||!c.machine||c.machine!==r.machine||props.machine&&props.machine.toUpperCase()!==c.machine.toUpperCase()||
@@ -45,8 +70,8 @@ export function SshConsole({data,...props}:Props&{data:SshEvidence|null}){
  },[data]);
  const line=revoked?null:command(data,props,now);
  const reason=props.unavailable||(revoked?'Сведения изменились. Дождитесь обновления.':!data?'Получаем сведения…':
-  data.state==='conflict'?'Конфликт ключа или адреса':data.state==='not-observed'?'Нет привязки ключа станции':
-  data.probeState==='checking'?'Идёт проверка входа':data.probeState!=='verified'?'Вход не подтверждён':
+  data.state==='conflict'?sshConflict(data):data.state==='not-observed'?'Нет привязки ключа станции':
+  data.probeState==='unconfirmed'?sshEvidenceIssue(data):data.probeState==='checking'?'Идёт проверка входа':data.probeState!=='verified'?'Вход не подтверждён':
   'Нужны действующая политика SSH и свежая проверка станции');
  async function copy(){
   const target=field.current;
@@ -66,13 +91,15 @@ export function SshConsole({data,...props}:Props&{data:SshEvidence|null}){
    else setFeedback('Не удалось перепроверить привязку. Повторите позже.');
   }finally{setBusy(false);}
  }
- return <section aria-label="Консоль SSH" className="station-ssh">
+ return <section aria-label="Консоль SSH" className="station-ssh" data-state={line?'verified':data?.state}>
   <div className="station-ssh-line">
    <strong><Terminal size={16} aria-hidden="true"/>SSH</strong>
    {line?<><input aria-label="Команда SSH" readOnly ref={field} value={line} onFocus={e=>e.currentTarget.select()}/>
     <button type="button" className="secondary" disabled={busy} onClick={()=>void copy()} aria-label="Копировать команду SSH"><Copy size={14} aria-hidden="true"/>{busy?'Проверяем…':'Копировать'}</button>
    </>:<small>{reason}</small>}
   </div>
+  {!line&&!props.unavailable&&data&&(data.state==='conflict'||data.probeState==='unconfirmed')&&
+   <small>Оборудование → Подготовка → {data.conflict?.blocked||!data.conflictObservation?'Перепроверить конфигурацию':'Вход по SSH'}</small>}
   {line&&<details><summary>Сервер подтвердил ключ и вход · {date(data?.lastProbe)}</summary>
    <code>{data?.fingerprint}</code>
    <small>Выполните на административном ПК с настроенным ключом и проверенной записью known_hosts. Если клиент не знает ключ хоста, сверьте отпечаток.</small>

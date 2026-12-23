@@ -35,7 +35,7 @@ sealed class GuestFriends(Database db,GuestAccounts accounts){
             Database.Put(c,t,"settings",Key,Database.Json(next));t.Commit();return Results.NoContent();
         }
     }
-    GuestFriendView[] List(GuestAccountView me,Func<string,string?> online){
+    internal GuestFriendView[] List(GuestAccountView me,Func<string,string?> online){
         lock(gate){using var c=db.Open();return Load(c,null).Where(l=>Has(l,me.Id)).Select(l=>{
             var other=Other(l,me.Id);var station=l.Accepted?online(other.Id):null;
             return new GuestFriendView(other.Id,other.Nick,l.Accepted?"friend":l.From.Id==me.Id?"outgoing":"incoming",station!=null,station);

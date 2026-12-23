@@ -30,6 +30,7 @@ try{
         elseif($s.Count -eq 1){$r.sshService=switch($s[0].State){'Running'{'running'} 'Stopped'{'stopped'} default{'other'}}}
     }catch{}
 }
+if(!$f5SshOnly){
 try{
     $b=@(Get-CimInstance Win32_BaseBoard -ErrorAction Stop)
     if($b.Count -eq 1){$r.board=([string]$b[0].Manufacturer+' '+[string]$b[0].Product).Trim()}
@@ -69,6 +70,7 @@ try{
         }
     }
 }catch{}
+}
 # Only an F5-managed sshd can supply an automatic candidate. Never read a private key.
 function SafeSshPath($path){
     $item=Get-Item -LiteralPath $path -Force -ErrorAction Stop
@@ -107,6 +109,7 @@ try{
         }
     }
 }catch{}
+if($f5SshOnly){$r|ConvertTo-Json -Compress -Depth 4;exit 0}
 # Windows driver settings only. Strictly physical Ethernet (802.3); no fallback to
 # wireless/virtual or unspecified media. Only the initial installer can opt into a
 # single explicit Magic Packet change with NoRestart. No direct registry changes.
@@ -277,13 +280,19 @@ $r|ConvertTo-Json -Compress -Depth 4
             else text.Append(buffer,0,count);
         }
     }
-    static async Task<Observation> Probe(CancellationToken ct,bool prepare=false){
+    // A network change only needs the public host key and service state.
+    // Avoid BIOS/driver work and never rewrite the administrator's preparation reports.
+    public static async Task<StationPreparationReport> ObserveSsh(string stationId,CancellationToken ct){
+        var o=await Probe(ct,sshOnly:true);
+        return new(1,stationId,DateTimeOffset.UtcNow,"unknown",o.SshService,null,null,"unknown","unknown",SshHost:o.SshHost);
+    }
+    static async Task<Observation> Probe(CancellationToken ct,bool prepare=false,bool sshOnly=false){
         var unknown=new Observation("unknown",null,null,"unknown","unknown");
         if(!OperatingSystem.IsWindows())return unknown;
         var exe=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
         var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8};
         ManagedSsh.UseSystemModules(start);
-        foreach(var a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes((prepare?"$f5Prepare=$true\n":"$f5Prepare=$false\n")+Script))})start.ArgumentList.Add(a);
+        foreach(var a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes((sshOnly?"$f5SshOnly=$true\n":"$f5SshOnly=$false\n")+(prepare?"$f5Prepare=$true\n":"$f5Prepare=$false\n")+Script))})start.ArgumentList.Add(a);
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var p=Process.Start(start)??throw new IOException("Preparation probe unavailable");
         try{

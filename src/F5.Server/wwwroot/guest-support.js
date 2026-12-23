@@ -15,7 +15,7 @@ function renderPerformance(d,names){
  for(const p of d.performance)add('p',(names[p.profile]||p.profile)+' · '+p.samples+' ответов · медиана '+(p.medianMs/1000).toFixed(2)+' с · '+(p.medianRate==null?'скорость неизвестна':p.medianRate.toFixed(1)+' токен/с')+' · P90 '+(p.p90Ms/1000).toFixed(2)+' с');
  for(const item of d.history||[])add('small',new Date(item.at).toLocaleString('ru-RU')+' · '+(names[item.profile]||item.profile)+' · '+(item.durationMs/1000).toFixed(2)+' с · '+(item.completionTokens??'—')+' токенов');
 }
-by('guestAiDownload').onchange=async()=>{const id=selected,autoDownload=by('guestAiDownload').checked;if(!id||!confirm((autoDownload?'Разрешить скачивание Qwen 7B при простое выбранного ПК?':'Запретить подготовку крупных моделей?')+' Файлы уже установленных моделей не удаляются.')){await readAi(id);return;}try{await api('/guest-support/'+id+'/ai-profile','POST',{confirm:true,autoDownload});await readAi(id);}catch(e){by('guestResult').textContent=e.message;await readAi(id);}};
+by('guestAiDownload').onchange=async()=>{const id=selected,autoDownload=by('guestAiDownload').checked;if(!id||!confirm((autoDownload?'Разрешить автоматическое скачивание Qwen 7B на выбранный ПК?':'Запретить подготовку крупных моделей?')+' Файлы уже установленных моделей не удаляются.')){await readAi(id);return;}try{await api('/guest-support/'+id+'/ai-profile','POST',{confirm:true,autoDownload});await readAi(id);}catch(e){by('guestResult').textContent=e.message;await readAi(id);}};
 let cacheTimer=null,cacheGeneration=0;
 async function readModelCache(id,verify=false){
  if(!id)return;clearTimeout(cacheTimer);const generation=++cacheGeneration;const root=by('guestModelCache');
