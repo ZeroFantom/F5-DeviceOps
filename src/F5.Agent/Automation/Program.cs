@@ -204,8 +204,8 @@ internal static partial class Program {
         return living.Chunk(32).SelectMany(ids=>desktop.FindAllChildren(cf=>
             cf.ByControlType(ControlType.Window).And(ids.Select(pid=>(FlaUI.Core.Conditions.ConditionBase)cf.ByProcessId(pid))
                 .Aggregate((left,right)=>left.Or(right)))))
-            .Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&
-                (AllowedTitle(kind,w.Name)||builtIn&&NvidiaExtraction.PackageTitle(kind,w.Name))).ToArray();
+            .Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&w.Properties.Name.TryGetValue(out var name)&&
+                (AllowedTitle(kind,name)||builtIn&&NvidiaExtraction.PackageTitle(kind,name))).ToArray();
     }
     static bool ManualDecision(AutomationElement[] windows,HashSet<int> living){
         foreach(var window in windows){
@@ -275,9 +275,23 @@ internal static partial class Program {
                 continue;
             }
             if(kind=="update-nvidia-driver")GameReadyWizard.CheckPackage(automation,living);
+            if(kind=="update-nvidia-driver"&&!done.Contains("Распаковка")&&!done.Contains("Далее")){
+                var result=NvidiaExtraction.ConfirmNative(automation,living,tracked,root.Id,file,startedUtc,
+                    ()=>{pulse();beforeStep();},out var hint);
+                if(result==NvidiaExtraction.Result.Invoked){
+                    done.Add("Распаковка");progress("FlaUI: Распаковка");Thread.Sleep(2000);continue;
+                }
+                if(result!=NvidiaExtraction.Result.Absent){
+                    if(result==NvidiaExtraction.Result.Consent)hint=ConsentMessage;
+                    if(extractionHint!=hint||DateTime.UtcNow-lastReport>TimeSpan.FromSeconds(15)){
+                        progress(hint);lastReport=DateTime.UtcNow;extractionHint=hint;
+                    }
+                    Thread.Sleep(900);continue;
+                }
+            }
             var windows=InstallerWindows(automation,living,kind,builtIn:true);
             if(kind=="update-nvidia-driver"&&windows is [var driverWindow]&&
-                NvidiaDriver.Contains(driverWindow.Name,StringComparer.OrdinalIgnoreCase)&&
+                NvidiaDriver.Contains(driverWindow.Properties.Name.ValueOrDefault,StringComparer.OrdinalIgnoreCase)&&
                 !driverWindow.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button)).Any(b=>
                     b.Properties.IsOffscreen.TryGetValue(out var off)&&!off&&b.Properties.Name.ValueOrDefault?.Trim() is "OK" or "ОК")){
                 var count=done.Count;
