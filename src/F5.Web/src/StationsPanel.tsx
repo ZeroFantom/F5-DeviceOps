@@ -73,12 +73,22 @@ function msiIssue(p:Pc,key:string){
  if(!managed&&key!=='rgb-msi-board'&&liveLighting(p)&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
  return '';
 }
+const usbOptions=[
+ {value:'usb-reconnect-headset',label:'Гарнитура'},
+ {value:'usb-reconnect-mouse',label:'Мышь'},
+ {value:'usb-reconnect-keyboard',label:'Клавиатура'}
+] as const;
+const usbKinds=new Set<string>(usbOptions.map(x=>x.value));
+const usbTitle='Переподключить USB';
+const usbScope='Служба по очереди переподключит все подходящие устройства выбранного типа на этом ПК (до трёх). Перед каждым следующим она проверит, что предыдущее снова доступно.';
+const usbWarning='Windows удалит узел каждого устройства и заново обнаружит его. Пакеты драйверов сохранятся, ПК не перезагрузится.';
 const commands=[
  ...appCommands,
  ['Проверить Chrome и Selenium','chrome-check'],['Проверить загрузку Steam','chrome-check-steam'],
  ['Проверить загрузку Discord','chrome-check-discord'],['Проверить загрузку YouTube','chrome-check-youtube'],
  ['Проверить SSH, BIOS и WoL','preparation-recheck'],
  ['Закрыть процесс','process-close'],
+ ...usbOptions.map(({value,label})=>[usbTitle+' · '+label,value] as const),
  ['Обновить инвентаризацию','inventory'],['Проверка устройств через сайты','device-test'],['Локальная диагностика периферии','device-test-local'],['Открыть агент','agent-fullscreen'],['Диагностика Windows','fix-windows-diagnose'],['SMART','fix-storage-health'],['BCD / EFI / WinRE','fix-boot-diagnose'],['Диагностика Apex','fix-apex-diagnose'],['Диагностика сети игр','fix-game-network-diagnose'],['Подготовка проверенного пакета Zapret','fix-network-stage-zapret'],['Запустить Zapret','fix-apex-network'],['Перезапустить утверждённый профиль Zapret','fix-apex-network-restart'],['Zapret → WARP','fix-apex-warp'],
  ['CHKDSK · чтение','fix-windows-chkdsk-read'],['SFC · проверка','fix-windows-sfc-verify'],['DISM · быстрая проверка','fix-windows-dism-check'],['DISM · полная проверка','fix-windows-dism-scan'],['DISM · восстановление','fix-windows-dism-restore'],['SFC · восстановление','fix-windows-sfc-repair'],
  ['Остановить Zapret','network-stop-zapret'],['Отключить WARP','network-stop-warp'],['Отключить WARP и остановить Zapret','network-stop-both'],
@@ -89,8 +99,8 @@ const servicing=new Set(['fix-windows-chkdsk-read','fix-windows-sfc-verify','fix
 const preparationNotice='Проверка подготовки назначена. Результат появится в карточке ПК на вкладке «История команд».';
 const networkFix=new Set(['fix-apex-network','fix-apex-network-restart','fix-apex-warp']);
 const vendorUpdates=new Set(['update-ghub','update-nvidia-app','update-nvidia-driver']);
-const representative=(key:string)=>key.startsWith('rgb-msi-')||key.startsWith('rgb-openrgb-')?'rgb-pc':key.startsWith('network-stop-')?'network-stop-zapret':key.startsWith('app-')?appGroup(key):networkFix.has(key)?'fix-apex-network':key.startsWith('update-launcher-')?'app-refresh-steam':vendorUpdates.has(key)?'update-ghub':key==='restart-firmware'?'restart-pc':key;
-const groupTitles:Record<string,string>={...appGroups,'network-stop-zapret':'Отключение Zapret и WARP','fix-apex-network':'Zapret и WARP','update-ghub':'G HUB и NVIDIA'};
+const representative=(key:string)=>usbKinds.has(key)?usbOptions[0].value:key.startsWith('rgb-msi-')||key.startsWith('rgb-openrgb-')?'rgb-pc':key.startsWith('network-stop-')?'network-stop-zapret':key.startsWith('app-')?appGroup(key):networkFix.has(key)?'fix-apex-network':key.startsWith('update-launcher-')?'app-refresh-steam':vendorUpdates.has(key)?'update-ghub':key==='restart-firmware'?'restart-pc':key;
+const groupTitles:Record<string,string>={...appGroups,[usbOptions[0].value]:usbTitle,'network-stop-zapret':'Отключение Zapret и WARP','fix-apex-network':'Zapret и WARP','update-ghub':'G HUB и NVIDIA'};
 const commandCards=commands.filter(([,key])=>key!=='fix-network-stage-zapret'&&representative(key)===key).map(([label,key])=>[groupTitles[key]||label,key] as const);
 const groupSearch=Object.fromEntries(Object.keys(groupTitles).map(k=>[k,commands.filter(([,key])=>representative(key)===k).flat().join(' ')]));
 const names=new Map<string,string>(commands.map(([label,kind])=>[kind,label]));
@@ -255,7 +265,9 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const [notice,setNotice]=useState<NoticeKind|null>(null);
  useEffect(()=>{if(view!=='commands')setNotice(null);},[view]);
  const processClose=kind==='process-close';
- const targets=rows.filter(p=>ids.includes(p.id)),single=processClose||kind==='fix-faceit-ac'||kind==='rgb-setup-ghub'||kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
+ const usbReconnect=usbKinds.has(kind);
+ const usbRisk=kind==='usb-reconnect-headset'?'Звук и микрофон могут ненадолго отключиться.':'Ввод с переподключаемого устройства может ненадолго прерваться.';
+ const targets=rows.filter(p=>ids.includes(p.id)),single=usbReconnect||processClose||kind==='fix-faceit-ac'||kind==='rgb-setup-ghub'||kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
  const linuxOnly=targets.length>0&&targets.every(p=>linuxMode(p));
  const catalog=linuxOnly?commandCards.filter(([,key])=>targets.every(p=>!linuxIssue(p,key))):commandCards;
  const [filtersOpen,setFiltersOpen]=useState(false);
@@ -267,7 +279,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const browserChanges=browsers.slice(1).flatMap(([key])=>changes[key]&&changes[key]!=='skip'?[{key,state:changes[key]}]:[]);
  const privacy=kind==='browser-overrides';
  const group=representative(kind);
- const serviceCommand=kind.startsWith('app-')||kind==='preparation-recheck'||/^(fix-|update-|restart-|browser-|network-stop-)/.test(kind);
+ const serviceCommand=usbReconnect||kind.startsWith('app-')||kind==='preparation-recheck'||/^(fix-|update-|restart-|browser-|network-stop-)/.test(kind);
  const desktopApp=kind.startsWith('app-')&&kind!=='app-stop-media';
  const clubLauncher=kind.startsWith('update-launcher-');
  const needsWorker=vendorUpdates.has(kind)||clubLauncher;
@@ -321,6 +333,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   const unsupported=linuxIssue(p,kind);
   if(unsupported)return unsupported;
   if(serviceCommand&&!p.serviceOnline)return 'Служба не в сети';
+  if(usbReconnect&&(!p.serviceVersion||p.serviceVersion!==document.documentElement.dataset.release))return 'Обновите службу Windows до версии '+document.documentElement.dataset.release;
   if((!serviceCommand||desktopApp)&&!p.online)return 'Агент не в сети';
   if(kind.startsWith('chrome-check')){
    if(p.snapshot?.agentVersion!==document.documentElement.dataset.release)return 'Обновите агент Windows';
@@ -418,12 +431,12 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    });
    return;
   }
-  const special=kind==='fix-faceit-ac'?' Закройте CS2 и FACEIT AC. Служба загрузит подписанный установщик FACEIT и повторит установку без автоматической перезагрузки.':kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Настройки откроются на экране ПК. Для выхода из UEFI нужна клавиатура на месте.':kind.startsWith('network-stop-')?' Соединение может прерваться. Настройки и установленные программы сохранятся.':kind==='fix-apex-network'||kind==='fix-apex-network-restart'?' '+commandDescription(kind)+' При подборе ALT все проверки должны пройти на одном варианте. Скачивание и воспроизведение видео не проверяются. Соединение может прерваться.':networkFix.has(kind)?' Сначала проверим профиль станции и пакеты клуба, затем встроенный пакет. Соединение может прерваться. При первом входе в WARP подтвердите условия Cloudflare на ПК.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
+  const special=usbReconnect?' '+usbScope+' '+usbWarning+' '+usbRisk:kind==='fix-faceit-ac'?' Закройте CS2 и FACEIT AC. Служба загрузит подписанный установщик FACEIT и повторит установку без автоматической перезагрузки.':kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Настройки откроются на экране ПК. Для выхода из UEFI нужна клавиатура на месте.':kind.startsWith('network-stop-')?' Соединение может прерваться. Настройки и установленные программы сохранятся.':kind==='fix-apex-network'||kind==='fix-apex-network-restart'?' '+commandDescription(kind)+' При подборе ALT все проверки должны пройти на одном варианте. Скачивание и воспроизведение видео не проверяются. Соединение может прерваться.':networkFix.has(kind)?' Сначала проверим профиль станции и пакеты клуба, затем встроенный пакет. Соединение может прерваться. При первом входе в WARP подтвердите условия Cloudflare на ПК.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
   if((urgent||silent)&&(!kind.startsWith('restart-')||ids.length!==1))return;
   const reason=urgent||silent?(await askText('Причина срочной перезагрузки (до 200 символов). Не включайте личные данные гостя.',200))?.trim():null;
   if((urgent||silent)&&(!reason||reason.length>200))return;
   if(!(await askConfirm('Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(kind.startsWith('restart-')?'\n'+restartWarning(restartMode):needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special)))return;
-  await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:kind==='fix-faceit-ac'||kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind)||kind.startsWith('network-stop-'),confirmServicing:servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
+  await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:kind==='fix-faceit-ac'||kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind)||kind.startsWith('network-stop-'),confirmServicing:usbReconnect||servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
    if(!Array.isArray(r)||r.length!==ids.length||new Set(r.map(x=>x?.id)).size!==ids.length||
       r.some(x=>!x||!ids.includes(x.id)||typeof x.status!=='string'))
     throw new Error('Ответ неполный. Проверьте историю заданий перед повтором.');
@@ -533,14 +546,18 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
     if(command==='commands'){chooseKind('inventory');setNotice(null);}
     openView(command);
   }}/>}
- {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel">{!simple&&<div className="section-heading"><h2>Команды для выбранных ПК</h2></div>}<details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length?ids.length+' выбрано':'Выберите станции'}</small></summary><StationPicker max={!notice&&processClose?1:100} stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy}
+ {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel">{!simple&&<div className="section-heading"><h2>Команды для выбранных ПК</h2></div>}<details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length?ids.length+' выбрано':'Выберите станции'}</small></summary><StationPicker max={!notice&&(processClose||usbReconnect)?1:100} stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy}
   available={p=>notice?p.online&&!linuxIssue(p,notice):!channelIssue(p)} busyState={notice?undefined:commandState}
   blockedReason={p=>notice?linuxIssue(p,notice)||'Агент не в сети':'Команда · '+channelIssue(p)}/></details>
  <StationNotices value={notice} change={next=>{m.setError('');m.setNotice('');setNotice(next);}} session={props.session}
   targets={targets} fresh={fresh} missing={missing} action={m}/>
  {!notice&&<><div className="operations-workbench">
 <CommandPicker key={catalog.length} showAll={simple||linuxOnly} linuxOnly={linuxOnly} entries={catalog} search={groupSearch} value={group} onChange={chooseKind} disabled={m.busy}/><div className="operations-inspector"><div className="command-selection">{!simple&&<small>Выбранное действие</small>}<strong>{names.get(kind)||kind}</strong>{!simple&&<p>{commandDescription(kind)}</p>}</div>
-{groupTitles[group]&&<SelectField label={kind.startsWith('network-stop-')?'Что отключить':networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:value==='update-nvidia-driver'?'Драйвер NVIDIA':label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
+{usbReconnect?<>
+ <SelectField label="Тип устройства" value={kind} options={usbOptions} onChange={chooseKind} disabled={m.busy}/>
+ <p className="command-help">{usbScope} {usbRisk}</p>
+ <small>Пропускаются накопители, сетевые адаптеры и устройства с разными функциями на одном интерфейсе.</small>
+</>:groupTitles[group]&&<SelectField label={kind.startsWith('network-stop-')?'Что отключить':networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:value==='update-nvidia-driver'?'Драйвер NVIDIA':label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
  {simple&&localLaunch(kind)&&<small>{appHelp(kind)}</small>}
  {group==='app-refresh-steam'&&<SelectField label="Источник обновления" value={launcherOrigin} disabled={m.busy}
   options={[{label:'Издатель · автоматически',value:'vendor'},{label:'Профиль клуба · пилот',value:'club'}]}
@@ -665,7 +682,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {detailTab==='overview'&&<><StationConsole key={'ssh-'+pc.id} {...props} stationId={pc.id} machine={pc.snapshot?.machine}
   unavailable={!fresh?'Нет свежих данных':!pc.serviceOnline?'Служба не в сети':''}/><StationOverview key={pc.id} {...props} pc={pc}/></>}{detailTab==='power'&&<><PowerPanel key={'power-'+pc.id} {...props} pc={pc} fresh={fresh} refresh={fleet.refresh}/><ClubCompatibilityPanel key={'compat-'+pc.id} {...props} pcId={pc.id}/></>}
  {detailTab==='features'&&<StationFeatures key={pc.id} {...props} pc={pc}/>}
- {detailTab==='software'&&<StationSoftware key={pc.id} {...props} pc={pc}
+ {detailTab==='software'&&<StationSoftware key={pc.id} {...props} pc={pc} fleetFresh={fresh}
    gameStatus={running&&gameLaunch(running)&&<CurrentJob station={pc} job={running} cancel={cancel}/>}/>}
  {detailTab==='network'&&<TrafficPanel key={pc.id} {...props} stationId={pc.id}/>}
  {detailTab==='equipment'&&<HardwarePanel key={pc.id} {...props} stationId={pc.id}/>}

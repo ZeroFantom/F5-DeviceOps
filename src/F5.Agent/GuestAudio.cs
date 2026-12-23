@@ -62,7 +62,17 @@ internal static class GuestAudio {
             return SafeName(value.Type==31?Marshal.PtrToStringUni(value.Pointer):null,index);
         }catch{return SafeName(null,index);}finally{PropVariantClear(ref value);Release(store);}
     }
-    static DeviceInfo[] Devices(bool capture,Func<bool> allowed,CancellationToken ct){
+    internal static string HeadsetStatus(){
+        var outputs=PeripheralLinks.HeadsetOutputs();
+        if(outputs.Count==0)return "Windows не подтверждает подключение наушников. Проверьте выбранный выход.";
+        try{
+            var active=Devices(false,()=>true,CancellationToken.None,outputs);
+            if(active.Any(d=>d.Default&&outputs.Contains(d.Id)))return "Наушники подключены и выбраны в Windows. Звучание каналов проверяется отдельно.";
+            if(active.Any(d=>d.Default))return "Наушники подключены. Тестовый тон пойдёт на другой выход Windows.";
+        }catch{}
+        return "Наушники обнаружены. Проверьте выход Windows перед тестом.";
+    }
+    static DeviceInfo[] Devices(bool capture,Func<bool> allowed,CancellationToken ct,HashSet<string>? outputs=null){
         IDeviceEnumerator? en=null;IDeviceCollection? list=null;IDevice? def=null;
         try{
             en=(IDeviceEnumerator)(Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"),true)!)??throw new InvalidOperationException());
@@ -72,9 +82,16 @@ internal static class GuestAudio {
             else if((uint)hr!=0x80070490)Check(hr);
             Check(en.EnumAudioEndpoints(capture?1:0,1,out var items));list=items;Check(list.GetCount(out uint count));
             var result=new List<DeviceInfo>();
+            if(!capture)outputs??=PeripheralLinks.HeadsetOutputs();
             for(uint i=0;i<Math.Min(count,16u);i++){
                 if(!Allowed(allowed,ct))throw new OperationCanceledException();
-                IDevice? item=null;try{Check(list.Item(i,out var current));item=current;Check(item.GetId(out var id));result.Add(new(id,DeviceName(item,(int)i+1),id==defaultId));}finally{Release(item);}
+                IDevice? item=null;
+                try{
+                    Check(list.Item(i,out var current));item=current;Check(item.GetId(out var id));
+                    var name=DeviceName(item,(int)i+1);
+                    if(outputs?.Contains(id)==true)name=PeripheralLinks.HeadsetLabel+name;
+                    result.Add(new(id,name,id==defaultId));
+                }finally{Release(item);}
             }
             return result.ToArray();
         }finally{Release(def);Release(list);Release(en);}

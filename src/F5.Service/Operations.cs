@@ -44,6 +44,7 @@ static class Operations {
         try {
             if(j.CancelRequested||cancel.IsCancellationRequested)return new("cancelled","Задание отменено до запуска.");
             if(NetworkRefusal(j,zapretAllowed) is {} refusal)return refusal;
+            if(MaintenanceJobs.UsbReconnect(j.Kind))return await UsbReconnect.Run(j,progress,cancel);
             if(j.Kind==MaintenanceJobs.Faceit)return await FaceitRepair.Run(j,progress,cancel);
             if(j.Kind==RgbSdkProvisioning.Command){
                 if(j.Origin!="admin-api")return new("declined","Загрузку SDK запускает администратор из веб-панели.");

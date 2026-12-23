@@ -25,7 +25,7 @@ internal static class LocalAdmin {
     }
     internal static async Task<int> Run(string kind,string requestId){try{
         if(!Guid.TryParseExact(requestId,"N",out _))return 2;
-        if(kind=="restart-firmware"||!MaintenanceJobs.Privileged(kind)||!MaintenanceJobs.Valid(kind,null))return 2;
+        if(kind=="restart-firmware"||MaintenanceJobs.UsbReconnect(kind)||!MaintenanceJobs.Privileged(kind)||!MaintenanceJobs.Valid(kind,null))return 2;
         using var identity=WindowsIdentity.GetCurrent();if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))return 3;
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(17));var ct=timeout.Token;
         await using var pipe=new NamedPipeClientStream(".",LocalTransport.PipeName,PipeDirection.InOut,PipeOptions.Asynchronous,TokenImpersonationLevel.Impersonation);

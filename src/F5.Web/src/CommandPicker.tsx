@@ -15,6 +15,7 @@ const categories=[
 ] as const;
 type Category=typeof categories[number][0];
 function category(key:string):Category {
+ if(key.startsWith('usb-reconnect-'))return 'health';
  if(mediaCommand(key))return 'network';
  if(key.startsWith('app-'))return 'launchers';
  if(key.startsWith('rgb-'))return 'rgb';
@@ -28,6 +29,7 @@ function category(key:string):Category {
  return 'basic';
 }
 export function commandDescription(key:string){
+ if(key.startsWith('usb-reconnect-'))return 'Один ПК · заново обнаружить USB-гарнитуру, мышь или клавиатуру без перезагрузки.';
  if(key==='chrome-check')return 'Проверить ChromeDriver и чтение тестовой страницы в отдельном профиле Chrome';
  if(key.startsWith('chrome-check-'))return 'Открыть сайт в отдельном профиле Chrome и измерить время загрузки. Вкладки гостя останутся без изменений';
  if(key.startsWith('app-'))return appHelp(key);

@@ -21,6 +21,7 @@ export function MissingDevices({report}:{report?:PeripheralLinks|null}){
  </span>;
 }
 export function PeripheralOverview({report}:{report?:PeripheralLinks|null}){
+ const headset=report?.devices.find(x=>x.kind==='headset');
  return <section className="peripheral-links" aria-label="Подключение устройств">
   <header><h3>Подключение устройств</h3><small>{report?'Проверено '+date(report.at):'Нет свежего отчёта службы'}</small></header>
   <div className="link-grid">{(Object.keys(names) as Kind[]).map(kind=>{
@@ -35,7 +36,8 @@ export function PeripheralOverview({report}:{report?:PeripheralLinks|null}){
     </div>
    </div>;
   })}</div>
-  {report?.devices.some(x=>x.kind==='headset'&&x.connected==null)&&
-   <small>Windows не подтверждает наличие наушников. Некоторые разъёмы определяются как динамики.</small>}
+  {headset?.connected===true&&<small>Windows может показывать одну USB-гарнитуру двумя строками. Если «Динамики» и «Микрофон» активны на одном поддерживаемом USB-интерфейсе, F5 распознаёт гарнитуру. Слышимость проверяется отдельно.</small>}
+  {headset&&headset.connected==null&&
+   <small>Службе не удалось определить подключение наушников. По одной записи «Динамики» нельзя отличить гарнитуру от колонок.</small>}
  </section>;
 }

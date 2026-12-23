@@ -1035,7 +1035,7 @@ with tempfile.TemporaryDirectory() as temp:
             nav.get_by_role('link',name='Действия на ПК',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
-            assert picker.locator('.command-card').count()==38
+            assert picker.locator('.command-card').count()==39
             for action in ('Проверить Chrome и Selenium','Проверить загрузку Steam','Проверить загрузку Discord','Проверить загрузку YouTube'):
                 expect(picker.get_by_role('button',name=action,exact=True)).to_have_count(1)
             def command_bounds():
@@ -1260,6 +1260,21 @@ with tempfile.TemporaryDirectory() as temp:
                 page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
                 expect(first_pc).to_be_disabled()
             assert not commands
+            picker.get_by_role('searchbox',name='Поиск команды').fill('USB')
+            picker.get_by_role('button',name='Переподключить USB',exact=True).click()
+            for device in ('Гарнитура','Мышь','Клавиатура'):
+                page.get_by_role('combobox',name='Тип устройства',exact=True).click()
+                page.get_by_role('option',name=device,exact=True).click()
+                expect(page.locator('.command-selection strong')).to_have_text('Переподключить USB · '+device)
+                expect(first_pc).to_be_enabled()
+                first_pc.check()
+                expect(run_app).to_be_enabled()
+                first_pc.uncheck()
+            fixtures['admin/agents']=[{**shell_pc,'serviceVersion':'1.1.33'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(first_pc).to_be_disabled()
+            fixtures['admin/agents']=[shell_pc]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
             for action in ('Открыть YouTube','Запустить Discord','Остановить профиль F5'):
                 picker.get_by_role('button',name=action,exact=True).click()
@@ -1651,8 +1666,24 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(local.get_by_text('Найдено несколько копий VODKA',exact=True)).to_be_visible()
             expect(local.locator('button:disabled')).to_have_count(2)
+            software_tabs.get_by_role('button',name='Игры',exact=True).click()
+            gta=page.get_by_role('region',name='Локальная игра GTA 6')
+            play_gta=gta.get_by_role('button',name='Запустить GTA 6',exact=True)
+            expect(play_gta).to_be_disabled()
+            expect(gta).to_contain_text('Найдено несколько копий VODKA')
             installed_games.pop()
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(play_gta).to_be_enabled()
+            expect(gta).to_contain_text('SHA-256')
+            search_games=page.get_by_label('Поиск игры')
+            for term in ('GTA 6','GTA6'):
+                search_games.fill(term)
+                expect(page.get_by_role('cell',name='Grand Theft Auto VI (VODKA)',exact=True)).to_be_visible()
+                expect(play_gta).to_be_enabled()
+            search_games.fill('Counter-Strike')
+            expect(gta).to_have_count(0)
+            search_games.fill('')
+            software_tabs.get_by_role('button',name='Лаунчеры',exact=True).click()
             expect(local.locator('button:enabled')).to_have_count(2)
             # Elapsed time and bytes read are observations, never a completion percentage.
             previous_jobs=station['jobs']
@@ -1672,9 +1703,13 @@ with tempfile.TemporaryDirectory() as temp:
             expect(launch_card).not_to_contain_text('%')
             assert launch_card.get_by_role('progressbar').get_attribute('aria-valuenow') is None
             expect(local.locator('button:disabled')).to_have_count(2)
+            software_tabs.get_by_role('button',name='Игры',exact=True).click()
+            expect(launch_card).to_contain_text('Подготовка шейдеров')
+            expect(play_gta).to_be_disabled()
             for width in (320,390,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert launch_card.evaluate("e=>[e,...e.querySelectorAll('*')].every(x=>!x.clientWidth||x.scrollWidth<=x.clientWidth+2)"),width
+                assert gta.evaluate("e=>[e,...e.querySelectorAll('*')].every(x=>!x.clientWidth||x.scrollWidth<=x.clientWidth+2)"),width
             refresh_launch(progress='VODKA · Подготовка шейдеров · 60:00')
             expect(launch_card.get_by_role('timer')).to_contain_text('60:00')
             expect(launch_card).not_to_contain_text('прочитано')
@@ -1684,6 +1719,12 @@ with tempfile.TemporaryDirectory() as temp:
             expect(launch_card).to_contain_text('Отмена запрошена')
             refresh_launch(state='cancelled')
             expect(launch_card).to_have_count(0)
+            expect(play_gta).to_be_enabled()
+            with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                review_action(play_gta.click,'GTA 6 через VODKA','SHA-256','до 60 минут')
+            assert commands.pop()['kind']=='app-open-gta6'
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            software_tabs.get_by_role('button',name='Лаунчеры',exact=True).click()
             expect(local.locator('button:enabled')).to_have_count(2)
             station['jobs']=previous_jobs
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")

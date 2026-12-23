@@ -254,9 +254,9 @@ function Baseline({hardware:{componentBaseline:base,peripheralBaseline:periphera
   <div className="hw-label"><strong>Периферия</strong><BaselineStatus state={peripheral?.state}/></div>
   {changes.length>0&&<DataTable listOnly columns={['Модель','Изменение']}>
    {changes.map((x,i)=><tr key={i}><td>{x.name}<small>{classes[x.class.toLowerCase()]||x.class}</small></td>
-    <td><Status tone={x.added?'ok':'attention'}>{x.added?'Добавлено':'Отсутствует'}</Status></td></tr>)}
+    <td><Status tone={x.added?'ok':'attention'}>{x.added?'Добавлено':'Нет в последней описи'}</Status></td></tr>)}
   </DataTable>}
-  <small>Сравнение по двум снимкам Windows. Физическое подключение проверяется на месте.</small>
+  <small>Сравниваем две описи Windows. После смены порта или драйвера название устройства может измениться. Текущее состояние смотрите в разделе «Подключение устройств».</small>
  </section>;
 }
 

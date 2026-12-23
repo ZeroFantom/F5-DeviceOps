@@ -521,6 +521,34 @@
                   "agentIds",
                   "kind"
                 ],
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "usb-reconnect-headset",
+                        "usb-reconnect-mouse",
+                        "usb-reconnect-keyboard"
+                      ]
+                    }
+                  }
+                },
+                "then": {
+                  "description": "Переподключение одной USB-гарнитуры, мыши или клавиатуры. Запрашивает администратор на одном ПК с актуальной службой F5 для Windows. Срок доставки 2 минуты. Устройство выбирает служба, передавать путь и идентификатор нельзя. Связь с устройством может прерваться на время операции.",
+                  "required": ["confirmServicing"],
+                  "properties": {
+                    "agentIds": {"maxItems": 1},
+                    "kind": {"type": "string"},
+                    "confirmServicing": {"const": true},
+                    "color": {"type": "null"},
+                    "restartReason": {"type": "null"},
+                    "silentRestart": {"const": false},
+                    "urgentRestart": {"const": false},
+                    "confirmRestart": {"type": "boolean"},
+                    "confirmInstallation": {"type": "boolean"},
+                    "confirmNetwork": {"type": "boolean"}
+                  },
+                  "additionalProperties": false
+                },
                 "properties": {
                   "agentIds": {
                     "type": "array",
@@ -556,7 +584,8 @@
                   },
                   "confirmServicing": {
                     "type": "boolean",
-                    "description": "Явное подтверждение SFC/DISM на одном ПК"
+                    "default": false,
+                    "description": "Явное подтверждение обслуживания Windows или переподключения USB-устройства на одном ПК."
                   },
                   "silentRestart": {
                     "type": "boolean",

@@ -37,10 +37,18 @@ static class Inventory {
             token.ThrowIfCancellationRequested();
             var items=JsonSerializer.Deserialize<PnpDevice[]>(output)??[];
             // HID firmware and composite USB parents may respond slowly. Do not block the Avalonia dispatcher.
-            var devices=await Task.Run(()=>items.Take(500).Select(d=>{
-                token.ThrowIfCancellationRequested();
-                return new Device(d.Class,string.Concat(PeripheralNames.Resolve(d.Class,d.InstanceId,d.Name).Take(512)),d.Status);
-            }).ToArray(),token);
+            var devices=await Task.Run(()=>{
+                var outputs=PeripheralLinks.HeadsetOutputs();
+                return items.Take(500).Where(d=>!PeripheralNames.AuxiliaryHid(d.Class,d.InstanceId)&&
+                    (d.Class is not ("Keyboard" or "Mouse")||PeripheralLinks.Physical(d.InstanceId,d.Name)))
+                    .OrderByDescending(d=>PeripheralLinks.IsHeadsetOutput(outputs,d.InstanceId))
+                    .Select(d=>{
+                        token.ThrowIfCancellationRequested();
+                        var label=PeripheralNames.Resolve(d.Class,d.InstanceId,d.Name);
+                        if(PeripheralLinks.IsHeadsetOutput(outputs,d.InstanceId))label=PeripheralLinks.HeadsetLabel+label;
+                        return new Device(d.Class,string.Concat(label.Take(512)),d.Status);
+                    }).ToArray();
+            },token);
             return new(Environment.MachineName,Environment.OSVersion.VersionString,devices,null,Displays:displays,InventoryAt:at);
         }catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
         catch(Exception e){

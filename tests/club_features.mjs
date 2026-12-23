@@ -389,6 +389,11 @@ try{
     assert.equal(new Set(maintenanceCatalog.map(x=>x.kind)).size,maintenanceCatalog.length);
     assert.equal(maintenanceCatalog.find(x=>x.kind==='device-test-local').maxTargets,1);
     assert.equal(maintenanceCatalog.find(x=>x.kind==='fix-windows-sfc-repair').queueMinutes,2);
+    for(const kind of ['usb-reconnect-headset','usb-reconnect-mouse','usb-reconnect-keyboard']){
+      const item=maintenanceCatalog.find(x=>x.kind===kind);
+      assert.deepEqual([item.executor,item.route,item.argument,item.confirmation,item.maxTargets,item.queueMinutes],
+                       ['service','batch','none','servicing',1,2]);
+    }
     assert.equal(maintenanceCatalog.find(x=>x.kind==='rgb-pc').argument,'rgb');
     assert.equal(maintenanceCatalog.find(x=>x.kind==='update-launcher-gog').executor,'service');
     assert.equal(maintenanceCatalog.find(x=>x.kind==='browser-firefox-normal').executor,'service');

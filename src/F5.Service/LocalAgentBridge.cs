@@ -70,6 +70,7 @@ internal static class LocalAgentBridge {
             }
             // Privileged local actions are limited to the current station and require an elevated Windows identity.
             if(request.Method=="LOCAL"){
+                if(MaintenanceJobs.UsbReconnect(request.Path)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
                 if(File.Exists(Path.Combine(Operations.Root,"migration.json"))){await LocalTransport.Write(pipe,new LocalAgentReply(409,null),ct);continue;}
                 bool elevated=false;try{pipe.RunAsClient(()=>{using var identity=WindowsIdentity.GetCurrent(true);elevated=identity!=null&&new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);});}catch{}
                 if(!elevated||request.Path==null||request.Id!=""||request.Token!=""||!Guid.TryParseExact(request.Body,"N",out _)||request.GuestToken!=null||request.Path=="restart-firmware"||!MaintenanceJobs.Privileged(request.Path)||!MaintenanceJobs.Valid(request.Path,null)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}

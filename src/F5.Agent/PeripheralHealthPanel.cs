@@ -46,7 +46,7 @@ internal sealed class PeripheralHealthPanel:UserControl {
     readonly PeripheralTestCounters counters=new();
     readonly Stopwatch clock=Stopwatch.StartNew();
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
-    readonly TextBlock stats=Label(""),audio=Label(""),hint=Label("Нажмите «Начать проверку», затем проверяйте клавиши и кнопки в тестовой области.");
+    readonly TextBlock stats=Label(""),audio=Label(""),headset=Label("Проверяем подключение наушников…"),hint=Label("Нажмите «Начать проверку», затем проверяйте клавиши и кнопки в тестовой области.");
     readonly Border surface;
     readonly PeripheralInputVisual visual=new();
     bool testing,reading,closed,readingHardware;
@@ -228,7 +228,8 @@ internal sealed class PeripheralHealthPanel:UserControl {
         root.Children.Add(new Expander{Header="Колесо и движение",Content=movement.View});
         root.Children.Add(new Expander{Header="Подробности HID / OpenRGB",Content=hardwarePanel});
         root.Children.Add(new Expander{Header="Счётчики локального теста",Content=new ScrollViewer{Content=stats,MaxHeight=150}});var audioPanel=new StackPanel{Spacing=8};audioPanel.Children.Add(Label("Аудио · состояние Windows и текущий пик сигнала"));
-        audioPanel.Children.Add(Btn("Проверить Mute и сигнал",()=>_ = ReadAudio()));audioPanel.Children.Add(audio);
+        audioPanel.Children.Add(headset);
+        audioPanel.Children.Add(Btn("Проверить подключение, Mute и сигнал",()=>_ = ReadAudio()));audioPanel.Children.Add(audio);
         audioPanel.Children.Add(Label("Снимите гарнитуру перед первым тестом, установите комфортную громкость вручную. Тихий тон 0,4 с воспроизводится через системный выход; не меняет громкость. Проверьте, что слышен только нужный канал."));
         var stereo=new WrapPanel();stereo.Children.Add(Btn("Левый канал",()=>_ = PlayChannel(true)));stereo.Children.Add(Btn("Правый канал",()=>_ = PlayChannel(false)));stereo.Children.Add(Btn("Слышен только нужный канал",()=>ConfirmChannel(true)));stereo.Children.Add(Btn("Не слышен / слышен неверно",()=>ConfirmChannel(false)));audioPanel.Children.Add(stereo);audioPanel.Children.Add(channels);audioPanel.Children.Add(coverage);
         audioPanel.Children.Add(Label("Пик не является измерением дБ SPL в помещении. Нулевой сигнал может означать тишину, Mute или неактивный поток. Физические переключатели, которые драйвер не сообщает Windows, не определяются. Прослушайте левый/правый каналы вручную."));
@@ -265,7 +266,7 @@ internal sealed class PeripheralHealthPanel:UserControl {
         RefreshReportPreview();
         Content=root;
         timer.Tick+=(_,_)=>{if(paused?.Invoke()==true)return;toggle.IsEnabled=!testing;if(!allowed()){Cancel();return;}visual.Update(counters,clock.ElapsedMilliseconds);RefreshReportPreview();coverage.Text="Выполнено локально: колесо вверх "+Done(wheelUpTest)+", вниз "+Done(wheelDownTest)+", движение "+Done(motionTest)+", удержание одной кнопки "+Done(holdTest)+", левый канал "+Heard(leftHeard)+", правый "+Heard(rightHeard)+". В заключении указывается переключатель, на котором повторился сбой.";if(holdArmed&&holdStarted>=0&&counters.IsHeld(holdControl)&&clock.ElapsedMilliseconds-holdStarted>=5000){hold.Text="5 секунд без зарегистрированного отпускания. Отпустите кнопку.";}stats.Text="Движение: "+moves+" событий · колесо ↑ "+up+" ↓ "+down+" ← "+left+" → "+right+"\n"+string.Join("\n",counters.Counts.OrderBy(x=>x.Key).Select(x=>KeyboardLegend.Caption(x.Key)+" · "+x.Value.Presses+" нажатий / "+x.Value.Releases+" отпусканий · быстрых повторов "+x.Value.RapidRepeats));};
-        AttachedToVisualTree+=(_,_)=>{if(!closed){timer.Start();_ = DetectKeyboard();}};
+        AttachedToVisualTree+=(_,_)=>{if(!closed){timer.Start();_ = DetectKeyboard();_ = ReadHeadset();}};
         DetachedFromVisualTree+=(_,_)=>Cancel();
     }
     void CancelHold(){if(holdArmed){hold.Text="Тест удержания прерван; повторите в тестовой области.";holdArmed=false;holdStarted=-1;}}
@@ -359,9 +360,16 @@ internal sealed class PeripheralHealthPanel:UserControl {
         }catch{if(!closed&&allowed())target.Text="Аппаратные сведения не подтверждены.";}
         finally{readingHardware=false;}
     }
+    async Task ReadHeadset(){
+        if(closed||!allowed())return;
+        var status=await Task.Run(GuestAudio.HeadsetStatus);
+        if(!closed&&allowed())headset.Text=status;
+    }
     async Task ReadAudio(){
         if(reading||closed||!allowed())return;reading=true;
         try{
+            await ReadHeadset();
+            if(closed||!allowed())return;
             var data=await Task.Run(()=>(Output:GuestAudio.Meter(false),Mic:GuestAudio.Meter(true)));
             if(closed||!allowed())return;
             string Describe(GuestAudio.MeterReading? r)=>r==null?"недоступно":(r.Muted?"MUTE включён":"MUTE выключен")+" · громкость "+r.Volume+"% · пик "+(r.Peak is {} p?(p*100).ToString("0.#")+"%":"неизвестен");

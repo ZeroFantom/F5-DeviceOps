@@ -6,7 +6,7 @@ import {WorkerStatus,workerReason} from './StationReadiness';
 import {DataTable} from './DataTable';
 import {Sections} from './Timeline';
 import {ActionLink} from './PanelCard';
-import {useState,type ReactNode} from 'react';
+import {useEffect,useState,type ReactNode} from 'react';
 import {useResource,date} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,Pagination} from './AdminUi';
@@ -17,27 +17,30 @@ import './StationSoftware.css';
 interface Component {key:string;state:string;version?:string|null;activity?:string|null;evidence?:string|null;installDrive?:string|null;installPath?:string|null}
 interface Assessment {key:string;state:string;label:string;available?:string|null;source?:string|null;sourceUrl?:string|null;stale:boolean}
 interface Game {name:string;launcher:string;drive?:string|null;productId?:string|null;buildVersion?:string|null}
-function LocalLaunchControls({games,pc,fresh,busy,open}:{
- games:Game[];pc:Station;fresh:boolean;busy:boolean;open:(kind:string)=>void;
+const [vodka,gta]=localLaunchers;
+const matchesLocal=(g:Game,entry:typeof localLaunchers[number])=>g.name===entry.name&&g.launcher===entry.launcher;
+const warmup='Агент сверит SHA-256 с локальным разрешением. Если кэш шейдеров не готов, прогрев займёт до 60 минут. При ошибке игра не запустится.';
+function LocalLaunchControls({games,pc,fresh,busy,open,gameOnly=false}:{
+ games:Game[];pc:Station;fresh:boolean;busy:boolean;open:(kind:string)=>void;gameOnly?:boolean;
 }){
- const [client,game]=localLaunchers.map(entry=>games.filter(g=>g.name===entry.name&&g.launcher===entry.launcher&&
-  (g.drive==='C:'||g.drive==='D:')));
- if(!client.length&&!game.length)return null;
+ const [client,game]=localLaunchers.map(entry=>games.filter(g=>matchesLocal(g,entry)));
+ if(!gameOnly&&!client.length&&!game.length)return null;
  const issue=localLaunchIssue(pc);
- return <section className="local-launchers" aria-label="Локальный запуск VODKA">
-  <h4>Локальный запуск</h4>
-  <small>Нужен установленный клиент VODKA. {localLaunchHelp}</small>
-  <small>Разрешение на запуск выдаётся на ПК через Setup Center → «Доверие к VODKA и GTA 6». Перед первым запуском игры агент подготовит шейдеры.</small>
-  {localLaunchers.map(entry=>{
+ return <section className="local-launchers" aria-label={gameOnly?'Локальная игра GTA 6':'Локальный запуск VODKA'}>
+  <h4>{gameOnly?'GTA 6 через VODKA':'Локальный запуск'}</h4>
+  <small>{gameOnly?warmup:'Нужен установленный клиент VODKA. '+localLaunchHelp}</small>
+  <small>Разрешение на запуск выдаётся на ПК через Setup Center → «Доверие к VODKA и GTA 6».</small>
+  {(gameOnly?[gta]:localLaunchers).map(entry=>{
    const isGame=entry.kind==='app-open-gta6',matches=isGame?game:client;
    const note=!fresh?'Обновите опись ПО':!matches.length?'Нет в описи':matches.length>1?'Найдено несколько копий':
+    !['C:','D:'].includes(matches[0].drive||'')?'Не подтверждён диск установки':
     isGame&&client.length>1?'Найдено несколько копий VODKA':
     isGame&&!client.some(c=>c.drive===matches[0].drive)?'На диске игры не найден VODKA':'';
    return <div key={entry.kind}>
-    <strong>{entry.label}</strong>
+    {!gameOnly&&<strong>{entry.label}</strong>}
     <small>{note||'Файлы обнаружены · '+matches[0].drive}</small>
-    <button type="button" className="secondary" aria-label={'Открыть '+entry.label}
-     disabled={busy||!!note||!!issue} onClick={()=>open(entry.kind)}><Play size={15} aria-hidden="true"/>Открыть</button>
+    <button type="button" className={gameOnly?undefined:'secondary'} aria-label={gameOnly?'Запустить GTA 6':'Открыть '+entry.label}
+     disabled={busy||!!note||!!issue} onClick={()=>open(entry.kind)}><Play size={15} aria-hidden="true"/>{gameOnly?'Запустить GTA 6':'Открыть'}</button>
    </div>;
   })}
   {issue&&<small role="status">{issue}</small>}
@@ -192,7 +195,7 @@ function ManualLauncherMaintenance({pc,launcher,...props}:PageProps&{pc:Station;
  <p>Сохраняется только последняя сверка. ПК остаётся доступным для других задач. Проверьте запуск до возвращения гостей.</p>
  </div>;
 }
-export function StationSoftware({pc,gameStatus,...props}:PageProps&{pc:Station&ScanSource;gameStatus?:ReactNode}){
+export function StationSoftware({pc,gameStatus,fleetFresh,...props}:PageProps&{pc:Station&ScanSource;gameStatus?:ReactNode;fleetFresh:boolean}){
  const path='/agents/'+encodeURIComponent(pc.id)+'/software',resource=useResource<SoftwareView>(path,props,15000),m=useMutation(props);
  const maintenance=useResource<GameMaintenance>('/agents/'+encodeURIComponent(pc.id)+'/game-maintenance',props,15000);
  const readiness=maintenance.error?null:maintenance.data;
@@ -206,7 +209,17 @@ export function StationSoftware({pc,gameStatus,...props}:PageProps&{pc:Station&S
  const fresh=!!sample&&age>=-60000&&age<=3600000;
  const components=sample?.components||[],launchers=[...(sample?.launchers||[]),...(sample?.additionalLaunchers||[])],games=sample?.games||[];
  const assessments=new Map((view?.assessments||[]).map(a=>[a.key,a]));
- const filtered=games.filter(g=>(filter==='all'||g.launcher===filter)&&[g.name,g.launcher,g.drive||'',g.productId||'',g.buildVersion||''].some(x=>x.toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru'))));
+ const search=query.trim().toLocaleLowerCase('ru');
+ const filtered=games.filter(g=>(filter==='all'||g.launcher===filter)&&[g.name,g.launcher,g.drive||'',g.productId||'',g.buildVersion||'',
+  matchesLocal(g,gta)?'GTA 6 GTA6 GTA VI Grand Theft Auto 6':''].some(x=>x.toLocaleLowerCase('ru').includes(search)));
+ const showGta=filtered.some(g=>matchesLocal(g,gta))||(!search&&filter==='all'&&games.some(g=>matchesLocal(g,vodka)));
+ // Keep the launch locked between the POST response and the first matching fleet update.
+ const [waitingGame,setWaitingGame]=useState('');
+ useEffect(()=>{
+  if(waitingGame&&pc.jobs.some(j=>j.id===waitingGame&&j.kind===gta.kind))setWaitingGame('');
+ },[waitingGame,pc.jobs]);
+ const localBusy=m.busy||!!waitingGame||!!gameStatus||scanStatus.busy||pc.jobs.some(j=>j.state==='queued'||j.state==='delivered');
+ const localProps={pc,games,fresh:fresh&&fleetFresh,busy:localBusy,open:(kind:string)=>void desktopApp(kind)};
  const size=12,current=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1));
  function clientLocated(c:Component){return fresh&&c.state==='installed'&&['C:','D:'].includes(c.installDrive||'');}
  function canUpdate(c:Component){return !workerReason(pc)&&pc.launcherWorkflowReady===true&&age<=180000&&clientLocated(c)&&!!c.version;}
@@ -243,10 +256,13 @@ export function StationSoftware({pc,gameStatus,...props}:PageProps&{pc:Station&S
  }
  async function desktopApp(kind:string){
   const label=appCommands.find(([,key])=>key===kind)?.[0];
-  if(!label||m.busy||!appReady(pc,kind)||!pc.online||!pc.serviceOnline||!(await askConfirm(label+' · '+pc.name+'\n'+appHelp(kind))))return;
+  if(localLaunchers.some(x=>x.kind===kind)&&(!fresh||!fleetFresh||localBusy))return;
+  const help=appHelp(kind)+(kind===gta.kind?'\n'+warmup:'');
+  if(!label||m.busy||!appReady(pc,kind)||!pc.online||!pc.serviceOnline||!(await askConfirm(label+' · '+pc.name+'\n'+help)))return;
   await m.run(async()=>{
    const [r]=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,confirmInstallation:kind.startsWith('app-refresh-')});
    if(r?.id!==pc.id||r.status!=='queued'||!r.jobId){m.setError('Команда не принята. Проверьте готовность станции и историю заданий.');return;}
+   if(kind===gta.kind)setWaitingGame(r.jobId);
    m.setNotice(label+' · команда поставлена в очередь. Результат появится в заданиях ПК.');
   });
  }
@@ -297,7 +313,7 @@ export function StationSoftware({pc,gameStatus,...props}:PageProps&{pc:Station&S
    {!pc.desktopAppsReady&&<div className="client-readiness" role="status" data-open={!!pc.launcherOpenReady}><Info size={16}/>{launcherStatus(pc)}</div>}
   {launchers.length?inventory(launchers,true):<p>Служба ещё не передала список лаунчеров.</p>}
    {gameStatus}
-   <LocalLaunchControls pc={pc} games={games} fresh={fresh} busy={m.busy||!!gameStatus} open={kind=>void desktopApp(kind)}/>
+   <LocalLaunchControls {...localProps}/>
    <details className="software-fold">
     <summary><ClipboardCheck size={17}/>Сверка версий<ChevronDown size={16}/></summary>
     <div className="client-review">
@@ -336,6 +352,7 @@ export function StationSoftware({pc,gameStatus,...props}:PageProps&{pc:Station&S
  </div>}
  {section==='Игры'&&<>
  <h3>Каталог обнаруженных игр</h3><div className="toolbar"><input aria-label="Поиск игры" placeholder="Название игры" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/><label>Источник<select value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="all">Все источники</option>{[...new Set(games.map(g=>g.launcher))].sort().map(l=><option key={l}>{l}</option>)}</select></label></div>
+ {showGta&&<LocalLaunchControls {...localProps} gameOnly/>}
  {!filtered.length?<p>Нет подходящих записей.</p>:<DataTable paged columns={["Игра", "Источник обнаружения", "Диск", "ID лаунчера", "Локальная сборка"]}>{filtered.slice(current*size,(current+1)*size).map((g,i)=><tr key={current*size+i}><td>{g.name}</td><td>{g.launcher}</td><td>{g.drive||'—'}</td><td>{g.productId||'—'}</td><td>{g.buildVersion||'Не определена'}</td></tr>)}</DataTable>}
  <Pagination total={filtered.length} page={current} size={size} onPage={setPage} label="Страницы каталога игр"/>
  </>}

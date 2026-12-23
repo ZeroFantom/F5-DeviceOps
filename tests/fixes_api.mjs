@@ -361,6 +361,54 @@ try{
  await call(s+'/jobs/'+diag.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock Windows health'});
  assert.equal((await call('admin/agents')).find(x=>x.id===pc.id).windowsHealthReady,true);
  console.log('PASS: Windows diagnostic capability and service-only delivery');
+ {
+  // Synthetic station only. A JSON heartbeat receives these jobs, no USB hardware is touched.
+  const approved={confirmServicing:true};
+  const poll=version=>call(s+'/heartbeat','POST',pc.serviceToken,{version});
+  const state=async id=>(await call('admin/agents')).find(x=>x.id===pc.id).jobs.find(j=>j.id===id).state;
+  await call('admin/jobs/batch','POST',key,batch('usb-reconnect-any',approved),400);
+  for(const kind of ['usb-reconnect-headset','usb-reconnect-mouse','usb-reconnect-keyboard']){
+   const request=batch(kind,approved);
+   for(const token of [pc.token,pc.serviceToken])await call('admin/jobs/batch','POST',token,request,401);
+   const foreign=await fetch(base+'/api/v1/admin/jobs/batch',{method:'POST',headers:{
+     Authorization:'Bearer '+key,'Content-Type':'application/json',Origin:'https://other.invalid'
+   },body:JSON.stringify(request)});
+   assert.equal(foreign.status,401);
+   await call('admin/agents/'+pc.id+'/jobs/'+kind,'POST',key,undefined,400);
+   await call(a+'/admin-pin/local-operation','POST',pc.token,{kind,requestId:'a'.repeat(32),session:'fixture'},400);
+   await call(s+'/local-job','POST',pc.serviceToken,{kind},400);
+   await call('admin/jobs/batch','POST',key,batch(kind),400);
+   for(const extra of [{confirmServicing:false},{agentIds:[pc.id,pc.id]},{color:'#112233'},{deviceId:'fixture'},
+                      {restartReason:'fixture'},{browserChanges:[{key:'chrome',state:'forced'}]}])
+    await call('admin/jobs/batch','POST',key,{...request,...extra},400);
+   await poll('1.1.33');
+   assert.equal((await enqueue(kind,approved)).status,'old-service');
+   await poll('1.1.34');
+   const stale=await enqueue(kind,approved);
+   assert.equal(stale.status,'queued');
+   assert.equal((await poll('1.1.33')).job,null);
+   assert.equal(await state(stale.jobId),'declined');
+   await poll('1.1.34');
+   const job=await enqueue(kind,approved);
+   assert.equal(job.status,'queued');
+   assert.equal((await enqueue(kind,approved)).status,'busy');
+   assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
+   const {job:usb}=await poll('1.1.34');
+   assert.equal(usb.id,job.jobId);
+   assert.equal(usb.kind,kind);
+   assert.equal(usb.origin,'admin-api');
+   assert.equal(usb.actor,'server-key');
+   assert.equal(usb.color,null);
+   assert.equal((await poll('1.1.33')).job,null);
+   assert.equal(await state(job.jobId),'delivered');
+   assert.equal((await poll('1.1.34')).job.id,job.jobId);
+   const result={state:'completed',summary:'Fixture USB only'};
+   await call(a+'/jobs/'+job.jobId+'/result','POST',pc.token,result,404);
+   await call(s+'/jobs/'+job.jobId+'/result','POST',pc.serviceToken,result);
+  }
+  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
+  console.log('PASS: USB confirmation, target and argument limits, audit, local denial and service version at dispatch');
+ }
  await call('admin/jobs/batch','POST',key,batch('fix-windows-sfc-repair'),400);
  await call('admin/jobs/batch','POST',key,{agentIds:[pc.id,pc.id],kind:'fix-windows-sfc-repair',confirmServicing:true},400);
  await call(s+'/local-job','POST',pc.serviceToken,{kind:'fix-windows-sfc-repair'},400);

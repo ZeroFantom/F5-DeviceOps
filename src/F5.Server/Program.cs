@@ -861,6 +861,11 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(req.Kind==BrowserModes.OverrideCommand?!BrowserModes.ValidChanges(req.BrowserChanges):req.BrowserChanges!=null)return Results.BadRequest(new {error="Некорректные режимы браузеров"});
     var descriptor=MaintenanceCommandCatalog.Find(req.Kind)!;
     if(req.AgentIds.Length>descriptor.MaxTargets)return Results.BadRequest(new{error="Превышено допустимое число ПК для команды."});
+    if(MaintenanceJobs.UsbReconnect(req.Kind)){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(!MaintenanceJobs.ConfirmedUsbReconnect(req))return Results.BadRequest(new{error="Подтвердите переподключение USB на одном ПК. Дополнительные параметры не допускаются."});
+        if(releases.Target(req.AgentIds[0])?.State=="applying")return Results.Conflict(new{error="На ПК применяется выпуск F5."});
+    }
     if(MaintenanceJobs.Servicing(req.Kind)&&(!req.ConfirmServicing||req.AgentIds.Length!=1))return Results.BadRequest(new {error="Выберите один ПК и подтвердите окно системного обслуживания."});
     if(MaintenanceJobs.Servicing(req.Kind)&&req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new {error="На ПК применяется релиз F5."});
     if(req.Kind==MaintenanceJobs.Faceit){
@@ -912,7 +917,7 @@ agent.AddEndpointFilter(async (context,next)=>{
 var stationTransfers=new StationTransfers(store,signals);stationTransfers.Map(agent,Bearer);
 RegisterOperational("station-transfer-cleanup", ct => stationTransfers.Cleanup(ct));
 var desktopLayouts=new DesktopLayouts(store,signals,database);desktopLayouts.Map(admin,agent,Bearer);
-static bool LocalKind(string? kind)=>kind!=null&&kind!=MaintenanceJobs.PreparationRecheck&&!MaintenanceJobs.GameNetwork(kind)&&
+static bool LocalKind(string? kind)=>kind!=null&&kind!=MaintenanceJobs.PreparationRecheck&&!MaintenanceJobs.GameNetwork(kind)&&!MaintenanceJobs.UsbReconnect(kind)&&
     !MaintenanceJobs.Servicing(kind)&&!MaintenanceJobs.PackageStage(kind)&&!MaintenanceJobs.NetworkFix(kind)&&!MaintenanceJobs.NetworkStop(kind)&&
     kind!="restart-firmware"&&MaintenanceJobs.Privileged(kind)&&MaintenanceJobs.Valid(kind,null);
 agent.MapPost("/admin-pin/local-operation",(HttpContext ctx,string id,LocalApproval req)=>{

@@ -24,8 +24,8 @@ internal static class KeyboardLayoutDetector {
         Descriptor? first=null;
         foreach(var item in report.Items){
             if(item.Kind!="keyboard")continue;
-            // Logitech Gaming Virtual Keyboard is also exposed by G HUB on mouse-only systems.
-            if(item is {Vendor:0x046D,Product:0xC232})continue;
+            // Some virtual paths lack a hardware ID but still expose the vendor/product descriptor.
+            if(item is {Vendor:0x046D,Product:0xC231 or 0xC232} or {Vendor:0x3554,Product:0xFA09})continue;
             var model=item.Model;
             if(model is {Length:>100}||model?.Any(char.IsControl)==true)return (Unknown,null);
             var text=Normalize(model);
@@ -124,6 +124,8 @@ internal static class KeyboardLayoutDetector {
         }
         var hyper=K("Gaming Keyboard",0x03F0,0x098F);
         var virtualKeyboard=K(null,0x046D,0xC232);
+        Expect(Tkl,hyper,K("2.4G Wireless Receiver",0x3554,0xFA09),K(null,0x046D,0xC231));
+        Expect(Unknown,K("Gaming Keyboard",0x258A,0x010C));
         Expect(Tkl,hyper,hyper,virtualKeyboard,K("Logitech G403 HERO Gaming Mouse"));
         Expect(Tkl,K("Logitech G PRO Gaming Keyboard"));
         Expect(Tkl,K("Ten-key-less RGB Keyboard"));

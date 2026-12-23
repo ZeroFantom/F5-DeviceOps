@@ -33,6 +33,21 @@ public static class PeripheralNames {
         var m=HardwareId.Match(value);
         return m.Success?(m.Groups[1].Value+":"+m.Groups[2].Value).ToUpperInvariant():null;
     }
+    // Exclude only verified secondary HID collections. A receiver can still be
+    // the mouse, and the primary interface of a composite keyboard still counts.
+    public static bool AuxiliaryHid(string? kind,string? instance){
+        var role=kind?.ToUpperInvariant();
+        if(role is not ("MOUSE" or "KEYBOARD" or "HIDCLASS")||instance is not {Length:>0 and <=1024})return false;
+        if(instance.StartsWith(@"\\?\HID#",StringComparison.OrdinalIgnoreCase))instance=instance[4..].Replace('#','\\');
+        if(!instance.StartsWith(@"HID\",StringComparison.OrdinalIgnoreCase)&&!instance.StartsWith(@"USB\",StringComparison.OrdinalIgnoreCase))return false;
+        var device=instance.Split('\\',3)[1];
+        var id=Id(device);
+        if(id is "046D:C231" or "046D:C232")return true;
+        if(role=="HIDCLASS")return false;
+        if(id=="3554:FA09")return role=="KEYBOARD";
+        return device.Split('&').Contains("MI_01",StringComparer.OrdinalIgnoreCase)&&
+            (id=="258A:010C"||id=="046D:C08F"&&role=="KEYBOARD");
+    }
     static bool Generic(string label)=>Regex.IsMatch(label,@"^(?:HID[- ]|USB (?:Composite|Input|Audio Device|Root Hub|PnP Sound Device)|Generic |Стандартн|Составное USB|Устройство (?:ввода USB|HID)|Клавиатура HID|USB-устройство|Корневой USB|HID$|Mouse$|Keyboard$|Мышь$|Клавиатура$)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     static string? Label(byte[] bytes,int size){
         var label=Encoding.Unicode.GetString(bytes,0,size).TrimEnd('\0').Trim();
@@ -126,6 +141,17 @@ public static class PeripheralNames {
         return Display(kind,fallback,product,id);
     }
     public static void SelfTest(){
+        if(!AuxiliaryHid("keyboard",@"HID\VID_3554&PID_FA09&MI_01&COL01\TEST")||
+           AuxiliaryHid("mouse",@"HID\VID_3554&PID_FA09&MI_00\TEST")||
+           !AuxiliaryHid("Keyboard",@"HID\VID_046D&PID_C08F&MI_01\TEST")||
+           AuxiliaryHid("Mouse",@"HID\VID_046D&PID_C08F&MI_00\TEST")||
+           !AuxiliaryHid("mouse",@"\\?\hid#vid_258a&pid_010c&mi_01&col02#test")||
+           !AuxiliaryHid("Keyboard",@"HID\VID_258A&PID_010C&MI_01\TEST")||
+           AuxiliaryHid("Keyboard",@"HID\VID_258A&PID_010C&MI_00\TEST")||
+           AuxiliaryHid("Keyboard",@"HID\VID_258A&PID_010C&MI_010\TEST")||
+           !AuxiliaryHid("Mouse",@"HID\VID_046D&PID_C231\TEST")||
+           !AuxiliaryHid("Keyboard",@"HID\VID_046D&PID_C232\TEST"))
+            throw new InvalidOperationException("Physical HID roles and secondary interfaces");
         var id=Id(@"HID\VID_046D&PID_C08b&MI_00\secret");
         if(id!="046D:C08B"||Display("Mouse","HID-compliant mouse","G502",id)!="Logitech G502"||
             Display("Keyboard","Клавиатура HID",null,id)!="Клавиатура HID · Logitech 046D:C08B"||

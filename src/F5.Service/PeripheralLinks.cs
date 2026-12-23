@@ -10,7 +10,8 @@ internal static class PeripheralLinks {
     const string Description="{a45c254e-df1c-4efd-8020-67d146a850e0},2";
     const string AdapterName="{b3f8fa53-0004-438e-9003-51a46e139bfc},6";
     const string AdapterInstance="{b3f8fa53-0004-438e-9003-51a46e139bfc},2";
-    readonly record struct Endpoint(int State,int? Form,string Name,string Adapter="");
+    readonly record struct Endpoint(int State,int? Form,string Name,string Adapter="",string Id="");
+    internal const string HeadsetLabel="Наушники · ";
     static readonly string[] Headphones=["headphone","headset","earbud","earphone","наушник","гарнитур","hyperx cloud","arctis","blackshark","razer kraken"];
     static readonly string[] Software=["virtual","виртуальн","steam streaming","remote audio","oculus virtual","sonar -","voicemeeter","vb-audio","nvidia broadcast"];
 
@@ -60,12 +61,29 @@ internal static class PeripheralLinks {
             using var properties=key.OpenSubKey("Properties")??throw new IOException("Missing audio endpoint properties");
             var label=string.Join(" ",properties.GetValue(Name),properties.GetValue(InterfaceName),
                 properties.GetValue(Description),properties.GetValue(AdapterName));
-            yield return new(state,properties.GetValue(Form) as int?,label,properties.GetValue(AdapterInstance) as string??"");
+            yield return new(state,properties.GetValue(Form) as int?,label,properties.GetValue(AdapterInstance) as string??"",endpoint);
         }
     }
     static (bool? Attached,bool Speakers) Headset(){
         try{return Classify(Endpoints("Render"),Endpoints("Capture"));}
         catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){return (null,false);}
+    }
+    static HashSet<string> HeadsetOutputs(IEnumerable<Endpoint> render,IEnumerable<Endpoint> capture){
+        return render.Where(d=>d.State==1&&Classify([d],capture).Attached==true)
+            .Select(d=>"{0.0.0.00000000}."+d.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+    internal static HashSet<string> HeadsetOutputs(){
+        try{return HeadsetOutputs(Endpoints("Render"),Endpoints("Capture"));}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){return [];}
+    }
+    internal static bool IsHeadsetOutput(HashSet<string> outputs,string id){
+        const string prefix=@"SWD\MMDEVAPI\";
+        return outputs.Contains(id.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)?id[prefix.Length..]:id);
+    }
+    internal static HashSet<string> UsbHeadsetInterfaces(){
+        var capture=Endpoints("Capture").ToArray();
+        return Endpoints("Render").Where(d=>d.State==1&&d.Adapter.StartsWith(@"{1}.USB\VID_",StringComparison.OrdinalIgnoreCase)&&
+            Classify([d],capture).Attached==true).Select(d=>d.Adapter[4..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
     internal static PeripheralSignal Read(IEnumerable<PeripheralObservation> physical){
         var audio=Headset();
@@ -86,6 +104,10 @@ internal static class PeripheralLinks {
         var speaker=new Endpoint(1,1,"Динамики USB Audio Device",usb);
         var microphone=new Endpoint(1,4,"Микрофон USB Audio Device",usb);
         var stale=new Endpoint(0x10000008,3,"Realtek HD Audio 2nd output");
+        var outputs=HeadsetOutputs([speaker with{Id="{ABC}"},stale],[microphone]);
+        if(outputs.Count!=1||!IsHeadsetOutput(outputs,@"SWD\MMDEVAPI\{0.0.0.00000000}.{abc}")||
+            !IsHeadsetOutput(outputs,"{0.0.0.00000000}.{ABC}")||IsHeadsetOutput(outputs,"{0.0.1.00000000}.{ABC}"))
+            throw new Exception("PnP and Core Audio headset endpoint matching");
         if(Classify([stale,speaker],[microphone with{Adapter=usb.ToLowerInvariant()}])!=(true,false)||
            Classify([stale,speaker])!=(null,true)||Classify([],[microphone])!=(false,false)||
            Classify([speaker with{State=0x10000001}],[microphone])!=(false,false)||
