@@ -20,7 +20,7 @@ static class Maintenance {
     static readonly string Journal=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","maintenance-jobs");
     /// <summary>Выполняет разрешённую RGB-операцию после сохранения маркера и возвращает прежний результат при повторной доставке.</summary>
     public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null,Func<bool>? cancelRequested=null,Func<bool>? allowMsiUi=null,CancellationToken ct=default) {
-        if((j.Kind is not ("rgb-pc" or "rgb-mouse")&&!MaintenanceJobs.MsiColor(j.Kind)&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
+        if((j.Kind is not ("rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board)&&!MaintenanceJobs.MsiColor(j.Kind)&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
         return await DurableJobJournal.Run(Journal,j.Id,async () =>
         {
             if(cancelRequested?.Invoke()==true)return F5.AgentInternal.AgentJobControl.Cancelled();
@@ -28,10 +28,8 @@ static class Maintenance {
             try {
                 if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; команда не выполнена.");
                 string summary=j.Kind switch {
-                    var target when MaintenanceJobs.MsiColor(target)&&allowMsiUi!=null=>
-                        await F5.AgentInternal.LightingSetup.BoardColor(j.Color!,()=>permitted?.Invoke()==true&&allowMsiUi(),"MSI Center.",target),
-                    "rgb-pc" when allowMsiUi!=null=>
-                        await F5.AgentInternal.LightingSetup.BoardColor(j.Color!,()=>permitted?.Invoke()==true&&allowMsiUi(),"MSI Center."),
+                    var target when (MaintenanceJobs.MsiColor(target)||target is "rgb-pc" or OpenRgbMachine.Command or OpenRgbMachine.Board)&&allowMsiUi!=null=>
+                        await PcLighting.Apply(target,j.Color!,()=>permitted?.Invoke()==true&&allowMsiUi(),ct),
                     "rgb-pc"=>throw new InvalidOperationException("Для MSI Center нужен свободный рабочий стол."),
                     "rgb-mouse"=>await Lighting.ApplyMouse(j.Color!,permitted,ct:ct),
                     "rgb-signal-on"=>await F5.AgentInternal.RgbLocal.Signal("on",0,permitted),
@@ -40,8 +38,8 @@ static class Maintenance {
                     _=>throw new InvalidOperationException("Неизвестная операция")
                 };
                 result=new("completed",summary);
-            } catch(OperationCanceledException) when(j.Kind=="rgb-mouse"&&cancelRequested?.Invoke()==true){
-                return AgentJobControl.Cancelled("Команда подсветки мыши отменена. Дальнейшие попытки остановлены.");
+            } catch(OperationCanceledException) when(cancelRequested?.Invoke()==true){
+                return AgentJobControl.Cancelled("Команда подсветки отменена. Дальнейшие попытки остановлены.");
             } catch(Exception e){result=new("failed",e.Message.Length>4000?e.Message[..4000]:e.Message);}
             return result;
         },beforeClaim:()=>cancelRequested?.Invoke()==true?F5.AgentInternal.AgentJobControl.Cancelled():null);

@@ -68,8 +68,9 @@ internal sealed class DesktopShell:IDisposable {
 
     // Use Explorer's desktop view, not a new elevated Shell.Application instance.
     // Callers supply only a verified executable or a built-in publisher URL.
-    internal static bool OpenAsDesktopUser(string target,Func<bool> allowed,bool ghubTray=false){
+    internal static bool OpenAsDesktopUser(string target,Func<bool> allowed,bool ghubTray=false,bool openRgbTray=false){
         if(!Available||!allowed())return false;
+        if(openRgbTray&&(ghubTray||!string.Equals(target,OpenRgbMachine.Exe,StringComparison.OrdinalIgnoreCase)))return false;
         if(ghubTray&&!string.Equals(target,LightingSetup.InstalledExecutable(hub:true),StringComparison.OrdinalIgnoreCase))return false;
         object? windows=null,desktop=null,document=null,shell=null;
         try{
@@ -81,8 +82,8 @@ internal sealed class DesktopShell:IDisposable {
             document=((dynamic)desktop).Document;
             shell=((dynamic)document).Application;
             if(!allowed()||!Automation.Program.DesktopReady())return false;
-            ((dynamic)shell).ShellExecute(target,ghubTray?GHubMouse.BackgroundArgument:"",
-                Path.IsPathFullyQualified(target)?Path.GetDirectoryName(target):Environment.SystemDirectory,"open",ghubTray?0:1);
+            ((dynamic)shell).ShellExecute(target,ghubTray?GHubMouse.BackgroundArgument:openRgbTray?OpenRgbProfile.Arguments:"",
+                Path.IsPathFullyQualified(target)?Path.GetDirectoryName(target):Environment.SystemDirectory,"open",ghubTray||openRgbTray?0:1);
             return true;
         }catch{return false;}
         finally{

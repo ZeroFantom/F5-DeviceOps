@@ -49,7 +49,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         var keepAlive=new CabinetKeepAlive(u);
         var cabinetMonitoring=keepAlive.Run(log,stoppingToken);
 
-        Task? sdkCheck=null;
+        Task? sdkCheck=null,lightingPackage=null;
         int maintenanceActive=0;
         var addressReports=new StationAddressReports(cfg.Id,Post,log,stoppingToken);
         var networkMonitoring=ServiceBackgroundTasks.MonitorNetwork(network,publicHttp,addressReports.Updated,()=>Volatile.Read(ref maintenanceActive)==0,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
@@ -129,6 +129,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 // Includes first enrollment and signed updates performed by an older Updater.
                 // Keep vendor downloads out of the installation and heartbeat critical paths.
                 if(sdkCheck==null&&!migrationPaused&&u.Scheme=="https"&&!cfg.AllowInsecureLab){
+                    lightingPackage=Task.Run(()=>OpenRgbPackage.Prepare(code=>journal.Add(code),log,stoppingToken));
                     sdkCheck=Task.Run(async()=>{
                         try{
                             var result=await RgbSdkProvisioning.PrepareMachine(stoppingToken);
@@ -218,6 +219,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         session.Cancel();
         if(sshRepair!=null)await sshRepair;
         operationGate?.Dispose();
+        if(lightingPackage!=null)await lightingPackage;
         await localBridge;
         await monitoring;
         await restartMonitoring;

@@ -846,7 +846,7 @@ admin.MapGet("/jobs/catalog",()=>Results.Ok(MaintenanceCommandCatalog.List()));
 admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(req.Kind==MaintenanceJobs.PreparationRecheck)return Results.BadRequest(new{error="Используйте отдельную проверку выбранной станции"});
     if(req.Kind==MaintenanceJobs.BrowserRollback)return Results.BadRequest(new{error="Используйте отдельную операцию отката"});
-    if(MaintenanceJobs.MsiColor(req.Kind)&&!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+    if((MaintenanceJobs.MsiColor(req.Kind)||OpenRgbMachine.ColorJob(req.Kind))&&!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
     if(MaintenanceJobs.SignalRgb(req.Kind))return Results.BadRequest(new {error="Используйте отдельную подтверждаемую операцию SignalRGB."});
     if (!MaintenanceJobs.Valid(req.Kind, req.Color) || req.AgentIds is null || req.AgentIds.Length is < 1 or > 100 || req.AgentIds.Any(id => !Guid.TryParseExact(id,"N",out _))) return Results.BadRequest(new { error="Некорректная команда или список ПК (1–100)." });
     if(req.Kind==BrowserModes.OverrideCommand?!BrowserModes.ValidChanges(req.BrowserChanges):req.BrowserChanges!=null)return Results.BadRequest(new {error="Некорректные режимы браузеров"});

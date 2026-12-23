@@ -67,7 +67,7 @@ internal sealed partial class LocalWindow {
         color.TextChanged+=(_,_)=>{if(MaintenanceJobs.Valid("rgb-pc",color.Text)){var c=Color.Parse(color.Text!);if(c!=picker.Color)picker.Color=c;preview.Background=Brush.Parse(color.Text!);}};
         var colorRow=new Grid{ColumnDefinitions=new ColumnDefinitions("Auto,*"),ColumnSpacing=12};colorRow.Children.Add(picker);Grid.SetColumn(color,1);colorRow.Children.Add(color);
         var targets=new WrapPanel();
-        foreach(var (kind,name) in new[]{("rgb-pc","К ПК · Mystic Light"),("rgb-mouse","К мыши · G HUB")})
+        foreach(var (kind,name) in new[]{("rgb-pc","К ПК · Mystic Light"),(OpenRgbMachine.Command,"К ПК · OpenRGB"),("rgb-mouse","К мыши · G HUB")})
             targets.Children.Add(Btn(name,()=>Local("Применяем подсветку",async()=>{
                 if(active!=null||serviceJob!=null)throw new InvalidOperationException("Дождитесь завершения задания");
                 var selected=color.Text;var epoch=lockEpoch;
@@ -102,7 +102,7 @@ internal sealed partial class LocalWindow {
         open.Children.Add(Btn("Найти устройства",()=>Local("OpenRGB SDK",async()=>{
             if(active!=null||serviceJob!=null)throw new InvalidOperationException("ПК занят");
             sdkList=[];sdkDevices.ItemsSource=null;sdkEpoch=lockEpoch;
-            var found=await OpenRgbSdk.List();if(!Unlocked||sdkEpoch!=lockEpoch)return;sdkList=found;sdkAt=DateTimeOffset.UtcNow;
+            var found=await OpenRgbSdk.List();if(OpenRgbProfile.Owned())found=found.Where(d=>OpenRgbSdk.PcTarget(d,"all")).ToArray();if(!Unlocked||sdkEpoch!=lockEpoch)return;sdkList=found;sdkAt=DateTimeOffset.UtcNow;
             sdkDevices.ItemsSource=found.Select((d,i)=>$"{i+1}. {d.Public.Name} · {d.Public.Leds} LED · {d.Public.Mode}").ToArray();sdkDevices.SelectedIndex=-1;
             detail.Text=found.Length==0?"SDK доступен; устройств нет":"Выберите устройство из "+found.Length;
         })));
@@ -115,11 +115,11 @@ internal sealed partial class LocalWindow {
         }),true));
         rgb.Children.Add(NeonUi.AdaptiveGrid(350,NeonUi.Section("SignalRGB",signal),NeonUi.Section("OpenRGB",open)));
         var recovery=new StackPanel{Spacing=10,Children={
-            Label("Автоматически перезапускать ранее работавший контроллер при сбое.",13,Muted)}};
-        var recoveryChoice=new ComboBox{ItemsSource=new[]{"Logitech G HUB","OpenRGB"},SelectedIndex=0,MinWidth=200};recovery.Children.Add(recoveryChoice);var rememberRecovery=new CheckBox{Content="Сохранить разрешение между сеансами Windows и перезапусками агента"};recovery.Children.Add(rememberRecovery);
+            Label("Перезапускать G HUB в трее после сбоя. Автозапуск OpenRGB определяется выбором подсветки ПК.",13,Muted)}};
+        var rememberRecovery=new CheckBox{Content="Сохранить разрешение между сеансами Windows и перезапусками агента"};recovery.Children.Add(rememberRecovery);
         recovery.Children.Add(Btn("Разрешить автовосстановление",()=>Local("RGB Watchdog",async()=>{
             if(active!=null||serviceJob!=null)throw new InvalidOperationException("ПК занят");
-            var epoch=lockEpoch;var remember=rememberRecovery.IsChecked==true;var key=recoveryChoice.SelectedIndex==0?"ghub":"openrgb";
+            var epoch=lockEpoch;var remember=rememberRecovery.IsChecked==true;const string key="ghub";
             var approved=await Task.Run(()=>RgbRecovery.Approve(key));
             if(!Unlocked||epoch!=lockEpoch)throw new InvalidOperationException("PIN-сеанс завершён");
             rgbRecovery.Arm(approved,remember);rgbRecoveryLabel.Text="Watchdog: "+key+(remember?" · сохранено":" · разрешён до блокировки PIN");rgbWatch=null;

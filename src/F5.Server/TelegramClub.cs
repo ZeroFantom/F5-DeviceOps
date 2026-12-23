@@ -93,7 +93,7 @@ sealed class TelegramClub
     }
     public record EmployeeUpdate(Employee[] Employees);
     public record LocalBinding(long TelegramId,bool Confirm);
-    static readonly string[] AllPermissions=["software","hardware","events","network-traffic","network-limit","process-view","process-close","job-notifications","guest-tickets","wake-pc","device-test","inventory","agent-fullscreen","restart-pc","restart-firmware","rgb-pc","rgb-mouse","rgb-msi-board","rgb-msi-dram","rgb-msi-both","rgb-setup-ghub","browser-normal","browser-private","browser-no-private","fix-browser-privacy","fix-apex-diagnose","fix-windows-diagnose","fix-boot-diagnose","fix-storage-health","fix-windows-chkdsk-read","fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair","fix-apex-network","fix-apex-network-restart","fix-apex-warp","fix-network-stage-zapret","update-software-scan","update-nvidia-check","update-nvidia-driver","update-nvidia-app","update-ghub","update-steam","launcher-review-steam","launcher-review-epic","launcher-review-riot","launcher-review-battlenet","launcher-review-tlauncher","software-review-msi","software-review-warp","software-review-fixnet"];
+    static readonly string[] AllPermissions=["software","hardware","events","network-traffic","network-limit","process-view","process-close","job-notifications","guest-tickets","wake-pc","device-test","inventory","agent-fullscreen","restart-pc","restart-firmware","rgb-pc","rgb-mouse","rgb-openrgb-pc","rgb-msi-board","rgb-msi-dram","rgb-msi-both","rgb-setup-ghub","browser-normal","browser-private","browser-no-private","fix-browser-privacy","fix-apex-diagnose","fix-windows-diagnose","fix-boot-diagnose","fix-storage-health","fix-windows-chkdsk-read","fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair","fix-apex-network","fix-apex-network-restart","fix-apex-warp","fix-network-stage-zapret","update-software-scan","update-nvidia-check","update-nvidia-driver","update-nvidia-app","update-ghub","update-steam","launcher-review-steam","launcher-review-epic","launcher-review-riot","launcher-review-battlenet","launcher-review-tlauncher","software-review-msi","software-review-warp","software-review-fixnet"];
     static Employee Administrator(long id,string name="")=>new(id,name,"admin",AllPermissions);
     static Employee[] Employees(Saved s)=>(s.Employees??s.UserIds.Select(id=>Administrator(id)).ToArray()).Select(e=>Administrator(e.UserId,e.Name)).ToArray();
     static bool Allowed(Employee e,string permission)=>e.Role=="admin"&&AllPermissions.Contains(permission,StringComparer.Ordinal);
@@ -632,13 +632,19 @@ sealed class TelegramClub
                                            accounts.FindTelegram(viewer)?.Id==card.Account&&Employees(club).Any(e=>e.UserId==viewer&&(kind=="pair"?Allowed(e,"rgb-msi-board")&&Allowed(e,"rgb-mouse"):Allowed(e,kind)))&&
                                            store.Views().Any(x=>x.Id==card.Station&&x.Club.Equals(club.Club,StringComparison.OrdinalIgnoreCase))&&
                                            releases?.Target(card.Station)?.State!="applying"){
-                                            if(kind is "pair" or "rgb-msi-board" or "rgb-mouse"){
+                                            if(kind is "pair" or "rgb-msi-board" or "rgb-mouse" or "rgb-openrgb-pc"){
                                                 var targets=scope switch{"g"=>card.Group,"a"=>card.All,"p"=>[card.Station],_=>Array.Empty<string>()};
                                                 var live=store.Views().Where(x=>x.Club.Equals(club.Club,StringComparison.OrdinalIgnoreCase)).Select(x=>x.Id).ToHashSet();
                                                 if(targets.Length>0&&targets.All(live.Contains)){
                                                     var ready=targets.Where(id=>releases?.Target(id)?.State!="applying").ToArray();
                                                     int accepted=0;
                                                     foreach(var ids in ready.Chunk(100)){
+                                                        if(kind==OpenRgbMachine.Command){
+                                                            var batch=new BatchJob(ids,kind,hex);
+                                                            accepted+=store.Batch(batch,"telegram",card.Account).Count(item=>
+                                                                JsonSerializer.SerializeToElement(item).GetProperty("status").GetString()=="queued");
+                                                            continue;
+                                                        }
                                                         var policy=new StationPolicyRequest(true,ids,PcColor:kind=="rgb-mouse"?null:hex,MouseColor:kind=="rgb-msi-board"?null:hex);
                                                         if(policy.Steps() is {} steps)accepted+=store.AssignPolicies(ids,steps,card.Account,telegram:true).Count(x=>x.Status=="accepted");
                                                     }

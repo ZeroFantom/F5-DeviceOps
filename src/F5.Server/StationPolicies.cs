@@ -61,8 +61,8 @@ sealed partial class Store {
         station.Policy?.Status(station,DateTimeOffset.UtcNow).Any(s=>
             s.State is "waiting" or "queued" or "delivered" && (filter==null||filter(s.Kind)))==true;
 
-    static bool PendingConflict(AgentRecord station,string kind)=>(kind is "rgb-pc" or "rgb-mouse"||MaintenanceJobs.MsiColor(kind))
-        ? PolicyPending(station,k=>k==kind||k=="rgb-pc"&&MaintenanceJobs.MsiColor(kind))
+    static bool PendingConflict(AgentRecord station,string kind)=>(kind is "rgb-pc" or "rgb-mouse"||MaintenanceJobs.MsiColor(kind)||OpenRgbMachine.ColorJob(kind))
+        ? PolicyPending(station,k=>k==kind||k=="rgb-pc"&&(MaintenanceJobs.MsiColor(kind)||OpenRgbMachine.ColorJob(kind)))
         : (BrowserModes.Command(kind)||kind is "browser-normal" or "browser-private" or "browser-no-private" or
             "fix-browser-privacy" or MaintenanceJobs.BrowserRollback)&&PolicyPending(station,BrowserModes.Command);
 
@@ -131,7 +131,8 @@ sealed partial class Store {
         else{
             // A policy targets the board, never the independent DRAM zone.
             var kind=step.Kind=="rgb-pc"&&!LinuxStation(a)&&a.Snapshot?.AgentVersion==ReleaseVersion.Current&&
-                a.Snapshot.Rgb?.SetupAvailable==true?MaintenanceJobs.MsiBoard:step.Kind;
+                a.Snapshot.Rgb?.SetupAvailable==true?
+                (a.Snapshot.Rgb.PcLighting?.Mode=="openrgb"?OpenRgbMachine.Board:MaintenanceJobs.MsiBoard):step.Kind;
             var job=new Job(Guid.NewGuid().ToString("N"),kind,now,Color:step.Color,Origin:plan.Telegram?"telegram":"admin-api",Actor:plan.Actor);
             a.Jobs.Add(job);
             TrimJobs(a.Jobs);

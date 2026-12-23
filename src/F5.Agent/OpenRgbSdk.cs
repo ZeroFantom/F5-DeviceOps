@@ -5,11 +5,11 @@ using System.Security.Cryptography;
 using System.Text;
 using F5.Shared;
 namespace F5.AgentInternal;
-internal static class OpenRgbSdk {
+internal static partial class OpenRgbSdk {
     const uint Protocol=4;
     static readonly byte[] SessionKey=RandomNumberGenerator.GetBytes(32);
     internal static string Target(string identity)=>Convert.ToHexString(HMACSHA256.HashData(SessionKey,Encoding.UTF8.GetBytes(identity)));
-    internal sealed record Device(int Index,string Identity,OpenRgbDevice Public,uint[] Colors,string? Firmware=null,string? SerialCandidate=null);
+    internal sealed record Device(int Index,string Identity,OpenRgbDevice Public,uint[] Colors,string? Firmware=null,string? SerialCandidate=null,bool CanSelectDirect=false);
     static string Safe(string s)=>new string(s.Where(c=>!char.IsControl(c)).Take(160).ToArray());
     static uint U32(byte[] a,int i=0)=>BinaryPrimitives.ReadUInt32LittleEndian(a.AsSpan(i,4));
     static byte[] Word(uint n){var b=new byte[4];BinaryPrimitives.WriteUInt32LittleEndian(b,n);return b;}
@@ -39,10 +39,14 @@ internal static class OpenRgbSdk {
         using var r=new BinaryReader(new MemoryStream(data));
         if(r.ReadUInt32()!=data.Length)throw new InvalidDataException("OpenRGB: размер описания");
         int type=r.ReadInt32();string name=Str(r),vendor=Str(r);_=Str(r);string firmware=Str(r);string serial=Str(r),location=Str(r);
-        int modes=Count(r,128),active=r.ReadInt32();string mode="";bool direct=false;
+        int modes=Count(r,128),active=r.ReadInt32();string mode="";bool direct=false;int directModes=0;bool selectable=false;
         for(int i=0;i<modes;i++){
             string m=Str(r);_=r.ReadUInt32();uint flags=r.ReadUInt32();Skip(r,36);uint colorMode=r.ReadUInt32();Skip(r,4*Count(r,4096));
-            if(i==active){mode=m;direct=m.Equals("Direct",StringComparison.OrdinalIgnoreCase)&&(flags&(1u<<5))!=0&&colorMode==1;}
+            bool isDirect=m.Equals("Direct",StringComparison.OrdinalIgnoreCase);
+            bool supported=isDirect&&(flags&((1u<<5)|(1u<<9)))==(1u<<5)&&colorMode==1;
+            if(isDirect)directModes++;
+            if(supported)selectable=true;
+            if(i==active){mode=m;direct=supported;}
         }
         int zones=Count(r,64);var zoneNames=new string[zones];for(int i=0;i<zones;i++){zoneNames[i]=Safe(Str(r));Skip(r,16);Skip(r,r.ReadUInt16());int segments=Count(r,256);for(int j=0;j<segments;j++){_=Str(r);Skip(r,12);}}
         int leds=Count(r,4096);for(int i=0;i<leds;i++){_=Str(r);Skip(r,4);}
@@ -50,7 +54,8 @@ internal static class OpenRgbSdk {
         if(r.BaseStream.Position!=r.BaseStream.Length)throw new InvalidDataException("OpenRGB: неожиданный формат описания");
         // Identity is local only; include stable SDK identifiers but never send them to F5 Server.
         var id=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(new{type,name,vendor,serial,location,leds}))));
-        return new(index,id,new(Safe(name),Safe(vendor),type,leds,Safe(mode),zoneNames,direct&&leds>0&&leds==colors),values,Safe(firmware),PeripheralDescriptorProbe.Fingerprint("openrgb",vendor,name,serial));
+        return new(index,id,new(Safe(name),Safe(vendor),type,leds,Safe(mode),zoneNames,direct&&leds>0&&leds==colors),values,Safe(firmware),PeripheralDescriptorProbe.Fingerprint("openrgb",vendor,name,serial),
+            selectable&&directModes==1&&active>=0&&active<modes&&leds>0&&leds==colors);
     }
     internal static async Task<string> ApplyRemote(string? payload,Func<bool> permitted){
         if(!OpenRgbCommand.Decode(payload,out var target,out var color)||!permitted()||!RgbLocal.OpenRgbExclusive())throw new InvalidOperationException("OpenRGB: требуется актуальное разрешение и отсутствие конфликтов");
@@ -58,8 +63,8 @@ internal static class OpenRgbSdk {
         if(matches.Length!=1||!matches[0].Public.Direct||!permitted())throw new InvalidOperationException("OpenRGB: выбранное устройство больше не подтверждено; обновите список");
         return await Apply(matches[0],color,permitted);
     }
-    internal static async Task<Device[]> List(){
-        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(4));using var tcp=new TcpClient(AddressFamily.InterNetwork);await tcp.ConnectAsync(IPAddress.Loopback,6742,timeout.Token);
+    internal static async Task<Device[]> List(CancellationToken cancellation=default){
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancellation);timeout.CancelAfter(TimeSpan.FromSeconds(4));using var tcp=new TcpClient(AddressFamily.InterNetwork);await tcp.ConnectAsync(IPAddress.Loopback,6742,timeout.Token);
         using var s=tcp.GetStream();await Init(s,timeout.Token);return await Enumerate(s,timeout.Token);
     }
     static byte[] ColorPacket(int leds,uint rgb){
@@ -67,7 +72,7 @@ internal static class OpenRgbSdk {
         var b=new byte[6+4*leds];BinaryPrimitives.WriteUInt32LittleEndian(b,(uint)b.Length);BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(4),(ushort)leds);for(int i=0;i<leds;i++)BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(6+4*i),rgb);return b;
     }
     internal static async Task<string> Apply(Device chosen,string hex,Func<bool> permitted){
-        if(!System.Text.RegularExpressions.Regex.IsMatch(hex,@"\A#[0-9a-fA-F]{6}\z")||!chosen.Public.Direct||!permitted()||!RgbLocal.OpenRgbExclusive())throw new InvalidOperationException("OpenRGB: требуется Direct Mode, PIN и отсутствие других контроллеров");
+        if(!System.Text.RegularExpressions.Regex.IsMatch(hex,@"\A#[0-9a-fA-F]{6}\z")||!chosen.Public.Direct||OpenRgbProfile.Owned()&&!PcTarget(chosen,"all")||!permitted()||!RgbLocal.OpenRgbExclusive())throw new InvalidOperationException("OpenRGB: требуется Direct Mode, PIN и отсутствие других контроллеров");
         uint x=Convert.ToUInt32(hex[1..],16);uint rgb=((x>>16)&255)|(x&0xff00)|((x&255)<<16);
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(8));var ct=timeout.Token;using var tcp=new TcpClient(AddressFamily.InterNetwork);await tcp.ConnectAsync(IPAddress.Loopback,6742,ct);using var s=tcp.GetStream();await Init(s,ct);
         return await WriteAndVerify(s,chosen,rgb,hex,()=>permitted()&&RgbLocal.OpenRgbExclusive()&&tcp.Available==0,ct);
@@ -139,6 +144,7 @@ internal static class OpenRgbSdk {
         bool rejected=false;try{Parse(0,data[..^1]);}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("OpenRGB truncated packet accepted");
         var token=Target(d.Identity);if(!OpenRgbCommand.Decode(token+":#112233",out var key,out var color)||key!=token||color!="#112233"||Target("different")==token||OpenRgbCommand.Decode(token+":#123",out _,out _))throw new Exception("OpenRGB target contract");
         WireSelfTest(data,d).GetAwaiter().GetResult();
+        PcSelfTest(data,d).GetAwaiter().GetResult();
         Console.WriteLine("PASS: OpenRGB protocol 4 descriptor, color packet and opaque target");
     }
 }

@@ -1,0 +1,41 @@
+using System.Security.Cryptography;
+
+namespace F5.Shared;
+
+// Fixed, versioned station installation. The local service is the only writer.
+// A station job can only carry a colour. No URLs, executable paths or arguments.
+public static class OpenRgbMachine {
+    public const string Command="rgb-openrgb-pc";
+    public const string Board="rgb-openrgb-board";
+    public static bool PcType(int type)=>type is 0 or 1 or 2 or 3 or 4 or 14 or 15;
+    public static bool ColorJob(string? kind)=>kind is Command or Board;
+    public static bool PcWritten(string? kind,string summary)=>kind==Board||kind==Command&&summary.StartsWith("OpenRGB · ПК",StringComparison.Ordinal);
+    public static bool RamWritten(string? kind,string summary)=>kind==Command&&(summary.StartsWith("OpenRGB · ПК и DRAM ·",StringComparison.Ordinal)||summary.StartsWith("OpenRGB · DRAM ·",StringComparison.Ordinal));
+    public const string ExeHash="E26AE71162795A8ABCFB90C05C1572A00BA06CA63B886ACA57392A0138963B1E";
+    public static string Root=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-RGB");
+    public static string Folder=>Path.Combine(Root,"OpenRGB-1.1-x64");
+    public static string Exe=>Path.Combine(Folder,"OpenRGB.exe");
+    public static string PausedFile=>Path.Combine(Root,"rgb-stopped-msi.json");
+    public static string StatusFile=>Path.Combine(Root,"package-state.txt");
+    public static bool Installed(){
+        try{
+            LauncherWorkflow.RequireOrdinaryFile(Exe);
+            using var file=File.OpenRead(Exe);
+            return Convert.ToHexString(SHA256.HashData(file))==ExeHash;
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException){return false;}
+    }
+    public static string Status(){
+        try{
+            if(new FileInfo(StatusFile) is {Exists:true,Length:<=64}){
+                var value=File.ReadAllText(StatusFile);
+                if(value is "ready" or "reboot" or "driver" or "failed")return value;
+            }
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+        return "preparing";
+    }
+    public static bool Valid(PcLightingReport? report)=>report==null||
+        report.Mode is "msi" or "openrgb"&&report.Package is "ready" or "reboot" or "driver" or "failed" or "preparing";
+    public static bool IsSwitch(LocalAgentRequest r)=>r.Method=="RGB"&&r.Path is "msi" or "openrgb"&&r.Id==""&&r.Token==""&&
+        r.Body==null&&r.GuestToken==null&&r.WorkerAvailable==null&&r.WorkerDeclined==null&&!r.AppsSupported&&r.AppResult==null&&r.AppsStatus==null;
+}
+public record PcLightingReport(string Mode,string Package);

@@ -83,6 +83,11 @@ react=(p/'src/F5.Web/src/StationsPanel.tsx').read_text(encoding='utf-8-sig')
 html=(p/'src/F5.Server/wwwroot/index.html').read_text(encoding='utf-8-sig')
 entries=react.split('const commands=[',1)[1].split('] as const;',1)[0]
 main_ids=re.findall(r"\['[^']+','([^']+)'\]",entries)
+# Windows OpenRGB commands share the PC colour picker in the primary panel.
+lighting=react.split('const lightingOptions=[',1)[1].split('];',1)[0]
+rgb_windows=re.findall(r"value:'(rgb-openrgb-[^']+)'",lighting)
+assert set(rgb_windows)=={'rgb-openrgb-pc','rgb-openrgb-board'}
+main_ids.extend(rgb_windows)
 legacy_ids=re.findall(r'<option value="([^"]+)">',html.split('id="operation">',1)[1].split('</select>',1)[0])
 scopes={f'browser-{scope}-{mode}' for scope in ('all','edge','yandex','firefox','chrome') for mode in ('force','normal')}
 assert len(main_ids)==len(set(main_ids)) and len(legacy_ids)==len(set(legacy_ids))

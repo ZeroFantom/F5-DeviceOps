@@ -388,8 +388,8 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
-                    if payload['kind'] in ('rgb-pc','rgb-msi-board'): assert payload['color']=='#38d6ff'
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    if payload['kind'] in ('rgb-pc','rgb-msi-board','rgb-openrgb-pc'): assert payload['color']=='#38d6ff'
                     if payload['kind'] in ('update-rgb-sdk','fix-faceit-ac'): assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
                     if payload['kind']=='browser-overrides':
@@ -639,6 +639,18 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='MSI Center · Материнская плата · MB',exact=True).click()
             expect(page.get_by_role('button',name='MSI Center · Материнская плата · MB',exact=True)).to_be_enabled()
             assert commands.pop()['kind']=='rgb-msi-board'
+            station['snapshot']['rgb']['pcLighting']={'mode':'msi','package':'ready'}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(lighting.get_by_text('OpenRGB и PawnIO готовы')).to_be_visible(timeout=10000)
+            lighting.get_by_role('combobox',name=re.compile('Контроллер и зона')).click()
+            page.get_by_role('option',name='OpenRGB · весь ПК').click()
+            lighting.get_by_role('button',name='OpenRGB · весь ПК',exact=True).click()
+            expect(lighting.get_by_role('button',name='OpenRGB · весь ПК',exact=True)).to_be_enabled()
+            assert commands.pop()['kind']=='rgb-openrgb-pc'
+            station['snapshot']['rgb']['pcLighting']={'mode':'openrgb','package':'ready'}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(lighting.get_by_text('Автозапуск · OpenRGB')).to_be_visible(timeout=10000)
+            expect(lighting.get_by_role('button',name='Мышь · G HUB')).to_be_enabled()
             msi_process['state']='observed'
             station['snapshot']['rgb']['at']=(datetime.now(timezone.utc)-timedelta(minutes=20)).isoformat()
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")

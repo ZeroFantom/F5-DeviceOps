@@ -12,7 +12,8 @@ internal static class RgbRuntime {
         Timeout=TimeSpan.FromSeconds(60),MaxResponseContentBufferSize=Size
     };
     static bool Matches(Stream stream)=>stream.Length==Size&&Convert.ToHexString(SHA256.HashData(stream)).Equals(Sha256,StringComparison.OrdinalIgnoreCase);
-    static async Task VerifyPublisher(string file){
+    internal static async Task VerifyPublisher(string file,string publisher,CancellationToken cancel){
+        if(publisher is not ("Microsoft Corporation" or "namazso.eu"))throw new InvalidOperationException();
         var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){
             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Environment.SystemDirectory
         };
@@ -21,16 +22,18 @@ internal static class RgbRuntime {
             $s=Get-AuthenticodeSignature -LiteralPath $env:F5_RUNTIME_FILE
             if($s.Status -ne 'Valid' -or -not $s.SignerCertificate){exit 1}
             $name=$s.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false)
-            if($name -cne 'Microsoft Corporation'){exit 2}
+            if($name -cne $env:F5_RUNTIME_SIGNER){exit 2}
             exit 0
             """;
         foreach(var arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-Command",verify})info.ArgumentList.Add(arg);
         info.Environment["F5_RUNTIME_FILE"]=file;
+        info.Environment["F5_RUNTIME_SIGNER"]=publisher;
         using var verifier=Process.Start(info)??throw new IOException("SDK: проверка подписи Microsoft недоступна.");
-        using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromMinutes(1));
         try{await verifier.WaitForExitAsync(timeout.Token);}
-        catch(OperationCanceledException){verifier.Kill();throw new IOException("SDK: истекло время проверки подписи Microsoft.");}
-        if(verifier.ExitCode!=0)throw new IOException("SDK: Windows не подтвердила подпись Microsoft. Установка Visual C++ отменена.");
+        catch(OperationCanceledException){verifier.Kill();cancel.ThrowIfCancellationRequested();throw new IOException("SDK: истекло время проверки подписи Microsoft.");}
+        if(verifier.ExitCode!=0)throw new IOException($"Windows не подтвердила подпись {publisher}. Установка отменена.");
     }
     static string Result(int code,bool ready){
         if(code==3010)return "Visual C++ запросил перезагрузку. Запланируйте её вручную и проверьте SDK.";
@@ -56,7 +59,7 @@ internal static class RgbRuntime {
             LauncherWorkflow.RequireOrdinaryFile(file);
             using var locked=File.OpenRead(file);
             if(!Matches(locked))throw new IOException("SDK: не совпал SHA-256 дистрибутива Microsoft. Установка отменена.");
-            await VerifyPublisher(file);
+            await VerifyPublisher(file,"Microsoft Corporation",cancel);
             if(!RgbSdkProvisioning.RuntimeMissing("ghub"))return "Visual C++ уже доступен.";
             var info=new ProcessStartInfo(file){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=directory};
             foreach(var arg in new[]{"/install","/quiet","/norestart"})info.ArgumentList.Add(arg);

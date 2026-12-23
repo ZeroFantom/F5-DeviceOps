@@ -21,7 +21,8 @@ internal sealed class AgentJobControl : IDisposable {
         if(!stop.IsCancellationRequested&&(poll.CancelJobId==id||poll.Job is {CancelRequested:true} j&&j.Id==id))stop.Cancel();
     }
     internal static string OutcomeEvent(string kind,string state)=>
-        kind=="rgb-mouse"&&state=="failed"?EventCodes.MouseLightingFailed:"job-"+state;
+        kind=="rgb-mouse"&&state=="failed"?EventCodes.MouseLightingFailed:
+        OpenRgbMachine.ColorJob(kind)&&state=="failed"?"rgb-switch-failed":"job-"+state;
     internal static JobResult Cancelled(string message="Задание отменено до запуска.")=>new("cancelled",message);
     public void Dispose()=>stop.Dispose();
 }
@@ -66,7 +67,7 @@ internal sealed partial class LocalWindow {
         try{
             if(control.Requested){
                 // If this is a retry of an already committed RGB job the journal wins.
-                if(job.Kind is "rgb-pc" or "rgb-mouse"||MaintenanceJobs.MsiColor(job.Kind)||MaintenanceJobs.SignalRgb(job.Kind))
+                if(job.Kind is "rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board||MaintenanceJobs.MsiColor(job.Kind)||MaintenanceJobs.SignalRgb(job.Kind))
                     return await Maintenance.Run(job,()=>false,()=>control.Requested);
                 return AgentJobControl.Cancelled();
             }
@@ -76,7 +77,7 @@ internal sealed partial class LocalWindow {
                 if(job.Origin is not ("admin-api" or "telegram")||job.Color!=null)return new("declined","Настройка доступна только администратору.");
                 bool Allowed()=>LightingPermission(()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen&&
                     DateTimeOffset.UtcNow<job.Created.AddMinutes(3));
-                var outcome=await Task.Run(()=>LightingSetup.Run(job.Kind,Allowed,control.Token));
+                var outcome=await Task.Run(()=>job.Kind=="rgb-setup-msi"?PcLighting.MsiSettings(Allowed,control.Token):LightingSetup.Run(job.Kind,Allowed,control.Token));
                 if(outcome.State=="completed"){
                     if(job.Kind=="rgb-setup-ghub")HubStatus("ready",TimeSpan.FromMinutes(10));
                     checkColorsAfter=default;
@@ -97,7 +98,7 @@ internal sealed partial class LocalWindow {
             var applied=await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
                 ()=>LightingPermission(()=>RemoteJob(job)&&job.Origin is ("admin-api" or "telegram")&&
                     !localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen),control.Token));
-            if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse")){
+            if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board)){
                 try{SavedLights().Remember(job,applied.Summary);}
                 catch(Exception e){WriteLog("RGB · "+e.Message);journal.Add("rgb-storage-failed",job.Id);}
             }

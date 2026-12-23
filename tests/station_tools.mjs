@@ -280,6 +280,28 @@ try{
  await hubSettings('waiting');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'waiting');
  await hubSettings('applied');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'applied');
  console.log('PASS: G HUB preference state, changed report without process scan, invalid and future state rejection');
+ const pcReport=(mode='msi',pkg='ready',status=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.1.32',maintenanceAllowed:true,
+    rgb:{...rgb,setupAvailable:true,pcLighting:{mode,package:pkg}}},adminSession:a.session,pinProtection:true,stationTools:true},status);
+ const openRgb={agentIds:[a.id],kind:'rgb-openrgb-pc',color:'#F58911'};
+ const offerOpen=async payload=>(await call('admin/jobs/batch','POST',key,payload))[0].status;
+ assert.equal(await offerOpen(openRgb),'old-agent');
+ await pcReport('unrecognised','ready',400);
+ await pcReport('msi','preparing');
+ assert.equal(await offerOpen(openRgb),'not-ready');
+ await pcReport();
+ await call('admin/jobs/batch','POST',key,{...openRgb,color:'blue'},400);
+ assert.equal(await offerOpen(openRgb),'queued');
+ const rgbOffer=(await pcReport()).job;
+ assert.deepEqual([rgbOffer.origin,rgbOffer.kind,rgbOffer.color],['admin-api',openRgb.kind,openRgb.color]);
+ await call('agent/'+a.id+'/jobs/'+rgbOffer.id+'/result','POST',a.token,{state:'completed',summary:'OpenRGB · ПК и DRAM · #F58911.'});
+ const both=(await pcReport('openrgb')).desiredRgb;
+ assert.deepEqual([both.pc,both.dram],[openRgb.color,openRgb.color]);
+ assert.equal(await offerOpen({...openRgb,kind:'rgb-openrgb-board',color:'#00A0FF'}),'queued');
+ const single=(await pcReport('openrgb')).job;
+ await call('agent/'+a.id+'/jobs/'+single.id+'/result','POST',a.token,{state:'completed',summary:'OpenRGB · ПК · #00A0FF.'});
+ const scoped=(await pcReport('openrgb')).desiredRgb;
+ assert.deepEqual([scoped.pc,scoped.dram],['#00A0FF',openRgb.color]);
+ console.log('PASS: managed OpenRGB capability, startup mode and independent board/DRAM persistence');
  const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.1.32',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
  await lampReport(false);
  assert.equal((await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'rgb-setup-msi'}))[0].status,'old-agent');

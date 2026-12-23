@@ -27,7 +27,7 @@ internal static partial class GHubMouse {
         finally{foreach(var p in agents)p.Dispose();}
     }
 
-    static ProcessStartInfo TrayStart(string exe){
+    internal static ProcessStartInfo TrayStart(string exe){
         var info=new ProcessStartInfo(exe){
             UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,
             WorkingDirectory=Path.GetDirectoryName(exe)!

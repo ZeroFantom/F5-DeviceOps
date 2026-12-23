@@ -7,7 +7,7 @@ internal static class TelegramWidgets {
     internal sealed record Station(string Name,bool Agent,bool Service,string? Id=null);
     internal static bool LightingAction(string kind,string hex)=>
         kind=="pair"?F5.Shared.MaintenanceJobs.Valid("rgb-mouse",hex):
-        (F5.Shared.MaintenanceJobs.MsiColor(kind)||kind is "rgb-mouse" or "rgb-setup-ghub" or "update-ghub")&&
+        (F5.Shared.MaintenanceJobs.MsiColor(kind)||kind is "rgb-openrgb-pc" or "rgb-mouse" or "rgb-setup-ghub" or "update-ghub")&&
         F5.Shared.MaintenanceJobs.Valid(kind,hex==""?null:hex);
     internal sealed record NotificationSummary(int Health,int Equipment,int Guest);
     internal static int NotificationCode(bool enabled,bool recipient)=>!enabled?0:recipient?2:1;
@@ -86,7 +86,7 @@ function card(r,line){
  const query=q=>TelegramWidget.request(q).then(a=>JSON.parse(a.result));
  query('pc:'+r.id).then(d=>{
  if(!d.nonce)throw Error();
- box.innerHTML='<strong></strong><p></p><select aria-label="Действие"><option value="pair">Плата и мышь</option><option value="rgb-msi-both">MSI · плата и память</option><option value="rgb-msi-board">MSI · плата</option><option value="rgb-msi-dram">MSI · память</option><option value="rgb-mouse">G HUB · цвет мыши</option><option value="rgb-setup-ghub">G HUB · настройки по умолчанию</option><option value="update-ghub">G HUB · обновить</option></select><select aria-label="Получатели"></select><div class="nav"><input type="color" aria-label="Цвет" value="#00a0ff"><button>Далее</button></div><p></p>';
+ box.innerHTML='<strong></strong><p></p><select aria-label="Действие"><option value="pair">Плата и мышь</option><option value="rgb-msi-both">MSI · плата и память</option><option value="rgb-msi-board">Плата · текущий контроллер</option><option value="rgb-openrgb-pc">OpenRGB · весь ПК</option><option value="rgb-msi-dram">MSI · память</option><option value="rgb-mouse">G HUB · цвет мыши</option><option value="rgb-setup-ghub">G HUB · настройки по умолчанию</option><option value="update-ghub">G HUB · обновить</option></select><select aria-label="Получатели"></select><div class="nav"><input type="color" aria-label="Цвет" value="#00a0ff"><button>Далее</button></div><p></p>';
  const [title,info,op,s,c,b,n]=box.querySelectorAll('strong,p,select,input,button');
  title.textContent=r.name;
  s.add(new Option(r.name,'p'));
@@ -94,11 +94,11 @@ function card(r,line){
  s.add(new Option('Все ПК · '+d.total,'a'));
  info.textContent='Последний отчёт · SSH '+(d.ssh||'—')+' · AI '+(d.ai||'—');
  let request;
- s.onchange=op.onchange=c.oninput=()=>{request=null;s.hidden=!['pair','rgb-msi-board','rgb-mouse'].includes(op.value);if(s.hidden)s.value='p';c.hidden=['rgb-setup-ghub','update-ghub'].includes(op.value);b.textContent='Далее';n.textContent=''};
+ s.onchange=op.onchange=c.oninput=()=>{request=null;s.hidden=!['pair','rgb-msi-board','rgb-mouse','rgb-openrgb-pc'].includes(op.value);if(s.hidden)s.value='p';c.hidden=['rgb-setup-ghub','update-ghub'].includes(op.value);b.textContent='Далее';n.textContent=''};
  b.onclick=async()=>{
  if(!request){
  request='run:'+d.nonce+':'+s.value+':'+op.value+':'+(c.hidden?'':c.value);
- n.textContent=s.selectedOptions[0].text+' · '+op.selectedOptions[0].text+(c.hidden?'':' '+c.value)+(op.value==='rgb-mouse'?'':' · Откроется окно на ПК');
+ n.textContent=s.selectedOptions[0].text+' · '+op.selectedOptions[0].text+(c.hidden?'':' '+c.value)+(op.value==='rgb-mouse'?'':op.value==='rgb-openrgb-pc'?' · MSI Center закроется, OpenRGB запустится в трее':' · Может открыться окно на ПК');
  b.textContent='Подтвердить';return}
  b.disabled=s.disabled=op.disabled=c.disabled=true;
  try{const a=await query(request);n.textContent=a.error||({queued:'В очереди',busy:'ПК занят',offline:'Нет связи','old-agent':'Обновите Agent','service-offline':'Служба недоступна'})[a.status]||a.status||'Команда недоступна'}
@@ -113,7 +113,7 @@ $('mode').addEventListener('click',()=>navigate(releaseMode?'fleet':'releases'))
 </script>
 """;
     internal static void SelfTest(){
-        if(!LightingAction("rgb-msi-both","#00A0FF")||!LightingAction("rgb-setup-ghub","")||!LightingAction("update-ghub","")||
+        if(!LightingAction("rgb-openrgb-pc","#FF6000")||LightingAction("rgb-openrgb-pc","")||!LightingAction("rgb-msi-both","#00A0FF")||!LightingAction("rgb-setup-ghub","")||!LightingAction("update-ghub","")||
            LightingAction("restart-pc","")||LightingAction("rgb-mouse","")||LightingAction("update-ghub","#00A0FF"))throw new Exception("Widget lighting contract");
         var bytes=Encoding.UTF8.GetBytes(Html);using var compressed=new MemoryStream();using(var z=new ZLibStream(compressed,CompressionLevel.SmallestSize,true))z.Write(bytes);
         if(bytes.Length>32768||compressed.Length>4096||Html.Contains("fetch(")||Html.Contains("https://"))throw new InvalidOperationException("Widget HTML transport contract");
