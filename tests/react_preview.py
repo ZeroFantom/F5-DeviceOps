@@ -691,7 +691,9 @@ with tempfile.TemporaryDirectory() as temp:
                         zapret=False,warp=True,fixnet=False)
             domestic=dict(publicIp='203.0.113.74',countryCode='RU',country='Russia',region='Moscow',vpn=None,
                           zapret=True,warp=False,fixnet=True)
-            fixtures['admin/agents']=[{**station,'networkBadges':abroad,'serverHost':True},
+            links={'at':now,'devices':[{'kind':kind,'since':now,'connected':state} for kind,state in
+                    [('mouse',False),('keyboard',True),('monitor',False),('headset',None)]]}
+            fixtures['admin/agents']=[{**station,'networkBadges':abroad,'serverHost':True,'peripheralLinks':links},
                 {**station,'id':'d'*32,'name':'LAB-04','networkBadges':domestic},
                 {**station,'id':'c'*32,'name':'LAB-Unknown','networkBadges':None}]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -701,10 +703,21 @@ with tempfile.TemporaryDirectory() as temp:
             for view in ('Карточки','Список'):
                 page.get_by_role('group',name='Вид парка').get_by_role('button',name=view,exact=True).click()
                 expect(marked_pc.locator('.network-tag')).to_have_text(['DE','VPN','WARP'])
+                expect(marked_pc.locator('.missing-links')).to_have_text('Мышь · Монитор')
                 expect(marked_pc.locator('.station-server-badge')).to_have_text('Сервер')
                 expect(page.locator('.fleet-tile .station-server-badge')).to_have_count(1)
                 expect(marked_pc.locator('[data-network=warp]')).to_have_attribute('title',re.compile('Подключён адаптер Cloudflare WARP'))
                 expect(page.locator('.network-tag[data-network=foreign]')).to_have_count(1)
+            missing_filter=page.get_by_role('button',name='Отключены устройства · 1 ПК',exact=True)
+            missing_filter.click()
+            expect(page.locator('.fleet-tile')).to_have_count(1)
+            missing_filter.click()
+            expect(page.locator('.fleet-tile')).to_have_count(3)
+            marked_pc.click()
+            page.get_by_role('tab',name='Устройства',exact=True).click()
+            expect(page.locator('.link-status[data-state=missing]')).to_have_count(2)
+            expect(page.locator('.link-status[data-state=unknown]')).to_contain_text('Наушники')
+            page.get_by_role('button',name='Закрыть',exact=True).click()
             for tag in ('Вне России','VPN','WARP'):
                 network_filters.get_by_role('button',name=tag,exact=True).click()
                 expect(page.locator('.fleet-tile')).to_have_count(1)

@@ -458,6 +458,25 @@ try{
     assert.equal(reset.wear[0].count,null);assert.equal(reset.wear[0].generation,1);assert.equal(reset.maintenance.at(-1).previousCount,12000000);
     const latest=await call('admin/peripheral-assets/maintenance','POST',key,{...maintenance,revision:8,count:25});
     assert.equal(latest.wear[0].count,25);
+    await service(a);
+    const links=async()=> (await call('admin/agents')).find(x=>x.id===a.id).peripheralLinks;
+    assert.equal(await links(),null);
+    const time=Date.now();
+    const update=(offset,connections,devices=[])=>call(pnpPath,'POST',a.serviceToken,{at:new Date(time+offset).toISOString(),devices,connections},204);
+    const all={mouse:true,keyboard:true,monitor:true,headset:true};
+    const screen={...pnp,kind:'monitor',name:'Display',instance:'f'.repeat(64)};
+    await update(1,all,[screen,pnp]);
+    assert.ok((await links()).devices.every(x=>x.connected));
+    await update(2,{...all,monitor:false,mouse:false,headset:null,genericSpeakers:true});
+    const missing=(await links()).devices.filter(x=>x.connected===false);
+    assert.deepEqual(missing.map(x=>x.kind),['mouse','monitor','headset']);
+    assert.ok(missing.every(x=>Date.parse(x.since)>0));
+    await update(3,{...all,keyboard:false},[screen,pnp]);
+    assert.deepEqual((await links()).devices.filter(x=>!x.connected).map(x=>x.kind),['keyboard']);
+    await update(4,all,[screen,pnp]);
+    assert.ok((await links()).devices.every(x=>x.connected));
+    console.log('PASS: fleet peripheral link status, older service, multiple disconnects and reconnect');
+
 
     }
     const gaming={version:1,game:'cs2',width:1280,height:960,hz:240,scaling:'stretch',dpi:800,pollingRate:1000,pointerSpeed:10,sensitivity:1};

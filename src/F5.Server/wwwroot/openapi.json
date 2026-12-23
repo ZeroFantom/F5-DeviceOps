@@ -32273,6 +32273,55 @@
             "type": "boolean",
             "default": false,
             "description": "Для текущего внешнего IP подтверждена Россия (country_code=RU). Требуются сетевой отчёт не старше 45 секунд и геоданные моложе 12 часов. Без подтверждения запуск Zapret запрещён, остановка доступна."
+          },
+          "peripheralLinks": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Только для свежего отчёта подключённой службы. Список статусов с началом текущего наблюдения.",
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "devices": {
+                "type": "array",
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "mouse",
+                        "keyboard",
+                        "monitor",
+                        "headset"
+                      ]
+                    },
+                    "connected": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "since": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "since"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "at",
+              "devices"
+            ]
           }
         },
         "required": [
@@ -35934,7 +35983,8 @@
             "enum": [
               "mouse",
               "keyboard",
-              "audio-endpoint"
+              "audio-endpoint",
+              "monitor"
             ]
           },
           "name": {
@@ -35969,6 +36019,42 @@
             "maxItems": 128,
             "items": {
               "$ref": "#/components/schemas/PeripheralObservation"
+            }
+          },
+          "connections": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Текущее подключение устройств по данным Windows. null означает отсутствие достоверных данных.",
+            "properties": {
+              "mouse": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "keyboard": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "monitor": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "headset": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "genericSpeakers": {
+                "type": "boolean"
+              }
             }
           }
         },

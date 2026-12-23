@@ -196,12 +196,14 @@ sealed class HardwareStore(Database database) {
     }
     internal AgentView[] WithHealth(AgentView[] agents){
         if(agents.Length==0)return agents;
+        var links=new Dictionary<string,PeripheralLinkReport>(StringComparer.Ordinal);
         var latest=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);var peripheral=new Dictionary<string,PeripheralBaseline>(StringComparer.Ordinal);var components=new Dictionary<string,ComponentBaseline>(StringComparer.Ordinal);var confirmations=new Dictionary<string,PeripheralConfirmation.State>(StringComparer.Ordinal);var now=DateTimeOffset.UtcNow;
         using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
         foreach(var chunk in agents.Chunk(100)){
             var args=chunk.Select((a,i)=>(Name:"$id"+i,Value:(object?)a.Id)).ToArray();
             using var cmd=Database.Command(c,t,"SELECT id,payload FROM hardware_latest WHERE id IN ("+string.Join(",",args.Select(x=>x.Name))+")",args);
             using(var r=cmd.ExecuteReader())while(r.Read())latest[r.GetString(0)]=Database.Decode<HardwareReading>(r.GetString(1));
+            PeripheralPresenceStore.ReadLinks(c,t,chunk,now,links);
             var keys=chunk.SelectMany(a=>new[]{BaselineKey(a.Id),ComponentKey(a.Id),PeripheralConfirmation.Key(a.Id)}).Select((k,i)=>(Name:"$key"+i,Value:(object?)k)).ToArray();
             using var baselineCmd=Database.Command(c,t,"SELECT id,payload FROM settings WHERE id IN ("+string.Join(",",keys.Select(x=>x.Name))+")",keys);
             using var b=baselineCmd.ExecuteReader();while(b.Read()){
@@ -217,7 +219,7 @@ sealed class HardwareStore(Database database) {
             peripheral.TryGetValue(BaselineKey(a.Id),out var pb);components.TryGetValue(ComponentKey(a.Id),out var cb);
             var p=PeripheralConfirmation.Project(Compare(pb,inv,now),confirmations.GetValueOrDefault(PeripheralConfirmation.Key(a.Id)));var m=ComponentInventory.Compare(cb,reading,a.ServiceOnline,now);
             EquipmentCategory[] categories=[new("peripheral",p.State),..ComponentInventory.Keys.Select(k=>new EquipmentCategory(k,m.Categories.FirstOrDefault(x=>x.Key==k)?.State??"not-configured"))];
-            return a with{Health=new(h.Score,h.Coverage,h.State,reading?.At),Equipment=Summarize(categories)};
+            return a with{Health=new(h.Score,h.Coverage,h.State,reading?.At),Equipment=Summarize(categories),PeripheralLinks=links.GetValueOrDefault(a.Id)};
         }).ToArray();
     }
     internal static EquipmentSummary Summarize(EquipmentCategory[] categories){
