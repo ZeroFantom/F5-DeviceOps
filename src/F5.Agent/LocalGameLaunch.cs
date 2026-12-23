@@ -120,7 +120,7 @@ internal static class LocalGameLaunch {
         var dir=Directory.CreateTempSubdirectory("f5-game-policy-");
         try{
             string Fixture(string name){var path=Path.Combine(dir.FullName,name);File.WriteAllText(path,"fixture");return path;}
-            var entry=new LocalGameFiles.Installation(Fixture("launcher"),Fixture("engine"),Fixture("game"));
+            var entry=new LocalGameFiles.Installation(Fixture("launcher.exe"),Fixture("engine.exe"),Fixture("game.exe"));
             string Read(){using var f=new VerifiedFiles(entry);return f.Digest;}
             var first=Read();
             if(first!=Read())throw new InvalidOperationException("Inconsistent game identity");
