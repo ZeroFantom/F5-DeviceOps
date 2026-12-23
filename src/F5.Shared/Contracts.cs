@@ -57,7 +57,11 @@ public static class DeviceTests
     public static readonly string[] Urls = ["https://checkdevice.online/ru/audio/headphones/", "https://checkdevice.online/ru/mic/", "https://checkdevice.online/ru/keyboard/", "https://checkdevice.online/ru/mouse/"];
 }
 
-public record BatchJob(string[] AgentIds, string Kind, string? Color = null, bool ConfirmRestart = false, bool ConfirmInstallation = false, bool ConfirmNetwork = false, bool ConfirmServicing = false, bool UrgentRestart=false,string? RestartReason=null,bool SilentRestart=false,BrowserChange[]? BrowserChanges=null);
+public record BatchJob(string[] AgentIds, string Kind, string? Color = null, bool ConfirmRestart = false, bool ConfirmInstallation = false, bool ConfirmNetwork = false, bool ConfirmServicing = false, bool UrgentRestart=false,string? RestartReason=null,bool SilentRestart=false,BrowserChange[]? BrowserChanges=null){
+    // For USB, reject even unrecognized arguments such as a caller-supplied device path.
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public Dictionary<string,System.Text.Json.JsonElement>? Extra {get;init;}
+}
 public static class MaintenanceJobs {
     public static bool SupportsFullscreen(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && n.Minor==9 && n.Build>=2;
     public static bool SupportsSoftwareRefresh(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=9);
@@ -65,6 +69,10 @@ public static class MaintenanceJobs {
     public static bool SupportsSteamUpdate(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 && n.Build>=3);
     public static bool NeedsAutomation(string kind) => CentralAssets.KindValid(kind);
     public static bool Restart(string? kind)=>kind is "restart-pc" or "restart-firmware";
+    public static bool UsbReconnect(string? kind)=>kind is "usb-reconnect-headset" or "usb-reconnect-mouse" or "usb-reconnect-keyboard";
+    public static bool ConfirmedUsbReconnect(BatchJob request)=>UsbReconnect(request.Kind)&&request is {
+        AgentIds.Length:1,ConfirmServicing:true,Color:null,BrowserChanges:null,RestartReason:null,
+        SilentRestart:false,UrgentRestart:false,Extra:null or {Count:0}};
     public static bool ZapretNetworkFix(string? kind)=>kind is "fix-apex-network" or "fix-apex-network-restart";
     public static bool WarpFix(string? kind)=>kind=="fix-apex-warp";
     public static bool StartsZapret(string? kind)=>kind is "fix-apex-network" or "fix-apex-network-restart" or "fix-apex-warp"||DesktopApps.Media(kind);
@@ -80,7 +88,7 @@ public static class MaintenanceJobs {
     public const string Faceit="fix-faceit-ac";
     public const string PreparationRecheck="preparation-recheck";
     public static bool Fix(string? kind)=>kind==BrowserRollback||GameNetwork(kind)||BootHealth(kind)||StorageHealth(kind)||Servicing(kind)||WindowsHealth(kind)||NetworkFix(kind)||PackageStage(kind)||kind is "fix-browser-privacy" or "fix-apex-diagnose";
-    public static bool Privileged(string kind) => kind==Faceit || NetworkStop(kind) || DesktopApps.Valid(kind) || kind==PreparationRecheck || Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
+    public static bool Privileged(string kind) => kind==Faceit || UsbReconnect(kind) || NetworkStop(kind) || DesktopApps.Valid(kind) || kind==PreparationRecheck || Restart(kind) || Fix(kind) || kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
     public const string MsiBoard="rgb-msi-board",MsiRam="rgb-msi-dram",MsiBoth="rgb-msi-both";
     public static bool MsiColor(string? kind)=>kind is MsiBoard or MsiRam or MsiBoth;
     public static bool LightingSetup(string? kind)=>kind is "rgb-setup-ghub" or "rgb-setup-msi";
@@ -91,7 +99,7 @@ public static class MaintenanceJobs {
 public static class ReleaseVersion {
     public static string Current => typeof(ReleaseVersion).Assembly.GetName().Version!.ToString(3);
     // Only the explicitly reviewed stable release is added; future versions require review.
-    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3" or "1.1.4" or "1.1.5" or "1.1.6" or "1.1.7" or "1.1.8" or "1.1.9" or "1.1.10" or "1.1.11" or "1.1.12" or "1.1.13" or "1.1.14" or "1.1.15" or "1.1.16" or "1.1.17" or "1.1.18" or "1.1.19" or "1.1.20" or "1.1.21" or "1.1.22" or "1.1.23" or "1.1.24" or "1.1.25" or "1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33";
+    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3" or "1.1.4" or "1.1.5" or "1.1.6" or "1.1.7" or "1.1.8" or "1.1.9" or "1.1.10" or "1.1.11" or "1.1.12" or "1.1.13" or "1.1.14" or "1.1.15" or "1.1.16" or "1.1.17" or "1.1.18" or "1.1.19" or "1.1.20" or "1.1.21" or "1.1.22" or "1.1.23" or "1.1.24" or "1.1.25" or "1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34";
     public static bool ServiceCompatible(string? v)=>StableV1(v)||v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
     // Package protocol 1 is independent of the runtime API capability whitelist.
     // Canonical 1.x.y releases use the same signed manifest contract; a new major

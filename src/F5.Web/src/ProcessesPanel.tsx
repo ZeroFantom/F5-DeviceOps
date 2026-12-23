@@ -7,7 +7,22 @@ import type {PageProps} from './TelemetryUi';
 import './processes.css';
 
 interface Process {pid:number;name:string;startedUtcTicks:string;memoryBytes:number;canClose:boolean}
-interface StartupItem {id:string;name:string;source:'run'|'folder';enabled:boolean|null}
+interface StartupItem {id:string;name:string;source:string;enabled:boolean|null;canChange?:boolean;restriction?:string|null}
+const sources:Record<string,string>={
+ run:'Пользователь · Run',folder:'Пользователь · папка автозагрузки',
+ 'machine-run':'Все пользователи · Run','machine-run32':'Все пользователи · Run32',
+ 'common-folder':'Все пользователи · папка автозагрузки',msix:'Пользователь · пакет MSIX'
+};
+const limits:Record<string,string>={
+ shared:'Общая запись Windows',package:'Приложение объявило запуск. Проверьте состояние в параметрах Windows.',
+ unknown:'Формат отметки Windows не распознан',protected:'Системная или неподтверждённая программа',
+ unverified:'Не подтверждены путь, параметры запуска или подпись',session:'Нужен свободный рабочий стол и разрешение агента',
+ folder:'Файлы и ярлыки доступны для просмотра',access:'Нет доступа к отметке автозагрузки'
+};
+function editable(item:StartupItem){
+ return (item.source==='run'||(item.source==='machine-run'&&item.name.toLowerCase()==='logitech g hub'))&&
+  item.enabled!=null&&item.canChange===true&&!item.restriction;
+}
 interface Snapshot {serverNow?:string;localAt?:number;startup?:StartupItem[]|null;at:string|null;processes:Process[];result:string|null;pending:boolean}
 interface Props extends PageProps {pcId:string;pcName:string;online:boolean;startup?:boolean}
 interface Lease {id:string;pending:Promise<void>|null;latest:Snapshot|null;closing:boolean}
@@ -113,14 +128,19 @@ export function ProcessesPanel({pcId,pcName,online,session,onExpire,startup=fals
  const text=query.trim().toLowerCase();
  async function toggle(item:StartupItem){
   const current=lease.current;
-  if(!current||current.closing||!live||data?.pending||item.enabled==null||document.hidden)return;
+  if(!current||current.closing||!live||data?.pending||!editable(item)||document.hidden)return;
   current.closing=true;setBusy(true);setError('');
   try{
    if(current.pending)await current.pending;
    if(lease.current!==current||document.hidden)return;
    const last=current.latest;
-   if(!fresh(last)||last?.pending!==false||!last.startup?.some(x=>x.id===item.id&&x.enabled===item.enabled)){
+   if(!fresh(last)||last?.pending!==false||!last.startup?.some(x=>x.id===item.id&&x.enabled===item.enabled&&editable(x))){
     setError('Список изменился. Дождитесь обновления.');return;
+   }
+   if(item.source==='machine-run'){
+    if(!await askConfirm((item.enabled?'Отключить':'Включить')+' автозагрузку Logitech G HUB для всех пользователей на '+pcName+'?'))return;
+    if(lease.current!==current||document.hidden)return;
+    if(!fresh(last)){setError('Список устарел. Дождитесь обновления.');return;}
    }
    current.pending=writeAdmin<void>(path+'/startup',session,{leaseId:current.id,id:item.id,enabled:!item.enabled});
    await current.pending;
@@ -131,21 +151,25 @@ export function ProcessesPanel({pcId,pcName,online,session,onExpire,startup=fals
  }
  if(startup){
   const entries=live?data?.startup:null;
-  const filtered=entries?.filter(x=>x.name.toLowerCase().includes(text));
+  const filtered=entries?.filter(x=>(!allowedOnly||editable(x))&&(x.name+' '+(sources[x.source]||'')).toLowerCase().includes(text));
   return <section className="settings-card process-list">
    <header className="process-controls"><div><h3>Автозагрузка · {pcName}</h3>
-    <small>Текущий пользователь Windows · изменения при следующем входе</small></div>
-    <input type="search" aria-label="Поиск в автозагрузке" placeholder="Название приложения" value={query} onChange={e=>setQuery(e.target.value)}/>
+    <small>Изменения действуют со следующего входа в Windows. Запущенные приложения продолжат работать.</small></div>
+    <input type="search" aria-label="Поиск в автозагрузке" placeholder="Приложение или источник" value={query} onChange={e=>setQuery(e.target.value)}/>
+    <button type="button" className="secondary" aria-pressed={allowedOnly} onClick={()=>setAllowedOnly(!allowedOnly)}>Можно изменить</button>
    </header>
    {error&&<p role="alert">{error}</p>}
    <small role="status">{!online?'Агент не в сети':!running?'Просмотр остановлен':!live?'Ожидаем ответ ПК':
     data?.pending?'Ожидаем подтверждение ПК':data?.result||(!entries?'Нет данных. Проверьте версию агента Windows.':'Обновлено · '+date(data?.at))}</small>
    {!running&&online&&<button onClick={start}>Повторить подключение</button>}
-   {filtered?.length===0&&<p>Нет записей по фильтру.</p>}
+   {entries&&<small>Показано {filtered?.length} из {entries.length} · можно изменить {entries.filter(editable).length}. До 256 записей. Задачи MSIX загружаются отдельно.</small>}
+   {filtered?.length===0&&<p>{entries?.length?'Нет записей по фильтру.':'Записи не обнаружены.'}</p>}
    {filtered?.map(item=><div className="startup-item" key={item.id}>
-    <div><strong>{item.name}</strong><small>{item.source==='run'?'Реестр · Run':'Папка автозагрузки'}</small></div>
-    {item.enabled==null?<small>Только чтение</small>:<button className="secondary" role="switch" aria-label={'Автозагрузка · '+item.name}
-     aria-checked={item.enabled} disabled={busy||!!data?.pending} onClick={()=>void toggle(item)}>{item.enabled?'Включено':'Выключено'}</button>}
+    <div><strong>{item.name}</strong><small>{sources[item.source]||'Неизвестный источник'}</small>
+     {!editable(item)&&<small>Только просмотр · {limits[item.restriction||'']||'Агент не подтвердил возможность изменения'}</small>}</div>
+    {!editable(item)?<span className="startup-state" data-on={item.enabled===true}>{item.enabled==null?'Состояние неизвестно':item.enabled?'Включено':'Выключено'}</span>:
+     <button className="secondary" role="switch" aria-label={'Автозагрузка · '+item.name}
+      aria-checked={item.enabled===true} disabled={busy||!!data?.pending} onClick={()=>void toggle(item)}>{item.enabled?'Включено':'Выключено'}</button>}
    </div>)}
   </section>;
  }

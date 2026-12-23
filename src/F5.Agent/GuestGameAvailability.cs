@@ -16,6 +16,7 @@ internal sealed class GuestGameAvailability {
     static InstalledGame[]? Scan(){
         try{
             var results=SoftwareInventory.Games(requireComplete:true).ToList();
+            if(GuestGameLibrary.VodkaCandidate(LocalGameFiles.Find()) is {} candidate)results.Add(candidate);
             var versions=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),".minecraft","versions");
             if(SoftwareInventory.LocalPath(versions,true)&&Directory.EnumerateDirectories(versions).Take(100).Any(v=>
                 SoftwareInventory.LocalPath(Path.Combine(v,Path.GetFileName(v)+".json"),false)&&SoftwareInventory.LocalPath(Path.Combine(v,Path.GetFileName(v)+".jar"),false)))

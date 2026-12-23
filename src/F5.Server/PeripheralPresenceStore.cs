@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 /// <summary>История наблюдений PnP, отдельно от ручных физических паспортов.</summary>
 internal sealed class PeripheralPresenceStore(Database database){
     internal record Saved(DateTimeOffset At,DateTimeOffset Received,PeripheralObservation[] Devices,PeripheralPresenceChange[] Changes,PeripheralFaults.Active[]? ActiveFaults=null,PeripheralFaults.Fault[]? Faults=null,
-        PeripheralSignal? Signal=null,PeripheralLinkReport? Links=null,bool HeadsetSeen=false);
+        PeripheralSignal? Signal=null,PeripheralLinkReport? Links=null);
     internal static string Key(string station)=>"peripheral-presence:"+station;
     static PeripheralLinkReport? Links(Saved? previous,PeripheralPresenceSample sample,DateTimeOffset now){
         // No connection contract on older services. A missing field is not a disconnection.
@@ -14,10 +14,9 @@ internal sealed class PeripheralPresenceStore(Database database){
             return existing!=null&&existing.Connected==connected&&now>=previous!.Received&&now-previous.Received<=TimeSpan.FromSeconds(45)
                 ?existing:new(kind,connected,now);
         }
-        // Some analog drivers report only generic speakers. Flag a disappearance only
-        // after we have actually seen a recognizable headset on this PC.
-        bool? headset=status.Headset??(status.GenericSpeakers&&previous?.HeadsetSeen==true?false:null);
-        return new(now,[Row("mouse",status.Mouse),Row("keyboard",status.Keyboard),Row("monitor",status.Monitor),Row("headset",headset)]);
+        // A previously seen headset does not disambiguate a generic output today.
+        // Only the current service observation can confirm a disconnection.
+        return new(now,[Row("mouse",status.Mouse),Row("keyboard",status.Keyboard),Row("monitor",status.Monitor),Row("headset",status.Headset)]);
     }
     internal static bool Live(PeripheralLinkReport? report,DateTimeOffset now)=>report!=null&&
         report.At>=now.AddSeconds(-45)&&report.At<=now.AddSeconds(5);
@@ -49,7 +48,7 @@ internal sealed class PeripheralPresenceStore(Database database){
         }
         var faults=PeripheralFaults.Observe(previous,sample,now);
         return new(sample.At,now,sample.Devices.OrderBy(x=>x.Instance,StringComparer.Ordinal).ToArray(),changes.TakeLast(200).ToArray(),faults.Active,faults.History,
-            sample.Connections,Links(previous,sample,now),previous?.HeadsetSeen==true||sample.Connections?.Headset==true);
+            sample.Connections,Links(previous,sample,now));
     }
     internal string Append(string id,PeripheralPresenceSample sample,DateTimeOffset now){
         if(!PeripheralPresencePolicy.Valid(sample,now))return "invalid";
@@ -77,9 +76,14 @@ internal sealed class PeripheralPresenceStore(Database database){
         var plugged=At(ambiguous,5,new(true,true,true,true));
         var gone=At(plugged,10,new(false,true,false,null,true));
         var still=At(gone,25,new(false,false,true,null,true));
-        var restored=At(still,29,new(true,true,true,true));
+        var unplugged=At(still,27,new(false,false,true,false));
+        var restored=At(unplugged,29,new(true,true,true,true));
         if(first.Links!=null||ambiguous.Links?.Devices.Single(x=>x.Kind=="headset").Connected!=null||
-            gone.Links?.Devices.Count(x=>x.Connected==false)!=3||
+            gone.Links?.Devices.Count(x=>x.Connected==false)!=2||
+            gone.Links?.Devices.Single(x=>x.Kind=="headset").Connected!=null||
+            still.Links?.Devices.Single(x=>x.Kind=="headset").Since!=now.AddSeconds(10)||
+            unplugged.Links?.Devices.Single(x=>x.Kind=="headset").Connected!=false||
+            unplugged.Links?.Devices.Single(x=>x.Kind=="headset").Since!=now.AddSeconds(27)||
             still.Links?.Devices.Single(x=>x.Kind=="mouse").Since!=now.AddSeconds(10)||
             still.Links?.Devices.Single(x=>x.Kind=="keyboard").Since!=now.AddSeconds(25)||
             restored.Links?.Devices.All(x=>x.Connected==true)!=true||Live(restored.Links,now.AddSeconds(75))||

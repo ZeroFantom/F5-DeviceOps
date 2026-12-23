@@ -67,6 +67,7 @@ sealed partial class SetupForm : F5Dialog {
         if(!ProtectedAutomation.Bound)Add("Запустить FlaUI Worker",()=>{RequireAdmin();Start(Path.Combine(Agent,"F5.Agent.exe"),"--worker");return Task.CompletedTask;});
         Add("Сценарии установщиков FlaUI с сервера",ManageInstallerTrust);
         Add("Проверить незавершённую автоматизацию",ReviewAutomation);
+        Add("Доверие к VODKA и GTA 6",ManageLocalGame);
         Add("Настроить автозапуск Worker",()=>WorkerStartup(true));
         Add("Отключить автозапуск Worker",()=>WorkerStartup(false));
         Add("Настроить доверие FlaUI к гостевым сценариям",ConfigureGuestScenarioTrust);
@@ -346,6 +347,25 @@ sealed partial class SetupForm : F5Dialog {
         _=VerifiedUpdaterTask(true);
     }
     static bool Healthy(){try{using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"service-health.json")));var age=DateTimeOffset.UtcNow-d.RootElement.GetProperty("utc").GetDateTimeOffset();return d.RootElement.GetProperty("version").GetString()==ReleaseVersion.Current&&age>=TimeSpan.FromSeconds(-5)&&age<TimeSpan.FromSeconds(45);}catch{return false;}}
+    async Task ManageLocalGame(){
+        RequireAdmin();CheckNoMigration();NoLink(Agent);
+        var marker=LocalGameLaunch.Approval;
+        if(File.Exists(marker)){
+            NoLink(marker);
+            if(!await Confirm("Отозвать локальное разрешение на запуск VODKA и GTA 6 из панели? Файлы игры сохранятся."))return;
+            RequireAdmin();NoLink(marker);File.Delete(marker);Say("Разрешение отозвано.");return;
+        }
+        if(LocalGameFiles.Find() is not [var app])throw new IOException("Нужна одна установка VODKA на C или D.");
+        using var files=await Task.Run(()=>new LocalGameLaunch.VerifiedFiles(app));
+        if(!await Confirm("Разрешить из панели запуск VODKA"+(app.Game!=null?" и GTA 6":"")+" в обычном сеансе Windows? "+
+            "Издатель не подтверждён. Разрешайте только проверенные файлы. Путь и содержимое файлов привязаны к этой установке.\n"+
+            app.Launcher+"\n"+app.Game+"\nSHA-256 "+files.Digest))return;
+        RequireAdmin();CheckNoMigration();NoLink(Agent);
+        using var gate=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
+        using var file=new FileStream(marker,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        file.Write(System.Text.Encoding.ASCII.GetBytes(files.Digest));file.Flush(true);
+        Say("Разрешение сохранено для этой установки. Чтобы отозвать его, откройте этот пункт снова.");
+    }
     async Task ManageInstallerTrust(){
         RequireAdmin();CheckNoMigration();
         NoLink(Root);

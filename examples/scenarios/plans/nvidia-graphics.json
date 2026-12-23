@@ -1,0 +1,12 @@
+{
+  "application": "NVIDIA App",
+  "steps": [
+    {
+      "atMs": 0,
+      "kind": "button",
+      "name": "Графика",
+      "window": "",
+      "automationId": ""
+    }
+  ]
+}

@@ -14,6 +14,7 @@ internal static partial class GHubSettings
         "applied" => new(true, code, "Управление подсветкой включено. Постоянный профиль отключён."),
         "navigation" => new(false, code, "Окно G HUB найдено. Не удалось перейти в общие настройки."),
         "lighting-missing" => new(false, code, "В общих настройках G HUB не найден переключатель игровой подсветки."),
+        "lighting-disabled" => new(false, code, "G HUB заблокировал переключатель игровой подсветки. Проверьте «Динамическое освещение для Windows» на карточке мыши в G HUB."),
         "profile-missing" => new(false, code, "G HUB не показал однозначный список постоянных профилей."),
         "lighting-uncertain" => new(false, code, "G HUB не подтвердил включение игровой подсветки."),
         "profile-uncertain" => new(false, code, "G HUB не подтвердил выбор «Нет» для постоянного профиля."),
@@ -80,6 +81,9 @@ internal static partial class GHubSettings
             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Environment.SystemDirectory
         };
         start.Environment["F5_GHUB_EXE"]=App;
+        // A launcher running PowerShell Core can export its own incompatible
+        // module paths. Use the inbox Windows PowerShell modules for Authenticode.
+        start.Environment["PSModulePath"]=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","Modules");
         foreach(var arg in new[]{"-NoProfile","-NonInteractive","-Command",verify})start.ArgumentList.Add(arg);
         using var verifier=Process.Start(start);
         if(verifier==null)return false;

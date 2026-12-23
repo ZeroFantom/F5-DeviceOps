@@ -22,6 +22,32 @@ internal sealed partial class LocalWindow {
     string? appRequested,lastApp;
     volatile AppReceipt? appReceipt;
     Task? appTask;
+    volatile GameProgress? currentGameProgress;
+    bool gameCacheHit;
+    long nextGameHeartbeat;
+    partial void ShowGameProgress(GameProgress? value);
+
+    // Only the UI thread owns the current application and its progress. The
+    // heartbeat coalesces quick Cached -> Launching transitions without losing
+    // the distinction between an existing cache and an actual warm-up.
+    GameProgressReport? GameHeartbeat(){
+        if(currentGameProgress is not {} value||appRequested is not {} id||lastApp!=id||
+           serviceJob is not {Kind:DesktopApps.Gta6,State:"delivered",CancelRequested:false} job||job.Id!=id)return null;
+        return new(id,value,gameCacheHit&&value.Stage==GameStage.Launching);
+    }
+    void SetGameProgress(GameProgress? value){
+        if(currentGameProgress==value)return;
+        var previous=currentGameProgress?.Stage;
+        currentGameProgress=value;
+        if(value==null){gameCacheHit=false;nextGameHeartbeat=0;}
+        else if(value.Stage==GameStage.Cached)gameCacheHit=true;
+        ShowGameProgress(value);
+        var now=Environment.TickCount64;
+        if(!exiting&&(value?.Stage!=previous||now>=nextGameHeartbeat)){
+            nextGameHeartbeat=now+5000;
+            _=Tick();
+        }
+    }
 
     // Credentials and consent remain in the publisher's application. Our embedded
     // sheet only lets the operator request a second version check.
@@ -60,11 +86,24 @@ internal sealed partial class LocalWindow {
         if(appRequested is not {} id||id==lastApp||appTask is {IsCompleted:false}||
            data?.ServiceJob is not {State:"delivered"} job||job.Id!=id||!DesktopApps.Allowed(job)||job.Kind==DesktopApps.Stop)return;
         lastApp=id;
+        appReceipt=null;
+        SetGameProgress(null);
         if(AgentJobControl.Matches(job,data)){appReceipt=new(id,"cancelled-before-start");return;}
         if(automationOpen||InteractionOpen||!AppAvailable(job)||data.Recording!=null){
             appReceipt=new(id,"declined");return;
         }
         var stop=lifetime.Token;
+        var game=job.Kind==DesktopApps.Gta6;
+        GameProgress? lastUpdate=null;
+        void Report(GameProgress value){
+            if(stop.IsCancellationRequested||!value.Valid()||value==lastUpdate)return;
+            lastUpdate=value;
+            Dispatcher.UIThread.Post(()=>{
+                if(!exiting&&lastApp==id&&appRequested==id&&appReceipt==null&&
+                   serviceJob is {Kind:DesktopApps.Gta6,State:"delivered",CancelRequested:false} current&&current.Id==id)
+                    SetGameProgress(value);
+            });
+        }
         bool Guard(){
             if(stop.IsCancellationRequested)return false;
             var t=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -74,10 +113,13 @@ internal sealed partial class LocalWindow {
         }
         appTask=Task.Run(async()=>{
             var code="failed";
-            try{code=await Automation.Program.RunDesktopApp(job,Guard,()=>WaitForVendor(job,stop),stop);}
+            try{code=await Automation.Program.RunDesktopApp(job,Guard,()=>WaitForVendor(job,stop),stop,game?Report:null);}
             catch(OperationCanceledException){code="declined";}
             catch(Exception e){WriteLog("Applications "+e.GetType().Name);}
-            finally{appReceipt=new(id,code);}
+            finally{
+                appReceipt=new(id,code);
+                if(game)Dispatcher.UIThread.Post(()=>{if(lastApp==id)SetGameProgress(null);});
+            }
         });
     }
 }

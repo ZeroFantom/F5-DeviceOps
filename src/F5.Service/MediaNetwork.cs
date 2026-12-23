@@ -1,6 +1,5 @@
 using F5.Shared;
 using System.Diagnostics;
-using System.Net;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -81,33 +80,62 @@ internal static class MediaNetwork {
         return result.ToArray();
     }
 
-    internal static async Task<bool> Reachable(string kind,CancellationToken ct){
-        // A new connection per probe. Never reuse a previous profile's pool, cookies or sessions.
-        using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(4)};
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("F5-DeviceOps/1.0");
-        var discord=kind==DesktopApps.Discord;
-        try{
-            using var response=await http.GetAsync(discord?"https://discord.com/api/v10/gateway":"https://www.youtube.com/",HttpCompletionOption.ResponseHeadersRead,ct);
-            if(response.StatusCode!=HttpStatusCode.OK)return false;
-            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(3));
-            await using var input=await response.Content.ReadAsStreamAsync(timeout.Token);
-            var buffer=new byte[32768];
-            int length=await input.ReadAtLeastAsync(buffer,buffer.Length,false,timeout.Token);
-            var body=System.Text.Encoding.UTF8.GetString(buffer,0,length);
-            return discord?body.Contains("gateway.discord.gg",StringComparison.OrdinalIgnoreCase):
-                body.Contains("youtube",StringComparison.OrdinalIgnoreCase)&&body.Contains("<html",StringComparison.OrdinalIgnoreCase);
-        }catch(HttpRequestException){return false;}catch(IOException){return false;}
-        catch(OperationCanceledException) when(!ct.IsCancellationRequested){return false;}
+    internal static Task<bool> Reachable(string kind,CancellationToken ct)=>MediaProbes.Reachable(kind,ct);
+    static readonly string[] Media=[DesktopApps.Discord,DesktopApps.Youtube];
+    internal static string[] AllowedTargets(Func<string,bool> allows){
+        var targets=Media.Where(allows).ToArray();
+        if(targets.Length==0)throw new InvalidOperationException("Оба сайта проверки ограничены правилами клуба.");
+        return targets;
+    }
+    internal static void CheckPolicy(string[] targets,bool joint){
+        var allowed=joint?targets.SequenceEqual(AllowedTargets(WebsitePolicyAgent.AllowsMedia)):targets.All(WebsitePolicyAgent.AllowsMedia);
+        if(!allowed)
+            throw new InvalidOperationException("Проверка остановлена. Проверьте правила доступа клуба.");
+    }
+    static string Label(string kind)=>kind==DesktopApps.Discord?"Discord и сервер обновлений":"Страница YouTube";
+    readonly record struct Check(string Kind,bool Ok);
+    // Wait for every request to finish before changing profiles. Results obtained
+    // on different profiles must never be combined into a successful check.
+    static Task<Check[]> Probe(string[] targets,CancellationToken ct,Func<string,CancellationToken,Task<bool>> reach)=>
+        Task.WhenAll(targets.Select(async kind=>new Check(kind,await reach(kind,ct))));
+    static bool Passed(Check[] checks)=>checks.Length>0&&checks.All(x=>x.Ok);
+    static string Report(Check[] checks,bool joint){
+        var rows=checks.Select(x=>Label(x.Kind)+" · "+(x.Ok?"доступ подтверждён":"доступ не подтверждён"));
+        if(joint)rows=rows.Concat(Media.Except(checks.Select(x=>x.Kind)).Select(kind=>Label(kind)+" · пропущено по правилам клуба"));
+        return string.Join(". ",rows)+".";
+    }
+    internal static async Task<string> VerifyApproved(string[] targets,CancellationToken ct,Func<bool> allowed){
+        ApexNetwork.RequireRegion(allowed);
+        CheckPolicy(targets,true);
+        var checks=await Probe(targets,ct,Reachable);
+        ApexNetwork.RequireRegion(allowed);
+        CheckPolicy(targets,true);
+        var report=Report(checks,true);
+        if(!Passed(checks))throw new InvalidOperationException("Утверждённый профиль Zapret. "+report);
+        return "Утверждённый профиль Zapret. "+report;
+    }
+    static (string? Saved,string[] Preferred) Ranking(string[] targets,AltPlan plan,Func<string,string?> cached){
+        var first=cached(targets[0]);
+        var left=plan.Preferred(targets[0]);
+        if(targets.Length==1)return (first,left);
+        var right=plan.Preferred(targets[1]);
+        var saved=first!=null&&first==cached(targets[1])?first:null;
+        // Prioritize evidence for both sites over hints for just one of them.
+        var common=left.Intersect(right);
+        if(saved!=null)common=common.Append(saved);
+        return (saved,common.Concat(left).Concat(right).Distinct().ToArray());
     }
 
-    static bool Foreign(){
+    static int[] ForeignIds(){
+        var ids=new List<int>();
         foreach(var name in new[]{"winws","winws2"}){
             var rows=Process.GetProcessesByName(name);
-            try{if(rows.Any(x=>x.Id!=current?.Id))return true;}
+            try{ids.AddRange(rows.Where(x=>x.Id!=current?.Id).Select(x=>x.Id));}
             finally{foreach(var p in rows)p.Dispose();}
         }
-        return false;
+        return ids.Order().ToArray();
     }
+    static bool Foreign()=>ForeignIds().Length!=0;
     static void End(){current?.Dispose();current=null;}
     // The job handle belongs to this service. Never terminate a process by name or by PID.
     internal static bool StopManaged(){
@@ -131,64 +159,90 @@ internal static class MediaNetwork {
         return new(name,info);
     }
     // A network-only request must not open a browser or start an interactive application.
-    internal static async Task<string> PrepareProfile(bool restart,Action<string> progress,CancellationToken ct,Func<bool> zapretAllowed,CancellationToken cancel,AltPlan plan){
+    internal static Task<string> PrepareProfile(bool restart,Action<string> progress,CancellationToken ct,Func<bool> zapretAllowed,CancellationToken cancel,AltPlan plan,string[]? common){
         cancel.ThrowIfCancellationRequested();
         ApexNetwork.RequireRegion(zapretAllowed);
-        var kind=WebsitePolicyAgent.AllowsMedia(DesktopApps.Discord)?DesktopApps.Discord:DesktopApps.Youtube;
-        if(!WebsitePolicyAgent.AllowsMedia(kind))throw new InvalidOperationException("Оба сайта проверки ограничены правилами клуба.");
-        if(restart&&Foreign())throw new InvalidOperationException("Внешний профиль можно перезапустить только через утверждённую службу.");
-        if(restart&&current is {Alive:true})End();
-        return await Prepare(kind,progress,()=>WebsitePolicyAgent.AllowsMedia(kind),ct,zapretAllowed,cancel,plan);
+        // The WARP prerequisite retains the first permitted target.
+        var targets=common??[AllowedTargets(WebsitePolicyAgent.AllowsMedia)[0]];
+        return Prepare(targets,common!=null,restart,progress,()=>true,ct,zapretAllowed,cancel,plan);
     }
-    internal static async Task<string> Prepare(string kind,Action<string> progress,Func<bool> available,CancellationToken ct,Func<bool> zapretAllowed,CancellationToken cancel,AltPlan plan){
-        cancel.ThrowIfCancellationRequested();
-        ApexNetwork.RequireRegion(zapretAllowed);
+    internal static Task<string> Prepare(string kind,Action<string> progress,Func<bool> available,CancellationToken ct,Func<bool> zapretAllowed,CancellationToken cancel,AltPlan plan){
         if(!DesktopApps.Media(kind))throw new InvalidOperationException("Неизвестное приложение.");
-        if(!WebsitePolicyAgent.AllowsMedia(kind))throw new InvalidOperationException("Сайт ограничен политикой клуба.");
-        var target=kind==DesktopApps.Discord?"Discord":"YouTube";
-        progress("Проверка соединения с "+target);
-        if(Foreign()){
-            if(await Reachable(kind,ct))return target+" доступен с действующим сетевым профилем.";
-            throw new InvalidOperationException("Обнаружен сторонний Zapret. Остановите его вручную перед подбором. F5 не изменял его.");
+        return Prepare([kind],false,false,progress,available,ct,zapretAllowed,cancel,plan);
+    }
+    static async Task<string> Prepare(string[] targets,bool joint,bool restart,Action<string> progress,Func<bool> available,CancellationToken ct,Func<bool> zapretAllowed,CancellationToken cancel,AltPlan plan){
+        void Guard(){
+            cancel.ThrowIfCancellationRequested();
+            ct.ThrowIfCancellationRequested();
+            ApexNetwork.RequireRegion(zapretAllowed);
+            CheckPolicy(targets,joint);
+            if(!available())throw new InvalidOperationException("Сеанс закрыт, подбор прекращён.");
         }
-        if(current is {Alive:true} running&&await Reachable(kind,ct)&&running.Alive){
-            if(!Foreign())plan.Checked(kind,running.Name,true);
-            Remember(kind,running.Name);return target+" доступен · "+running.Name+".";
+        Check[] best=[];
+        string? bestName=null;
+        async Task<bool> Test(OwnedProcess profile){
+            Guard();
+            if(!profile.Alive)return false;
+            var checks=await Probe(targets,ct,Reachable);
+            Guard();
+            if(Foreign())throw new InvalidOperationException("Появился другой профиль. Проверка остановлена.");
+            if(!profile.Alive||current!=profile)return false;
+            foreach(var check in checks)plan.Checked(check.Kind,profile.Name,check.Ok);
+            if(bestName==null||checks.Count(x=>x.Ok)>best.Count(x=>x.Ok)){
+                best=checks;
+                bestName=profile.Name;
+            }
+            return Passed(checks);
         }
-        var previous=current is {Alive:true}?current.Name:null;
+        string Success(string name){
+            foreach(var kind in targets)Remember(kind,name);
+            return name+" · "+Report(best,joint);
+        }
+        Guard();
+        var target=string.Join(", ",targets.Select(Label));
+        progress("Проверка доступа · "+target);
+        var foreign=ForeignIds();
+        if(foreign.Length>0){
+            if(restart)throw new InvalidOperationException("Внешний профиль можно перезапустить только через утверждённую службу.");
+            if(joint&&(foreign.Length>1||ActiveName!=null))throw new InvalidOperationException("Активно несколько профилей Zapret. Подбор остановлен.");
+            var checks=await Probe(targets,ct,Reachable);
+            Guard();
+            if(!foreign.SequenceEqual(ForeignIds()))throw new InvalidOperationException("Внешний профиль изменился во время проверки.");
+            var report="Внешний профиль Zapret. "+Report(checks,joint);
+            if(Passed(checks))return report;
+            throw new InvalidOperationException(report+" Остановите его вручную перед подбором. F5 не изменял его.");
+        }
+        var previous=ActiveName;
+        if(!restart&&current is {Alive:true} running&&await Test(running))return Success(running.Name);
         if(directory==null){
             using var download=CancellationTokenSource.CreateLinkedTokenSource(ct,cancel);
             try{directory=await ZapretPackageStage.MediaPackage(Root,progress,download.Token);}
             catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw new OperationCanceledException(cancel);}
         }
-        cancel.ThrowIfCancellationRequested();
-        ApexNetwork.RequireRegion(zapretAllowed);
-        var cached=Cached(kind);var preferred=plan.Preferred(kind);
+        Guard();
+        var (cached,preferred)=Ranking(targets,plan,Cached);
+        if(restart&&previous!=null)preferred=preferred.Prepend(previous).Distinct().ToArray();
         bool changing=false;
         try{
             var match=await Select(cached,async name=>{
-                cancel.ThrowIfCancellationRequested();
-                ApexNetwork.RequireRegion(zapretAllowed);
-                if(!WebsitePolicyAgent.AllowsMedia(kind)||!available())throw new InvalidOperationException("Сеанс закрыт, подбор прекращён.");
+                Guard();
                 if(Foreign())throw new InvalidOperationException("Запущен сторонний сетевой профиль.");
                 changing=true;
                 End();
-                progress("Проверка "+target+" · "+name+(preferred.Contains(name)?" · по результатам клуба":cached==name?" · сохранённый профиль":""));
+                Guard();
+                if(Foreign())throw new InvalidOperationException("Появился другой профиль. Проверка остановлена.");
+                progress("Проверка · "+target+" · "+name+(restart&&name==previous?" · перезапуск":cached==name?" · сохранённый профиль":preferred.Contains(name)?" · по результатам клуба":""));
                 current=Start(name,zapretAllowed);
                 await Task.Delay(900,ct);
-                var ok=current.Alive&&await Reachable(kind,ct)&&current.Alive;
-                cancel.ThrowIfCancellationRequested();
-                ApexNetwork.RequireRegion(zapretAllowed);
-                if(Foreign())throw new InvalidOperationException("Появился другой профиль. Проверка остановлена.");
-                plan.Checked(kind,name,ok);
-                return ok;
+                return await Test(current);
             },ct,preferred);
-            if(match==null)throw new InvalidOperationException("Профиль для "+target+" не найден. Проверьте сеть и системные требования Zapret.");
-            Remember(kind,match);return target+" доступен · "+match+".";
+            if(match==null)throw new InvalidOperationException("Подходящий профиль Zapret не найден. "+
+                (bestName==null?"Не удалось проверить "+target+".":"При проверке "+bestName+" · "+Report(best,joint)));
+            return Success(match);
         }catch{
             if(!changing)throw;
             End();
-            if(previous!=null&&zapretAllowed()&&!Foreign())current=Start(previous,zapretAllowed);
+            if(previous!=null&&zapretAllowed()&&!Foreign()&&targets.All(WebsitePolicyAgent.AllowsMedia))current=Start(previous,zapretAllowed);
             else Stop();
             throw;
         }
@@ -233,6 +287,7 @@ internal static class MediaNetwork {
         }
     }
     internal static async Task SelfTest(){
+        await MediaProbes.SelfTest();
         AltLearning.SelfTest();
         var plan=new AltPlan(new(),new(AltCheck.Catalog,["ALT7","ALT7","../bad"],["ALT5"],["ALT8"]),true);
         var tried=new List<string>();
@@ -245,6 +300,29 @@ internal static class MediaNetwork {
         tried.Clear();
         if(await Select("../invalid",name=>{tried.Add(name);return Task.FromResult(false);},CancellationToken.None)!=null||
             !tried.SequenceEqual(Profiles))throw new Exception("Profile exhaustion");
+        var both=AllowedTargets(_=>true);
+        var paired=new AltPlan(new(),new(AltCheck.Catalog,["ALT8","ALT2","ALT3"],["ALT7","ALT2","ALT3"],[]),false);
+        var ranking=Ranking(both,paired,_=>"ALT6");
+        if(!ranking.Preferred.SequenceEqual(["ALT2","ALT3","ALT6","ALT8","ALT7"])||
+           Ranking(both,paired,kind=>kind==DesktopApps.Discord?"ALT2":"ALT3").Saved!=null)
+            throw new Exception("Joint profile priorities");
+        tried.Clear();
+        var match=await Select(ranking.Saved,async name=>{
+            tried.Add(name);
+            var checks=await Probe(both,CancellationToken.None,(kind,_)=>Task.FromResult(kind==DesktopApps.Discord||name=="ALT3"));
+            return Passed(checks);
+        },CancellationToken.None,ranking.Preferred);
+        if(match!="ALT3"||!tried.SequenceEqual(["ALT2","ALT3"]))throw new Exception("Discord alone satisfied a joint request");
+        var split=await Select(null,async name=>Passed(await Probe(both,CancellationToken.None,
+            (kind,_)=>Task.FromResult(kind==DesktopApps.Discord?name=="ALT2":name=="ALT3"))),CancellationToken.None);
+        if(split!=null)throw new Exception("Results from different profiles were combined");
+        var permitted=AllowedTargets(kind=>kind==DesktopApps.Youtube);
+        var one=await Probe(permitted,CancellationToken.None,(kind,_)=>kind==DesktopApps.Youtube?
+            Task.FromResult(true):throw new Exception("Blocked site probed"));
+        if(!Passed(one)||!Report(one,true).Contains("пропущено")||Report(one,false).Contains("Discord"))
+            throw new Exception("Joint policy or individual report");
+        try{AllowedTargets(_=>false);throw new Exception("No permitted target");}catch(InvalidOperationException){}
+        Console.WriteLine("PASS: same-profile media checks, partial results, shared ranking and club policy");
         const string fixture="call shell\n--name=\"Domain Quic\" ^\n--payload=test ^\n--new ^\n--name=\"Domain TLS\" ^\n--hostlist=untrusted ^\n--payload=test ^\n--new ^\n--name=\"IP TLS\" ^\n--payload=unrelated";
         var args=Arguments(fixture,"lua");
         if(args.Any(x=>x.Contains("shell")||x.Contains("unrelated")||x.Contains("untrusted"))||

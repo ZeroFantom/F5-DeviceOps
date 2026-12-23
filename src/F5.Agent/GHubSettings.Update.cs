@@ -140,7 +140,7 @@ internal static partial class GHubSettings
 
     static (UpdateStep Step,AutomationElement? Target) UpdateTarget(AutomationElement root,int pid,bool settings,bool updates,bool downloaded,bool checkedOnce)
     {
-        if(!Available(root,pid)||!Title(root.Name)||UpdateDialog(root)||!Automation.FreeWindowPolicy.SafeRoot(root,pid))
+        if(!SettingsRoot(root,pid))
             return (UpdateStep.Ambiguous,null);
 
         // Match normalized labels locally. Chromium does not consistently support
@@ -151,14 +151,16 @@ internal static partial class GHubSettings
         List<AutomationElement> offers=[],defer=[],buttons=[];
         bool appScope=false; // Re-establish from the current view, never from a previous click.
         foreach(var e in controls){
-            if(e.IsOffscreen)continue;
-            var type=e.ControlType;
+            var offscreen=Offscreen(e);
+            if(offscreen==true)continue;
+            var type=e.Properties.ControlType.ValueOrDefault;
             if(type==ControlType.Window||UpdateDialog(e))return (UpdateStep.Ambiguous,null);
             if(type is not (ControlType.Group or ControlType.Button or ControlType.TabItem or ControlType.ListItem
                 or ControlType.CheckBox or ControlType.RadioButton or ControlType.Text or ControlType.Header))continue;
             if(e.Properties.ProcessId.ValueOrDefault!=pid||e.Properties.IsPassword.ValueOrDefault)return (UpdateStep.Ambiguous,null);
-            var name=e.Name;
+            var name=e.Properties.Name.ValueOrDefault??"";
             if(Automation.InstallerConsent.Required(name,Automation.UiaSupport.OptionalId(e)))return (UpdateStep.Ambiguous,null);
+            if(offscreen==null)continue;
             if(type==ControlType.Group){
                 appScope|=SoftwareVersion(name)||Automation.UiaSupport.OptionalId(e)=="settings-updates-app-version";
                 continue;
@@ -168,7 +170,7 @@ internal static partial class GHubSettings
                 appScope|=SoftwareVersion(name)||Named(name,UpToDate);
                 settings|=Named(name,Settings)||Named(name,GeneralTitles);
             }
-            if(!e.IsEnabled)continue;
+            if(!e.Properties.IsEnabled.ValueOrDefault)continue;
             if(type==ControlType.Button&&!e.Patterns.Toggle.IsSupported){
                 if(!downloaded&&CheckButton(name,e.Properties.AutomationId.ValueOrDefault))matches.Add((UpdateStep.Check,e));
                 if(BannerAction(name)!=UpdateStep.Wait)buttons.Add(e);

@@ -54,6 +54,7 @@ internal sealed record GuestProfile(string Name,int Context,int Output,int Fragm
             Console.WriteLine($"AI budget {p.Name}: context={p.Context}, output={p.Output}, estimated-input-bytes={p.InputBudget(p.Output)}, system-bytes={Encoding.UTF8.GetByteCount(GuestPrompt.System)}, selected-fixture-fragments={fragments.Length}");
         }
         GuestGameLibrary.SelfTest();MinecraftProbe.SelfTest().GetAwaiter().GetResult();GuestModel.AdaptiveSelfTest();GuestPrompt.SelfTest();GuestAiAudit.SelfTest();GuestPlanner.SelfTest();GuestAudio.SelfTest();GuestDisplay.SelfTest();GuestDisplayPreview.SelfTest();GuestPeripheral.SelfTest();GuestGameHubCatalog.SelfTest();GuestMouseTuning.SelfTest();PeripheralTestCounters.SelfTest();MicrophoneSignalCheck.SelfTest();PeripheralDescriptorProbe.SelfTest();PeripheralGuidedChecks.SelfTest();GuestWindowExplorer.SelfTest();GuestTimer.SelfTest();GuestFloating.SelfTest();
+        global::Inventory.SelfTest();
         GuestNoticeTests.Run();
         GuestMcp.SelfTest().GetAwaiter().GetResult();
         Console.WriteLine("PASS: guest confidentiality and response policy");
@@ -83,7 +84,12 @@ internal static class GuestResources {
     internal static bool KnownForegroundGame(string name)=>!name.Equals("javaw",StringComparison.OrdinalIgnoreCase)&&UpdateSessionGuard.IsGame(name);
     internal static bool GameRunning(){
         try{using var current=Process.GetCurrentProcess();int session=current.SessionId;
-            var processes=Process.GetProcesses();try{foreach(var p in processes){try{if(p.SessionId==session&&UpdateSessionGuard.IsGame(p.ProcessName))return true;}catch{}}}finally{foreach(var p in processes)p.Dispose();}
+            var processes=Process.GetProcesses();
+            try{
+                foreach(var p in processes)try{
+                    if(p.SessionId==session&&UpdateSessionGuard.IsGame(p.ProcessName)&&!LocalGameCache.OwnPreparation(p.Id))return true;
+                }catch{ /* Process may already have exited. */ }
+            }finally{foreach(var p in processes)p.Dispose();}
             return false;
         }catch{return true;} // unknown state: conservative profile
     }

@@ -6,20 +6,25 @@ using System.Text.Json;
 internal static class WorkerLaunch {
     sealed record Availability(bool Available,long At);
     static Availability? observed;
-    static WorkerDemand? pending;
-    static string? declined;
+    // A late pipe reply can only affect the request it observed.
+    sealed class StartSignal(string id){
+        internal string Id=>id;
+        internal volatile bool Declined,NeedsAdmin;
+    }
+    static StartSignal? pending;
     static string Folder=>Path.Combine(Operations.Root,"automation");
     static string PathFor(string folder,string id)=>Path.Combine(folder,id+".demand.json");
 
     static bool Recent(Availability? state)=>state!=null&&Environment.TickCount64-state.At<35_000;
     internal static bool Available=>Volatile.Read(ref observed) is {Available:true} s&&Recent(s);
 
-    internal static string? Observe(bool available,string? refused){
+    internal static string? Observe(bool available,string? refused,WorkerStartReport? issue=null){
         Volatile.Write(ref observed,new(available,Environment.TickCount64));
         var request=Volatile.Read(ref pending);
         if(request==null)return null;
-        if(request.Id==refused||!available){Volatile.Write(ref declined,request.Id);return null;}
-        return request.Id;
+        if(request.Id==refused||!available)request.Declined=true;
+        else if(issue!=null&&issue.Id==request.Id&&issue.Valid())request.NeedsAdmin=true;
+        return request.Declined||request.NeedsAdmin?null:request.Id;
     }
     internal static string Status(){
         var status=InteractiveInstall.State();
@@ -67,20 +72,29 @@ internal static class WorkerLaunch {
         var file=new DemandFile(path);
         try{
             InstallerProtocol.Write(path,demand);
-            Volatile.Write(ref declined,null);
-            if(job.Origin!="local-service")Volatile.Write(ref pending,demand);
+            var signal=new StartSignal(job.Id);
+            if(job.Origin!="local-service")Volatile.Write(ref pending,signal);
             progress("Автозапуск FlaUI Worker. Ожидаем разрешение Windows и проверку UI Automation.");
             var until=Environment.TickCount64+90_000;
+            bool notified=false;
             do{
                 cancel.ThrowIfCancellationRequested();
-                if(Volatile.Read(ref declined)==job.Id)
-                    throw new InvalidOperationException("Запуск FlaUI отменён или рабочий стол занят. Установщик не запущен.");
+                if(signal.Declined)
+                    throw new InvalidOperationException("FlaUI не подтвердил запуск. Проверьте журнал агента, доступ к рабочему столу и запрос Windows. На свободном ПК можно запустить FlaUI Worker вручную из Setup. Установщик не запущен.");
                 var current=status();
-                if(current=="ready")return file;
+                if(current=="ready"){
+                    if(notified)progress("FlaUI Worker готов. Продолжаем выполнение задания.");
+                    return file;
+                }
                 if(current is not ("missing" or "stale"))InteractiveInstall.RequireReady();
+                if(signal.NeedsAdmin&&!notified){
+                    notified=true;
+                    progress("FlaUI Worker запущен без прав администратора (код 21). На свободном ПК откройте Setup Center от имени администратора и выберите «Запустить FlaUI Worker». Ожидаем готовности до 90 секунд с начала запуска.");
+                }
                 await Task.Delay(350,cancel);
             }while(Environment.TickCount64<until);
-            throw new TimeoutException("FlaUI не подтвердил готовность за 90 секунд. Проверьте локальный сеанс и запрос Windows. Установщик не запущен.");
+            if(signal.NeedsAdmin)throw new TimeoutException("FlaUI Worker не получил права администратора (код 21). За 90 секунд готовность не подтверждена. Установщик не запущен. Перед повтором откройте Setup Center от имени администратора и выберите «Запустить FlaUI Worker».");
+            throw new TimeoutException("FlaUI не подтвердил готовность за 90 секунд. Проверьте журнал агента, локальный сеанс и запрос Windows. Можно запустить FlaUI Worker из Setup от имени администратора. Установщик не запущен.");
         }catch{file.Dispose();throw;}
         finally{Volatile.Write(ref pending,null);}
     }
@@ -108,10 +122,25 @@ internal static class WorkerLaunch {
                 if(checks!=2||Observe(true,null)!=null)throw new InvalidOperationException("Worker activation not withdrawn");
             }
             if(File.Exists(path))throw new InvalidOperationException("Worker demand leaked");
+            var messages=new List<string>();
+            var issue=new WorkerStartReport(id,21);
+            int polls=0;
+            using(var ready=await AwaitStart(job,messages.Add,folder,()=>{
+                if(++polls==1){
+                    if(Observe(true,null,issue with{Id=Guid.NewGuid().ToString("N")})!=id||
+                       Observe(true,null,issue with{ExitCode=2})!=id||Observe(true,null,issue)!=null)
+                        throw new InvalidOperationException("Worker startup issue scope");
+                }else if(Observe(true,null)!=null)throw new InvalidOperationException("Worker launch repeated");
+                return polls<3?"missing":"ready";
+            })){
+                if(messages.Count!=3||!messages[1].Contains("код 21")||!messages[1].Contains("Setup Center")||
+                   !messages[2].Contains("готов")||Observe(true,null,issue)!=null)
+                    throw new InvalidOperationException("Worker startup progress or reset");
+            }
             try{
                 using var unexpected=await AwaitStart(job,_=>Observe(true,id),folder,()=>"ready");
                 throw new Exception("Worker refusal ignored");
-            }catch(InvalidOperationException e) when(e.Message.Contains("отменён")){}
+            }catch(InvalidOperationException e) when(e.Message.Contains("Установщик не запущен")&&e.Message.Contains("FlaUI Worker")){}
             if(File.Exists(path)||Observe(true,null)!=null)throw new InvalidOperationException("Worker refusal leaked");
             using var cancel=new CancellationTokenSource();
             try{
@@ -119,6 +148,6 @@ internal static class WorkerLaunch {
                 throw new Exception("Worker demand cancellation ignored");
             }catch(OperationCanceledException e) when(e.CancellationToken==cancel.Token){}
             if(File.Exists(path)||Observe(true,null)!=null)throw new InvalidOperationException("Cancelled worker demand leaked");
-        }finally{observed=null;declined=null;pending=null;}
+        }finally{observed=null;pending=null;}
     }
 }

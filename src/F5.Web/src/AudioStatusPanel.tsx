@@ -35,7 +35,7 @@ export function AudioStatusPanel(props:PageProps&{stationId:string}){
   s.state==='observed'?date(s.at):s.state==='stale'?'Данные устарели':'Ожидаем отчёт';
  return <section className="panel audio-status">
   <div className="audio-overview">
-   <div><h3>Состояние гарнитуры</h3><small>{status}</small></div>
+   <div><h3>Звук Windows по умолчанию</h3><small>{status}</small></div>
    {s?.enabled&&s.state==='observed'&&!r.error&&<dl>
     <AudioReading value={s.output}/>
     <AudioReading microphone value={s.microphone}/>

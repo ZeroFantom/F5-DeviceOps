@@ -165,7 +165,7 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
         const path='admin/jobs/batch';
         const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
-        const ready={version:'1.1.33',firmwareRestartReady:true,restartConsentReady:true};
+        const ready={version:'1.1.34',firmwareRestartReady:true,restartConsentReady:true};
         await call(path,'POST',pc.token,req,401);
         await call(path,'POST',key,{...req,confirmRestart:false},400);
         await call(path,'POST',key,{...req,agentIds:[pc.id,b.id]},400);
@@ -239,7 +239,7 @@ try{
     const pending=async pc=>(await agent(pc,{})).guest.notices;
     {
         const offline=await call('admin/agents','POST',key,{name:'LAB-Notice',club:'LAB'});
-        await service(offline,{version:'1.1.33'});
+        await service(offline,{version:'1.1.34'});
         assert.equal((await noticeAgent(a,'1.1.18')).guest.enabled,false);
         assert.equal((await noticeAgent(b,'1.1.17')).guest.enabled,false);
         await call(noticePath,'POST',a.token,notice,401);
@@ -389,6 +389,11 @@ try{
     assert.equal(new Set(maintenanceCatalog.map(x=>x.kind)).size,maintenanceCatalog.length);
     assert.equal(maintenanceCatalog.find(x=>x.kind==='device-test-local').maxTargets,1);
     assert.equal(maintenanceCatalog.find(x=>x.kind==='fix-windows-sfc-repair').queueMinutes,2);
+    for(const kind of ['usb-reconnect-headset','usb-reconnect-mouse','usb-reconnect-keyboard']){
+      const item=maintenanceCatalog.find(x=>x.kind===kind);
+      assert.deepEqual([item.executor,item.route,item.argument,item.confirmation,item.maxTargets,item.queueMinutes],
+                       ['service','batch','none','servicing',1,2]);
+    }
     assert.equal(maintenanceCatalog.find(x=>x.kind==='rgb-pc').argument,'rgb');
     assert.equal(maintenanceCatalog.find(x=>x.kind==='update-launcher-gog').executor,'service');
     assert.equal(maintenanceCatalog.find(x=>x.kind==='browser-firefox-normal').executor,'service');
@@ -469,11 +474,14 @@ try{
     assert.ok((await links()).devices.every(x=>x.connected));
     await update(2,{...all,monitor:false,mouse:false,headset:null,genericSpeakers:true});
     const missing=(await links()).devices.filter(x=>x.connected===false);
-    assert.deepEqual(missing.map(x=>x.kind),['mouse','monitor','headset']);
+    assert.deepEqual(missing.map(x=>x.kind),['mouse','monitor']);
+    assert.equal((await links()).devices.find(x=>x.kind==='headset').connected,null);
     assert.ok(missing.every(x=>Date.parse(x.since)>0));
-    await update(3,{...all,keyboard:false},[screen,pnp]);
+    await update(3,{...all,headset:false},[screen,pnp]);
+    assert.equal((await links()).devices.find(x=>x.kind==='headset').connected,false);
+    await update(4,{...all,keyboard:false},[screen,pnp]);
     assert.deepEqual((await links()).devices.filter(x=>!x.connected).map(x=>x.kind),['keyboard']);
-    await update(4,all,[screen,pnp]);
+    await update(5,all,[screen,pnp]);
     assert.ok((await links()).devices.every(x=>x.connected));
     console.log('PASS: fleet peripheral link status, older service, multiple disconnects and reconnect');
 

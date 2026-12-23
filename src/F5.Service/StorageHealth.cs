@@ -13,8 +13,12 @@ internal static class StorageHealth {
         for(int i=0;i<r.Disks.Length;i++){
             var d=r.Disks[i];if(d==null)throw new InvalidDataException("Пустая запись диска.");
             var health=d.Health switch{"Healthy"=>"Healthy (провайдер Windows)","Warning"=>"предупреждение","Unhealthy"=>"неисправность по провайдеру","Unknown"=>"неизвестно",_=>throw new InvalidDataException("Неизвестный статус диска.")};
-            var bus=d.Bus switch{"NVMe" or "SATA" or "ATA" or "SAS" or "USB" or "RAID" or "SCSI" or "Virtual" or "Unknown"=>d.Bus,_=>"Other"};
-            lines.Add($"Диск {i+1} ({bus}, {Metric(d.Size is {} bytes?bytes/1073741824:null," GiB")}): {health}; температура {Metric(d.Temperature," °C")}; износ {Metric(d.Wear,"%")}; наработка {Metric(d.PowerOnHours," ч")}; неисправимые ошибки чтения/записи {Metric(d.ReadErrorsUncorrected)}/{Metric(d.WriteErrorsUncorrected)}.");
+            var bus=d.Bus switch{"NVMe" or "SATA" or "ATA" or "SAS" or "USB" or "RAID" or "SCSI" or "Virtual" or "File Backed Virtual" or "iSCSI" or "Unknown"=>d.Bus,_=>"Other"};
+            // Virtual disks and iSCSI targets may return placeholder zeroes for physical media.
+            var indirect=bus is "Virtual" or "File Backed Virtual" or "iSCSI";
+            var temperature=indirect&&d.Temperature==0?null:d.Temperature;
+            var wear=indirect&&d.Wear==0?null:d.Wear;
+            lines.Add($"Диск {i+1} ({bus}, {Metric(d.Size is {} bytes?bytes/1073741824:null," GiB")}): {health}; температура {Metric(temperature," °C")}; износ {Metric(wear,"%")}; наработка {Metric(d.PowerOnHours," ч")}; неисправимые ошибки чтения/записи {Metric(d.ReadErrorsUncorrected)}/{Metric(d.WriteErrorsUncorrected)}.");
         }
         lines.Add(r.PredictionCount is >0&&r.PredictFailures!=null?$"Legacy SMART: прогноз отказа у {r.PredictFailures} из {r.PredictionCount} доступных записей; сопоставление с дисками не подтверждено.":"Legacy SMART: данные недоступны.");
         lines.Add("Счётчики сообщает устройство через Windows; нулевое значение не гарантирует исправность, неизвестные поля не заменяются нулём. Самотесты и запись на диски не выполнялись.");
@@ -36,6 +40,11 @@ internal static class StorageHealth {
     internal static void SelfTest(){
         var r=new Report([new("Healthy","NVMe",1073741824,42,12,1000,0,null)],1,null,null);
         var s=Summary(JsonSerializer.Serialize(r,Json));
+        foreach(var bus in new[]{"File Backed Virtual","iSCSI","NVMe"}){
+            var zero=Summary(JsonSerializer.Serialize(r with{Disks=[r.Disks[0] with{Bus=bus,Temperature=0,Wear=0}]},Json));
+            if(!zero.Contains("("+bus+", ")||!zero.Contains(bus=="NVMe"?"температура 0 °C; износ 0%":"температура нет данных; износ нет данных"))
+                throw new Exception("Virtual storage placeholder counters");
+        }
         if(!s.Contains("42 °C")||!s.Contains("12%")||!s.Contains("0/нет данных")||!s.Contains("Legacy SMART: данные недоступны"))throw new Exception("Storage report validation failed");
         bool reject=false;try{Summary(JsonSerializer.Serialize(r with{Total=0},Json));}catch(InvalidDataException){reject=true;}if(!reject)throw new Exception("Invalid disk report accepted");
         Console.WriteLine("PASS: storage counters, unknown fields and bounded disk report");

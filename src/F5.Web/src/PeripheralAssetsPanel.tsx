@@ -33,7 +33,7 @@ export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations
   }catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(messageOf(e));found.refresh();}
   finally{setBusy(false);}
  }
- const fresh=observation.data?.state==='observed'&&!!observation.data.at&&Date.now()-Date.parse(observation.data.at)<120000;
+ const fresh=!observation.error&&observation.data?.state==='observed'&&!!observation.data.at&&Date.now()-Date.parse(observation.data.at)<120000;
  const candidates=fresh?observation.data!.devices.filter(d=>d.kind===(kind==='headset'?'audio-endpoint':kind)):[];
  const ready=!!lookup&&found.data!==null&&!found.loading&&!found.error&&lookup===tag.trim().toUpperCase();
  async function assign(detach=false){
@@ -56,7 +56,7 @@ export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations
    <td><strong>{x.tag} · {labels[x.kind]} · {x.model}</strong><small>{date(x.updatedAt)}</small>
     {x.nominalPerSwitch!=null&&<small>Ресурс свитча {number(x.nominalPerSwitch)} · с показаниями {x.wear?.filter(w=>w.count!==null).length||0}</small>}
    </td>
-   <td>{x.instance?<>{fresh?(observation.data?.devices.some(d=>d.instance===x.instance)?'Наблюдается':'Не найдено'):'Нет данных'}<small>{x.instance.slice(0,12)}</small></>:'—'}</td>
+   <td>{x.instance?<>{fresh?(observation.data?.devices.some(d=>d.instance===x.instance)?'Экземпляр найден':'Прежний ID не найден'):'Нет данных'}<small>{x.instance.slice(0,12)}</small></>:'—'}</td>
    <td><button className="secondary" disabled={busy} onClick={()=>{setTag(x.tag);setLookup(x.tag);}}>Открыть паспорт</button></td>
   </tr>)}
  </DataTable>}
@@ -66,7 +66,7 @@ export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations
  <div className="toolbar"><label>Тип <select value={kind} disabled={!!asset||busy} onChange={e=>setKind(e.target.value)}>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label><label>Модель <input value={model} disabled={!!asset||busy} maxLength={120} onChange={e=>setModel(e.target.value)}/></label></div>
  {kind!=='headset'&&<div className="toolbar"><label>Номинал одного свитча (необязательно) <input type="number" min={1} max={1000000000} value={nominal} onChange={e=>setNominal(e.target.value)}/></label><label>Источник номинала <input value={source} maxLength={160} onChange={e=>setSource(e.target.value)}/></label></div>}
  <label>Сопоставление с экземпляром Windows (необязательно)<select value={link} disabled={busy} onChange={e=>setLink(e.target.value)}><option value="">Не менять связь / сброс при переносе</option>{asset?.instance&&<option value="clear">Удалить связь</option>}{candidates.map(d=><option key={d.instance} value={d.instance}>{d.name} · {d.instance.slice(0,12)}</option>)}</select></label>
- <p>Проверьте наклейку и устройство физически. Для гарнитуры выбирается один аудиоendpoint, не вся гарнитура. Наблюдаемый экземпляр не доказывает физическую идентичность; при переносе на другой ПК связь сбрасывается.</p>
+ <p>Сверьте наклейку с устройством. Для гарнитуры выберите одну запись Windows, например «Динамики» или «Микрофон». При переносе на другой ПК связь с записью сбрасывается.</p>
  <p>Номинал не гарантирует срок службы. Ручные показания не являются непрерывной телеметрией.</p><div className="toolbar"><button disabled={busy||!props.stationId} onClick={()=>void assign()}>Назначить выбранному ПК</button>{asset?.stationId&&<button className="secondary" disabled={busy} onClick={()=>void assign(true)}>Снять назначение</button>}</div>
  {asset&&<><h4>Ресурс и обслуживание</h4><p>Вносите только абсолютные показания документированного счётчика конкретного свитча. Нельзя использовать общий счётчик устройства как показание каждого свитча. Источник и значение подтверждает оператор, F5 не проверяет их аппаратно.</p>
  {asset.wear?.map(w=><div className="diagnostic-row" key={w.control}><strong>{controls[w.control]||w.control} · поколение {w.generation+1}</strong><p>{w.count===null?'Показание неизвестно':number(w.count)+' нажатий · '+w.source+' · '+date(w.at)}{w.count!==null&&asset.nominalPerSwitch!=null?' · '+(100*w.count/asset.nominalPerSwitch).toFixed(1)+'% от указанного номинала':''}</p></div>)}

@@ -17,6 +17,8 @@ import {useEffect,useState} from 'react';
 import {writeAdmin,ApiError,messageOf} from './api';
 import {PeripheralAssetsPanel} from './PeripheralAssetsPanel';
 import {PeripheralPresencePanel} from './PeripheralPresencePanel';
+import {PeripheralOverview,type PeripheralLinks} from './PeripheralLinks';
+import {linuxMode} from './LinuxStation';
 import {AudioStatusPanel} from './AudioStatusPanel';
 import {Diagnostics,Components,Storage,Peripherals} from './HardwareDetails';
 
@@ -276,8 +278,9 @@ type InitialHardware='Комплектующие'|'Диски'|'Подготов
 function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:string;initial?:InitialHardware}){
  const [section,setSection]=useState<string>(initial||'Показатели');
  const monitoring=['Показатели','Диагностика','Комплектующие','Диски','Периферия','Подготовка','События'];
- const fleet=useResource<Station[]>('/agents',props,15000),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const fleet=useResource<(Station&{peripheralLinks?:PeripheralLinks|null})[]>('/agents',props,15000),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const stations=fleet.data||[];
+ const station=stations.find(x=>x.id===id);
  const detail=useResource<Hardware>(id?'/agents/'+encodeURIComponent(id)+'/hardware':null,props,15000),d=detail.data,s=d?.latest?.sample,h=d?.health;
  const [preparationNotice,setPreparationNotice]=useState('');
  useEffect(()=>{setPreparationNotice('');},[id]);
@@ -293,6 +296,9 @@ function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:st
  return <div className="monitor-stack">
  <Sections label="Оборудование ПК" items={monitoring} value={section} onChange={setSection}/>
  {fleet.error&&<p role="alert">{fleet.error}</p>}{detail.error&&<p role="alert">{detail.error}</p>}{error&&<p role="alert">{error}</p>}
+ {section==='Периферия'&&station&&!linuxMode(station)&&<div className="panel hw-panel">
+  <PeripheralOverview report={!fleet.error&&station.serviceOnline?station.peripheralLinks:null}/>
+ </div>}
  {detail.loading&&!d?<p role="status">Загрузка мониторинга…</p>:d&&(section!=='Подготовка'||!d.latest||Date.now()-Date.parse(d.latest.at)>180000)&&<small>{d.latest?((Date.now()-Date.parse(d.latest.at)>180000?'Устаревшие данные · ':'Последнее измерение · ')+date(d.latest.at)):'Нет телеметрии службы.'}</small>}
  {d&&<>{section==='Показатели'&&<Metrics items={[{label:'Состояние',value:number(h?.score,'%'),detail:'Полнота '+number(h?.coverage,'%')},{label:'CPU',value:number(s?.cpuLoad,'%'),detail:number(s?.cpuTemperature,' °C')},{label:'RAM',value:number(ram,'%'),detail:bytes(s?.ramTotal)},{label:'GPU',value:number(maximum(s?.gpus.map(g=>g.load)||[]),'%'),detail:number(maximum(s?.gpus.map(g=>g.temperature)||[]),' °C')}]}/>}
  {section==='Показатели'&&<> <ChartDeck key={id}><Trend title="Загрузка CPU / RAM / GPU" points={d.history} max={100} series={[{label:'CPU',read:p=>p.cpuLoad},{label:'RAM',read:p=>p.ramLoad},{label:'GPU',read:p=>p.gpuLoad}]}/><Trend title="Температуры, °C" points={d.history} series={[{label:'CPU',read:p=>p.cpuTemperature},{label:'GPU',read:p=>p.gpuTemperature}]}/>

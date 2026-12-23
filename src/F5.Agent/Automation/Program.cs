@@ -10,6 +10,12 @@ using FlaUI.UIA3;
 namespace F5.AgentInternal.Automation;
 
 internal static partial class Program {
+    static bool IsActionProgress(string text){
+        if(text.StartsWith("FlaUI: шаг ",StringComparison.Ordinal)||text is "FlaUI: Распаковка" or "FlaUI: Только графический драйвер" or "FlaUI: Перезагрузить позже"
+           or "FlaUI: Снять создание ярлыка NVIDIA App" or "FlaUI: Снять запуск NVIDIA App")return true;
+        return new[]{"update-nvidia-app","update-nvidia-driver","update-ghub"}.SelectMany(Steps)
+            .Any(s=>text=="FlaUI: "+s.Id||text=="MSAA: "+s.Id);
+    }
     static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
     static string Queue=>Path.Combine(Root,"automation");
     internal static Process StartHelper(string id,bool elevate,bool recording){
@@ -22,6 +28,23 @@ internal static partial class Program {
         start.ArgumentList.Add(id);
         return Process.Start(start)??throw new IOException("Windows не запустила FlaUI.");
     }
+    internal sealed class WorkerStartupFailure(int code):IOException(code switch{
+        2=>"FlaUI не подтвердил условия запуска. Проверьте версию агента.",
+        21=>"Windows запустила Worker без прав администратора. На свободном ПК выберите «Запустить FlaUI Worker» в Setup Center от имени администратора.",
+        22=>"Worker запущен вне интерактивного сеанса Windows.",
+        23=>"Worker не получил доступ к активному рабочему столу. Проверьте локальный сеанс и блокировку экрана.",
+        24=>"Worker запущен вне папки установленного F5 Agent.",
+        3=>"FlaUI не получил задание или не смог занять рабочий стол. Проверьте игры, другие задания и незавершённые установки.",
+        _=>"FlaUI завершился до подтверждения запуска."
+    }){
+        internal int ExitCode=>code;
+    }
+    // A child can start with the wrong token even after ShellExecute succeeds.
+    // Keep the existing service deadline for a separately started admin Worker.
+    // Older workers used 2 for several startup checks. Keep the grace period
+    // for compatibility, but only 21 confirms a missing administrator token.
+    // A cancelled UAC prompt or a busy Worker must still fail immediately.
+    internal static bool WaitForAdminWorker(Exception error)=>error is WorkerStartupFailure {ExitCode:2 or 21};
     internal static void Launch(string id,bool elevate){
         using var child=StartHelper(id,elevate,false);
         // ShellExecute can succeed even when the child immediately rejects the desktop or lock.
@@ -29,7 +52,7 @@ internal static partial class Program {
         if(elevate){
             try{
                 if(child.WaitForExit(8_000)&&child.ExitCode!=0)
-                    throw new IOException("FlaUI завершился до подтверждения запуска.");
+                    throw new WorkerStartupFailure(child.ExitCode);
             }catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==5){
                 // An elevated process may not grant query access. The service still checks ready.json.
             }
@@ -62,8 +85,11 @@ internal static partial class Program {
         using var identity=WindowsIdentity.GetCurrent();
         bool automatic=args is ["--worker-job",_];
         int Error(string message,int code){if(!automatic)EntryPoint.RunWindow(()=>Ui.ErrorWindow(message));return code;}
-        if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||Process.GetCurrentProcess().SessionId==0||!DesktopReady())return Error("Нужен разблокированный локальный сеанс администратора.",2);
-        if(!Path.GetFullPath(AppContext.BaseDirectory).StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))return Error("Запускайте автоматизацию только из установленного F5 Agent.",2);
+        if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))return Error("Worker запущен без прав администратора.",automatic?21:2);
+        using var current=Process.GetCurrentProcess();
+        if(current.SessionId==0)return Error("Нужен интерактивный сеанс Windows.",automatic?22:2);
+        if(!DesktopReady())return Error("Нужен разблокированный локальный рабочий стол.",automatic?23:2);
+        if(!Path.GetFullPath(AppContext.BaseDirectory).StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))return Error("Запускайте автоматизацию только из установленного F5 Agent.",automatic?24:2);
         Directory.CreateDirectory(Queue);
         WorkerDemand? demand=null;
         if(args is ["--worker-job",var id]&&Guid.TryParseExact(id,"N",out _)){
@@ -139,14 +165,15 @@ internal static partial class Program {
                         result=new(false,InstallerCancellation.BeforeStart);release=true;
                     }else{
                         Progress("FlaUI: запуск изолированного исполнителя и проверка пакета");
-                        int stepNo=0;
-                        void StepProgress(string message){Progress(message);if(!message.StartsWith("FlaUI: ожидание",StringComparison.Ordinal)&&!message.Contains("сценарий",StringComparison.Ordinal)&&++stepNo<=40)ComponentEventSpool.Add(Root,"worker","worker-step-"+stepNo,id);}
+                        int stepNo=0;bool usedMsaa=false;
+                        void StepProgress(string message){Progress(message);if(message.StartsWith("MSAA: ",StringComparison.Ordinal))usedMsaa=true;if(IsActionProgress(message)&&++stepNo<=40)ComponentEventSpool.Add(Root,"worker","worker-step-"+stepNo,id);}
                         string? nativeCode=null;
                         var outcome=IsolatedInstall(id,StepProgress,InstallerProtocol.GHubClient(r)?code=>nativeCode=code:null);
-                        result=nativeCode!=null?new(true,nativeCode):new(outcome,"FlaUI: "+(outcome?"окна установщика закрылись, служба проверяет версию.":"не подтверждено завершение. Требуется ручная проверка."));release=outcome;
+                        result=nativeCode!=null?new(true,nativeCode):new(outcome,(usedMsaa?"MSAA: ":"FlaUI: ")+(outcome?"окна установщика закрылись, служба проверяет версию.":"не подтверждено завершение. Требуется ручная проверка."));release=outcome;
                     }
                 }catch(InstallerCancellation.ReviewRequired e){result=new(false,e.Message);}
                 catch(UiaSupport.UnsupportedOperation e){result=new(false,e.Message);}
+                catch(InstallerWorkerFailure e){result=new(false,e.Message);}
                 catch(Exception e){result=new(false,"FlaUI: требуется ручная проверка ("+e.GetType().Name+").");}
                 InstallerProtocol.Write(Path.Combine(Queue,id+".reply.json"),result);
                 if(result.Detail!=InstallerCancellation.BeforeStart)ComponentEventSpool.Add(Root,"worker",release?"worker-job-completed":"worker-review",id);
@@ -168,6 +195,7 @@ internal static partial class Program {
         LauncherWorkflow.RequireOrdinaryFile(file);
         var script="$ErrorActionPreference='Stop'; $p=$env:F5_PACKAGE; if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -cne $env:F5_SHA){throw 'Hash mismatch'}; $s=Get-AuthenticodeSignature -LiteralPath $p; if($s.Status -ne 'Valid' -or -not $s.SignerCertificate){throw 'Invalid signature'}; $n=$s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false); if($env:F5_VENDOR -eq 'logitech'){if($n -notin @('Logitech Inc','Logitech Inc.','Logitech, Inc.','Logitech Europe S.A.')){throw 'Wrong signer'}}elseif($env:F5_VENDOR -eq 'valve'){if($n -notin @('Valve Corp.','Valve Corp','Valve Corporation')){throw 'Wrong signer'}}elseif($n -ne 'NVIDIA Corporation'){throw 'Wrong signer'}";
         var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true};foreach(var a in new[]{"-NoProfile","-NonInteractive","-Command",script})si.ArgumentList.Add(a);si.Environment["F5_PACKAGE"]=file;si.Environment["F5_SHA"]=r.Sha256.ToUpperInvariant();si.Environment["F5_VENDOR"]=r.Kind=="update-ghub"?"logitech":r.Kind=="update-steam"?"valve":"nvidia";
+        si.Environment["PSModulePath"]=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","Modules");
         using var p=Process.Start(si)??throw new IOException("Signature verifier failed");if(!p.WaitForExit(60000)){p.Kill();throw new TimeoutException("Signature verification timeout");}if(p.ExitCode!=0)throw new InvalidDataException("Signature or SHA-256 check failed");
     }
     // Filter in UIA before reading window properties. An unrelated provider cannot supply an installer selector.
@@ -177,15 +205,16 @@ internal static partial class Program {
         return living.Chunk(32).SelectMany(ids=>desktop.FindAllChildren(cf=>
             cf.ByControlType(ControlType.Window).And(ids.Select(pid=>(FlaUI.Core.Conditions.ConditionBase)cf.ByProcessId(pid))
                 .Aggregate((left,right)=>left.Or(right)))))
-            .Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&
-                (AllowedTitle(kind,w.Name)||builtIn&&NvidiaExtraction.PackageTitle(kind,w.Name))).ToArray();
+            .Where(w=>living.Contains(w.Properties.ProcessId.ValueOrDefault)&&w.Properties.Name.TryGetValue(out var name)&&
+                (AllowedTitle(kind,name)||builtIn&&NvidiaExtraction.PackageTitle(kind,name))).ToArray();
     }
     static bool ManualDecision(AutomationElement[] windows,HashSet<int> living){
         foreach(var window in windows){
             var controls=window.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button)
                 .Or(cf.ByControlType(ControlType.CheckBox)).Or(cf.ByControlType(ControlType.RadioButton)));
-            if(controls.Any(e=>living.Contains(e.Properties.ProcessId.ValueOrDefault)&&!e.IsOffscreen&&
-                InstallerConsent.Required(e.Name,UiaSupport.OptionalId(e))))return true;
+            if(controls.Any(e=>living.Contains(e.Properties.ProcessId.ValueOrDefault)&&
+                InstallerConsent.Required(e.Properties.Name.ValueOrDefault,UiaSupport.OptionalId(e))&&
+                (!e.Properties.IsOffscreen.TryGetValue(out var offscreen)||!offscreen)))return true;
         }
         return false;
     }
@@ -199,14 +228,87 @@ internal static partial class Program {
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
         var startedUtc=root.StartTime.ToUniversalTime();
         var tracked=new Dictionary<int,DateTime>{{root.Id,startedUtc}};
-        bool manual=false;string? extractionHint=null;var done=new HashSet<string>();var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastReport=DateTime.MinValue;
+        NvidiaAppWorker? app=kind=="update-nvidia-app"?new():null;
+        GHubInstaller? ghub=kind=="update-ghub"?new():null;
+        var driverSession=new GameReadyWizard.Session();
+        var verifiedSetup=new Dictionary<int,DateTime>();
+        bool VerifiedSetup(int pid){
+            if(!tracked.TryGetValue(pid,out var start))return false;
+            if(verifiedSetup.TryGetValue(pid,out var known)&&known==start)return true;
+            using var process=Process.GetProcessById(pid);
+            var path=process.MainModule?.FileName;
+            if(process.StartTime.ToUniversalTime()!=start||!NativeAppPath(path,Path.GetPathRoot(Environment.SystemDirectory)!))return false;
+            VerifyLauncherFile(path!,["NVIDIA Corporation"],null,pulse);
+            if(process.HasExited||!ProcessTree.Update(tracked).Contains(pid))return false;
+            verifiedSetup[pid]=start;
+            return true;
+        }
+        void VerifiedDriver(int pid){
+            if(!tracked.TryGetValue(pid,out var started))throw new InvalidDataException();
+            if(pid==root.Id||verifiedSetup.TryGetValue(pid,out var checkedAt)&&started==checkedAt)return;
+            using var process=Process.GetProcessById(pid);
+            var path=process.MainModule?.FileName;
+            if(process.StartTime.ToUniversalTime()!=started||path==null||
+               !Path.GetFileName(path).Equals("setup.exe",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException();
+            VerifyLauncherFile(path,["NVIDIA Corporation"],null,pulse);
+            if(process.HasExited||!ProcessTree.Update(tracked).Contains(pid))throw new InvalidDataException();
+            verifiedSetup[pid]=started;
+        }
+        bool manual=false;string? extractionHint=null,driverStatus=null;var done=new HashSet<string>();var until=DateTime.UtcNow.AddMinutes(35);var lastAlive=DateTime.UtcNow;var lastReport=DateTime.MinValue;
         while(DateTime.UtcNow<until){
             pulse();
             if(!DesktopReady())throw new InvalidOperationException("Рабочий стол заблокирован во время установки; автоматизация остановлена");
             var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
-            if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return root.HasExited&&(root.ExitCode is 0 or 3010)&&done.Contains(kind=="update-nvidia-driver"?"Далее":kind=="update-nvidia-app"?"Установка":"Обновление");
+            if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20)){
+                if(!root.HasExited)return false;
+                if(ghub?.Detected==true)return ghub.CanVerify(root.ExitCode);
+                if(app!=null){
+                    if(app.PackageFailure is {} failure)throw new NvidiaAppWorker.Review(failure);
+                    if(root.ExitCode==3010)throw new NvidiaAppWorker.Review(NvidiaAppWorker.RebootCode);
+                    return root.ExitCode==0&&NvidiaAppWorker.Completed(done);
+                }
+                return (root.ExitCode is 0 or 3010)&&(kind=="update-nvidia-driver"?GameReadyWizard.Completed(done):done.Contains("Обновление"));
+            }
             if(living.Count>0)beforeStep();
+            if(ghub?.TryObserve(automation,living,tracked,progress,pulse)==true){
+                Thread.Sleep(600);
+                continue;
+            }
+            if(app!=null){
+                var count=done.Count;
+                app.Tick(automation,living,tracked,root.Id,VerifiedSetup,done,progress,()=>{pulse();beforeStep();});
+                if(done.Count!=count)Thread.Sleep(2000);
+                else if(DateTime.UtcNow-startedUtc<TimeSpan.FromSeconds(30)){
+                    for(int sample=0;sample<8;sample++){Thread.Sleep(100);ProcessTree.Update(tracked);}
+                }else Thread.Sleep(800);
+                continue;
+            }
+            if(kind=="update-nvidia-driver")GameReadyWizard.CheckPackage(automation,living);
+            if(kind=="update-nvidia-driver"&&!done.Contains("Распаковка")&&!done.Contains("Далее")){
+                var result=NvidiaExtraction.ConfirmNative(automation,living,tracked,root.Id,file,startedUtc,
+                    ()=>{pulse();beforeStep();},out var hint);
+                if(result==NvidiaExtraction.Result.Invoked){
+                    done.Add("Распаковка");progress("FlaUI: Распаковка");Thread.Sleep(2000);continue;
+                }
+                if(result!=NvidiaExtraction.Result.Absent){
+                    if(result==NvidiaExtraction.Result.Consent)hint=ConsentMessage;
+                    if(extractionHint!=hint||DateTime.UtcNow-lastReport>TimeSpan.FromSeconds(15)){
+                        progress(hint);lastReport=DateTime.UtcNow;extractionHint=hint;
+                    }
+                    Thread.Sleep(900);continue;
+                }
+            }
             var windows=InstallerWindows(automation,living,kind,builtIn:true);
+            if(kind=="update-nvidia-driver"&&windows is [var driverWindow]&&
+                NvidiaDriver.Contains(driverWindow.Properties.Name.ValueOrDefault,StringComparer.OrdinalIgnoreCase)&&
+                !driverWindow.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button)).Any(b=>
+                    b.Properties.IsOffscreen.TryGetValue(out var off)&&!off&&b.Properties.Name.ValueOrDefault?.Trim() is "OK" or "ОК")){
+                var count=done.Count;
+                var status=GameReadyWizard.Advance(automation,driverWindow,tracked,done,driverSession,()=>{pulse();beforeStep();},VerifiedDriver);
+                if(driverStatus!=status){progress(status);driverStatus=status;}
+                Thread.Sleep(done.Count!=count?1700:750);
+                continue;
+            }
             if(ManualDecision(windows,living)){
                 if(!manual)progress(ConsentMessage);
                 manual=true;
@@ -230,36 +332,60 @@ internal static partial class Program {
                 }
                 extractionHint=null;
             }
+            if(kind=="update-nvidia-driver"){
+                if(DateTime.UtcNow-lastReport>TimeSpan.FromSeconds(15)){
+                    progress("Game Ready · проверка окна распаковки и состава установщика");
+                    lastReport=DateTime.UtcNow;
+                }
+                for(int i=0;i<6;i++){Thread.Sleep(125);ProcessTree.Update(tracked);}
+                continue;
+            }
             if(DateTime.UtcNow-lastReport>TimeSpan.FromSeconds(15)){
-                progress("FlaUI: ожидание / "+string.Join("; ",windows.Select(w=>w.Name).Take(4))+"; этапы: "+string.Join(", ",done));lastReport=DateTime.UtcNow;
+                progress(InstallerProgress(living.Count,windows.Length,done));lastReport=DateTime.UtcNow;
                 // Log only controls inside known installer windows, never text inputs or the desktop.
                 // Button discovery stays local; structured step events are sent by the service.
             }
             foreach(var step in Steps(kind)){
                 if(done.Contains(step.Id)||step.Requires!=null&&!done.Contains(step.Requires))continue;
-                var buttons=windows.Where(w=>step.Titles.Any(t=>w.Name.Equals(t,StringComparison.OrdinalIgnoreCase))).SelectMany(w=>w.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button))).Where(b=>living.Contains(b.Properties.ProcessId.ValueOrDefault)&&b.IsEnabled&&!b.IsOffscreen&&step.Names.Any(n=>b.Name.Trim().Equals(n,StringComparison.OrdinalIgnoreCase))).ToArray();
+                var buttons=windows.Where(w=>step.Titles.Contains(w.Name,StringComparer.OrdinalIgnoreCase))
+                    .SelectMany(w=>w.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button))
+                        .Where(b=>b.Properties.ProcessId.ValueOrDefault==w.Properties.ProcessId.ValueOrDefault))
+                    .Where(b=>living.Contains(b.Properties.ProcessId.ValueOrDefault)&&b.Properties.IsEnabled.ValueOrDefault&&
+                        b.Properties.IsOffscreen.TryGetValue(out var off)&&!off&&
+                        step.Names.Contains(b.Properties.Name.ValueOrDefault?.Trim(),StringComparer.OrdinalIgnoreCase)).ToArray();
                 if(buttons.Length!=1)continue;
                 if(!DesktopReady())continue;
                 if(!buttons[0].Patterns.Invoke.IsSupported)throw new UiaSupport.UnsupportedOperation(); // never click by global coordinates
                 var pattern=buttons[0].Patterns.Invoke.Pattern;
                 if(!DesktopReady()||!ProcessTree.Update(tracked).Contains(buttons[0].Properties.ProcessId.ValueOrDefault))throw new InvalidOperationException("Installer control changed");
                 var button=buttons[0];
-                if(!button.IsEnabled||button.IsOffscreen||InstallerConsent.Required(button.Name,UiaSupport.OptionalId(button))||
+                if(!button.Properties.IsEnabled.ValueOrDefault||!button.Properties.IsOffscreen.TryGetValue(out var offscreen)||offscreen||
+                    InstallerConsent.Required(button.Name,UiaSupport.OptionalId(button))||ManualDecision(windows,living)||
                     !step.Names.Contains(button.Name.Trim(),StringComparer.OrdinalIgnoreCase))continue;
                 pulse();beforeStep();pattern.Invoke();done.Add(step.Id);progress("FlaUI: "+step.Id);Thread.Sleep(2000);break;
             }
             Thread.Sleep(800);
         }
+        if(app?.AwaitingDecision==true)throw new NvidiaAppWorker.Review(NvidiaAppWorker.DecisionCode);
+        if(app?.PackageFailure is {} packageError)throw new NvidiaAppWorker.Review(packageError);
         return false;
     }
     record Step(string Id,string[] Titles,string[] Names,string? Requires=null);
     static readonly string[] NvidiaDriver=["NVIDIA Installer","Программа установки NVIDIA"];
     static readonly string[] NvidiaApp=["NVIDIA App","NVIDIA app Installer","NVIDIA Installer","Программа установки NVIDIA"];
+    static bool NativeAppTitle(string kind,string title)=>kind=="update-nvidia-app"&&title=="NVIDIA";
+    static bool NativeAppPath(string? path,string root)=>string.Equals(path,Path.Combine(root,"NVIDIA","NVAPP2","setup.exe"),StringComparison.OrdinalIgnoreCase);
+    static string InstallerProgress(int living,int windows,HashSet<string> done){
+        if(living==0)return "FlaUI · проверка завершения процессов установщика";
+        if(windows==0)return "FlaUI · процесс запущен, ожидаем подтверждённое окно установщика";
+        return done.Count==0?"FlaUI · окно найдено, ожидаем доступное действие":"FlaUI · выполнено: "+string.Join(", ",done);
+    }
     static readonly string[] GHub=["Logitech G HUB","Logitech G HUB Installer","G HUB","G HUB Installer"];
     static bool AllowedTitle(string kind,string title)=>CentralAssets.AllowedTitle(kind,title);
     static Step[] Steps(string kind)=>kind switch{
         "update-nvidia-driver"=>[new("Далее",NvidiaDriver,["ДАЛЕЕ","NEXT"]),new("Закрыть",NvidiaDriver,["ЗАКРЫТЬ","CLOSE"],"Далее")],
-        "update-nvidia-app"=>[new("Установка",NvidiaApp,["INSTALL","УСТАНОВИТЬ"]),new("Готово",NvidiaApp,["DONE","ГОТОВО","CLOSE","ЗАКРЫТЬ"],"Установка")],
+        "update-nvidia-app"=>[new("Обновить версию",NvidiaApp,["UPGRADE","ОБНОВИТЬ ВЕРСИЮ"]),
+            new("Установка",NvidiaApp,["INSTALL","УСТАНОВИТЬ"]),new("Готово",NvidiaApp,["DONE","ГОТОВО","CLOSE","ЗАКРЫТЬ"],"Установка")],
         _=>[new("Обновление",GHub,["UPDATE","ОБНОВИТЬ","INSTALL","УСТАНОВИТЬ"]),new("Готово",GHub,["DONE","ГОТОВО","CLOSE","ЗАКРЫТЬ"],"Обновление")]
     };
 }

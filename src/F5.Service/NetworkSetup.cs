@@ -215,15 +215,24 @@ internal static class NetworkSetup {
     }
     internal static Task<string> Run(Job job,CentralClient central,Action<string> progress,Func<bool> zapretAllowed,CancellationToken cancel,AltPlan plan){
         if(job.Origin==GuestConnection.Origin)return Guest(job,progress,zapretAllowed,cancel,plan);
+        var common=MaintenanceJobs.ZapretNetworkFix(job.Kind)?MediaNetwork.AllowedTargets(WebsitePolicyAgent.AllowsMedia):null;
         bool media=false;string? verifiedCli=null;
         async Task Stage(bool warp,Action<string> log){
             var prepared=await Prepare(job,central,warp,log,zapretAllowed,cancel);
             if(warp)verifiedCli=prepared.VerifiedCli;else media=prepared.Media;
         }
         async Task<string> Start(bool restart){
-            if(!media)return ApexNetwork.Run(restart,cancel,zapretAllowed);
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            return await MediaNetwork.PrepareProfile(restart,progress,timeout.Token,zapretAllowed,cancel,plan);
+            if(media)return await MediaNetwork.PrepareProfile(restart,progress,timeout.Token,zapretAllowed,cancel,plan,common);
+            if(common==null)return ApexNetwork.Run(restart,cancel,zapretAllowed);
+            MediaNetwork.CheckPolicy(common,true);
+            _=ApexNetwork.Run(restart,cancel,zapretAllowed);
+            progress("Служба Zapret запущена. Проверяем разрешённые ресурсы.");
+            var report=await MediaNetwork.VerifyApproved(common,timeout.Token,zapretAllowed);
+            using var service=new System.ServiceProcess.ServiceController("zapret");
+            if(!ApexNetwork.Ready()||service.Status!=System.ServiceProcess.ServiceControllerStatus.Running)
+                throw new InvalidOperationException("После проверки ресурсов работа утверждённой службы Zapret не подтверждена.");
+            return report;
         }
         async Task<string> Connect(){
             cancel.ThrowIfCancellationRequested();

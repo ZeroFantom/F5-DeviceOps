@@ -1,8 +1,41 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 namespace F5.Shared;
+public enum GameStage { Checking=1, Preparing=2, Cached=3, Launching=4 }
+
+// The service constructs the displayed text itself. No engine output, paths or
+// command arguments cross the local pipe. An unavailable I/O counter is not zero.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record GameProgress(GameStage Stage,int Seconds=0,long? ReadBytes=null,long? WrittenBytes=null){
+    static bool Counter(long? value)=>value is null or >=0 and <=1_000_000_000_000_000L;
+    public bool Valid()=>Stage switch{
+        GameStage.Preparing=>Seconds is >=0 and <=3600&&Counter(ReadBytes)&&Counter(WrittenBytes),
+        GameStage.Checking or GameStage.Cached or GameStage.Launching=>Seconds==0&&ReadBytes==null&&WrittenBytes==null,
+        _=>false
+    };
+    public string Format(){
+        if(!Valid())throw new InvalidDataException("Invalid game progress");
+        return Stage switch{
+            GameStage.Checking=>"VODKA · Проверка файлов",
+            GameStage.Cached=>"VODKA · Кэш шейдеров уже подготовлен",
+            GameStage.Launching=>"VODKA · Запуск GTA 6",
+            _=>FormattableString.Invariant($"VODKA · Подготовка шейдеров · {Seconds/60:00}:{Seconds%60:00}")+
+                (ReadBytes is {} bytes?" · прочитано "+(bytes/1_000_000_000m).ToString("0.0",CultureInfo.InvariantCulture).Replace('.',',')+" ГБ":"")
+        };
+    }
+}
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record GameProgressReport(string Id,GameProgress Value,bool Cached=false){
+    public bool Valid()=>Guid.TryParseExact(Id,"N",out _)&&Value?.Valid()==true&&(!Cached||Value.Stage==GameStage.Launching);
+}
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record WorkerStartReport(string Id,int ExitCode){
+    public bool Valid()=>ExitCode==21&&Guid.TryParseExact(Id,"N",out _);
+}
 /// <summary>Один локальный запрос на соединение; маршрут ограничен разрешённым перечнем.</summary>
-public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body,string? GuestToken=null,bool? WorkerAvailable=null,string? WorkerDeclined=null,bool AppsSupported=false,AppReceipt? AppResult=null,string? AppsStatus=null);
+public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body,string? GuestToken=null,bool? WorkerAvailable=null,string? WorkerDeclined=null,bool AppsSupported=false,AppReceipt? AppResult=null,string? AppsStatus=null,GameProgressReport? GameStatus=null,WorkerStartReport? WorkerStart=null);
 /// <summary>Ответ локального посредника: HTTP-подобный код и необязательное JSON-тело.</summary>
 /// <param name="Status">Код результата посредника или сервера.</param>
 /// <param name="Body">Тело ответа; не предназначено для необработанного журналирования.</param>
@@ -31,6 +64,8 @@ public static class LocalTransport {
     /// <param name="r">Недоверенный запрос, в том числе null.</param>
     /// <returns>Истина только при соответствии формату и перечню маршрутов. Не подтверждает авторизацию.</returns>
     public static bool Valid(LocalAgentRequest? r)=>r!=null&&r.Path!=null&&Guid.TryParseExact(r.Id,"N",out _)&&r.Token is {Length:64}&&r.Token.All(Uri.IsHexDigit)&&
+        (r.WorkerStart==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable==true&&r.WorkerDeclined==null&&r.WorkerStart.Valid())&&
+        (r.GameStatus==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable!=null&&r.AppResult==null&&r.GameStatus.Valid())&&
         (r.GuestToken==null||RequiresGuestSession(r.Path)&&ValidGuestToken(r.GuestToken))&&(r.Method switch {
         "GET"=>(r.Path is "guest-club" or "download-rules" or "software" or "guest-knowledge" or "desktop/work" or "desktop/work?shortcuts=1" or DesktopWorkPath or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "game-rooms/lobby" or "guest-friends" or "guest-scenario-library" or "guest-graph-library"||ChatPath(r.Path))&&r.Body==null,
         "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
@@ -63,6 +98,35 @@ public static class LocalTransport {
     public static async Task SelfTestAsync(){
         var id=Guid.NewGuid().ToString("N");var token=new string('A',64);
         var good=new LocalAgentRequest(id,token,"GET","software",null);
+        var issue=new WorkerStartReport(Guid.NewGuid().ToString("N"),21);
+        var worker=good with{Method="POST",Path="heartbeat",Body="{}",WorkerAvailable=true,WorkerStart=issue};
+        if(!Valid(worker)||Valid(worker with{WorkerStart=issue with{Id="invalid"}})||Valid(worker with{WorkerStart=issue with{ExitCode=2}})||
+           Valid(worker with{WorkerAvailable=false})||Valid(worker with{WorkerDeclined=issue.Id})||Valid(worker with{Path="events"})||
+           Valid(good with{WorkerStart=issue,WorkerAvailable=true}))
+            throw new InvalidOperationException("Worker startup IPC scope");
+        using var workerFrame=new MemoryStream();await Write(workerFrame,worker,CancellationToken.None);workerFrame.Position=0;
+        if(await Read<LocalAgentRequest>(workerFrame,CancellationToken.None)!=worker)throw new InvalidOperationException("Worker startup IPC roundtrip");
+        var warm=new GameProgress(GameStage.Preparing,133,15_200_000_000,3_000_000_000);
+        var report=new GameProgressReport(Guid.NewGuid().ToString("N"),warm);
+        var update=good with{Method="POST",Path="heartbeat",Body="{}",WorkerAvailable=false,GameStatus=report};
+        if(!Valid(update)||Valid(good with{GameStatus=report})||Valid(update with{Path="events"})||
+           Valid(update with{WorkerAvailable=null})||Valid(update with{AppResult=new(report.Id,"game-first")})||
+           Valid(update with{GameStatus=report with{Id="invalid"}})||Valid(update with{GameStatus=report with{Value=null!}})||
+           Valid(update with{GameStatus=report with{Cached=true}})||OpenRgbMachine.IsSwitch(new("","","RGB","msi",null,GameStatus:report))||
+           warm.Format()!="VODKA · Подготовка шейдеров · 02:13 · прочитано 15,2 ГБ"||
+           new GameProgress(GameStage.Preparing,3600).Format()!="VODKA · Подготовка шейдеров · 60:00")
+            throw new InvalidOperationException("Game progress IPC scope or formatting");
+        foreach(var invalid in new[]{warm with{Stage=(GameStage)99},warm with{Seconds=-1},warm with{Seconds=3601},
+            warm with{ReadBytes=-1},warm with{ReadBytes=long.MaxValue},warm with{WrittenBytes=-1},
+            warm with{WrittenBytes=long.MaxValue},warm with{Stage=GameStage.Launching}})
+            if(Valid(update with{GameStatus=report with{Value=invalid}}))throw new InvalidOperationException("Invalid game counters accepted");
+        using var gameFrame=new MemoryStream();await Write(gameFrame,update,CancellationToken.None);gameFrame.Position=0;
+        if(await Read<LocalAgentRequest>(gameFrame,CancellationToken.None)!=update)throw new InvalidOperationException("Game progress IPC roundtrip");
+        var withText="""{"Stage":2,"Seconds":3,"Text":"untrusted"}"""u8.ToArray();
+        using(var unexpected=Frame(withText.Length,withText)){
+            try{await Read<GameProgress>(unexpected,CancellationToken.None);throw new InvalidOperationException("Free-form game status accepted");}
+            catch(InvalidDataException){}
+        }
         var play=good with{Path="recording/play",Method="POST",Body="{}"};
         if(!Valid(play)||Valid(play with{Method="GET",Body=null})||Valid(play with{GuestToken=token})||
            Valid(play with{Path="recording"})||Valid(play with{Path="recording/../admin"}))

@@ -26,6 +26,25 @@ sealed class LiveProcesses {
                state.GetProperty("result").GetString()!="test-ok")throw new Exception("Process result or clock");
             live.Stop("fixture",lease);
             if(live.Poll("fixture")!=null)throw new Exception("Lease stop");
+            live.Renew("fixture",lease,startup:true);
+            var item=new StartupItem(new string('A',64),"run","Steam",true,true);
+            foreach(var invalid in new[]{item with{Source="machine-run"},item with{Source="unknown"},item with{Name="F5.Agent"},
+                item with{Source="machine-run32",Name="Logitech G HUB"},item with{Name="VPN"},
+                item with{Name="SecurityHealth"},item with{Enabled=null},item with{Restriction="protected"}})
+                if(live.Report("fixture",new(lease,[],Startup:[invalid])))throw new Exception("Unsafe startup row");
+            if(!live.Report("fixture",new(lease,[],Startup:[item with{CanChange=false}])))throw new Exception("Read-only startup report");
+            try{live.ChangeStartup("fixture",new(lease,item.Id,false));throw new Exception("Read-only change accepted");}
+            catch(InvalidDataException){}
+            var shared=item with{Source="machine-run",Name="Logitech G HUB"};
+            if(!live.Report("fixture",new(lease,[],Startup:[shared with{CanChange=false,Restriction="access"}])))
+                throw new Exception("Shared read-only row");
+            try{live.ChangeStartup("fixture",new(lease,shared.Id,false));throw new Exception("Shared restriction bypassed");}
+            catch(InvalidDataException){}
+            if(!live.Report("fixture",new(lease,[],Startup:[shared])))throw new Exception("Shared G HUB row");
+            if(!live.Report("fixture",new(lease,[],Startup:[item])))throw new Exception("Startup report");
+            live.ChangeStartup("fixture",new(lease,item.Id,false));
+            if(live.Poll("fixture")?.Change?.Id!=item.Id||live.Poll("fixture")?.Change!=null)throw new Exception("Startup delivery");
+            live.Stop("fixture",lease);
             Console.WriteLine("PASS: process lease, wake, PID reuse, protected row, one-shot delivery and server clock");
         }finally{dir.Delete(true);}
     }
@@ -44,7 +63,10 @@ sealed class LiveProcesses {
     public bool Report(string pc,ProcessReport report){lock(gate){var s=Active(pc);if(s==null||s.Id!=report.LeaseId||report.Processes is not {Length:<=512}||report.Processes.Any(p=>p==null||p.Pid<=0||p.Name is not {Length:>0 and <=128}||!long.TryParse(p.StartedUtcTicks,out var ticks)||ticks<=0||p.MemoryBytes<0)||report.Result?.Length>256)return false;
         if(s.Startup){
             if(report.Startup is { } entries&&(entries.Length>256||entries.Any(e=>e==null||e.Id is not {Length:64}||!e.Id.All(Uri.IsHexDigit)||
-                e.Name is not {Length:>0 and <=160}||e.Name.Any(char.IsControl)||e.Source is not ("run" or "folder"))||
+                e.Name is not {Length:>0 and <=160}||e.Name.Any(char.IsControl)||
+                e.Source is not ("run" or "folder" or "machine-run" or "machine-run32" or "common-folder" or "msix")||
+                e.Restriction is not (null or "shared" or "package" or "unknown" or "protected" or "unverified" or "session" or "folder" or "access")||
+                e.Source=="msix"&&e.Enabled.HasValue||e.CanChange&&!e.Editable())||
                 entries.Select(e=>e.Id).Distinct().Count()!=entries.Length))return false;
             s.Items=report.Startup;
         }else if(report.Startup!=null)return false;
@@ -63,7 +85,7 @@ sealed class LiveProcesses {
         lock(gate){
             var s=Active(pc);
             if(s==null||!s.Startup||s.Id!=req.LeaseId||s.At==null||DateTimeOffset.UtcNow-s.At>TimeSpan.FromSeconds(12)||
-                s.Change!=null||s.Sent!=null||s.Items?.Any(x=>x.Id==req.Id&&x.Enabled==!req.Enabled)!=true)
+                s.Change!=null||s.Sent!=null||s.Items?.Any(x=>x.Id==req.Id&&x.Enabled==!req.Enabled&&x.Editable())!=true)
                 throw new InvalidDataException("Автозагрузка изменилась или запрос выполняется. Дождитесь обновления.");
             var change=new StartupChange(Guid.NewGuid().ToString("N"),req.Id,req.Enabled);
             Audit(pc,$"startup {change.RequestId} {change.Id} {change.Enabled}");

@@ -306,7 +306,9 @@ internal sealed class GuestModel {
         if(GuestPrompt.IsGreeting(question))return GuestPrompt.Greeting;
         profile=await Resolve(profile,status,ct);
         if(question.Length>profile.QuestionChars)return "Пожалуйста, сократите вопрос до "+profile.QuestionChars+" символов.";
-        var fragments=profile.Fit(GuestPrompt.System,question,Find(question,knowledge));if(fragments.Length==0)return GuestPrompt.UnknownReply;
+        var ranked=Find(question,knowledge);
+        if(GuestPrompt.ConflictingHours(ranked))return GuestPrompt.HoursConflictReply;
+        var fragments=profile.Fit(GuestPrompt.System,question,ranked);if(fragments.Length==0)return GuestPrompt.UnknownReply;
         await ResumeCore(profile,status,ct);await gate.WaitAsync(ct);try{
             var input=GuestProfile.SupportInput(question,fragments);
             if(!profile.Fits(GuestPrompt.System,input,profile.Output))return GuestPrompt.UnknownReply;

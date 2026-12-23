@@ -62,7 +62,17 @@ internal static class GuestAudio {
             return SafeName(value.Type==31?Marshal.PtrToStringUni(value.Pointer):null,index);
         }catch{return SafeName(null,index);}finally{PropVariantClear(ref value);Release(store);}
     }
-    static DeviceInfo[] Devices(bool capture,Func<bool> allowed,CancellationToken ct){
+    internal static string HeadsetStatus(){
+        var outputs=PeripheralLinks.HeadsetOutputs();
+        if(outputs.Count==0)return "Windows не подтверждает подключение наушников. Проверьте выбранный выход.";
+        try{
+            var active=Devices(false,()=>true,CancellationToken.None,outputs);
+            if(active.Any(d=>d.Default&&outputs.Contains(d.Id)))return "Наушники подключены и выбраны в Windows. Звучание каналов проверяется отдельно.";
+            if(active.Any(d=>d.Default))return "Наушники подключены. Тестовый тон пойдёт на другой выход Windows.";
+        }catch{}
+        return "Наушники обнаружены. Проверьте выход Windows перед тестом.";
+    }
+    static DeviceInfo[] Devices(bool capture,Func<bool> allowed,CancellationToken ct,HashSet<string>? outputs=null){
         IDeviceEnumerator? en=null;IDeviceCollection? list=null;IDevice? def=null;
         try{
             en=(IDeviceEnumerator)(Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"),true)!)??throw new InvalidOperationException());
@@ -72,9 +82,16 @@ internal static class GuestAudio {
             else if((uint)hr!=0x80070490)Check(hr);
             Check(en.EnumAudioEndpoints(capture?1:0,1,out var items));list=items;Check(list.GetCount(out uint count));
             var result=new List<DeviceInfo>();
+            if(!capture)outputs??=PeripheralLinks.HeadsetOutputs();
             for(uint i=0;i<Math.Min(count,16u);i++){
                 if(!Allowed(allowed,ct))throw new OperationCanceledException();
-                IDevice? item=null;try{Check(list.Item(i,out var current));item=current;Check(item.GetId(out var id));result.Add(new(id,DeviceName(item,(int)i+1),id==defaultId));}finally{Release(item);}
+                IDevice? item=null;
+                try{
+                    Check(list.Item(i,out var current));item=current;Check(item.GetId(out var id));
+                    var name=DeviceName(item,(int)i+1);
+                    if(outputs?.Contains(id)==true)name=PeripheralLinks.HeadsetLabel+name;
+                    result.Add(new(id,name,id==defaultId));
+                }finally{Release(item);}
             }
             return result.ToArray();
         }finally{Release(def);Release(list);Release(en);}
@@ -115,7 +132,7 @@ internal static class GuestAudio {
         [PreserveSig]int GetAt(uint index,out PropertyKey key);
         [PreserveSig]int GetValue(ref PropertyKey key,out PropVariant value);
     }
-    [ComImport,Guid("0BD7A1BE-7A1A-44DB-8397-C0A3BDAECF7C"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport,Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IDeviceCollection{
         [PreserveSig]int GetCount(out uint count);
         [PreserveSig]int Item(uint index,[MarshalAs(UnmanagedType.Interface)]out IDevice device);
@@ -179,6 +196,8 @@ internal static class GuestAudio {
     }
     internal static void SelfTest(){
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest audio contract failed");}
+        // mmdeviceapi.h, IID_IMMDeviceCollection. CI machines need no audio hardware.
+        Assert(typeof(IDeviceCollection).GUID==new Guid("0bd7a1be-7a1a-44db-8397-cc5392387b5e"));
         GuestAction up=new(GuestPlanner.VolumeUp,null,""),down=new(GuestPlanner.VolumeDown,null,""),set=new(GuestPlanner.VolumeSet,"35",""),read=new(GuestPlanner.AudioCheck,null,"");
         Assert(Target(up,75)==80&&Target(up,95)==95&&Target(down,5)==0&&Target(set,60)==35);
         Assert(Target(set with{Value="101"},60)==null&&Target(set with{Value="-1"},60)==null);

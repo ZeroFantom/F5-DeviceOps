@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <F5Bin Condition="'$(F5Bin)' == ''">../../src/F5.Agent/bin/Release/net10.0-windows</F5Bin>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="F5.Shared" HintPath="$(F5Bin)/F5.Shared.dll" />
+    <Reference Include="F5.Agent" HintPath="$(F5Bin)/F5.Agent.dll" />
+  </ItemGroup>
+</Project>

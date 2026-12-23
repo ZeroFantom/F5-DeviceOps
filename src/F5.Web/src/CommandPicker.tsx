@@ -15,6 +15,7 @@ const categories=[
 ] as const;
 type Category=typeof categories[number][0];
 function category(key:string):Category {
+ if(key.startsWith('usb-reconnect-'))return 'health';
  if(mediaCommand(key))return 'network';
  if(key.startsWith('app-'))return 'launchers';
  if(key.startsWith('rgb-'))return 'rgb';
@@ -28,6 +29,7 @@ function category(key:string):Category {
  return 'basic';
 }
 export function commandDescription(key:string){
+ if(key.startsWith('usb-reconnect-'))return 'Один ПК · заново обнаружить USB-гарнитуру, мышь или клавиатуру без перезагрузки.';
  if(key==='chrome-check')return 'Проверить ChromeDriver и чтение тестовой страницы в отдельном профиле Chrome';
  if(key.startsWith('chrome-check-'))return 'Открыть сайт в отдельном профиле Chrome и измерить время загрузки. Вкладки гостя останутся без изменений';
  if(key.startsWith('app-'))return appHelp(key);
@@ -41,8 +43,7 @@ export function commandDescription(key:string){
  if(key==='network-stop-zapret')return 'Остановить Zapret, отключить WARP или выполнить оба действия';
  if(key==='network-stop-warp')return 'Отключить соединение WARP';
  if(key==='network-stop-both')return 'Отключить соединение WARP и остановить Zapret';
- if(key==='fix-apex-network')return 'Автоподготовка и запуск профиля';
- if(key==='fix-apex-network-restart')return 'Перезапустить утверждённый сетевой профиль';
+ if(key==='fix-apex-network'||key==='fix-apex-network-restart')return (key==='fix-apex-network'?'Запустить':'Перезапустить')+' Zapret без открытия приложений. На одном профиле проверить API и сервер обновлений Discord, главную страницу YouTube. Только для разрешённых сервисов.';
  if(key==='fix-apex-warp')return 'Сначала Zapret, затем проверка WARP';
  if(key==='browser-overrides')return 'Индивидуальный режим браузеров';
  if(key.startsWith('update-launcher-'))return 'Один ПК · обслуживание клиента';

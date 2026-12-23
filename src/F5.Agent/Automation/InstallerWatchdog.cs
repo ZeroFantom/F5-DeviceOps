@@ -11,6 +11,29 @@ internal static partial class Program
     private sealed record InstallerWorkerMessage(string Kind, string? Text = null, bool Finished = false);
     private static readonly TimeSpan InstallerBudget = TimeSpan.FromMinutes(36);
     private static readonly TimeSpan InstallerSilence = TimeSpan.FromSeconds(45);
+    private static string InterruptCode(Exception e)=>e switch{
+        UnauthorizedAccessException=>"worker-denied",
+        System.Runtime.InteropServices.COMException or FlaUI.Core.Exceptions.ElementNotAvailableException=>"worker-ui",
+        IOException=>"worker-io",
+        InvalidOperationException=>"worker-state",
+        _=>"worker-error"
+    };
+    private static string? Interrupted(string? code)=>code switch{
+        "worker-denied"=>"Windows отказала исполнителю в доступе",
+        "worker-ui"=>"прервалась связь с элементом окна установщика",
+        "worker-io"=>"ошибка ввода-вывода в исполнителе",
+        "worker-state"=>"изменилось состояние сеанса, процесса или окна",
+        "worker-error"=>"внутренняя ошибка исполнителя",
+        _=>null
+    };
+    // Only fixed messages cross the worker boundary. Do not expose UI text or paths.
+    private sealed class InstallerWorkerFailure(string reason,bool vendor=false):IOException(
+        vendor?reason:"FlaUI · "+reason+". Установка могла продолжиться. Проверьте окно и версию на ПК перед повтором.");
+
+    static bool RunNvidiaApp(Func<bool> run){
+        try{return run();}
+        catch(IOException){throw new NvidiaAppWorker.Review(NvidiaAppWorker.IoCode);}
+    }
 
     /// <summary>Запускает один изолированный исполнитель для уже захваченного задания.</summary>
     /// <remarks>Не повторяет установку. При отказе внешний claim сохраняется; дерево установщика не завершается.</remarks>
@@ -21,7 +44,7 @@ internal static partial class Program
     private static async Task<bool> RunInstallerChild(string id, Action<string> progress, TimeSpan budget,
         TimeSpan startup, TimeSpan silence, Action<string>? nativeResult=null)
     {
-        if (!Guid.TryParseExact(id, "N", out _) && id is not ("test-hang" or "test-result" or "test-fail" or "test-unsupported" or "test-stop"))
+        if (!Guid.TryParseExact(id, "N", out _) && id is not ("test-hang" or "test-result" or "test-fail" or "test-unsupported" or "test-stop" or "test-nv-io" or "test-ui-interrupted"))
             throw new InvalidDataException("Invalid worker job");
         var channel = "F5.Install." + Guid.NewGuid().ToString("N");
         await using var pipe = new NamedPipeServerStream(channel, PipeDirection.In, 1, PipeTransmissionMode.Byte,
@@ -56,10 +79,17 @@ internal static partial class Program
                 }
                 if (message.Kind != "result") throw new InvalidDataException("Invalid installer worker reply");
                 await child.WaitForExitAsync(read.Token).ConfigureAwait(false);
+                if(child.ExitCode==0&&!message.Finished&&Interrupted(message.Text) is {} reason)
+                    throw new InstallerWorkerFailure(reason);
                 if(child.ExitCode==0&&!message.Finished&&message.Text==InstallerCancellation.Stopped)
                     throw new InstallerCancellation.ReviewRequired();
                 if (child.ExitCode == 0 && !message.Finished && message.Text == UiaSupport.Code)
                     throw new UiaSupport.UnsupportedOperation();
+                if(child.ExitCode==0&&!message.Finished&&message.Text is NvidiaAppWorker.ErrorCode or NvidiaAppWorker.CppCode or NvidiaAppWorker.DecisionCode
+                    or NvidiaAppWorker.FailedCode or NvidiaAppWorker.RebootCode or NvidiaAppWorker.IoCode or NvidiaAppWorker.MissingCode)
+                    throw new InstallerWorkerFailure(NvidiaAppWorker.Detail(message.Text),vendor:true);
+                if(child.ExitCode==0&&!message.Finished&&message.Text is GameReadyWizard.Failed or GameReadyWizard.Package or GameReadyWizard.Cpp or GameReadyWizard.Reboot)
+                    throw new InstallerWorkerFailure(GameReadyWizard.Detail(message.Text),vendor:true);
                 if(nativeResult!=null){
                     if(child.ExitCode!=0||!message.Finished||!InstallerProtocol.GHubResult(message.Text))return false;
                     nativeResult(message.Text!);
@@ -67,9 +97,15 @@ internal static partial class Program
                 return child.ExitCode == 0 && message.Finished;
             }
         }
-        catch (Exception e) when (e is IOException or OperationCanceledException or InvalidOperationException)
+        catch(InstallerWorkerFailure){throw;}
+        catch (Exception e) when (e is IOException or InvalidDataException or OperationCanceledException or InvalidOperationException)
         {
-            throw new IOException("FlaUI: исполнитель не подтвердил завершение. Установка могла продолжиться; требуется ручная проверка.");
+            throw new InstallerWorkerFailure(e switch{
+                OperationCanceledException=>"превышено время ожидания ответа исполнителя",
+                EndOfStreamException=>"исполнитель закрыл канал без результата",
+                InvalidDataException=>"некорректный ответ исполнителя",
+                _=>"нет подтверждения завершения исполнителя"
+            });
         }
         finally
         {
@@ -104,6 +140,8 @@ internal static partial class Program
             try
             {
                 if(id=="test-stop")throw new InstallerCancellation.ReviewRequired();
+                if(id=="test-ui-interrupted")throw new System.Runtime.InteropServices.COMException("sensitive diagnostic");
+                if(id=="test-nv-io")RunNvidiaApp(()=>throw new IOException("test only"));
                 if(id=="test-unsupported")throw new InvalidOperationException("wrapper",new NotImplementedException());
                 using var identity=WindowsIdentity.GetCurrent();
                 if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!DesktopReady()||
@@ -138,9 +176,21 @@ internal static partial class Program
                 if(r.Kind=="update-steam"&&scenario==null)return 4;
                 Progress(scenario==null?"FlaUI: встроенный сценарий":fromCentral?"FlaUI: центральный сценарий SHA-256":"FlaUI: локально утверждённый сценарий SHA-256");
                 // Pulse is issued from the actual executor loop, not an independent heartbeat thread.
-                var outcome=scenario==null?RunInstaller(file,r.Kind,Progress,Pulse,BeforeStep):Replay(file,scenario,Progress,Pulse,BeforeStep);
+                bool BuiltIn(){
+                    var launcher=NvidiaAppPayload.Known(r.Kind,r.Sha256)?
+                        NvidiaAppPayload.Prepare(file,r.Sha256,Progress,Pulse,BeforeStep):file;
+                    return RunInstaller(launcher,r.Kind,Progress,Pulse,BeforeStep);
+                }
+                var outcome=scenario!=null?Replay(file,scenario,Progress,Pulse,BeforeStep):
+                    r.Kind=="update-nvidia-app"?RunNvidiaApp(BuiltIn):BuiltIn();
                 Send(new("result",Finished:outcome));
                 return 0;
+            }
+            catch(NvidiaAppWorker.Review failure){
+                Send(new("result",failure.Reason));return 0;
+            }
+            catch(GameReadyWizard.Review failure){
+                Send(new("result",failure.Code));return 0;
             }
             catch(InstallerCancellation.ReviewRequired)
             {
@@ -152,6 +202,12 @@ internal static partial class Program
                 Send(new("result",UiaSupport.Code));
                 return 0;
             }
+            catch(Exception e) when(e is not OutOfMemoryException)
+            {
+                // Do not expose installer text, paths or raw exception messages to the panel.
+                Send(new("result",InterruptCode(e)));
+                return 0;
+            }
         }
         catch{return 5;}
     }
@@ -159,6 +215,21 @@ internal static partial class Program
     /// <summary>Проверяет изолированный процесс и отсутствие ложного успеха без запуска установщика.</summary>
     internal static async Task InstallerWatchdogSelfTest()
     {
+        NvidiaAppWorker.SelfTest();
+        NvidiaAppPayload.SelfTest();
+        GameReadyWizard.SelfTest();
+        GHubInstaller.SelfTest();
+        if(IsActionProgress(InstallerProgress(1,1,[]))||IsActionProgress(ConsentMessage)||
+           !IsActionProgress("MSAA: Установка")||!IsActionProgress("FlaUI: шаг 2/3"))
+            throw new InvalidOperationException("Worker step attribution");
+        var steps=Steps("update-nvidia-app");
+        if(!NativeAppTitle("update-nvidia-app","NVIDIA")||NativeAppTitle("update-nvidia-driver","NVIDIA")||
+           NativeAppTitle("update-nvidia-app","NVIDIA Other")||AllowedTitle("update-nvidia-app","NVIDIA")||
+           !NativeAppPath(@"C:\NVIDIA\NVAPP2\setup.exe",@"C:\")||NativeAppPath(@"C:\temp\setup.exe",@"C:\")||
+           !steps.Any(s=>s.Names.Contains("ОБНОВИТЬ ВЕРСИЮ")&&s.Names.Contains("UPGRADE"))||
+           steps.SelectMany(s=>s.Names).Any(s=>InstallerConsent.Required(s,null)||s.Contains("RESTART")||s.Contains("ПЕРЕЗАГРУЗ"))||
+           !InstallerProgress(1,0,[]).Contains("ожидаем")||!InstallerProgress(0,0,[]).Contains("завершения"))
+            throw new InvalidOperationException("NVIDIA App installer boundaries");
         var budget=TimeSpan.FromSeconds(12);var initial=TimeSpan.FromSeconds(8);
         var silence=TimeSpan.FromSeconds(2);
         if(!await RunInstallerChild("test-result",_=>{},budget,initial,silence)||
@@ -168,6 +239,10 @@ internal static partial class Program
         catch(UiaSupport.UnsupportedOperation){}
         try{await RunInstallerChild("test-stop",_=>{},budget,initial,silence);throw new InvalidOperationException("Stopped installer accepted");}
         catch(InstallerCancellation.ReviewRequired){}
+        try{await RunInstallerChild("test-nv-io",_=>{},budget,initial,silence);throw new InvalidOperationException("NVIDIA I/O error accepted");}
+        catch(InstallerWorkerFailure e) when(e.Message==NvidiaAppWorker.Detail(NvidiaAppWorker.IoCode)){}
+        try{await RunInstallerChild("test-ui-interrupted",_=>{},budget,initial,silence);throw new InvalidOperationException("UI loss accepted");}
+        catch(InstallerWorkerFailure e) when(e.Message.Contains("связь с элементом")&&!e.Message.Contains("sensitive diagnostic")){}
         var watch=Stopwatch.StartNew();
         try{await RunInstallerChild("test-hang",_=>{},budget,initial,silence);throw new InvalidOperationException("Hanging installer worker accepted");}
         catch(IOException){}

@@ -33,7 +33,9 @@ internal static partial class PcLighting {
     // controller until the previous process and its lighting service are gone.
     static async Task Handoff(bool open,bool running,Func<string,Task> close,Func<bool,Task> services,
         Action verify,Func<Task> start){
-        foreach(var app in OtherApps)await close(app);
+        foreach(var app in SignalApps)await close(app);
+        // Mystic Light skips DRAM reserved by FURY CTRL. OpenRGB needs exclusive access.
+        if(open)foreach(var app in FuryApps)await close(app);
         if(!open||!running)await close("OpenRGB");
         if(open){
             foreach(var app in MsiApps)await close(app);

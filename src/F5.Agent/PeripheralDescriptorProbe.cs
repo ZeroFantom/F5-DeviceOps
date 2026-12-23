@@ -60,6 +60,7 @@ internal static class PeripheralDescriptorProbe {
                 kind=Kind(caps.UsagePage,caps.Usage);
             }finally{HidD_FreePreparsedData(preparsed);}
             if(kind==null)continue; // no inferred headset mapping from consumer-control collections
+            if(F5.Shared.PeripheralNames.AuxiliaryHid(kind,path))continue;
             var attributes=new Attributes{Size=(uint)Marshal.SizeOf<Attributes>()};
             if(!HidD_GetAttributes(handle,ref attributes)||attributes.VendorId==0||attributes.ProductId==0){incomplete=true;continue;}
             string? serial=null;var bytes=new byte[512];

@@ -1,0 +1,90 @@
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
+
+namespace F5.Shared;
+
+// File-layout evidence only. Discovery never grants permission to run these files.
+public static class LocalGameFiles {
+    public sealed record Installation(string Launcher,string Engine,string? Game);
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileStandardInfo { public long Allocated,Length; public uint Links; public byte DeletePending,Directory; }
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle file,int kind,out FileStandardInfo info,uint size);
+    static bool Inaccessible(Exception e)=>e is IOException or UnauthorizedAccessException or System.Security.SecurityException;
+    static bool Ordinary(string path,bool directory){
+        try{
+            var attrs=File.GetAttributes(path);
+            if((attrs&(FileAttributes.ReparsePoint|FileAttributes.Device))!=0||
+               ((attrs&FileAttributes.Directory)!=0)!=directory)return false;
+            if(directory)return true;
+            if(!OperatingSystem.IsWindows())return new FileInfo(path).Length>0;
+            using var file=File.OpenHandle(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            return GetFileInformationByHandleEx(file,1,out var info,(uint)Marshal.SizeOf<FileStandardInfo>())&&
+                info is {Links:1,Length:>0,Directory:0,DeletePending:0};
+        }catch(Exception e) when(Inaccessible(e)){return false;}
+    }
+    static Installation? Probe(string root,bool standalone=false){
+        if(!Ordinary(root,true))return null;
+        var dir=root;
+        if(!standalone){
+            var parent=Path.Combine(root,"Launcher");
+            dir=Path.Combine(parent,"Vodka");
+            if(!Ordinary(parent,true)||!Ordinary(dir,true))return null;
+        }
+        var launcher=Path.Combine(dir,"vodka-launcher.exe");
+        var engine=Path.Combine(dir,"vodka.exe");
+        if(!Ordinary(launcher,false)||!Ordinary(engine,false))return null;
+        var gameDir=Path.Combine(root,"Game");
+        var game=Path.Combine(gameDir,"game_scarlett_master.exe");
+        return new(launcher,engine,!standalone&&Ordinary(gameDir,true)&&Ordinary(game,false)?game:null);
+    }
+    static IEnumerable<Installation> Scan(string folder){
+        if(!Ordinary(folder,true))yield break;
+        if(Probe(Path.Combine(folder,"Vodka"),true) is {} standalone)yield return standalone;
+        foreach(var name in new[]{"GTA6","GTA 6","Grand Theft Auto VI"}){
+            var root=Path.Combine(folder,name);
+            if(!Ordinary(root,true))continue;
+            if(Probe(root) is {} direct)yield return direct;
+            // Allow one edition folder with an arbitrary safe name. Never recurse.
+            string[] entries;
+            try{entries=Directory.EnumerateFileSystemEntries(root).Take(32).ToArray();}
+            catch(Exception e) when(Inaccessible(e)){continue;}
+            foreach(var path in entries)
+                if(DesktopContentRules.Segment(Path.GetFileName(path))&&Probe(path) is {} item)yield return item;
+        }
+    }
+    public static Installation[] Find(){
+        if(!OperatingSystem.IsWindows())return [];
+        var found=new List<Installation>();
+        foreach(var drive in new[]{@"C:\",@"D:\"}){
+            try{
+                if(new DriveInfo(drive).DriveType!=DriveType.Fixed||!Ordinary(drive,true))continue;
+                foreach(var folder in new[]{"","Games","Игры"})
+                    found.AddRange(Scan(Path.Combine(drive,folder)));
+            }catch(Exception e) when(Inaccessible(e)){}
+        }
+        return found.DistinctBy(x=>x.Launcher,StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+    public static void SelfTest(){
+        var temp=Directory.CreateTempSubdirectory("F5-local-games-");
+        try{
+            var root=Path.Combine(temp.FullName,"GTA6","edition-one");
+            var dir=Directory.CreateDirectory(Path.Combine(root,"Launcher","Vodka")).FullName;
+            var launcher=Path.Combine(dir,"vodka-launcher.exe");
+            var engine=Path.Combine(dir,"vodka.exe");
+            var game=Path.Combine(Directory.CreateDirectory(Path.Combine(root,"Game")).FullName,"game_scarlett_master.exe");
+            File.WriteAllText(launcher,"fixture");
+            if(Scan(temp.FullName).Any())throw new InvalidOperationException("Missing engine");
+            File.WriteAllText(engine,"fixture");
+            if(Scan(temp.FullName).Single()!=new Installation(launcher,engine,null))throw new InvalidOperationException("Launcher only");
+            File.WriteAllText(game,"fixture");
+            if(Scan(temp.FullName).Single()!=new Installation(launcher,engine,game))throw new InvalidOperationException("Local game layout");
+            var nested=Directory.CreateDirectory(Path.Combine(root,"nested","Launcher","Vodka")).FullName;
+            File.WriteAllText(Path.Combine(nested,"vodka-launcher.exe"),"fixture");
+            File.WriteAllText(Path.Combine(nested,"vodka.exe"),"fixture");
+            File.Delete(engine);
+            if(Scan(temp.FullName).Any())throw new InvalidOperationException("Stale or too deep launcher");
+        }finally{temp.Delete(true);}
+        Console.WriteLine("PASS: local launcher pair and optional game, missing files and fresh discovery");
+    }
+}

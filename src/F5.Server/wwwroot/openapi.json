@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.33",
-    "description": "REST API 1.1.33: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.34",
+    "description": "REST API 1.1.34: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -521,6 +521,34 @@
                   "agentIds",
                   "kind"
                 ],
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "usb-reconnect-headset",
+                        "usb-reconnect-mouse",
+                        "usb-reconnect-keyboard"
+                      ]
+                    }
+                  }
+                },
+                "then": {
+                  "description": "Переподключение одной USB-гарнитуры, мыши или клавиатуры. Запрашивает администратор на одном ПК с актуальной службой F5 для Windows. Срок доставки 2 минуты. Устройство выбирает служба, передавать путь и идентификатор нельзя. Связь с устройством может прерваться на время операции.",
+                  "required": ["confirmServicing"],
+                  "properties": {
+                    "agentIds": {"maxItems": 1},
+                    "kind": {"type": "string"},
+                    "confirmServicing": {"const": true},
+                    "color": {"type": "null"},
+                    "restartReason": {"type": "null"},
+                    "silentRestart": {"const": false},
+                    "urgentRestart": {"const": false},
+                    "confirmRestart": {"type": "boolean"},
+                    "confirmInstallation": {"type": "boolean"},
+                    "confirmNetwork": {"type": "boolean"}
+                  },
+                  "additionalProperties": false
+                },
                 "properties": {
                   "agentIds": {
                     "type": "array",
@@ -556,7 +584,8 @@
                   },
                   "confirmServicing": {
                     "type": "boolean",
-                    "description": "Явное подтверждение SFC/DISM на одном ПК"
+                    "default": false,
+                    "description": "Явное подтверждение обслуживания Windows или переподключения USB-устройства на одном ПК."
                   },
                   "silentRestart": {
                     "type": "boolean",

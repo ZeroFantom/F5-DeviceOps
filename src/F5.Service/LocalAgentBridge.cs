@@ -36,6 +36,9 @@ internal static class LocalAgentBridge {
             await using var pipe=NamedPipeServerStreamAcl.Create(LocalTransport.PipeName,PipeDirection.InOut,4,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,65536,65536,acl);
             await pipe.WaitForConnectionAsync(stop);using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);timeout.CancelAfter(TimeSpan.FromSeconds(15));var ct=timeout.Token;
             var request=await LocalTransport.Read<LocalAgentRequest>(pipe,ct);
+            if((request.GameStatus!=null||request.WorkerStart!=null)&&(request.Method!="POST"||request.Path!="heartbeat")){
+                await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;
+            }
             if(request.Method=="RGB"){
                 if(!OpenRgbMachine.IsSwitch(request)||!InstalledAgent(pipe,true)||
                     !GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var client)||client!=Volatile.Read(ref consolePid)||
@@ -67,6 +70,7 @@ internal static class LocalAgentBridge {
             }
             // Privileged local actions are limited to the current station and require an elevated Windows identity.
             if(request.Method=="LOCAL"){
+                if(MaintenanceJobs.UsbReconnect(request.Path)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
                 if(File.Exists(Path.Combine(Operations.Root,"migration.json"))){await LocalTransport.Write(pipe,new LocalAgentReply(409,null),ct);continue;}
                 bool elevated=false;try{pipe.RunAsClient(()=>{using var identity=WindowsIdentity.GetCurrent(true);elevated=identity!=null&&new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);});}catch{}
                 if(!elevated||request.Path==null||request.Id!=""||request.Token!=""||!Guid.TryParseExact(request.Body,"N",out _)||request.GuestToken!=null||request.Path=="restart-firmware"||!MaintenanceJobs.Privileged(request.Path)||!MaintenanceJobs.Valid(request.Path,null)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
@@ -88,8 +92,8 @@ internal static class LocalAgentBridge {
             if(trusted&&GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var installedPid)){
                 Volatile.Write(ref consolePid,installedPid);Volatile.Write(ref lastConsoleHeartbeat,Environment.TickCount64);
             }
-            var launch=trusted?WorkerLaunch.Observe(request.WorkerAvailable==true,request.WorkerDeclined):null;
-            var app=trusted?AppDispatch.Observe(request.AppsSupported,request.AppResult,request.AppsStatus):null;
+            var launch=trusted?WorkerLaunch.Observe(request.WorkerAvailable==true,request.WorkerDeclined,request.WorkerStart):null;
+            var app=trusted?AppDispatch.Observe(request.AppsSupported,request.AppResult,request.AppsStatus,request.GameStatus):null;
             await LocalTransport.Write(pipe,new LocalAgentReply((int)response.StatusCode,body,confirmed,launch,app),ct);
         }catch(OperationCanceledException) when(stop.IsCancellationRequested){break;}catch(Exception e){Warn(e switch{OperationCanceledException=>"IPC_TIMEOUT",InvalidDataException=>"IPC_INVALID_FRAME",EndOfStreamException=>"IPC_TRUNCATED_FRAME",HttpRequestException=>"IPC_UPSTREAM_FAILED",IOException=>"IPC_IO_FAILED",_=>"IPC_UNEXPECTED_FAILURE"});try{await Task.Delay(500,stop);}catch(OperationCanceledException){break;}}}}
         await Task.WhenAll(Listen(),Listen(),Listen(),Listen());

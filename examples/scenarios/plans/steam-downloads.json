@@ -1,0 +1,12 @@
+{
+  "application": "steamwebhelper",
+  "steps": [
+    {
+      "atMs": 0,
+      "kind": "button",
+      "name": "Загрузки",
+      "window": "",
+      "automationId": ""
+    }
+  ]
+}

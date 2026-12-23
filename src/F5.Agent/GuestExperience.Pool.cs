@@ -33,7 +33,9 @@ internal sealed partial class GuestExperience {
         if(GuestPrompt.IsGreeting(q))return GuestPrompt.Greeting;
         if(q.Length>500)return "Пожалуйста, сократите вопрос до 500 символов.";
         await RefreshKnowledge();ct.ThrowIfCancellationRequested();
-        var materials=GuestProfile.Desktop.Fit(GuestPrompt.System,q,GuestModel.Find(q,knowledge));
+        var ranked=GuestModel.Find(q,knowledge);
+        if(GuestPrompt.ConflictingHours(ranked))return GuestPrompt.HoursConflictReply;
+        var materials=GuestProfile.Desktop.Fit(GuestPrompt.System,q,ranked);
         if(materials.Length==0)return GuestPrompt.UnknownReply;
         var id=new PoolId(Guid.NewGuid().ToString("N"));
         try{
@@ -125,6 +127,7 @@ internal sealed partial class GuestExperience {
     }
 
     static async Task<string?> GeneratePoolAnswer(PoolAssignment job,CancellationToken ct){
+        if(GuestPrompt.ConflictingHours(job.Materials))return GuestPrompt.HoursConflictReply;
         var profile=GuestProfile.Desktop;
         var input=GuestProfile.SupportInput(job.Question,job.Materials);
         if(!profile.Fits(GuestPrompt.System,input,profile.Output)||!await PoolModelReady(ct))return null;

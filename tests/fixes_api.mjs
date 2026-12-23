@@ -58,7 +58,7 @@ try{
   const jobs='admin/agents/'+pc.id+'/jobs/';
   const cancel=(id,status=200,token=key,query='?active=true')=>call(jobs+id+'/cancel'+query,'POST',token,undefined,status);
   const pollAgent=()=>call(a+'/heartbeat','POST',pc.token,{snapshot});
-  const pollService=(extra={})=>call(s+'/heartbeat','POST',pc.serviceToken,{version:'1.1.33',...extra});
+  const pollService=(extra={})=>call(s+'/heartbeat','POST',pc.serviceToken,{version:'1.1.34',...extra});
   const finish=(channel,id,body,status=200)=>call(channel+'/jobs/'+id+'/result','POST',channel===a?pc.token:pc.serviceToken,body,status);
   const lookup=async id=>(await call('admin/agents')).find(row=>row.id===pc.id).jobs.find(row=>row.id===id);
   const stopped={state:'cancelled',summary:'Fixture stopped before changes'};
@@ -279,7 +279,7 @@ try{
  assert.equal(op.job.id,oj.id);assert.equal(op.job.kind,'rgb-openrgb-device');assert.equal(op.job.color,target+':#112233');
  await call(a+'/jobs/'+oj.id+'/result','POST',pc.token,{state:'completed',summary:'Fixture OpenRGB only'});
  await call('admin/jobs/batch','POST',key,{...batch('rgb-openrgb-device'),color:target+':#112233'},400);
- const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.33',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
+ const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.34',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
  await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat);
  for(const [kind,color,state] of [['rgb-pc','#123456','completed'],['rgb-mouse','#654321','completed'],['rgb-mouse','#010203','failed'],['rgb-pc','#FFFFFF','failed']]){
   const [entry]=await call('admin/jobs/batch','POST',key,batch(kind,{color}));assert.equal(entry.status,'queued');
@@ -347,7 +347,7 @@ try{
  assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,warpFallbackReady:true});
  assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
- const combined={version:'1.1.33',fixesReady:true,warpFallbackReady:true,combinedNetworkReady:true,apexNetworkReady:true};
+ const combined={version:'1.1.34',fixesReady:true,warpFallbackReady:true,combinedNetworkReady:true,apexNetworkReady:true};
  await call(s+'/heartbeat','POST',pc.serviceToken,combined);
  const warp=await enqueue('fix-apex-warp',{confirmNetwork:true});
  assert.equal(warp.status,'region-blocked');assert.equal(warp.jobId,null);
@@ -361,6 +361,54 @@ try{
  await call(s+'/jobs/'+diag.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Mock Windows health'});
  assert.equal((await call('admin/agents')).find(x=>x.id===pc.id).windowsHealthReady,true);
  console.log('PASS: Windows diagnostic capability and service-only delivery');
+ {
+  // Synthetic station only. A JSON heartbeat receives these jobs, no USB hardware is touched.
+  const approved={confirmServicing:true};
+  const poll=version=>call(s+'/heartbeat','POST',pc.serviceToken,{version});
+  const state=async id=>(await call('admin/agents')).find(x=>x.id===pc.id).jobs.find(j=>j.id===id).state;
+  await call('admin/jobs/batch','POST',key,batch('usb-reconnect-any',approved),400);
+  for(const kind of ['usb-reconnect-headset','usb-reconnect-mouse','usb-reconnect-keyboard']){
+   const request=batch(kind,approved);
+   for(const token of [pc.token,pc.serviceToken])await call('admin/jobs/batch','POST',token,request,401);
+   const foreign=await fetch(base+'/api/v1/admin/jobs/batch',{method:'POST',headers:{
+     Authorization:'Bearer '+key,'Content-Type':'application/json',Origin:'https://other.invalid'
+   },body:JSON.stringify(request)});
+   assert.equal(foreign.status,401);
+   await call('admin/agents/'+pc.id+'/jobs/'+kind,'POST',key,undefined,400);
+   await call(a+'/admin-pin/local-operation','POST',pc.token,{kind,requestId:'a'.repeat(32),session:'fixture'},400);
+   await call(s+'/local-job','POST',pc.serviceToken,{kind},400);
+   await call('admin/jobs/batch','POST',key,batch(kind),400);
+   for(const extra of [{confirmServicing:false},{agentIds:[pc.id,pc.id]},{color:'#112233'},{deviceId:'fixture'},
+                      {restartReason:'fixture'},{browserChanges:[{key:'chrome',state:'forced'}]}])
+    await call('admin/jobs/batch','POST',key,{...request,...extra},400);
+   await poll('1.1.33');
+   assert.equal((await enqueue(kind,approved)).status,'old-service');
+   await poll('1.1.34');
+   const stale=await enqueue(kind,approved);
+   assert.equal(stale.status,'queued');
+   assert.equal((await poll('1.1.33')).job,null);
+   assert.equal(await state(stale.jobId),'declined');
+   await poll('1.1.34');
+   const job=await enqueue(kind,approved);
+   assert.equal(job.status,'queued');
+   assert.equal((await enqueue(kind,approved)).status,'busy');
+   assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
+   const {job:usb}=await poll('1.1.34');
+   assert.equal(usb.id,job.jobId);
+   assert.equal(usb.kind,kind);
+   assert.equal(usb.origin,'admin-api');
+   assert.equal(usb.actor,'server-key');
+   assert.equal(usb.color,null);
+   assert.equal((await poll('1.1.33')).job,null);
+   assert.equal(await state(job.jobId),'delivered');
+   assert.equal((await poll('1.1.34')).job.id,job.jobId);
+   const result={state:'completed',summary:'Fixture USB only'};
+   await call(a+'/jobs/'+job.jobId+'/result','POST',pc.token,result,404);
+   await call(s+'/jobs/'+job.jobId+'/result','POST',pc.serviceToken,result);
+  }
+  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
+  console.log('PASS: USB confirmation, target and argument limits, audit, local denial and service version at dispatch');
+ }
  await call('admin/jobs/batch','POST',key,batch('fix-windows-sfc-repair'),400);
  await call('admin/jobs/batch','POST',key,{agentIds:[pc.id,pc.id],kind:'fix-windows-sfc-repair',confirmServicing:true},400);
  await call(s+'/local-job','POST',pc.serviceToken,{kind:'fix-windows-sfc-repair'},400);

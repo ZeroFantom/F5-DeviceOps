@@ -8,7 +8,7 @@ namespace F5.AgentInternal.Automation;
 internal static partial class Program {
     // Only the built-in driver workflow sees versioned extractor titles. The recorded
     // scenario allowlist, installer hash/signature checks and Windows elevation stay separate.
-    static class NvidiaExtraction {
+    static partial class NvidiaExtraction {
         const string Kind="update-nvidia-driver";
         const string Prompt="Specify the folder where the driver files are to be saved.";
         const string Label="Extraction path:";
@@ -75,6 +75,12 @@ internal static partial class Program {
                         else if(text.Length>0&&text!=title)return Result.Review;
                         break;
                     case ControlType.Button:
+                        // The stock 621.47 browse button is icon-only. It has no
+                        // UIA Name. Never permit an unknown unnamed button.
+                        if(text.Length==0){
+                            if(item.Id!="1207"||!PackageTitle(Kind,title))return Result.Review;
+                            break;
+                        }
                         if(IsOk(text)){
                             if(button>=0||!item.Enabled)return Result.Review;
                             button=i;
@@ -91,26 +97,40 @@ internal static partial class Program {
 
         static Result Observe(AutomationElement[] windows,HashSet<int> living,DateTime startedUtc,out Candidate? choice){
             choice=null;
-            var visible=windows.Where(w=>w.IsEnabled&&!w.IsOffscreen).ToArray();
+            var visible=windows.Where(w=>w.Properties.IsEnabled.ValueOrDefault&&
+                w.Properties.IsOffscreen.TryGetValue(out var off)&&!off).ToArray();
             if(visible.Length==0)return Result.Absent;
             if(visible.Length!=1)return Result.Review;
-            var window=visible[0];var title=window.Name;var pid=window.Properties.ProcessId.ValueOrDefault;
+            var window=visible[0];var title=window.Properties.Name.ValueOrDefault??"";var pid=window.Properties.ProcessId.ValueOrDefault;
             if(!living.Contains(pid))return Result.Review;
+            // A 621.47 dialog that appeared between enumerations must go through
+            // the exact root/HWND checks on the next tick, never the generic OK.
+            if(title==NativeTitle)return Result.Review;
             // Do not probe form fields on the normal NVIDIA setup pages.
             if(NvidiaDriver.Contains(title,StringComparer.OrdinalIgnoreCase)&&
-                !window.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button)).Any(b=>!b.IsOffscreen&&IsOk(b.Name)))return Result.Absent;
+                !window.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button)).Any(b=>
+                    b.Properties.IsOffscreen.TryGetValue(out var off)&&!off&&IsOk(b.Properties.Name.ValueOrDefault)))return Result.Absent;
             var controls=window.FindAllDescendants(cf=>cf.ByControlType(ControlType.Text).Or(cf.ByControlType(ControlType.Edit))
                 .Or(cf.ByControlType(ControlType.Button)).Or(cf.ByControlType(ControlType.CheckBox)).Or(cf.ByControlType(ControlType.RadioButton))
                 .Or(cf.ByControlType(ControlType.ComboBox)).Or(cf.ByControlType(ControlType.Document)).Or(cf.ByControlType(ControlType.Hyperlink)))
-                .Where(e=>!e.IsOffscreen).ToArray();
+                .Where(e=>!e.Properties.IsOffscreen.TryGetValue(out var off)||!off).ToArray();
             if(controls.Length>32||controls.Any(e=>e.Properties.ProcessId.ValueOrDefault!=pid))return Result.Review;
-            var items=controls.Select(e=>new Item(e.ControlType,e.ControlType==ControlType.Edit?"":e.Name??"",
-                UiaSupport.OptionalId(e),pid,e.IsEnabled)).ToArray();
-            var state=Check(title,pid,items,out int ok,out int edit);
+            var items=new List<Item>();
+            foreach(var element in controls){
+                if(!element.Properties.IsOffscreen.TryGetValue(out var hidden)||hidden||
+                   !element.Properties.ControlType.TryGetValue(out var type))return Result.Review;
+                var id=UiaSupport.OptionalId(element);
+                string? name="";
+                if(type!=ControlType.Edit&&!element.Properties.Name.TryGetValue(out name)&&
+                   !(type==ControlType.Button&&id=="1207"))return Result.Review;
+                items.Add(new(type,name??"",id,pid,element.Properties.IsEnabled.ValueOrDefault));
+            }
+            var state=Check(title,pid,items.ToArray(),out int ok,out int edit);
             if(state!=Result.Ready)return state;
             var input=controls[edit];var button=controls[ok];
-            if(input.Properties.IsPassword.Value||!input.Patterns.Value.IsSupported||!button.Patterns.Invoke.IsSupported)return Result.Review;
-            var path=input.Patterns.Value.Pattern.Value.Value;
+            if(!input.Properties.IsPassword.TryGetValue(out var secret)||secret||
+                !input.Patterns.Value.IsSupported||!button.Patterns.Invoke.IsSupported||
+                !input.Patterns.Value.Pattern.Value.TryGetValue(out var path))return Result.Review;
             var windowsRoot=Path.GetDirectoryName(Environment.SystemDirectory);
             if(windowsRoot==null||!SafeDirectory(windowsRoot,path,startedUtc))return Result.Review;
             choice=new(window,input,button,pid,title,path);
@@ -132,14 +152,17 @@ internal static partial class Program {
                 !automation.Compare(first.Window,second.Window)||!automation.Compare(first.Field,second.Field)||
                 !automation.Compare(first.Button,second.Button))return Result.Review;
             var invoke=second.Button.Patterns.Invoke.Pattern;
-            if(!ProcessTree.Update(tracked).Contains(second.Pid)||!second.Button.IsEnabled||second.Button.IsOffscreen||
-                !IsOk(second.Button.Name)||InstallerConsent.Required(second.Button.Name,UiaSupport.OptionalId(second.Button))||
-                second.Field.Patterns.Value.Pattern.Value.Value!=second.Path||!DesktopReady())return Result.Review;
+            if(!ProcessTree.Update(tracked).Contains(second.Pid)||!second.Button.Properties.IsEnabled.ValueOrDefault||
+                !second.Button.Properties.IsOffscreen.TryGetValue(out var hidden)||hidden||
+                !second.Button.Properties.Name.TryGetValue(out var name)||!IsOk(name)||
+                InstallerConsent.Required(name,UiaSupport.OptionalId(second.Button))||
+                !second.Field.Patterns.Value.Pattern.Value.TryGetValue(out var path)||path!=second.Path||!DesktopReady())return Result.Review;
             invoke.Invoke();
             return Result.Invoked;
         }
 
         internal static void SelfTest(){
+            NativeDialogSelfTest();
             const string title="NVIDIA Display Driver v621.47 - International Package";
             const string windows=@"C:\Windows",path=@"C:\Windows\Temp\31380f17-0475-4ead-b2ee-66fda6ff6285";
             if(!PackageTitle(Kind,title)||!PackageTitle(Kind,"NVIDIA Graphics Driver v572.83 - English Package")||
@@ -154,6 +177,11 @@ internal static partial class Program {
             Item Button(string text)=>new(ControlType.Button,text,"",17,true);
             Item[] ok=[Text(Prompt),Text(Label),new(ControlType.Edit,"","",17,true),Button("..."),Button("OK"),Button("Отмена")];
             Result Test(Item[] items)=>Check(title,17,items,out _,out _);
+            Item[] native=[Text(Prompt) with{Id="1202"},ok[2] with{Id="1206"},Button("") with{Id="1207"},
+                Button("OK") with{Id="1203"},Button("Отмена") with{Id="1204"},Text(Label) with{Id="1205"},Button("Закрыть")];
+            if(Check(title,17,native,out var yes,out var field)!=Result.Ready||yes!=3||field!=1||
+               Test([..native,Button("")])!=Result.Review||Test([..native,Button("Accept")])!=Result.Consent)
+                throw new InvalidOperationException("NVIDIA package controls with nameless browse button");
             if(Test(ok)!=Result.Ready||Test([Text(Prompts[1]),Text(Labels[1]),ok[2],Button("ОК"),Button("Отмена")])!=Result.Ready||
                 Test([..ok,Button("OK")])==Result.Ready||Test([..ok,ok[2]])==Result.Ready||Test(ok[1..])==Result.Ready||
                 Test([..ok[..4],ok[4] with{Pid=19},ok[5]])==Result.Ready||Test([..ok[..4],ok[4] with{Enabled=false},ok[5]])==Result.Ready||

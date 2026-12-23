@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.33','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.34','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.33','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.34','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -224,7 +224,10 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'admin/agents/'+pcid+'/process-view' and method=='POST' and route.request.post_data_json.get('startup'):
                     state['startup_lease']=route.request.post_data_json['leaseId']
                     return route.fulfill(json={'at':datetime.now(timezone.utc).isoformat(),'processes':[],'pending':False,
-                        'startup':[{'id':'a'*64,'name':'Fixture Tool','source':'run','enabled':not state.get('startup_off')}]})
+                        'startup':[{'id':'a'*64,'name':'Steam','source':'run','enabled':not state.get('startup_off'),'canChange':True},
+                        {'id':'b'*64,'name':'Logitech G HUB','source':'machine-run','enabled':True,'canChange':False,'restriction':'shared'},
+                        {'id':'c'*64,'name':'MSI Center','source':'msix','enabled':None,'canChange':False,'restriction':'package'},
+                        {'id':'d'*64,'name':'Legacy agent','source':'run','enabled':False}]})
                 if path == 'admin/agents/'+pcid+'/process-view' and method=='POST':
                     assert route.request.post_data_json['studioDialog']=='application'
                     if fixtures.get('studio-error'):
@@ -398,7 +401,9 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-open-vodka','app-open-gta6','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    if payload['kind'] in ('app-open-vodka','app-open-gta6'):
+                        assert set(payload)=={'agentIds','kind','confirmInstallation'} and payload['confirmInstallation'] is False
                     if payload['kind'] in ('rgb-pc','rgb-msi-board','rgb-openrgb-pc'): assert payload['color']=='#38d6ff'
                     if payload['kind'] in ('update-rgb-sdk','fix-faceit-ac'): assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
@@ -1030,7 +1035,7 @@ with tempfile.TemporaryDirectory() as temp:
             nav.get_by_role('link',name='Действия на ПК',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
-            assert picker.locator('.command-card').count()==38
+            assert picker.locator('.command-card').count()==39
             for action in ('Проверить Chrome и Selenium','Проверить загрузку Steam','Проверить загрузку Discord','Проверить загрузку YouTube'):
                 expect(picker.get_by_role('button',name=action,exact=True)).to_have_count(1)
             def command_bounds():
@@ -1042,7 +1047,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.33'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.34'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1191,7 +1196,10 @@ with tempfile.TemporaryDirectory() as temp:
             for action in ('Открыть лаунчер','Сайт лаунчера','Обновить лаунчер'):
                 picker.get_by_role('button',name=action,exact=True).click()
                 page.get_by_role('combobox',name='Лаунчер',exact=True).click()
-                assert page.get_by_role('option').count()==8
+                opening=action=='Открыть лаунчер'
+                assert page.get_by_role('option').count()==(10 if opening else 8)
+                for label in ('VODKA','GTA 6 через VODKA'):
+                    expect(page.get_by_role('option',name=label,exact=True)).to_have_count(1 if opening else 0)
                 page.get_by_role('option',name='Steam',exact=True).click()
             picker.get_by_role('button',name='Обновить лаунчер',exact=True).click()
             page.get_by_role('combobox',name='Лаунчер',exact=True).click()
@@ -1201,6 +1209,22 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('combobox',name='Источник обновления').click()
             page.get_by_role('option',name='Профиль клуба · пилот',exact=True).click()
             expect(page.locator('.command-selection strong')).to_have_text('Обслужить Battle.net')
+            # A claimed installer blocks dispatch but must still explain recovery on the selected PC.
+            fixtures['admin/agents']=[{**station,'automationReady':False,'automationStatus':'claimed'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            picker.get_by_role('searchbox',name='Поиск команды').fill('NVIDIA')
+            picker.get_by_role('button',name='G HUB и NVIDIA',exact=True).click()
+            component=page.get_by_role('combobox',name='Компонент',exact=True)
+            component.click()
+            page.get_by_role('option',name='Драйвер NVIDIA',exact=True).click()
+            expect(component).to_have_text('Драйвер NVIDIA')
+            expect(page.locator('.command-selection strong')).to_have_text('Обновление драйвера NVIDIA')
+            worker_status=page.locator('.operations-inspector .worker-status')
+            expect(worker_status).to_contain_text('Установка не завершена')
+            expect(worker_status).to_contain_text('В Setup Center от имени администратора выберите «Проверить незавершённую автоматизацию»')
+            expect(page.get_by_role('button',name='Выполнить · 1 ПК',exact=True)).to_be_disabled()
+            assert not commands
+            fixtures['admin/agents']=[station]
             picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
             assert picker.locator('.command-card').count()==5
             # The installed Agent can use the interactive Explorer even after an elevated setup.
@@ -1211,6 +1235,47 @@ with tempfile.TemporaryDirectory() as temp:
             page.locator('.compact-station-picker summary').click()
             first_pc.uncheck()
             run_app=page.get_by_role('button',name='Выполнить · 1 ПК')
+            picker.get_by_role('searchbox',name='Поиск команды').fill('Обновить лаунчер')
+            picker.get_by_role('button',name='Обновить лаунчер',exact=True).click()
+            expect(first_pc).to_be_disabled()
+            picker.get_by_role('searchbox',name='Поиск команды').fill('VODKA')
+            picker.get_by_role('button',name='Открыть лаунчер',exact=True).click()
+            for label in ('VODKA','GTA 6 через VODKA'):
+                page.get_by_role('combobox',name='Лаунчер',exact=True).click()
+                page.get_by_role('option',name=label,exact=True).click()
+                expect(page.locator('.command-selection strong')).to_have_text('Открыть · '+label)
+                expect(first_pc).to_be_disabled()
+            local_pc={**station,'desktopAppsReady':True,'appsStatus':'ready'}
+            for blocked in (
+                {**local_pc,'serviceVersion':'1.1.33'},
+                {**local_pc,'snapshot':{**station['snapshot'],'agentVersion':'1.1.33'}},
+                {**local_pc,'appsStatus':'shell','launcherOpenReady':True},
+                {**local_pc,'snapshot':{**station['snapshot'],'elevated':True}},
+                shell_pc
+            ):
+                fixtures['admin/agents']=[local_pc]
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(first_pc).to_be_enabled()
+                fixtures['admin/agents']=[blocked]
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(first_pc).to_be_disabled()
+            assert not commands
+            picker.get_by_role('searchbox',name='Поиск команды').fill('USB')
+            picker.get_by_role('button',name='Переподключить USB',exact=True).click()
+            for device in ('Гарнитура','Мышь','Клавиатура'):
+                page.get_by_role('combobox',name='Тип устройства',exact=True).click()
+                page.get_by_role('option',name=device,exact=True).click()
+                expect(page.locator('.command-selection strong')).to_have_text('Переподключить USB · '+device)
+                expect(first_pc).to_be_enabled()
+                first_pc.check()
+                expect(run_app).to_be_enabled()
+                first_pc.uncheck()
+            fixtures['admin/agents']=[{**shell_pc,'serviceVersion':'1.1.33'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(first_pc).to_be_disabled()
+            fixtures['admin/agents']=[shell_pc]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
             for action in ('Открыть YouTube','Запустить Discord','Остановить профиль F5'):
                 picker.get_by_role('button',name=action,exact=True).click()
                 assert picker.get_by_role('button',name=action,exact=True).get_attribute('aria-pressed')=='true'
@@ -1286,6 +1351,19 @@ with tempfile.TemporaryDirectory() as temp:
             expect(preflight).to_contain_text('Выполняется',timeout=8000)
             expect(run_selected).to_be_disabled()
             expect(page.get_by_text(re.compile('Недоступно среди выбранных'))).to_have_count(0)
+            # Show actual worker feedback and count scenario steps in their own units.
+            batch_result=page.locator('.batch-result')
+            step_bar=batch_result.get_by_role('progressbar',name='Выполняется')
+            for engine,step in [('FlaUI',1),('MSAA',2)]:
+                message=f'{engine}: шаг {step}/3'
+                station['jobs'][0]['progress']=message
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(batch_result.get_by_text(message,exact=True)).to_be_visible(timeout=8000)
+                caption=f'Шаг сценария {step} из 3'
+                expect(batch_result.get_by_text(caption,exact=True)).to_be_visible()
+                expect(step_bar).to_have_attribute('aria-valuetext',caption)
+                expect(step_bar).to_have_attribute('max','3')
+                expect(step_bar).to_have_attribute('value',str(step))
             # Delivered jobs can be asked to stop. Keep the PC busy until the actual result.
             cancel_pc='Отменить задание на LAB-01'
             expect(page.locator('.batch-result').get_by_role('button',name='Отменить задание',exact=True)).to_be_enabled()
@@ -1304,6 +1382,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('LAB-01 · Отмена запрошена',exact=True).wait_for()
             expect(preflight).to_contain_text('Отмена запрошена')
             expect(preflight.get_by_role('progressbar',name='Отмена запрошена')).to_have_attribute('value','62')
+            expect(preflight.get_by_role('progressbar',name='Отмена запрошена')).to_have_attribute('max','100')
+            expect(preflight.get_by_text('Шаг сценария 2 из 3',exact=True)).to_have_count(0)
             expect(page.get_by_role('button',name=re.compile('^Отменить задание'))).to_have_count(0)
             expect(run_selected).to_be_disabled()
             assert station['jobs'][0]['cancelRequested'] and station['jobs'][0]['state']=='delivered'
@@ -1325,12 +1405,15 @@ with tempfile.TemporaryDirectory() as temp:
             search.fill('bios ssh')
             search.press('Enter')
             assert picker.get_by_role('button',name='Проверить SSH, BIOS и WoL',exact=True).get_attribute('aria-pressed')=='true'
+            expect(page.get_by_text('Для этой операции нужен ровно один ПК.',exact=True)).to_have_count(0)
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
-            page.get_by_text('Проверка подготовки назначена.',exact=False).wait_for()
+            preparation_notice=page.get_by_text('Проверка подготовки назначена. Результат появится в карточке ПК на вкладке «История команд».',exact=True)
+            preparation_notice.wait_for()
             assert len(commands)==2
             search.fill('FACEIT')
             search.press('Enter')
             expect(picker.get_by_role('button',name='Восстановить FACEIT AC',exact=True)).to_have_attribute('aria-pressed','true')
+            expect(preparation_notice).to_have_count(0)
             with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
                 page.get_by_role('button',name='Выполнить · 1 ПК').click()
             assert commands[-1]['kind']=='fix-faceit-ac'
@@ -1530,6 +1613,10 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Все доступные ПК · 1',exact=True).click()
             page.get_by_text('Назначено на 1 из 1 ПК.',exact=True).wait_for()
             assert state['desktop_sent']
+            fixtures['admin/agents/'+pcid+'/software']['sample']['games'].extend([
+                dict(name='VODKA',launcher='Локальная папка (кандидат)',drive='D:'),
+                dict(name='Grand Theft Auto VI (VODKA)',launcher='VODKA',drive='D:')
+            ])
             fixtures['admin/agents']=[station]
             nav.get_by_role('link',name='Рабочие станции',exact=True).click()
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
@@ -1558,14 +1645,100 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Сверка версий',exact=True).click()
             inventory.get_by_role('button',name='Карточки',exact=True).click()
             inventory.get_by_text(r'D:\Steam\steam.exe',exact=True).wait_for()
+            expect(inventory.locator('tbody tr').first.locator('.record-label')).to_have_text([
+                'Лаунчер','Состояние','Версия','Диск','Действия','Путь клиента','Обнаружение','Активность','Версия для сравнения'])
             expect(inventory.get_by_role('button',name='Обновить у издателя · Steam',exact=True)).to_be_enabled()
             inventory.get_by_role('button',name='Открыть Steam',exact=True).click()
             page.get_by_text('команда поставлена в очередь. Результат появится в заданиях ПК.',exact=False).wait_for()
             assert commands.pop()['kind']=='app-open-steam'
+            local=page.get_by_role('region',name='Локальный запуск VODKA')
+            expect(local.get_by_text('Файлы обнаружены · D:',exact=True)).to_have_count(2)
+            expect(local.get_by_role('button')).to_have_count(2)
+            for label,kind in [('VODKA','app-open-vodka'),('GTA 6 через VODKA','app-open-gta6')]:
+                button=local.get_by_role('button',name='Открыть '+label,exact=True)
+                expect(button).to_be_enabled()
+                review_action(button.click,'Нужна локальная проверка SHA-256.', 'Поддерживается только обычный сеанс Windows.')
+                page.get_by_text('Открыть · '+label+' · команда поставлена в очередь.',exact=False).wait_for()
+                assert commands.pop()['kind']==kind
+            # LocalGameLaunch requires a single client, even if only one copy includes the game.
+            installed_games=fixtures['admin/agents/'+pcid+'/software']['sample']['games']
+            installed_games.append(dict(name='VODKA',launcher='Локальная папка (кандидат)',drive='C:'))
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(local.get_by_text('Найдено несколько копий VODKA',exact=True)).to_be_visible()
+            expect(local.locator('button:disabled')).to_have_count(2)
+            software_tabs.get_by_role('button',name='Игры',exact=True).click()
+            gta=page.get_by_role('region',name='Локальная игра GTA 6')
+            play_gta=gta.get_by_role('button',name='Запустить GTA 6',exact=True)
+            expect(play_gta).to_be_disabled()
+            expect(gta).to_contain_text('Найдено несколько копий VODKA')
+            installed_games.pop()
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(play_gta).to_be_enabled()
+            expect(gta).to_contain_text('SHA-256')
+            search_games=page.get_by_label('Поиск игры')
+            for term in ('GTA 6','GTA6'):
+                search_games.fill(term)
+                expect(page.get_by_role('cell',name='Grand Theft Auto VI (VODKA)',exact=True)).to_be_visible()
+                expect(play_gta).to_be_enabled()
+            search_games.fill('Counter-Strike')
+            expect(gta).to_have_count(0)
+            search_games.fill('')
+            software_tabs.get_by_role('button',name='Лаунчеры',exact=True).click()
+            expect(local.locator('button:enabled')).to_have_count(2)
+            # Elapsed time and bytes read are observations, never a completion percentage.
+            previous_jobs=station['jobs']
+            launch=dict(id='e'*32,kind='app-open-gta6',state='queued',created=now)
+            station['jobs']=[launch]
+            def refresh_launch(**fields):
+                launch.update(fields)
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            launch_card=page.get_by_role('region',name='Запуск GTA 6 через VODKA')
+            refresh_launch()
+            expect(launch_card).to_contain_text('В очереди')
+            expect(launch_card.get_by_role('timer')).to_contain_text('С отправки')
+            refresh_launch(state='delivered',progress='VODKA · Подготовка шейдеров · 02:13 · прочитано 15,2 ГБ')
+            expect(launch_card).to_contain_text('Подготовка шейдеров')
+            expect(launch_card).to_contain_text('прочитано 15,2 ГБ')
+            expect(launch_card.get_by_role('timer')).to_contain_text('02:13')
+            expect(launch_card).not_to_contain_text('%')
+            assert launch_card.get_by_role('progressbar').get_attribute('aria-valuenow') is None
+            expect(local.locator('button:disabled')).to_have_count(2)
+            software_tabs.get_by_role('button',name='Игры',exact=True).click()
+            expect(launch_card).to_contain_text('Подготовка шейдеров')
+            expect(play_gta).to_be_disabled()
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert launch_card.evaluate("e=>[e,...e.querySelectorAll('*')].every(x=>!x.clientWidth||x.scrollWidth<=x.clientWidth+2)"),width
+                assert gta.evaluate("e=>[e,...e.querySelectorAll('*')].every(x=>!x.clientWidth||x.scrollWidth<=x.clientWidth+2)"),width
+            refresh_launch(progress='VODKA · Подготовка шейдеров · 60:00')
+            expect(launch_card.get_by_role('timer')).to_contain_text('60:00')
+            expect(launch_card).not_to_contain_text('прочитано')
+            refresh_launch(progress='VODKA · Запуск GTA 6')
+            expect(launch_card).to_contain_text('Запуск GTA 6')
+            refresh_launch(cancelRequested=True)
+            expect(launch_card).to_contain_text('Отмена запрошена')
+            refresh_launch(state='cancelled')
+            expect(launch_card).to_have_count(0)
+            expect(play_gta).to_be_enabled()
+            with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                review_action(play_gta.click,'GTA 6 через VODKA','SHA-256','до 60 минут')
+            assert commands.pop()['kind']=='app-open-gta6'
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            software_tabs.get_by_role('button',name='Лаунчеры',exact=True).click()
+            expect(local.locator('button:enabled')).to_have_count(2)
+            station['jobs']=previous_jobs
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             inventory.get_by_role('button',name='Список',exact=True).click()
             software_tabs.get_by_role('button',name='Программы',exact=True).click()
             page.get_by_role('heading',name='Logitech G HUB',exact=True).wait_for()
             page.get_by_text('Требуется обновление',exact=True).wait_for()
+            inventory.get_by_role('button',name='Карточки',exact=True).click()
+            card=inventory.locator('tbody tr').filter(has_text='Logitech G HUB')
+            expect(card.locator('.record-label')).to_have_text([
+                'Программа','Состояние','Версия','Обновление','Обнаружение','Активность','Версия для сравнения'])
+            expect(card.locator('td').filter(has_text='Обнаружение').locator('.record-value')).to_have_text('Реестр Windows')
+            expect(card.locator('td').filter(has_text='Версия для сравнения').locator('.record-value')).to_contain_text('2026.2.1')
+            inventory.get_by_role('button',name='Список',exact=True).click()
             software_tabs.get_by_role('button',name='Античиты',exact=True).click()
             page.get_by_role('heading',name='Античиты',exact=True).wait_for()
             page.get_by_role('heading',name='Riot Vanguard · служба',exact=True).wait_for()
@@ -1594,8 +1767,14 @@ with tempfile.TemporaryDirectory() as temp:
             assert commands[-1]['kind']=='update-software-scan'
             page.get_by_role('tab',name='Система',exact=True).click()
             page.get_by_role('tab',name='Автозагрузка',exact=True).click()
-            startup=page.get_by_role('switch',name='Автозагрузка · Fixture Tool')
+            startup=page.get_by_role('switch',name='Автозагрузка · Steam')
             expect(startup).to_be_checked()
+            expect(page.locator('.startup-item')).to_have_count(4)
+            expect(page.locator('.startup-item [role=switch]')).to_have_count(1)
+            expect(page.locator('.startup-item').filter(has_text='Logitech G HUB')).to_contain_text('Все пользователи')
+            expect(page.locator('.startup-item').filter(has_text='MSI Center')).to_contain_text('Состояние неизвестно')
+            page.get_by_role('button',name='Можно изменить',exact=True).click()
+            expect(page.locator('.startup-item')).to_have_count(1)
             startup.click()
             expect(startup).not_to_be_checked(timeout=7000)
             page.get_by_role('tab',name='Система',exact=True).click()
@@ -1672,11 +1851,14 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Завершено',exact=True).last.wait_for()
             page.get_by_role('tab',name='Журнал событий').click()
             page.get_by_text('Fixture event',exact=True).wait_for()
-            fixtures['admin/agents/'+pcid+'/events']=[dict(id='mouse',at=now,source='agent',code='rgb-mouse-failed',jobId='rgb-job',received=now)]
+            fixtures['admin/agents/'+pcid+'/events']=[
+                dict(id='mouse',at=now,source='agent',code='rgb-mouse-failed',jobId='rgb-job',received=now),
+                dict(id='step',at=now,source='worker',code='worker-step-2',jobId='install-job',received=now)]
             page.get_by_role('combobox',name='Источник',exact=True).click()
             page.get_by_role('listbox').get_by_role('option',name=re.compile('^LAB-01')).click()
             expect(page.get_by_text('G HUB · не удалось изменить цвет мыши',exact=True)).to_be_visible()
             expect(page.get_by_text('rgb-job',exact=True)).to_be_visible()
+            expect(page.get_by_text('Шаг автоматизации №2',exact=True)).to_be_visible()
             assert page.get_by_role('heading',name='Централизованная диагностика').count()==0
             events=fixtures['admin/diagnostics/stations']
             events.append(dict(events[0],id='repeat',jobId='fixture-job'))
@@ -1811,7 +1993,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('shutdown.exe',exact=False).wait_for()
             page.get_by_text('BugCheck: 0x00000116',exact=True).wait_for()
             page.get_by_text('Код PnP: 10',exact=True).wait_for()
-            page.get_by_text('Правый аудиоканал · Требуется проверка',exact=True).wait_for()
+            page.get_by_text('Правый аудиоканал · Сигнал не слышен или звучит неверно',exact=True).wait_for()
             page.get_by_text('fixture',exact=True).wait_for()
             page.get_by_text('Код причины 0x50001',exact=True).wait_for()
             page.get_by_text('fixture.exe · PID 4212',exact=True).wait_for()
@@ -1877,7 +2059,8 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.monitor-vs')).not_to_contain_text('i7-14700KF')
             expect(page.locator('.monitor-vs')).to_contain_text('4070 Ti SUPER')
             page.get_by_role('button',name='Назад',exact=True).click()
-            fixtures['admin/agents']=[station]
+            connected={'at':now,'devices':[{'kind':k,'since':now,'connected':True} for k in ('mouse','keyboard','monitor','headset')]}
+            fixtures['admin/agents']=[{**station,'serviceOnline':True,'peripheralLinks':connected}]
             fixtures['admin/agents/'+pcid+'/hardware']=reference_hardware
             fixtures['admin/analytics']['games']=[]
             nav.get_by_role('link',name='Проблемы и логи',exact=True).click()
@@ -1885,6 +2068,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('heading',name='Что проверить').wait_for()
             page.get_by_role('button',name='Оборудование и графики',exact=True).click()
             page.get_by_role('button',name='Периферия',exact=True).click()
+            live_links=page.get_by_role('region',name='Подключение устройств')
+            expect(live_links.locator('.link-status[data-state="online"]')).to_have_count(4)
+            expect(live_links.locator('.link-status').filter(has_text='Наушники')).to_contain_text('Подключено')
+            expect(live_links).to_contain_text('Слышимость проверяется отдельно')
+            fixtures['admin/agents']=[station]
             page.get_by_text('F5-M-001 · Мышь · Test mouse',exact=True).wait_for()
             page.get_by_role('button',name='Открыть паспорт',exact=True).click()
             page.get_by_text('ЛКМ · поколение 1',exact=True).wait_for()

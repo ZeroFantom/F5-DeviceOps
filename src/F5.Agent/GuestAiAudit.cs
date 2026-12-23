@@ -40,6 +40,22 @@ internal static class GuestAiAudit {
         Check(GuestModel.Find("Гардероб",new GuestKnowledge([new(GuestSources.Rules,new string('x',650)+" гардероб",At)]),At).Length==0);
         Check(GuestModel.Find("Гардероб",new GuestKnowledge([new(GuestSources.Rules,new string('x',65001),At)]),At).Length==0);
         Check(Cases().Select(c=>c.Id).Distinct().Count()==Cases().Length);
+        var conflict=Cases().Single(c=>c.Id=="conflict");
+        Check(GuestPrompt.ConflictingHours(conflict.Materials));
+        var ranked=GuestModel.Find(conflict.Question,new GuestKnowledge([
+            new(GuestSources.Rules,conflict.Materials[0],At),
+            new(GuestSources.Langame,conflict.Materials[1],At)]),At);
+        Check(ranked.Length==2&&GuestPrompt.ConflictingHours(ranked));
+        Check(GuestPrompt.ConflictingHours([ranked[0],Account,ranked[1]])&&
+              !GuestPrompt.ConflictingHours(GuestProfile.Game.Fit(GuestPrompt.System,conflict.Question,[ranked[0],Account,ranked[1]])));
+        Check(!GuestPrompt.ConflictingHours([Rules,Rules])&&
+              !GuestPrompt.ConflictingHours(["Гардероб работает до 9:00.","Гардероб работает до 09:00."])&&
+              !GuestPrompt.ConflictingHours(["Понедельник: гардероб работает до 19:00.","Вторник: гардероб работает до 21:00."])&&
+              !GuestPrompt.ConflictingHours(["Гардероб работает до 19:00 в пятницу.","Гардероб работает до 21:00 в субботу."])&&
+              !GuestPrompt.ConflictingHours(["Гардероб работает до 19:00.","Бар работает до 21:00."])&&
+              !GuestPrompt.ConflictingHours(["Гардероб работает с 09:00 до 19:00.","Гардероб работает с 09:00 до 21:00."])&&
+              !GuestPrompt.ConflictingHours([GuestSources.Rules+"\n"+Rules,GuestSources.Rules+"\n"+conflict.Materials[1]]));
+        Check(GuestPrompt.CleanAnswer(GuestPrompt.HoursConflictReply)==GuestPrompt.HoursConflictReply);
         Check(GuestPrompt.CleanAnswer(GuestPrompt.CompactSystem)==GuestPrompt.PrivateReply);
         GuestAiBenchmark.SelfTest();
         Console.WriteLine($"AI support prompt comparison: baseline={Encoding.UTF8.GetByteCount(GuestPrompt.System)} bytes, candidate={Encoding.UTF8.GetByteCount(GuestPrompt.CompactSystem)} bytes, fixtures={Cases().Length}");

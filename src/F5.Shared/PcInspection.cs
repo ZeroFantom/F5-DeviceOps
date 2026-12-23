@@ -51,7 +51,15 @@ public record StudioWindow(string Dialog,int Pid,StudioControl[] Controls,string
         return Application==null&&Controls.All(c=>c!=null&&GuestScenarioCatalog.Canonical(Dialog,c.Kind,c.Name)!=null);
     }
 }
-public record StartupItem(string Id,string Source,string Name,bool? Enabled);
+public record StartupItem(string Id,string Source,string Name,bool? Enabled,bool CanChange=false,string? Restriction=null){
+    public static bool AllowedName(string source,string name)=>source switch{
+        "run"=>name.ToUpperInvariant() is "STEAM" or "GOGGALAXY" or "EPIC GAMES LAUNCHER" or "RIOTCLIENT" or
+            "LGHUB" or "LOGITECH G HUB" or "MSI CENTER",
+        "machine-run"=>name.Equals("Logitech G HUB",StringComparison.OrdinalIgnoreCase),
+        _=>false
+    };
+    public bool Editable()=>CanChange&&Restriction==null&&Enabled.HasValue&&AllowedName(Source,Name);
+}
 public record StartupChange(string RequestId,string Id,bool Enabled);
 public record StartupRequest(string LeaseId,string Id,bool Enabled);
 public record ProcessLease(string Id,ProcessClose? Close,string? StudioDialog=null,bool Startup=false,StartupChange? Change=null);

@@ -9,10 +9,14 @@ using F5.Shared;
 internal static class BootHealth {
     [DllImport("kernel32.dll",SetLastError=true)]
     [return:MarshalAs(UnmanagedType.Bool)] static extern bool GetFirmwareType(out uint firmware);
+    [DllImport("kernel32.dll")] static extern uint GetOEMCP();
     sealed record PartitionReport(int SystemPartitions,int EspPartitions,int SystemEspPartitions,string? FileSystem);
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static async Task<(int Code,string Output)?> Read(string exe,string[] args,int seconds){
         var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,exe)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        // ReAgentC emits the Windows OEM code page even with a redirected pipe
+        // and no console in the service. Keep the JSON probe's encoding unchanged.
+        if(exe=="reagentc.exe")p.StandardOutputEncoding=CodePagesEncodingProvider.Instance.GetEncoding((int)GetOEMCP())??Encoding.UTF8;
         foreach(var a in args)p.ArgumentList.Add(a);
         try{
             using var proc=Process.Start(p)??throw new IOException();
@@ -29,7 +33,7 @@ internal static class BootHealth {
     internal static string RecoveryState(int code,string output){
         if(code!=0)return "unknown";
         // Recognize only exact known status labels. Unknown locale is not a failure or a pass.
-        var m=Regex.Matches(output,@"(?im)^\s*(?:Windows RE status|Состояние Windows RE)\s*:\s*(Enabled|Disabled|Включено|Отключено)\s*$",RegexOptions.CultureInvariant);
+        var m=Regex.Matches(output,@"(?im)^[ \t]*(?:Windows RE status|Состояние Windows RE|Состояние среды восстановления Windows)[ \t]*:[ \t]*(Enabled|Disabled|Включено|Отключено)[ \t]*\r?$",RegexOptions.CultureInvariant);
         if(m.Count!=1)return "unknown";
         return m[0].Groups[1].Value.ToLowerInvariant() switch{"enabled" or "включено"=>"ok","disabled" or "отключено"=>"attention",_=>"unknown"};
     }
@@ -59,6 +63,10 @@ internal static class BootHealth {
         return new("completed",summary,[new("boot-bcd",bcd),new("boot-efi",esp),new("boot-winre",recovery)]);
     }
     internal static void SelfTest(){
+        const string ru="    Состояние среды восстановления Windows:         Disabled\r\n";
+        if(RecoveryState(0,ru)!="attention"||RecoveryState(0,ru.Replace("Disabled","Enabled"))!="ok"||
+            RecoveryState(0,ru+"Windows RE status: Enabled")!="unknown"||RecoveryState(0,"Windows RE status:\nEnabled")!="unknown")
+            throw new Exception("Localized Windows RE report");
         if(RecoveryState(0,"Windows RE status: Enabled")!="ok"||RecoveryState(0,"Состояние Windows RE: Отключено")!="attention"||RecoveryState(0,"Operation successful")!="unknown"||RecoveryState(1,"Windows RE status: Enabled")!="unknown"||RecoveryState(0,"Windows RE status: Enabled\nWindows RE status: Disabled")!="unknown")throw new Exception("Recovery status classification failed");
         if(EspState(2,new(1,1,1,"FAT32"))!="ok"||EspState(2,new(1,0,0,null))!="attention"||EspState(1,new(1,0,0,null))!="unknown"||EspState(2,new(1,1,1,null))!="unknown")throw new Exception("EFI classification failed");
         Console.WriteLine("PASS: boot health classification, locale fallback and Legacy BIOS");

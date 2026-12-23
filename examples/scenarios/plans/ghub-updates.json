@@ -1,0 +1,19 @@
+{
+  "application": "lghub",
+  "steps": [
+    {
+      "atMs": 0,
+      "kind": "button",
+      "name": "Настройки",
+      "window": "",
+      "automationId": ""
+    },
+    {
+      "atMs": 0,
+      "kind": "button",
+      "name": "Обновления",
+      "window": "",
+      "automationId": ""
+    }
+  ]
+}

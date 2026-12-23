@@ -14,7 +14,7 @@ namespace F5.AgentInternal;
 internal static partial class GuestAppPilot
 {
     static readonly Regex Names=new(
-        @"\b(?:(?<ghub>(?:l|logitech[ -]?)?g[ -]?hub|джи[ -]?хаб)|(?<msi>msi[ -]?cent(?:er|re)|mystic[ -]?light|мси[ -]?центр(?:е|а)?)|(?<steam>steam|стим(?:е|а)?))\b",
+        @"\b(?:(?<ghub>(?:l|logitech[ -]?)?g[ -]?hub|джи[ -]?хаб)|(?<msi>msi[ -]?cent(?:er|re)|mystic[ -]?light|мси[ -]?центр(?:е|а)?)|(?<nvidia>nvidia app)|(?<steam>steam|стим(?:е|а)?))\b",
         RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(80));
 
     internal static string? Kind(string q)
@@ -23,17 +23,21 @@ internal static partial class GuestAppPilot
         string? found=null;
         try{
             foreach(Match match in Names.Matches(q)){
-                var kind=match.Groups["ghub"].Success?"ghub":match.Groups["msi"].Success?"msi":"steam";
+                var kind=match.Groups["ghub"].Success?"ghub":match.Groups["msi"].Success?"msi":
+                    match.Groups["nvidia"].Success?"nvidia-app":"steam";
                 if(found!=null&&kind!=found)return null;
                 found=kind;
             }
         }catch(RegexMatchTimeoutException){return null;}
         return found;
     }
-    internal static bool Supports(string? kind)=>kind is "ghub" or "msi" or "steam";
-    internal static string Label(string kind)=>kind switch{"ghub"=>"G HUB","msi"=>"MSI Center","steam"=>"Steam",_=>""};
+    internal static bool Supports(string? kind)=>kind is "ghub" or "msi" or "steam" or "nvidia-app";
+    internal static string Label(string kind)=>kind switch{"ghub"=>"G HUB","msi"=>"MSI Center","steam"=>"Steam","nvidia-app"=>"NVIDIA App",_=>""};
     static bool Same(string? a,string b)=>string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
+    // The NVIDIA App 11.0.9.603 frame and setup.exe can both be named "NVIDIA".
+    // A title only identifies a candidate. Trusted must verify the CEF image and signer.
     static bool Title(string kind,string title)=>Supports(kind)&&(Same(title,Label(kind))||
+        kind=="nvidia-app"&&Same(title,"NVIDIA")||
         kind=="msi"&&Same(title,"DCv2")||kind=="ghub"&&Same(title.Replace('\u00a0',' '),"Logitech G HUB")||kind=="steam"&&(Same(title,"Steam Settings")||Same(title,"Настройки Steam")));
 
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -116,6 +120,7 @@ internal static partial class GuestAppPilot
     static bool Standard(string kind,string path,string root)=>root.Length!=0&&kind switch{
         "ghub"=>Same(path,Path.Combine(root,"LGHUB","lghub.exe")),
         "msi"=>Same(path,Path.Combine(root,"MSI","MSI Center","MSI Center.exe")),
+        "nvidia-app"=>Same(path,Path.Combine(root,"NVIDIA Corporation","NVIDIA App","CEF","NVIDIA App.exe")),
         "steam"=>Same(path,Path.Combine(root,"Steam","steam.exe"))||
             Same(path,Path.Combine(root,"Steam","bin","cef","cef.win7x64","steamwebhelper.exe"))||
             Same(path,Path.Combine(root,"Steam","bin","cef","cef.win7","steamwebhelper.exe")),
@@ -139,7 +144,8 @@ internal static partial class GuestAppPilot
         var path=target.MainModule?.FileName;
         if(path==null||!Standard(kind,path,Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))&&
             !Standard(kind,path,Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)))return false;
-        if(verifySignature){
+        // Also verify NVIDIA on initial discovery, before passing the PID to the worker.
+        if(verifySignature||kind=="nvidia-app"){
             LauncherWorkflow.RequireOrdinaryFile(path);
             if(!Signed(path,kind))return false;
         }
@@ -210,7 +216,8 @@ internal static partial class GuestAppPilot
             string[] known=kind switch{
                 "ghub"=>["Logitech Inc","Logitech Inc.","Logitech, Inc.","Logitech Europe S.A."],
                 "msi"=>["MICRO-STAR INTERNATIONAL CO., LTD.","MICRO-STAR INTERNATIONAL CO., LTD"],
-                "steam"=>LauncherWorkflow.Find("steam")!.Publishers,
+                "steam" or "epic" or "gog" or "riot"=>LauncherWorkflow.Find(kind)!.Publishers,
+                "nvidia-app"=>["NVIDIA Corporation"],
                 _=>[]};
             return known.Contains(name,StringComparer.OrdinalIgnoreCase);
         }finally{

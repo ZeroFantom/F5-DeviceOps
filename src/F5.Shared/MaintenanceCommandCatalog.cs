@@ -17,6 +17,8 @@ public static class MaintenanceCommandCatalog {
         Agent("rgb-signal-on",targets:1,route:"signal-rgb"),Agent("rgb-signal-off",targets:1,route:"signal-rgb"),
         Agent("rgb-signal-brightness","brightness",targets:1,route:"signal-rgb"),
         Service("restart-pc","restart",minutes:2),Service("restart-firmware","restart",targets:1,minutes:2),
+        Service("usb-reconnect-headset","servicing",1,2),Service("usb-reconnect-mouse","servicing",1,2),
+        Service("usb-reconnect-keyboard","servicing",1,2),
         Service("fix-boot-diagnose"),Service("fix-storage-health"),Service("fix-windows-diagnose"),
         Service("fix-windows-chkdsk-read","servicing",1,2),Service("fix-windows-sfc-verify","servicing",1,2),
         Service("fix-windows-dism-check","servicing",1,2),Service("fix-windows-dism-scan","servicing",1,2),

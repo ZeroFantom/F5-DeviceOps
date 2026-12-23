@@ -56,24 +56,34 @@ internal static class GuestGameLibrary {
         ])
     ];
     static readonly (string Tag,string Terms)[] Preferences=[
-        ("coop","кооп|co op|coop|совместн|с другом|с друзьями"),("duo","строго на двоих|только на двоих|ровно вдвоем"),
-        ("solo","одиноч|одному|соло|solo|одиночку"),("relaxed","спокойн|расслаб|уютн"),("build","строит|строитель|крафт"),
+        ("coop","кооп|co op|совместн|с другом|с друзьями"),("duo","строго на двоих|только на двоих|ровно вдвоем"),
+        ("solo","одиноч|одному|соло"),("relaxed","спокойн|расслаб|уютн"),("build","строит|строитель|крафт"),
         ("puzzle","головолом|пазл"),("strategy","стратег"),("sport","спорт|футбол"),("shooter","шутер"),("free","бесплат"),
         ("team","соревнов|командн")
     ];
     static string Normalize(string s)=>Regex.Replace(s.ToLowerInvariant().Replace('ё','е'),@"[^\p{L}\p{Nd}]+"," ").Trim();
     static bool Has(string s,string terms)=>terms.Split('|').Any(t=>s.Contains(t,StringComparison.Ordinal));
+    static bool Preference(string s,(string Tag,string Terms) p)=>
+        (" "+s+" ").Contains(" "+p.Tag+" ",StringComparison.Ordinal)||Has(s,p.Terms);
+    // Only project an unambiguous local layout. Do not expose a path or infer playability.
+    const string VodkaTitle="Grand Theft Auto VI (VODKA)";
+    internal static InstalledGame? VodkaCandidate(LocalGameFiles.Installation[] local)=>
+        local is [{Game:{Length:>0}}]?new(VodkaTitle,"VODKA"):null;
+    const string VodkaNotice=VodkaTitle+" · найдены файлы, установка требует проверки";
+    static bool HasVodka(InstalledGame[]? inventory)=>inventory?.Any(i=>
+        i.Launcher=="VODKA"&&i.Name==VodkaTitle)==true;
     static Game? Named(string s)=>Games.FirstOrDefault(g=>g.Aliases.Split('|').Any(alias=>(" "+s+" ").Contains(" "+alias+" ",StringComparison.Ordinal)||
         alias.Length>=5&&alias.All(c=>c>127)&&s.Split(' ').Any(word=>word.StartsWith(alias,StringComparison.Ordinal))));
     internal static Reply Recommend(string s,InstalledGame[]? inventory=null){
         s=Normalize(s);
         var excluded=new HashSet<string>();
-        foreach(var pref in Preferences)
-            foreach(var term in pref.Terms.Split('|')){
-                var negative=Regex.Match(s,@"\b(?:без|кроме|не хочу|не люблю|не)\s+"+Regex.Escape(term)+@"\p{L}*");
-                if(negative.Success){excluded.Add(pref.Tag);s=s.Remove(negative.Index,negative.Length);}
-            }
-        var tags=Preferences.Where(p=>Has(s,p.Terms)).Select(p=>p.Tag).ToList();
+        foreach(var pref in Preferences){
+            var terms=string.Join("|",pref.Terms.Split('|').Select(Regex.Escape));
+            var pattern=@"\b(?:без|кроме|не(?: хочу| люблю)?(?: (?:по)?играть)?(?: в)?) +(?:"+
+                pref.Tag+@"\b|(?:"+terms+@")\p{L}*)";
+            s=Regex.Replace(s,pattern,_=>{excluded.Add(pref.Tag);return " ";});
+        }
+        var tags=Preferences.Where(p=>Preference(s,p)).Select(p=>p.Tag).ToList();
         bool pair=Has(s,"вдвоем|на двоих|2 игрок|двух игрок");
         var choices=Games.Where(g=>{
             var supported=g.Tags.Split(' ');
@@ -91,6 +101,7 @@ internal static class GuestGameLibrary {
                 .DistinctBy(i=>i.Name,StringComparer.OrdinalIgnoreCase)){
                 lines.Add(item.Name+" · Обнаружена на этом ПК ("+item.Launcher+")");
             }
+            if(HasVodka(inventory))lines.Add(VodkaNotice);
         }
         lines.AddRange(choices.Where(g=>GuestGameAvailability.Rank(g,inventory)>0).Select(Describe));
         return new(string.Join("\n\n",lines.Take(3)));
@@ -99,7 +110,7 @@ internal static class GuestGameLibrary {
     internal static Reply? Answer(string question,Game? selected=null,InstalledGame[]? inventory=null){
         if(string.IsNullOrWhiteSpace(question)||question.Length>500||GuestPrompt.IsInternal(question))return null;
         var q=Normalize(question);
-        if(IsRecommendation(q))return Recommend(q,inventory);
+        if(IsRecommendation(question))return Recommend(q,inventory);
         var game=Named(q)??selected;
 
         if(game==null){
@@ -123,14 +134,30 @@ internal static class GuestGameLibrary {
         if(inventory==null)return "Список игр на этом ПК временно недоступен.";
         var names=inventory.Where(i=>i.Launcher is "Steam" or "Epic Games" or "Файлы клиента").Select(i=>i.Name)
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Take(40).ToArray();
-        return names.Length==0?"В проверенных библиотеках установленные игры не обнаружены.": "Обнаружено на этом ПК:\n"+string.Join("\n",names);
+        var text=names.Length==0?"":"Обнаружено на этом ПК:\n"+string.Join("\n",names);
+        if(HasVodka(inventory))return text.Length==0?VodkaNotice:text+"\n\n"+VodkaNotice;
+        return text.Length==0?"В проверенных библиотеках установленные игры не обнаружены.":text;
     }
     internal static bool IsRecommendation(string question){
         var q=Normalize(question);
+        if(question.TrimStart().StartsWith('#')&&q.Length>0&&q.Split(' ').All(t=>Preferences.Any(p=>Preference(t,p))))return true;
         return Has(q,"во что поиграть|во что можно поиграть|что посоветуешь из игр|что поиграть|что сыграть|какую игру|подбери игру|подберите игру|порекомендуй игру|посоветуй игру|посоветуй игры|игра на двоих")||
-            Has(q,"посоветуй|порекомендуй|подбери")&&Preferences.Any(p=>Has(q,p.Terms));
+            Has(q,"посоветуй|порекомендуй|подбери")&&Preferences.Any(p=>Preference(q,p));
     }
     internal static void SelfTest(){
+        var files=new LocalGameFiles.Installation("launcher","engine","game");
+        if(VodkaCandidate([files,files])!=null||
+           VodkaCandidate([files with{Game=null}])!=null||
+           VodkaCandidate([files]) is not {} candidate||
+           ListInstalled([candidate])!=VodkaNotice||!Recommend("во что поиграть",[candidate]).Text.StartsWith(VodkaNotice))
+            throw new Exception("VODKA inventory candidate");
+        if(Recommend("не хочу играть в шутеры").Text.Contains("Counter-Strike")||
+           Recommend("без #shooter").Text.Contains("Counter-Strike")||
+           Answer("#free #strategy")?.Text.StartsWith("Dota 2")!=true||
+           Answer("Посоветуй #sport")?.Text.StartsWith("Rocket League")!=true||
+           Recommend("#puzzle").Text.Contains("Stardew Valley")||
+           !Recommend("одиночный шутер").Text.Contains("нет игры"))
+            throw new Exception("Guest game tags and exclusions");
         var installed=new InstalledGame[]{new("Terraria","Steam",ProductId:"105600"),new("Portal 2","Локальная папка (кандидат)"),new("Dota 2","Steam",ProductId:"999")};
         if(!Recommend("во что поиграть",installed).Text.StartsWith("Terraria · Обнаружена")||
             GuestGameAvailability.Rank(Games[2],installed)!=2||GuestGameAvailability.Rank(Games[3],installed)!=1)throw new Exception("Local game recommendation priority");
