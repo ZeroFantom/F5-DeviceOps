@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useEffect,useRef,useState} from 'react';
 import type {ClipboardEvent,FormEvent,ReactNode} from 'react';
 import {HardDrive,Server} from 'lucide-react';
@@ -103,8 +104,8 @@ export function InitializationWizard({onComplete}:{onComplete:()=>void}){
   </div>
   <div className="toolbar">
    <button className="secondary" disabled={busy} aria-expanded={editNas} onClick={()=>setEditNas(!editNas)}>{editNas?'Отменить настройку':local?'Подключить NAS':'Изменить подключение'}</button>
-   {!local&&<button className="secondary" disabled={busy} onClick={()=>{
-    if(window.confirm('Перейти на диск сервера? Сервер удалит настройки подключения. Файлы останутся на NAS.'))
+   {!local&&<button className="secondary" disabled={busy} onClick={async ()=>{
+    if((await askConfirm('Перейти на диск сервера? Сервер удалит настройки подключения. Файлы останутся на NAS.')))
      void operation('nas/local',{confirm:true},'Выбран диск сервера. Файлы остались на NAS.','nas');
    }}>Перейти на диск сервера</button>}
   </div>

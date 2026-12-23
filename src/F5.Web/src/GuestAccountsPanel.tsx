@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {Monitor,ChevronRight} from 'lucide-react';
 import {SelectField,choices} from './WorkspaceUi';
 import {useState} from 'react';
@@ -16,7 +17,7 @@ export function GuestAccountsPanel(props:PageProps){
  const visible=rows.filter(g=>(filter==='all'||(filter==='active'?!!g.session:!g.session))&&(!pc||g.session?.stationId===pc)&&g.nick.toLowerCase().includes(search.trim().toLowerCase()));
  const pages=Math.max(1,Math.ceil(visible.length/PAGE)),index=Math.min(page,pages-1);
  async function end(g:Guest){
-  if(!fresh||!g.session||!window.confirm('Завершить гостевой сеанс '+g.nick+' на '+g.session.station+'? Игровой процесс Windows не будет закрыт.'))return;
+  if(!fresh||!g.session||!(await askConfirm('Завершить гостевой сеанс '+g.nick+' на '+g.session.station+'? Игровой процесс Windows не будет закрыт.')))return;
   const sessionId=g.session.id;
   await m.run(async()=>{await writeAdmin('/guest-accounts/end-session',props.session,{profileId:g.id,sessionId,confirmed:true});resource.refresh();m.setNotice('Гостевой сеанс завершён.');});
  }

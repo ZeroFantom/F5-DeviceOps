@@ -60,7 +60,15 @@ sealed partial class NetworkTrafficStore(ClubAnalytics analytics) {
     static bool Public(string? s){if(!IPAddress.TryParse(s,out var a)||IPAddress.IsLoopback(a))return false;var b=a.GetAddressBytes();return a.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork?b[0]!=0&&b[0]!=10&&b[0]!=127&&b[0]<224&&!(b[0]==169&&b[1]==254)&&!(b[0]==172&&b[1]>=16&&b[1]<=31)&&!(b[0]==192&&b[1]==168)&&!(b[0]==100&&b[1]>=64&&b[1]<=127):!a.IsIPv6LinkLocal&&!a.IsIPv6SiteLocal&&!a.IsIPv6Multicast&&!a.IsIPv4MappedToIPv6&&(b[0]&0xe0)==0x20;}
     static bool Label(string? s)=>s==null||s.Length<=100&&!s.Any(char.IsControl);
     static bool BytesValid(NetworkSample s)=>s.DownloadBytes==null&&s.UploadBytes==null&&s.IntervalSeconds==null||s.DownloadBytes is >=0 and <=15000000000000&&s.UploadBytes is >=0 and <=15000000000000&&s.IntervalSeconds is {} seconds&&double.IsFinite(seconds)&&seconds>=1&&seconds<=120&&s.DownloadMbps is {} rx&&s.UploadMbps is {} tx&&Math.Abs(rx-s.DownloadBytes.Value*8d/seconds/1000000)<.01&&Math.Abs(tx-s.UploadBytes.Value*8d/seconds/1000000)<.01;
-    public static bool Valid(NetworkSample s)=>(s.StationNetwork?.Valid()??true)&&s.TraceState is (null or "starting" or "denied" or "busy" or "failed" or "active")&&BytesValid(s)&&s.LocalIps is {Length:<=16}&&s.LocalIps.All(Ip)&&s.Applications is {Length:<=30}&&s.Applications.All(a=>a!=null&&a.Name is {Length:>0 and <=80}&&!a.Name.Any(char.IsControl)&&Speed(a.DownloadMbps)&&Speed(a.UploadMbps))&&Speed(s.DownloadMbps)&&Speed(s.UploadMbps)&&s.ApplicationState is "estimated" or "unavailable"&&(s.PublicIp==null||Public(s.PublicIp));
+    static bool Ipv4(string? value)=>Ip(value)&&IPAddress.TryParse(value,out var a)&&
+        a.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork&&!IPAddress.IsLoopback(a)&&
+        a.GetAddressBytes()[0] is >0 and <224&&a.ToString()==value;
+    static bool FlowsValid(NetworkSample s)=>s.Flows==null||s.Flows.Length<=16&&
+        s.Flows.All(f=>f!=null&&f.Adapter is {Length:>0}&&Label(f.Adapter)&&Ipv4(f.LocalIp)&&s.LocalIps.Contains(f.LocalIp)&&
+            f.Prefix is >=0 and <=32&&(f.Gateway==null||Ipv4(f.Gateway))&&(f.LinkMbps==null||f.LinkMbps is >0 and <=1_000_000)&&
+            Speed(f.DownloadMbps)&&Speed(f.UploadMbps)&&(f.DownloadMbps==null)==(f.UploadMbps==null))&&
+        s.Flows.Select(f=>f.Adapter).Distinct(StringComparer.OrdinalIgnoreCase).Count()==s.Flows.Length;
+    public static bool Valid(NetworkSample s)=>(s.StationNetwork?.Valid()??true)&&s.TraceState is (null or "starting" or "denied" or "busy" or "failed" or "active")&&BytesValid(s)&&s.LocalIps is {Length:<=16}&&s.LocalIps.All(Ip)&&FlowsValid(s)&&s.Applications is {Length:<=30}&&s.Applications.All(a=>a!=null&&a.Name is {Length:>0 and <=80}&&!a.Name.Any(char.IsControl)&&Speed(a.DownloadMbps)&&Speed(a.UploadMbps))&&Speed(s.DownloadMbps)&&Speed(s.UploadMbps)&&s.ApplicationState is "estimated" or "unavailable"&&(s.PublicIp==null||Public(s.PublicIp));
     // Older services report a running process even with WARP disconnected.
     static NetworkSample ConfirmWarp(NetworkSample sample){
         if(sample.Tools is not {Warp:true} tools)return sample;

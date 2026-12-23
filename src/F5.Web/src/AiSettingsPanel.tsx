@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {setupLabel} from './LocalAi';
 import {useState} from 'react';
 import {Bot,MessagesSquare,Play,Square} from 'lucide-react';
@@ -88,7 +89,7 @@ export function GuestAiStations(props:PageProps){
  const blocked=(pc:GuestStation)=>mutation.busy||fleet.loading||!!fleet.error||!pc.online;
  async function change(pc:GuestStation,value:boolean|string){
   if(blocked(pc))return;
-  if(value===false&&!window.confirm('Отключить помощника на '+pc.name+'? Открытый сеанс гостя F5 завершится.'))return;
+  if(value===false&&!(await askConfirm('Отключить помощника на '+pc.name+'? Открытый сеанс гостя F5 завершится.')))return;
   await mutation.run(async()=>{
    if(typeof value==='boolean'){
     await writeAdmin('/guest-support/config',props.session,{agentIds:[pc.id],confirmed:true,enabled:value});

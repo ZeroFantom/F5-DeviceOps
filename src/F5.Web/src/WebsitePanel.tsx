@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {DataTable} from './DataTable';
 import {ActionLink} from './PanelCard';
 import {useState} from 'react';
@@ -48,7 +49,7 @@ export function WebsitePanel(props:PageProps&BrowserSections&{stations:Station[]
  const counts={all:statusRows.length,applied:statusRows.filter(s=>actualState(s)==='applied').length,pending:statusRows.filter(s=>actualState(s)==='pending').length,conflict:statusRows.filter(s=>actualState(s)==='conflict').length,failed:statusRows.filter(s=>actualState(s)==='failed').length};
  const checked=statusRows.find(s=>s.id===stationId&&connected(s.id)),host=hostOf(checkHost),matches=host&&checked?.domains?.filter(d=>covers(d,host));
  function edit(category?:Category){if(!rules.data)return;const c=category||{id:guid(),name:'',domains:[],enabled:false,agentIds:[]};setDraft({category:{...c},domains:c.domains.join('\n'),revision:rules.data.revision,original:rules.data.categories});}
- async function save(categories:Category[],revision:number,question='Сохранить правила для выбранных компьютеров?'){if(rules.error||!rules.data||rules.data.revision!==revision){m.setError('Правила изменились или данные устарели. Обновите список и откройте редактор заново.');return;}if(!window.confirm(question))return;
+ async function save(categories:Category[],revision:number,question='Сохранить правила для выбранных компьютеров?'){if(rules.error||!rules.data||rules.data.revision!==revision){m.setError('Правила изменились или данные устарели. Обновите список и откройте редактор заново.');return;}if(!(await askConfirm(question)))return;
   await m.run(async()=>{await writeAdmin('/website-rules',props.session,{confirm:true,revision,categories});setDraft(null);rules.refresh();status.refresh();m.setNotice('Правила сохранены. Применение подтверждается службами ПК.');});
  }
  const rows=rules.data?.categories||[];

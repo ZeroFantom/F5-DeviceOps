@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {ArrowUp, ChevronRight, Copy, Download, Eye, File, FileArchive, FileImage, FileText, Folder as FolderIcon, FolderInput, FolderPlus, FolderTree, HardDrive, LockKeyhole, MoreHorizontal, Pencil, Search, Trash2, Upload, X} from 'lucide-react';
 import {Pagination} from './Pagination';
 import {NasTree,useNasTree,filesUrl,join,protectedPath,validName,validPath,within,type Listing as Folder,type Entry} from './NasTree';
@@ -78,10 +79,10 @@ export function NasFiles({club,local,busy,setBusy,session,onExpire}:Props){
   if(!res.ok){let detail='Ошибка HTTP '+res.status;try{const body=await res.json();if(typeof body.error==='string')detail=body.error;}catch{}throw new ApiError(res.status,detail);}
   return res;
  }
- function uploadFile(){const f=upload.current?.files?.[0];if(!f)return;if(upload.current)upload.current.value='';
+ async function uploadFile(){const f=upload.current?.files?.[0];if(!f)return;if(upload.current)upload.current.value='';
   if(!folder||!validPath(join(path,f.name))||protectedPath(join(path,f.name))){setError('Недопустимый путь загрузки.');return;}
   if(f.size>2*1024**3){setError('Лимит загрузки — 2 ГиБ.');return;}
-  if(!window.confirm('Загрузить «'+f.name+'» в «'+(path||'Корень')+'»?'))return;
+  if(!(await askConfirm('Загрузить «'+f.name+'» в «'+(path||'Корень')+'»?')))return;
   void run(async signal=>{await fileRequest('/storage/upload?'+query({club,path,name:f.name}),{method:'POST',body:f,signal,headers:{'Content-Type':'application/octet-stream'}});if(!signal.aborted){setNotice('Файл загружен.');setEpoch(v=>v+1);}});
  }
  function download(e:Entry){if(e.directory)return;if(e.bytes!==null&&e.bytes>512*1024**2){setError('Лимит скачивания — 512 МиБ.');return;}
@@ -95,13 +96,13 @@ export function NasFiles({club,local,busy,setBusy,session,onExpire}:Props){
  }
  function toggle(name:string){setSelected(old=>old.includes(name)?old.filter(x=>x!==name):old.length<20?[...old,name]:old);}
  function beginBatch(action:BatchAction){setError('');setOperation(null);setBatch({action,destination:path});}
- function executeBatch(){
+ async function executeBatch(){
   if(!batch||!folder||!selected.length||selected.length>20||invalid)return;
   const entries=folder.entries.filter(e=>selected.includes(e.name)&&!protectedPath(join(path,e.name)));
   if(entries.length!==selected.length||batch.action==='copy'&&entries.some(e=>e.directory))return;
   const destination=batch.destination;
   if(batch.action!=='delete'&&protectedPath(destination))return;
-  if(!window.confirm(actionLabels[batch.action]+' '+entries.length+' объектов'+(batch.action==='delete'?' в корзину': ' в '+(destination||'корень хранилища'))+'?\n'+entries.map(e=>e.name).join('\n')))return;
+  if(!(await askConfirm(actionLabels[batch.action]+' '+entries.length+' объектов'+(batch.action==='delete'?' в корзину': ' в '+(destination||'корень хранилища'))+'?\n'+entries.map(e=>e.name).join('\n'))))return;
   const action=batch.action;setResults([]);
   void run(async signal=>{
    const outcomes:BatchResult[]=[];let stop=false;
@@ -132,16 +133,16 @@ export function NasFiles({club,local,busy,setBusy,session,onExpire}:Props){
  }
  async function readTrash(signal:AbortSignal){const result=await readAdmin<Trash>('/storage/trash?'+query({club}),session,signal);if(!signal.aborted)setTrash(result);}
  function openTrash(){setTrashOpen(true);setTrash(null);void run(readTrash);}
- function changeTrash(entry:TrashEntry,action:'restore'|'purge'){
-  if(!window.confirm((action==='restore'?'Восстановить в исходный путь «':'Окончательно удалить без возможности восстановления «')+entry.path+'»?'))return;
+ async function changeTrash(entry:TrashEntry,action:'restore'|'purge'){
+  if(!(await askConfirm((action==='restore'?'Восстановить в исходный путь «':'Окончательно удалить без возможности восстановления «')+entry.path+'»?')))return;
   void run(async signal=>{await writeAdmin('/storage/trash-action?'+query({club}),session,{id:entry.id,action,confirmed:true},signal);if(signal.aborted)return;setNotice(action==='restore'?'Объект восстановлен.':'Объект окончательно удалён.');setTrash(null);setEpoch(v=>v+1);await readTrash(signal);});
  }
- function modify(){
+ async function modify(){
   if(!operation||!folder||invalid)return;const {entry,action,destination}=operation,source=join(path,entry.name);
   const target=action==='delete'?null:join(dir,destination.trim());
   if(protectedPath(source)||target!==null&&(!target||protectedPath(target)))return;
   const direct=action==='delete'&&directDelete;
-  if(!window.confirm(direct?'Удалить «'+source+'» без корзины F5? Восстановление средствами F5 невозможно.':actionLabels[action]+' «'+source+'»'+(target?' → «'+target+'»':' в корзину F5')+'?'))return;
+  if(!(await askConfirm(direct?'Удалить «'+source+'» без корзины F5? Восстановление средствами F5 невозможно.':actionLabels[action]+' «'+source+'»'+(target?' → «'+target+'»':' в корзину F5')+'?')))return;
   void run(async signal=>{await writeAdmin('/storage/file-action?'+query({club}),session,{path:source,action:direct?'delete-permanent':action,destination:target,expectedModified:entry.modified,directory:entry.directory,confirmed:true,...(direct?{permanentConfirmed:true}:{})},signal);if(!signal.aborted){setOperation(null);setDirectDelete(false);setNotice(direct?'Объект удалён без корзины F5.':action==='delete'?'Объект перемещён в корзину.':'Операция завершена.');setEpoch(v=>v+1);if(trashOpen){setTrash(null);await readTrash(signal);}}});
  }
  const parts=path?path.split('/'):[],rows=(folder?.entries||[]).filter(e=>e.name.toLowerCase().includes(filter.toLowerCase())).sort((a,b)=>Number(b.directory)-Number(a.directory)||(sort==='modified'?Date.parse(b.modified)-Date.parse(a.modified):sort==='size'?(b.bytes??0)-(a.bytes??0):a.name.localeCompare(b.name,'ru',{numeric:true})));

@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useEffect,useRef,useState} from 'react';
 import {AppWindow,ArrowRight,Check,ChevronDown,History,Layers,MapPin,Monitor,Search,Tag,Users,X} from 'lucide-react';
 import {date,useResource,type PageProps} from './TelemetryUi';
@@ -138,12 +139,12 @@ export function PolicyPanel(props:Props){
    }finally{refresh();}
   });
  }
- function cancel(id:string,path:string,body:object,description:string){
-  if(!window.confirm(name(id)+' · '+description+'?'))return;
+ async function cancel(id:string,path:string,body:object,description:string){
+  if(!(await askConfirm(name(id)+' · '+description+'?')))return;
   void m.run(async()=>{try{await writeAdmin(path,props.session,body);}finally{refresh();}});
  }
  return <div className="policy-workspace">
-  <header className="policy-title"><div><h2>Политики станций</h2><small>Выберите ПК и настройте нужные разделы. Все изменения применяются вместе.</small></div>
+  <header className="policy-title"><div><h2>Политики станций</h2><small>Настройки для ПК, группы или всего клуба. Перед отправкой можно проверить изменения.</small></div>
    <button className="secondary" onClick={()=>{m.setError('');setHistory(true);}}><History size={16}/>Назначения{pending>0&&<b>{pending}</b>}</button>
   </header>
   {rows.some(linuxLighting)&&<small>Для Linux доступна только подсветка. {openRgbSetup}</small>}

@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useEffect,useState} from 'react';
 import {Check,AppWindow,ArrowLeft,ArrowRight,ChevronsRight,History,ImageIcon,Layers,Send} from 'lucide-react';
 import {DesktopEditor,Picture,raster,type Grid} from './DesktopEditor';
@@ -49,7 +50,7 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
  const busy=disabled||uploading||m.busy;
  async function cancelQueued(job:Job){
   const name=stations.find(s=>s.id===job.agentId)?.name||job.agentId;
-  if(job.state!=='queued'||busy||!window.confirm('Отменить задание «'+(kinds[job.kind]||job.kind)+'» на '+name+'?'))return;
+  if(job.state!=='queued'||busy||!(await askConfirm('Отменить задание «'+(kinds[job.kind]||job.kind)+'» на '+name+'?')))return;
   await m.run(async()=>{
    await writeAdmin('/desktop/tasks/'+job.id+'/cancel',props.session,{agentId:job.agentId,confirm:true});
    data.refresh();m.setNotice('Задание отменено на '+name+'.');
@@ -93,7 +94,7 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
   const question=metadata?'Обновить значки и пути с '+pc?.name+'? Расстановка и ваши правки сохранятся.':
     'Забрать с '+pc?.name+' сетку и ярлыки'+(captureBackgrounds?' и фоны ('+screenNames[captureBackgrounds]+')':'')+'?'+
     (brief?' Предыдущий эталон с его фонами и правками будет заменён.':'');
-  if(!window.confirm(question))return;
+  if(!(await askConfirm(question)))return;
   await m.run(async()=>{
    await writeAdmin('/desktop/capture',props.session,{sourceId:source,confirm:true,includeContent:true,...(metadata?{refreshMetadata:true,capturedAt:profile!.capturedAt}:captureBackgrounds?{captureBackgrounds}:{})});
    setSource(source);
@@ -111,7 +112,7 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
   });
  }
  async function send(rows:Pc[],applySource=false){
-  if(reason||!rows.length||!window.confirm(actions+' · '+rows.length+' ПК\n'+rows.map(s=>s.name).join(', ')+'\nОтправить задания?'))return;
+  if(reason||!rows.length||!(await askConfirm(actions+' · '+rows.length+' ПК\n'+rows.map(s=>s.name).join(', ')+'\nОтправить задания?')))return;
   await m.run(async()=>{
    for(let i=0;i<rows.length;i+=100){
     await writeAdmin('/desktop/rollout',props.session,{agentIds:rows.slice(i,i+100).map(s=>s.id),confirm:true,repair,quarantineMissing:repair&&quarantine,

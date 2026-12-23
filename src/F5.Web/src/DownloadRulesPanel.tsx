@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useRef,useState,type ReactNode} from 'react';
 import {CloudDownload,PenLine,Pencil,Plus,RefreshCw,Search,Trash2} from 'lucide-react';
 import {Feedback,Pagination,useMutation} from './AdminUi';
@@ -101,8 +102,8 @@ export function DownloadRulesPanel(props:PageProps){
     <button type="button" className="secondary" aria-label={'Изменить '+entry.name} title="Изменить" disabled={locked||!!edit} onClick={()=>{
      setGame(entry.game);setText(entry.name);setEdit({index,revision});input.current?.focus();
     }}><Pencil size={15} aria-hidden="true"/></button>
-    <button type="button" className="secondary" aria-label={'Удалить '+entry.name} title="Удалить" disabled={locked||!!edit} onClick={()=>{
-     if(confirm('Удалить «'+entry.name+'» из своих названий?'))save(manual.filter((_,i)=>i!==index),useGitHub,'Название удалено.');
+    <button type="button" className="secondary" aria-label={'Удалить '+entry.name} title="Удалить" disabled={locked||!!edit} onClick={async ()=>{
+     if((await askConfirm('Удалить «'+entry.name+'» из своих названий?')))save(manual.filter((_,i)=>i!==index),useGitHub,'Название удалено.');
     }}><Trash2 size={15} aria-hidden="true"/></button>
    </li>)}</ul>
   }/>:query&&<p className="download-empty">Среди своих названий совпадений нет.</p>}

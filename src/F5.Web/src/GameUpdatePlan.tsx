@@ -1,3 +1,4 @@
+import {askConfirm,askText} from './ActionDialog';
 import {DataTable} from './DataTable';
 import {ActionLink} from './PanelCard';
 import {useState} from 'react';
@@ -19,8 +20,8 @@ function GameBackupIntegrityPanel({saved,...props}:PageProps&{saved:SavedPlan}){
  const m=useMutation(props),[status,setStatus]=useState<IntegrityStatus|null>(null),[operation,setOperation]=useState<'status'|'capture'|'verify'|null>(null);
  async function execute(action:'status'|'capture'|'verify'){
   if(m.busy)return;
-  if(action==='capture'&&!window.confirm('Создать неизменяемую эталонную опись? Подтвердите завершение резервного копирования Steam и отсутствие изменений файлов в хранилище. Опись не доказывает полноту копии.'))return;
-  if(action==='verify'&&!window.confirm('Повторно прочитать и сравнить все файлы копии? Это создаёт нагрузку на хранилище. Исключите внешние изменения во время проверки.'))return;
+  if(action==='capture'&&!(await askConfirm('Создать неизменяемую эталонную опись? Подтвердите завершение резервного копирования Steam и отсутствие изменений файлов в хранилище. Опись не доказывает полноту копии.')))return;
+  if(action==='verify'&&!(await askConfirm('Повторно прочитать и сравнить все файлы копии? Это создаёт нагрузку на хранилище. Исключите внешние изменения во время проверки.')))return;
   await m.run(async()=>{
    setOperation(action);setStatus(null);
    try{
@@ -48,7 +49,7 @@ function GameBackupIntegrityPanel({saved,...props}:PageProps&{saved:SavedPlan}){
 function GameBackupPanel({saved,...props}:PageProps&{saved:SavedPlan}){
  const m=useMutation(props),[backup,setBackup]=useState<GameBackup|null>(null);
  async function inspect(prepare:boolean){
-  if(m.busy||prepare&&!window.confirm('Создать отсутствующие каталоги для эталонной сборки в хранилище? Файлы игр не копируются и не перезаписываются.'))return;
+  if(m.busy||prepare&&!(await askConfirm('Создать отсутствующие каталоги для эталонной сборки в хранилище? Файлы игр не копируются и не перезаписываются.')))return;
   setBackup(null);
   await m.run(async()=>{
    const path='/game-updates/plans/'+encodeURIComponent(saved.id)+'/backup';
@@ -73,32 +74,32 @@ export function GameUpdatePlan({stations,...props}:PageProps&{stations:Station[]
  const valid=(!reference||stations.some(s=>s.id===reference&&(s.serviceOnline||s.online)))&&ids.length>=1&&ids.length<=100&&new Set(stations.map(s=>s.club)).size===1&&Number.isInteger(maxParallel)&&maxParallel>=1&&maxParallel<=10&&Number.isInteger(budgetMbps)&&budgetMbps>=1&&budgetMbps<=10000&&Number.isInteger(perStationMbps)&&perStationMbps>=1&&perStationMbps<=budgetMbps&&(!minFree||Number.isInteger(Number(minFree))&&Number(minFree)>=1&&Number(minFree)<=4096);
  const request={game,agentIds:ids,maxParallel,budgetMbps,perStationMbps,...(referenceStationId?{referenceStationId}:{}),...(minFree?{minFreeGiB:Number(minFree)}:{}),...(observed?{useObservedLoad:true}:{})};
  async function savePlan(){
-  if(!valid||!plan?.eligible||m.busy||!window.confirm('Сохранить новый план? Сервер повторно рассчитает состав волн; задания не запускаются.'))return;
+  if(!valid||!plan?.eligible||m.busy||!(await askConfirm('Сохранить новый план? Сервер повторно рассчитает состав волн; задания не запускаются.')))return;
   await m.run(async()=>{await writeAdmin<SavedPlan>('/game-updates/plans',props.session,{request,confirm:true});saved.refresh();m.setNotice('План сохранён после повторного расчёта.');});
  }
  async function reserve(p:SavedPlan,wave:number){
-  if(m.busy||!window.confirm('Зарезервировать расчётную волну '+wave+' на 5 минут? Это не запуск обновления и не блокировка ПК.'))return;
+  if(m.busy||!(await askConfirm('Зарезервировать расчётную волну '+wave+' на 5 минут? Это не запуск обновления и не блокировка ПК.')))return;
   await m.run(async()=>{await writeAdmin('/game-updates/plans/'+encodeURIComponent(p.id)+'/reserve',props.session,{wave,confirm:true});saved.refresh();m.setNotice('Логический резерв создан. Обновление не запущено.');});
  }
  async function start(p:SavedPlan){
-  if(m.busy||!p.active||!window.confirm('Начать учёт ручного обслуживания? Подтвердите отсутствие гостей, возможность обслуживания и контроль канала. Запись старта не запускает лаунчер.'))return;
+  if(m.busy||!p.active||!(await askConfirm('Начать учёт ручного обслуживания? Подтвердите отсутствие гостей, возможность обслуживания и контроль канала. Запись старта не запускает лаунчер.')))return;
   await m.run(async()=>{await writeAdmin('/game-updates/plans/'+encodeURIComponent(p.id)+'/start',props.session,{reservationId:p.active!.id,confirm:true});saved.refresh();m.setNotice('Активная волна сохранена. Обновите игры штатными лаунчерами, затем выполните проверку ПО.');});
  }
  async function scan(p:SavedPlan,run:WaveRun,stationId:string){
-  if(m.busy||!window.confirm('Запросить инвентаризацию ПО выбранного ПК? Проверьте, что штатная загрузка закончилась.'))return;
+  if(m.busy||!(await askConfirm('Запросить инвентаризацию ПО выбранного ПК? Проверьте, что штатная загрузка закончилась.')))return;
   await m.run(async()=>{const job=await writeAdmin<{id:string;state:string}>('/game-updates/plans/'+encodeURIComponent(p.id)+'/scan',props.session,{runId:run.id,stationId,confirm:true});m.setNotice('Проверка ПО поставлена в очередь: '+job.id+'. Дождитесь завершения задания в карточке ПК, затем сверяйте итог.');});
  }
  async function review(p:SavedPlan,run:WaveRun,stationId:string,outcome:string){
-  if(m.busy||!window.confirm(outcome==='matches-reference'?'Подтвердите завершение загрузки и проверку запуска игры. Сервер дополнительно сверит свежую сборку.':'Подтвердите, что операция точно остановлена или не выполнялась. Следующая волна этого плана будет заблокирована.'))return;
-  const note=window.prompt('Комментарий сотрудника (1–500 символов)')?.trim();if(!note||note.length>500)return;
+  if(m.busy||!(await askConfirm(outcome==='matches-reference'?'Подтвердите завершение загрузки и проверку запуска игры. Сервер дополнительно сверит свежую сборку.':'Подтвердите, что операция точно остановлена или не выполнялась. Следующая волна этого плана будет заблокирована.')))return;
+  const note=(await askText('Комментарий сотрудника (1–500 символов)',500))?.trim();if(!note||note.length>500)return;
   await m.run(async()=>{await writeAdmin('/game-updates/plans/'+encodeURIComponent(p.id)+'/review',props.session,{runId:run.id,stationId,outcome,note,confirm:true});saved.refresh();m.setNotice('Итог станции сохранён.');});
  }
  async function release(p:SavedPlan){
-  if(m.busy||!p.active||!window.confirm('Освободить логический резерв? Это не останавливает запущенные вручную загрузки.'))return;
+  if(m.busy||!p.active||!(await askConfirm('Освободить логический резерв? Это не останавливает запущенные вручную загрузки.')))return;
   await m.run(async()=>{await writeAdmin('/game-updates/plans/'+encodeURIComponent(p.id)+'/release',props.session,{reservationId:p.active!.id,confirm:true});saved.refresh();m.setNotice('Резерв освобождён.');});
  }
  async function remove(p:SavedPlan){
-  if(m.busy||p.active||!window.confirm('Удалить сохранённый план?'))return;
+  if(m.busy||p.active||!(await askConfirm('Удалить сохранённый план?')))return;
   await m.run(async()=>{await deleteAdmin('/game-updates/plans/'+encodeURIComponent(p.id),props.session);saved.refresh();m.setNotice('План удалён.');});
  }
  async function calculate(){if(!valid||m.busy)return;setResult(null);await m.run(async()=>{

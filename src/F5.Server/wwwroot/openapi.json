@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.32",
-    "description": "REST API 1.1.32: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.33",
+    "description": "REST API 1.1.33: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -533,7 +533,7 @@
                   },
                   "kind": {
                     "type": "string",
-                    "description": "Для управления подсветкой корпуса через OpenRGB в Windows используйте rgb-openrgb-pc или rgb-openrgb-board при наличии отчёта pcLighting. Для MSI Center через FlaUI используйте rgb-msi-board, rgb-msi-dram или rgb-msi-both с color в формате #RRGGBB. Для fix-faceit-ac нужен один ПК с текущей службой Windows и confirmInstallation=true. Для rgb-setup-ghub и rgb-setup-msi нужен один ПК с агентом Windows и флагом setupAvailable. Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
+                    "description": "На Windows с текущим агентом chrome-check проверяет Selenium локально. Команды chrome-check-steam, chrome-check-discord и chrome-check-youtube открывают только соответствующие публичные страницы. Аргументы запрещены. Для управления подсветкой корпуса через OpenRGB в Windows используйте rgb-openrgb-pc или rgb-openrgb-board при наличии отчёта pcLighting. Для MSI Center через FlaUI используйте rgb-msi-board, rgb-msi-dram или rgb-msi-both с color в формате #RRGGBB. Для fix-faceit-ac нужен один ПК с текущей службой Windows и confirmInstallation=true. Для rgb-setup-ghub и rgb-setup-msi нужен один ПК с агентом Windows и флагом setupAvailable. Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
                   },
                   "color": {
                     "type": [
@@ -6737,6 +6737,80 @@
           },
           "401": {
             "description": "Требуется подходящая авторизация"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/accounts/me/workspace": {
+      "post": {
+        "summary": "Сохранить личный вид панели и расстановку ПК",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "layout": {
+                    "type": "string",
+                    "enum": [
+                      "overview",
+                      "hall",
+                      "duty"
+                    ]
+                  },
+                  "simpleLayout": {
+                    "type": "string",
+                    "enum": [
+                      "overview",
+                      "hall",
+                      "duty"
+                    ]
+                  },
+                  "simple": {
+                    "type": "boolean"
+                  },
+                  "cards": {
+                    "type": "boolean"
+                  },
+                  "order": {
+                    "type": "array",
+                    "maxItems": 2000,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{32}$"
+                    }
+                  }
+                },
+                "required": [
+                  "layout",
+                  "simpleLayout",
+                  "simple",
+                  "cards",
+                  "order"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Сохранено"
+          },
+          "400": {
+            "description": "Некорректные настройки"
+          },
+          "401": {
+            "description": "Нужна личная сессия администратора"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
@@ -16874,6 +16948,72 @@
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/api/v1/admin/hardware/load": {
+      "get": {
+        "summary": "Загрузка оборудования за последние 12 минут",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Время сервера и замеры от старых к новым",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "stations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "history": {
+                            "type": "array",
+                            "maxItems": 16,
+                            "items": {
+                              "$ref": "#/components/schemas/HardwarePoint"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "history"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "stations"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется вход администратора"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
       }
     },
     "/api/v1/admin/hardware/catalog": {
@@ -28396,6 +28536,64 @@
       "NetworkSample": {
         "type": "object",
         "properties": {
+          "flows": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "properties": {
+                "adapter": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "localIp": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 32
+                },
+                "gateway": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "linkMbps": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "downloadMbps": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "uploadMbps": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "adapter",
+                "localIp",
+                "prefix",
+                "gateway",
+                "linkMbps",
+                "downloadMbps",
+                "uploadMbps"
+              ],
+              "additionalProperties": false
+            }
+          },
           "localIps": {
             "type": "array",
             "items": {

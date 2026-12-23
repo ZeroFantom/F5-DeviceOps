@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {DataTable} from './DataTable';
 import {useEffect,useRef,useState} from 'react';
 import {ApiError,messageOf,readAdmin,writeAdmin} from './api';
@@ -61,7 +62,7 @@ export function UpdaterTransitionPanel({stations,activeIds,disabled,onBusy,onRef
  }
  async function apply(){
   if(!canApply||!approval||running.current||!config?.releaseFingerprint)return;
-  if(!window.confirm('Заменить Updater на '+candidates.length+' ПК последовательно? При первой ошибке очередь остановится.'))return;
+  if(!(await askConfirm('Заменить Updater на '+candidates.length+' ПК последовательно? При первой ошибке очередь остановится.')))return;
   running.current=true;stop.current=false;setApproval(false);setNotice('');setPhase('apply');onBusy(true);
   try{
    for(const row of candidates){

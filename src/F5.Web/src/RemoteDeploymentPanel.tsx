@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {SshConsole,sshConflict,type SshEvidence} from './SshConsole';
 import {NavAction,SelectField} from './WorkspaceUi';
 import {ChevronDown,CircleHelp} from 'lucide-react';
@@ -137,13 +138,13 @@ export function RemoteDeploymentPanel(props:PageProps){
  const deployReason=m.busy?'Выполняется запрос.':!secure?'Требуется доверенный HTTPS.':lan.error||remote.error?'Нет актуальных данных LAN или сервера.':!fresh?'Не подтверждено имя или доступность станции.':preflight?.deviceType==='windows-server'?'Установка на Windows Server запрещена.':!activeChannel?'Выберите канал подключения.':!trusted?(!r?.ready?'Сервер не подтвердил готовность удалённой установки.':updateId&&(!r.signedUpdateReady||!r.updaterFingerprint)?'Сервер ещё не подтвердил подписанный выпуск F5.':(host&&sshReason(host,r))||'Нет допуска к установке.'):!eligible&&!direct?'План просрочен, уже выполняется или не подтверждён клуб/канал.':null;
  function choose(h:Host){const p=plans.find(p=>p.ip===h.ip&&(p.state==='running'||p.state==='review'||p.state==='approved'&&Date.parse(p.expiresAt)>Date.now()));select(p?.id||'');setIp(h.ip);setTransport(p?.channel||(h.nameSource==='dns'&&h.ports.includes('WinRM HTTPS')?'WinRM HTTPS':h.ports.includes('SSH')?'SSH':''));}
  function select(id:string){if(user.current)user.current.value='';if(password.current)password.current.value='';setSelected(id);setPreflight(null);setPolicy(true);setUpdater(false);setAgentUser('');}
- async function check(){if(!host?.hostname||!fresh||!secure||!window.confirm('Проверить каналы управления '+host.hostname+' · '+host.ip+' без установки?'))return;
+ async function check(){if(!host?.hostname||!fresh||!secure||!(await askConfirm('Проверить каналы управления '+host.hostname+' · '+host.ip+' без установки?')))return;
   await m.run(async()=>{setPreflight(await writeAdmin<Preflight>('/deployment/preflight',props.session,{ip:host.ip,hostname:host.hostname,confirmed:true}));lan.refresh();});
  }
  async function execute(){if(!valid||!host?.hostname)return;
   if(updateId){
    const fingerprint=r?.updaterFingerprint;
-   if(!fingerprint||!window.confirm('Назначить обновление F5 '+r?.version+' для '+hostLabel(host)+'? Регистрация сохранится.\nОтпечаток ключа выпуска · '+fingerprint))return;
+   if(!fingerprint||!(await askConfirm('Назначить обновление F5 '+r?.version+' для '+hostLabel(host)+'? Регистрация сохранится.\nОтпечаток ключа выпуска · '+fingerprint)))return;
    await submit({hostname:host.hostname,confirmed:true,useClubPolicy:true,updaterFingerprint:fingerprint,updateStationId:updateId});
    return;
   }
@@ -151,8 +152,8 @@ export function RemoteDeploymentPanel(props:PageProps){
   if(Boolean(username)!==Boolean(secret)){m.setError(username?'Введите пароль Windows либо оставьте оба поля пустыми для Kerberos.':'Введите пользователя Windows либо оставьте оба поля пустыми для Kerberos.');(username?password.current:user.current)?.focus();return;}
   if(!useClubPolicy&&(account.length>20||!/^[\p{L}\p{Nd}_-](?:[\p{L}\p{Nd}_. -]*[\p{L}\p{Nd}_-])?$/u.test(account))){m.setError('Укажите локальное имя пользователя агента длиной до 20 символов. Пробелы и точки допустимы только внутри имени.');return;}
   const machine=host.hostname.split('.')[0];if(!/^[A-Za-z0-9][A-Za-z0-9-]{0,14}$/.test(machine)){m.setError('Некорректное имя Windows.');return;}
-  if(!window.confirm('Установить F5 на '+machine+' ('+host.ip+') по '+activeChannel+'?'))return;
-  if(fingerprint&&!window.confirm('Подтвердите доверенный отпечаток ключа: '+fingerprint))return;
+  if(!(await askConfirm('Установить F5 на '+machine+' ('+host.ip+') по '+activeChannel+'?')))return;
+  if(fingerprint&&!(await askConfirm('Подтвердите доверенный отпечаток ключа: '+fingerprint)))return;
   if(user.current)user.current.value='';if(password.current)password.current.value='';
   await submit({hostname:host.hostname,username,password:secret,confirmed:true,agentUser:account||null,updaterFingerprint:fingerprint||null,useClubPolicy});
  }
@@ -185,7 +186,7 @@ export function RemoteDeploymentPanel(props:PageProps){
  {plan.state==='approved'&&<>{updateId?<p>Станция зарегистрирована. Подписанный выпуск получит установленный Updater.</p>:<><label className="check-label"><input type="checkbox" checked={!!ssh||policy&&!!r?.clubPolicy} disabled={m.busy||!!ssh||!r?.clubPolicy} onChange={e=>setPolicy(e.target.checked)}/>Использовать общую политику клуба</label>
  {ssh?<p>SSH: пароль не принимается. Необходимы настроенная политика, ключ администратора и подтверждённый ключ станции.</p>:<><label>Пользователь Windows (пусто для Kerberos)<input ref={user} autoComplete="off" disabled={m.busy}/></label><label>Пароль<input ref={password} type="password" autoComplete="new-password" disabled={m.busy}/></label><label>Пользователь агента<input value={agentUser} onChange={e=>setAgentUser(e.target.value)} disabled={m.busy||policy&&!!r?.clubPolicy}/></label><label className="check-label"><input type="checkbox" checked={updater} disabled={m.busy||!r?.updaterFingerprint} onChange={e=>setUpdater(e.target.checked)}/>Настроить доверенный updater</label>{updater&&<code className="break-code">{r?.updaterFingerprint}</code>}</>}
  </>}<BlockReason reason={deployReason}/><button disabled={m.busy||!valid||preflight?.deviceType==='windows-server'} onClick={()=>void execute()}>{action}</button></>}
- {plan.state==='review'&&<button className="secondary" disabled={m.busy} onClick={()=>{if(window.confirm('Подтвердить ручную проверку результата '+plan.machine+'?'))void m.run(async()=>{await writeAdmin('/lan/approvals/'+encodeURIComponent(plan.id)+'/reviewed',props.session);lan.refresh();});}}>Проверено вручную</button>}
+ {plan.state==='review'&&<button className="secondary" disabled={m.busy} onClick={async ()=>{if((await askConfirm('Подтвердить ручную проверку результата '+plan.machine+'?')))void m.run(async()=>{await writeAdmin('/lan/approvals/'+encodeURIComponent(plan.id)+'/reviewed',props.session);lan.refresh();});}}>Проверено вручную</button>}
  {['completed','reviewed'].includes(plan.state)&&plan.agentId&&<p className="feedback">Agent подключается через подготовленную учётную запись Windows. Проверьте его отдельный heartbeat после входа пользователя.</p>}</div>}
  </section>;
 }

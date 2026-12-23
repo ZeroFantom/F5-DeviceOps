@@ -1,3 +1,5 @@
+import {PanelMenu} from './PanelMenu';
+import {GameLinks} from './GameLinks';
 import {AnalyticsOverview,hours} from './AnalyticsOverview';
 import {ChartModeSwitch,GroupedCharts,useDepth} from './ChartMode';
 import {X} from 'lucide-react';
@@ -103,11 +105,18 @@ export function AnalyticsPanel(props:PageProps){
      return {value:x,label:x,detail:available?(count?'Замеры на '+count+' ПК':'Нет замеров'):undefined};
     })}/>}
   {d&&!showSubject&&<small>{d.stations} ПК · {d.from.slice(0,10)} — {d.to.slice(0,10)} UTC</small>}
-  {section!=='Сессии'&&section!=='FPS'&&<ChartModeSwitch/>}
+  {section!=='Связи'&&section!=='Сессии'&&section!=='FPS'&&<ChartModeSwitch/>}
  </div>
  {data.loading&&!d&&<p role="status">Загрузка…</p>}{fleet.error&&<p role="alert">{fleet.error}</p>}{data.error&&<p role="alert">{data.error}</p>}
- <Sections label="Разделы аналитики" items={['Обзор','По дням','По часам','Активность','FPS','Сессии','CS2','Dota 2']} value={section} onChange={setSection}/>
+ <div className="task-reports">
+  <Sections label="Разделы аналитики" items={['Обзор','Связи','По дням','Активность','FPS']} value={section} onChange={setSection}/>
+  <PanelMenu label="Дополнительные отчёты" trigger={['По часам','Сессии','CS2','Dota 2'].includes(section)?section:'Отчёты'}>
+   {['По часам','Сессии','CS2','Dota 2'].map(key=><button type="button" key={key} aria-pressed={section===key} onClick={()=>setSection(key)}>{key}</button>)}
+  </PanelMenu>
+  <a href="#compare">Сравнить ПК ↗</a>
+ </div>
  {d&&<>
+ {section==='Связи'&&<GameLinks key={id+':'+days} rows={d.gameStations||[]}/>}
  {section==='Обзор'&&<AnalyticsOverview data={d} inspect={name=>{setDetail(name);setSessionPage(0);setSection('По дням');}}/>}
  {showSubject&&section!=='Активность'&&section!=='FPS'&&!subjects.length&&<p>Нет данных по играм и лаунчерам за период.</p>}
  {section==='По дням'&&<> <ChartDeck key={JSON.stringify([id,subject,days,interval])}><Trend title="Время работы и активности, ч" points={time} daily gapMs={90000000} series={[{label:'Работа',read:p=>p.runningSeconds/3600},{label:'Активность',read:p=>p.activeSeconds/3600}]}/><Trend title="Запуски за день" points={time} daily gapMs={90000000} series={[{label:'Наблюдаемые запуски',read:p=>p.observedStarts}]}/><Trend title="CPU, %" points={load} max={100} daily gapMs={90000000} series={[{label:'Среднее',read:p=>p.averageCpuPercent},{label:'Пик',read:p=>p.peakCpuPercent}]}/><Trend title="RAM, ГиБ" points={load} daily gapMs={90000000} series={[{label:'Среднее',read:p=>p.averageRamBytes==null?null:p.averageRamBytes/1073741824},{label:'Пик',read:p=>p.peakRamBytes==null?null:p.peakRamBytes/1073741824}]}/>

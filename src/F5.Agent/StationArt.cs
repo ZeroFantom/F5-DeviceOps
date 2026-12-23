@@ -22,6 +22,12 @@ internal sealed class StationArt : Control {
     static readonly Geometry Horizon=Geometry.Parse("M42 146 L103 131 120 137 60 152 Z");
     static readonly Geometry Slot=Geometry.Parse("M150 83 L213 97 213 108 150 94 Z");
 
+    IBrush? accent;
+    bool board,ram,mouse;
+    internal void Preview(IBrush? color,bool board,bool ram,bool mouse){
+        accent=color;this.board=board;this.ram=ram;this.mouse=mouse;InvalidateVisual();
+    }
+
     public override void Render(DrawingContext c){
         base.Render(c);
         void Line(IBrush brush,double x,double y,double x2,double y2,double thickness=1)=>
@@ -52,14 +58,23 @@ internal sealed class StationArt : Control {
         c.DrawGeometry(NeonUi.Gradient("#332E55","#12121D"),Edge,Front);
         c.DrawGeometry(NeonUi.Gradient("#302E44","#121122"),null,Deck);
         c.DrawGeometry(Grate,Edge,Slot);
-        Line(Blue,152,91,210,104,2);
-        Line(Violet,147,118,219,136,1.8);
-        Ring(162,57,12,13,Blue);
-        Line(Violet,187,57,187,85,3);
-        Line(Blue,194,59,194,87,3);
-        Line(Violet,201,60,201,88,3);
-        Ring(250,55,14,13,Violet);Ring(250,87,14,13,Blue);Ring(250,119,14,13,Violet);
-        Line(Blue,229,47,229,144,1.3);
+        var dim=Brush.Parse("#635F78");
+        var fan=board&&accent!=null?accent:accent==null?Violet:dim;
+        var strip=board&&accent!=null?accent:accent==null?Blue:dim;
+        var memory=ram&&accent!=null?accent:accent==null?Violet:dim;
+        Line(strip,152,91,210,104,2);
+        Line(fan,147,118,219,136,1.8);
+        Ring(162,57,12,13,strip!);
+        Line(memory,187,57,187,85,3);
+        Line(accent==null?Blue:memory,194,59,194,87,3);
+        Line(memory,201,60,201,88,3);
+        Ring(250,55,14,13,fan!);Ring(250,87,14,13,strip!);Ring(250,119,14,13,fan!);
+        Line(strip,229,47,229,144,1.3);
+        if(accent!=null){
+            c.DrawEllipse(Grate,new Pen(mouse?accent:dim,1.8),new Point(123,143),10,14);
+            Line(mouse?accent:dim,123,136,123,141,2.4);
+            Line(mouse?accent:dim,119,148,127,148,2);
+        }
     }
     internal static Viewbox Illustration()=>new(){
         Stretch=Stretch.Uniform,Child=new StationArt{Width=300,Height=164,IsHitTestVisible=false},

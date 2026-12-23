@@ -1,3 +1,4 @@
+import {AdapterMap} from './AdapterMap';
 import {useEffect,useState} from 'react';
 import {ArrowDown,ArrowLeft,ArrowUp,Monitor,Search,X} from 'lucide-react';
 import {DataTable} from './DataTable';
@@ -53,7 +54,8 @@ export function TrafficPanel(props:PageProps&{stationId?:string}){
  const [query,setQuery]=useState(''),[selected,setSelected]=useState<string[]>([]),[focus,setFocus]=useState(stationFromHash);
  const [now,setNow]=useState(Date.now);
  const [networkFilter,setNetworkFilter]=useState<NetworkFilter[]>([]);
- const id=props.stationId||focus;
+ const segments=!props.stationId&&location.hash.split('?')[0]==='#segments';
+ const id=props.stationId||(segments?'':focus);
  const fleet=useResource<Traffic[]>(props.stationId?null:'/network-traffic',props,10000);
  const detail=useResource<Traffic>(id?trafficPath(id):null,props,10000);
  const d=detail.data?.id===id?detail.data:null;
@@ -84,6 +86,7 @@ export function TrafficPanel(props:PageProps&{stationId?:string}){
  const blocked=id?!!detail.error||!d||!current(d,now):!!fleet.error||targets.length!==selected.length||targets.some(pc=>!current(pc,now));
  const toggle=(ids:string[],remove:boolean)=>setSelected(previous=>remove?previous.filter(x=>!ids.includes(x)):[...new Set([...previous,...ids])]);
  const composer=targets.length>0&&!blocked?<TrafficActions key={JSON.stringify([id,...targets.map(x=>x.id).sort()])} {...props} pcs={targets} busy={busy} send={send} revision={revision}/>:null;
+ if(segments)return fleet.error?<p role="alert">{fleet.error}</p>:<AdapterMap active={active} total={rows.length}/>;
  if(id)return <div className="traffic-workspace">
   {!props.stationId&&<button type="button" className="secondary traffic-back" onClick={()=>{location.hash='traffic';}}><ArrowLeft size={16}/>К списку</button>}
   {detail.error&&<p role="alert">{detail.error}</p>}

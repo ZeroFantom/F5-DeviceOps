@@ -12,8 +12,8 @@ internal sealed partial class LocalWindow {
     readonly Dictionary<string,TextBlock> navigationTitles=new();
 
     StackPanel New(string name){
-        var panel=new StackPanel{Spacing=15};
-        if(name!="Обзор")panel.Children.Add(Portal.Text(name,25,strong:true));
+        var panel=new StackPanel{Spacing=11};
+        if(name!="Обзор")panel.Children.Add(Portal.Text(name,23,strong:true));
         pages.Add(name,panel);
         AddNavigation(name);
         return panel;
@@ -24,11 +24,11 @@ internal sealed partial class LocalWindow {
         var title=Portal.Text(name,13,Muted);
         navigationTitles.Add(name,title);
         item.Content=NeonUi.IconLabel(name==AssistantTitle?"Комнаты":name,title);
-        item.Padding=new(10,9);item.Margin=new(0);item.MinHeight=42;
+        item.Padding=new(10,6);item.Margin=new(0);item.MinHeight=36;
         item.HorizontalAlignment=HorizontalAlignment.Stretch;item.HorizontalContentAlignment=HorizontalAlignment.Left;
         item.BorderThickness=new(0);
         if(name is "Обслуживание" or "Передача файлов")
-            nav.Children.Add(new Border{Height=1,Background=Line,Margin=new(8,9)});
+            nav.Children.Add(new Border{Height=1,Background=Line,Margin=new(8,5)});
         navigationButtons.Add(name,item);nav.Children.Add(item);
     }
 
@@ -88,7 +88,7 @@ internal sealed partial class LocalWindow {
             art,Portal.Text("РАБОЧАЯ СТАНЦИЯ",11,Portal.Accent,true),title,
             Portal.Text("F5 Agent  /  "+ReleaseVersion.Current,12,Portal.Muted)}};
         var visual=new Border{Child=identity,Padding=new(28,26),Background=NeonUi.Gradient("#28233C","#191B24")};
-        var controls=new StackPanel{Spacing=15,VerticalAlignment=VerticalAlignment.Center,Children={
+        var controls=new StackPanel{Spacing=11,VerticalAlignment=VerticalAlignment.Center,Children={
             Portal.Text("Вход администратора",23,strong:true),pinConnection,Portal.Input("PIN-код станции",pinBox),pinHint,submitPin}};
         var form=new Border{Child=controls,Padding=new(32,34)};
         Grid.SetColumn(form,1);
@@ -111,13 +111,13 @@ internal sealed partial class LocalWindow {
     Button Shortcut(string name,string hint,string color){
         var button=Btn(name,()=>Go(name));var tone=Brush.Parse(color);
         var icon=new Border{Background=Brush.Parse("#22"+color[1..]),CornerRadius=new(12),
-            Width=39,Height=39,Child=NeonUi.Icon(name,tone),VerticalAlignment=VerticalAlignment.Center};
+            Width=34,Height=34,Child=NeonUi.Icon(name,tone),VerticalAlignment=VerticalAlignment.Center};
         var copy=new StackPanel{Spacing=4,VerticalAlignment=VerticalAlignment.Center,Children={
             Portal.Text(name,15,strong:true),Portal.Text(hint,12,Muted)}};
         Grid.SetColumn(copy,1);
         var arrow=Portal.Text("›",20,Muted);arrow.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(arrow,2);
         button.Content=new Grid{ColumnDefinitions=new("Auto,*,Auto"),ColumnSpacing=12,Children={icon,copy,arrow}};
-        button.Margin=new(0);button.Padding=new(16,14);button.CornerRadius=new(14);button.Background=Portal.Panel;
+        button.Margin=new(0);button.Padding=new(13,10);button.CornerRadius=new(14);button.Background=Portal.Panel;
         button.HorizontalAlignment=HorizontalAlignment.Stretch;button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
         button.VerticalAlignment=VerticalAlignment.Stretch;button.BorderBrush=Line;button.BorderThickness=new(1);
         return button;
@@ -126,29 +126,29 @@ internal sealed partial class LocalWindow {
     void BuildDashboard(){
         var dashboard=New("Обзор");
         var copy=Btn("Скопировать сводку",CopyStationSummary);copy.Margin=new(0);
-        var title=Portal.Text("Обзор станции",25,strong:true);title.VerticalAlignment=VerticalAlignment.Center;
+        var title=Portal.Text("Обзор станции",23,strong:true);title.VerticalAlignment=VerticalAlignment.Center;
         Grid.SetColumn(copy,1);dashboard.Children.Add(new Grid{ColumnDefinitions=new("*,Auto"),Children={title,copy}});
-        var machine=Portal.Text(Environment.MachineName,32,strong:true);
+        var machine=Portal.Text(Environment.MachineName,27,strong:true);
         machine.MaxLines=1;machine.TextTrimming=TextTrimming.CharacterEllipsis;
         var connection=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10,Children={
             NeonUi.Icon("Сеть",Portal.Accent),overviewConnection}};
         overviewConnection.FontSize=14;overviewConnection.FontWeight=FontWeight.SemiBold;
         var statusLine=new WrapPanel{Children={connection,overviewEndpoint}};
         overviewEndpoint.Margin=new(14,2,0,0);
-        var actions=new WrapPanel{Margin=new(0,8,0,0),Children={
+        var actions=new WrapPanel{Margin=new(0,3,0,0),Children={
             Btn("Проверить устройства",async()=>{Navigate("Периферия");await OpenPeripheralHealth();},true),
-            Btn("Обновить инвентарь",()=>Local("Инвентаризация",Scan))}};
-        var lead=new StackPanel{Spacing=7,VerticalAlignment=VerticalAlignment.Center,Children={
+            Btn("Обновить опись",()=>Local("Инвентаризация",Scan))}};
+        var lead=new StackPanel{Spacing=4,VerticalAlignment=VerticalAlignment.Center,Children={
             statusLine,machine,overviewLastSeen,actions}};
-        var art=ArtBox();art.Height=165;Grid.SetColumn(art,1);
+        var art=ArtBox();art.Height=121;Grid.SetColumn(art,1);
         var banner=new Grid{ColumnDefinitions=new("3*,2*"),ColumnSpacing=9,Children={lead,art}};
         var hero=new Border{Child=banner,CornerRadius=new(17),BorderBrush=Brush.Parse("#393348"),BorderThickness=new(1),
-            Background=NeonUi.Gradient("#1E1F2A","#31274D"),Padding=new(24,16,16,14)};
+            Background=NeonUi.Gradient("#1E1F2A","#31274D"),Padding=new(20,12,16,9)};
         bool? slim=null;
         banner.SizeChanged+=(_,_)=>{
             bool compact=banner.Bounds.Width<620;
             if(slim==compact)return;slim=compact;art.IsVisible=!compact;
-            banner.ColumnDefinitions=new(compact?"*,0":"3*,2*");machine.FontSize=compact?25:32;
+            banner.ColumnDefinitions=new(compact?"*,0":"3*,2*");machine.FontSize=compact?23:27;
         };
         dashboard.Children.Add(hero);
         dashboard.Children.Add(NeonUi.AdaptiveGrid(235,
@@ -156,12 +156,11 @@ internal sealed partial class LocalWindow {
             Shortcut("Обслуживание","Драйверы и система","#89BEFF")));
         overviewDevices.FontSize=15;overviewDevices.Foreground=Portal.Accent;
         var devices=NeonUi.Section("Устройства",new StackPanel{Spacing=10,Children={
-            new WrapPanel{Children={overviewDevices,overviewDeviceNote}},overviewPeripheralRows,
-            Btn("Открыть периферию",()=>Go("Периферия"))}},"Периферия");
+            new WrapPanel{Children={overviewDevices,overviewDeviceNote}},overviewPeripheralRows}},"Периферия");
         overviewDeviceNote.Margin=new(10,2,0,0);
         var legend=new WrapPanel{Children={Portal.Text("ЦП",12,Violet,true),Portal.Text("    GPU",12,NeonUi.Cyan,true),
             Portal.Text("    Последние 5 минут",12,Muted)}};
-        var waiting=Portal.Text("График загрузки процессора и видеокарты появится после первых замеров в игре.",13,Muted);
+        var waiting=Portal.Text("График ЦП и GPU появится во время игры.",13,Muted);
         var empty=new Border{Child=waiting,Padding=new(16),Background=Portal.Field,CornerRadius=new(10)};
         legend.IsVisible=usageChart.IsVisible;
         usageChart.PropertyChanged+=(_,e)=>{
@@ -169,11 +168,11 @@ internal sealed partial class LocalWindow {
                 legend.IsVisible=usageChart.IsVisible;empty.IsVisible=!usageChart.IsVisible;
             }
         };
-        usageChart.Height=104;
+        usageChart.Height=88;
         var usage=NeonUi.Section("Игры и лаунчеры",new StackPanel{Spacing=10,Children={
             usageLabel,empty,usageChart,legend,Btn("Открыть процессы",()=>Go("Процессы"))}},"Процессы");
         dashboard.Children.Add(NeonUi.AdaptiveGrid(345,devices,usage));
-        overviewPin.FontSize=13;overviewActivity.FontSize=16;
+        overviewPin.FontSize=13;overviewActivity.FontSize=14;
         dashboard.Children.Add(NeonUi.Section("Состояние",new StackPanel{Spacing=8,Children={
             overviewActivity,detail,new WrapPanel{Children={
                 Portal.Text("PIN   ",13,Muted),overviewPin,Portal.Text("     Agent "+ReleaseVersion.Current,13,Muted)}},

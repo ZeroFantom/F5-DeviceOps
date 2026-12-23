@@ -194,6 +194,26 @@ sealed class HardwareStore(Database database) {
     EquipmentHistoryEvent[] ReadEquipmentHistory(string id){
         using var c=database.Open();return EquipmentHistory.Read<EquipmentHistoryState>(c,null,EquipmentHistory.Key(id))?.Events??[];
     }
+    // A single read transaction for the whole floor. Avoid loading full hardware
+    // passports and 24 hours of history for every station on every refresh.
+    internal object LiveLoad(AgentView[] agents){
+        var now=DateTimeOffset.UtcNow;
+        using var c=database.Open();
+        using var transaction=c.BeginTransaction(deferred:true);
+        using var command=Database.Command(c,transaction,
+            "SELECT payload FROM hardware_points WHERE id=$id AND at BETWEEN $cut AND $now ORDER BY at DESC LIMIT 16",
+            ("$id",""),("$cut",Database.Time(now.AddMinutes(-12))),("$now",Database.Time(now)));
+        var stations=agents.Select(a=>{
+            command.Parameters["$id"].Value=a.Id;
+            using var reader=command.ExecuteReader();
+            var history=new List<HardwarePoint>(16);
+            while(reader.Read())history.Add(Database.Decode<HardwarePoint>(reader.GetString(0)));
+            history.Reverse();
+            return new{a.Id,a.Name,history};
+        }).ToArray();
+        transaction.Commit();
+        return new{at=now,stations};
+    }
     internal AgentView[] WithHealth(AgentView[] agents){
         if(agents.Length==0)return agents;
         var links=new Dictionary<string,PeripheralLinkReport>(StringComparer.Ordinal);

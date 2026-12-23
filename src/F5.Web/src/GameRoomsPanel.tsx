@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {RoomChoice} from './RoomArtwork';
 import {Sections} from './Timeline';
 import {gameLabel} from './GameLabels';
@@ -35,7 +36,7 @@ function MatchPanel({room,control,props,refresh,disabled}:{room:Room;control:Mat
  const states:Record<string,string>={'map-verified':'Карта подтверждена',sent:'Ответ RCON получен',uncertain:'Результат не подтверждён','auth-failed':'Ошибка пароля',unavailable:'RCON недоступен',rejected:'Отклонено'};
  const last=result||control.last;
  async function execute(){
-  if(!password||!window.confirm(labels[action]+' на '+room.hostName+'? Это может прервать текущий раунд.'))return;
+  if(!password||!(await askConfirm(labels[action]+' на '+room.hostName+'? Это может прервать текущий раунд.')))return;
   const secret=password;setPassword('');setResult(null);
   await m.run(async()=>{const r=await writeAdmin<MatchResult>('/game-rooms/match-action',props.session,{hostId:room.hostId,instance:control.instance,action,map:action==='map'?map:null,value:limits[action]?value:null,password:secret,confirmed:true});setResult(r);refresh();});
  }
@@ -55,7 +56,7 @@ export function GameRoomsPanel(props:PageProps){
  const currentPreset=():Preset=>game==='cs2'?{cs2:cs}:game==='minecraft'?{minecraft:mc}:{dota};
  function loadPreset(p:SavedPreset){setGame(p.game);setPort(p.port);setDuration(p.durationMinutes);setTeamEnabled(false);setAssignments({});setAutoStart(false);if(p.preset.cs2)setCs(p.preset.cs2);if(p.preset.minecraft)setMc(p.preset.minecraft);if(p.preset.dota)setDota(p.preset.dota);}
  async function savePreset(){if(!presetName.trim())return;await m.run(async()=>{await writeAdmin('/game-rooms/presets',props.session,{name:presetName.trim(),game,preset:currentPreset(),port,durationMinutes:duration,confirmed:true});setPresetName('');library.refresh();m.setNotice('Пресет сохранён на сервере.');});}
- async function deletePreset(p:SavedPreset){if(!window.confirm('Удалить пресет «'+p.name+'»?'))return;await m.run(async()=>{await writeAdmin('/game-rooms/presets/delete',props.session,{id:p.id,confirmed:true});library.refresh();});}
+ async function deletePreset(p:SavedPreset){if(!(await askConfirm('Удалить пресет «'+p.name+'»?')))return;await m.run(async()=>{await writeAdmin('/game-rooms/presets/delete',props.session,{id:p.id,confirmed:true});library.refresh();});}
  const teamLabel=(g:Game,t:string)=>t==='a'?(g==='cs2'?'T / Террористы':'Radiant'):g==='cs2'?'CT / Спецназ':'Dire';
  const launchLabels:Record<string,string>={manual:'Ручное подтверждение',waiting:'Ожидает свободный рабочий стол',claimed:'Задание запуска получено', 'steam-requested':'Запрос запуска передан Steam', 'launch-failed':'Не удалось запустить автоматически','verified-map':'Сервер CS2 и карта подтверждены','probe-timeout':'Нет ответа игрового сервера · подтвердите вручную'};
  const [inviteHost,setInviteHost]=useState(''),[inviteIds,setInviteIds]=useState<string[]>([]);
@@ -67,17 +68,17 @@ export function GameRoomsPanel(props:PageProps){
  const changeGame=(g:Game)=>{setGame(g);setPort(g==='minecraft'?25565:27015);if(g!=='cs2')setAutoStart(false);setTeamEnabled(false);setAssignments({});};
  async function prepare(){
   if(busy||!selected||!validTargets||!name.trim()||game==='cs2'&&!cs.maps.length)return;
-  if(!window.confirm('Подготовить комнату на '+selected.name+' и пригласить '+targets.length+' ПК после подтверждения хоста?'))return;
+  if(!(await askConfirm('Подготовить комнату на '+selected.name+' и пригласить '+targets.length+' ПК после подтверждения хоста?')))return;
   const preset=currentPreset();
   const teams=teamEnabled&&game!=='minecraft'?[host,...targets].filter(id=>assignments[id]==='a'||assignments[id]==='b').map(stationId=>({stationId,team:assignments[stationId]})):[];
   await m.run(async()=>{await writeAdmin('/game-rooms/prepare',props.session,{hostId:host,game,name:name.trim(),port,durationMinutes:duration,preset,targetIds:targets,confirmed:true,autoStart:game==='cs2'&&autoStart,teams});setTargets([]);setPart('Подготовка');control.refresh();m.setNotice('Задание отправлено. Ожидается готовность хоста.');});
  }
  async function action(hostId:string,action:string,planId?:string){
-  if(!window.confirm(action==='close'?'Закрыть комнату в каталоге F5? Игра останется запущенной.':'Отменить подготовку?'))return;
+  if(!(await askConfirm(action==='close'?'Закрыть комнату в каталоге F5? Игра останется запущенной.':'Отменить подготовку?')))return;
   await m.run(async()=>{await writeAdmin('/game-rooms/control-action',props.session,{hostId,action,planId,confirmed:true});control.refresh();});
  }
  async function invite(){
-  if(!canInvite||busy||!window.confirm('Отправить приглашения выбранным ПК?'))return;
+  if(!canInvite||busy||!(await askConfirm('Отправить приглашения выбранным ПК?')))return;
   await m.run(async()=>{await writeAdmin('/game-rooms/invite',props.session,{hostId:inviteHost,targetIds:inviteIds,confirmed:true});setInviteIds([]);control.refresh();m.setNotice('Приглашения отправлены.');});
  }
  const [part,setPart]=useState('Создать комнату');

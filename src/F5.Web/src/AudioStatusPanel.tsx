@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useState} from 'react';
 import {Headphones,Mic,MicOff,VolumeX} from 'lucide-react';
 import {writeAdmin,ApiError,messageOf} from './api';
@@ -22,7 +23,7 @@ export function AudioStatusPanel(props:PageProps&{stationId:string}){
  const r=useResource<Status>(props.stationId?path:null,props,20000),s=r.data;
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  async function change(enabled:boolean){
-  if(busy||!props.stationId||!window.confirm(enabled?'Включить мониторинг Mute и громкости? Аудио не записывается.':'Отключить мониторинг и удалить последний отчёт?'))return;
+  if(busy||!props.stationId||!(await askConfirm(enabled?'Включить мониторинг Mute и громкости? Аудио не записывается.':'Отключить мониторинг и удалить последний отчёт?')))return;
   setBusy(true);setError('');
   try{
    await writeAdmin(path,props.session,{enabled,confirmed:true});

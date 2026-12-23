@@ -73,6 +73,11 @@ internal sealed partial class LocalWindow {
             }
             if(job.Kind=="inventory")return await RemoteInventory(control.Token);
             if(!RemoteJob(job))return new("declined","Рабочий стол Windows недоступен или станция занята.");
+            if(BrowserAutomation.Command(job.Kind)){
+                if(job.Origin!="admin-api"||job.Color!=null||AgentElevated())return new("declined","Для проверки требуется обычный агент Windows и команда администратора.");
+                bool Allowed()=>ReadPermission(()=>RemoteJob(job)&&DateTimeOffset.UtcNow<job.Created.AddMinutes(2),control.Token);
+                return await Task.Run(()=>GuestBrowserPilot.Diagnose(job.Kind,Allowed,control.Token),control.Token);
+            }
             if(MaintenanceJobs.LightingSetup(job.Kind)){
                 if(job.Origin is not ("admin-api" or "telegram")||job.Color!=null)return new("declined","Настройка доступна только администратору.");
                 bool Allowed()=>LightingPermission(()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen&&
@@ -105,7 +110,8 @@ internal sealed partial class LocalWindow {
             return applied;
         }
         catch(OperationCanceledException e) when(control.Requested&&e.CancellationToken==control.Token&&
-            job.Kind is "device-test" or "device-test-local" or "inventory"){
+            (BrowserAutomation.Command(job.Kind)||job.Kind is "device-test" or "device-test-local" or "inventory")){
+            if(BrowserAutomation.Command(job.Kind))return AgentJobControl.Cancelled();
             return AgentJobControl.Cancelled(job.Kind switch{
                 "inventory"=>"Запрос инвентаризации отменён.",
                 "device-test"=>"Проверка отменена. Уже открытые вкладки браузера оставлены открытыми.",

@@ -9,6 +9,8 @@ public static class MaintenanceCommandCatalog {
         =>new(kind,"service",argument,route,targets,minutes,confirmation,legacy);
     static readonly Descriptor[] Entries=[
         Agent("inventory",legacy:true),Agent("device-test",legacy:true),Agent("device-test-local",targets:1),
+        Agent(BrowserAutomation.Verify,minutes:2),Agent(BrowserAutomation.YouTube,minutes:2),
+        Agent(BrowserAutomation.Steam,minutes:2),Agent(BrowserAutomation.Discord,minutes:2),
         Agent("agent-fullscreen",minutes:2),Agent("rgb-pc","rgb"),Agent(OpenRgbMachine.Command,"rgb"),Agent(OpenRgbMachine.Board,"rgb"),Agent("rgb-mouse","rgb"),
         Agent(MaintenanceJobs.MsiBoard,"rgb"),Agent(MaintenanceJobs.MsiRam,"rgb"),Agent(MaintenanceJobs.MsiBoth,"rgb"),
         Agent("rgb-setup-ghub",targets:1,minutes:3),Agent("rgb-setup-msi",targets:1,minutes:3),

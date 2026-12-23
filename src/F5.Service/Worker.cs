@@ -49,7 +49,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         var keepAlive=new CabinetKeepAlive(u);
         var cabinetMonitoring=keepAlive.Run(log,stoppingToken);
 
-        Task? sdkCheck=null,lightingPackage=null;
+        Task? sdkCheck=null,lightingPackage=null,browserPackage=null;
+        var browserCheck=DateTimeOffset.MinValue;
         int maintenanceActive=0;
         var addressReports=new StationAddressReports(cfg.Id,Post,log,stoppingToken);
         var networkMonitoring=ServiceBackgroundTasks.MonitorNetwork(network,publicHttp,addressReports.Updated,()=>Volatile.Read(ref maintenanceActive)==0,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
@@ -126,6 +127,11 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 if(work is {IsCompleted:false}&&cancellation?.Observe(data)==true)
                     Volatile.Write(ref progress,"Запрошена отмена. Ждём безопасной остановки текущего действия.");
                 if(!Volatile.Read(ref connected)){journal.Add("connected");Volatile.Write(ref connected,true);}
+                // Also detect a Chrome update while the station remains online.
+                if(!migrationPaused&&browserPackage is not {IsCompleted:false}&&DateTimeOffset.UtcNow>=browserCheck){
+                    browserCheck=DateTimeOffset.UtcNow.AddMinutes(10);
+                    browserPackage=Task.Run(()=>ChromeDriverPackage.Prepare(code=>journal.Add(code),log,stoppingToken));
+                }
                 // Includes first enrollment and signed updates performed by an older Updater.
                 // Keep vendor downloads out of the installation and heartbeat critical paths.
                 if(sdkCheck==null&&!migrationPaused&&u.Scheme=="https"&&!cfg.AllowInsecureLab){
@@ -220,6 +226,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         if(sshRepair!=null)await sshRepair;
         operationGate?.Dispose();
         if(lightingPackage!=null)await lightingPackage;
+        if(browserPackage!=null)await browserPackage;
         await localBridge;
         await monitoring;
         await restartMonitoring;

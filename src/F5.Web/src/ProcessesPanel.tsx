@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {DataTable} from './DataTable';
 import {useEffect,useRef,useState} from 'react';
 import {writeAdmin,ApiError,messageOf} from './api';
@@ -90,7 +91,7 @@ export function ProcessesPanel({pcId,pcName,online,session,onExpire,startup=fals
     row.pid===p.pid&&row.startedUtcTicks===p.startedUtcTicks&&row.name===p.name&&closable(row))){
     setError('Список изменился. Выберите процесс ещё раз.');return;
    }
-   if(!window.confirm('Закрыть окно '+p.name+' (PID '+p.pid+') на '+pcName+'? Несохранённые данные могут быть потеряны.'))return;
+   if(!(await askConfirm('Закрыть окно '+p.name+' (PID '+p.pid+') на '+pcName+'? Несохранённые данные могут быть потеряны.')))return;
    if(lease.current!==l||document.hidden)return;
    if(!fresh(latest)){setError('Список устарел. Дождитесь обновления.');return;}
    l.pending=writeAdmin<void>(path+'/close',session,{leaseId:l.id,pid:p.pid,startedUtcTicks:p.startedUtcTicks});

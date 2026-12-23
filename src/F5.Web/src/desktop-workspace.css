@@ -1,0 +1,85 @@
+/* Operator workspace. Keep status updates still while a seat or a command is being chosen. */
+.fleet-card-grid article[data-seat-id]{position:relative}
+.fleet-card-grid .seat-grip{position:absolute;z-index:1;right:47px;top:11px;width:26px;height:32px;min-height:0;padding:0;cursor:grab;color:#9da4bd;background:transparent;border:0;opacity:.72}
+.fleet-card-grid .fleet-tile .seat-grip{right:7px;top:8px}
+.fleet-card-grid article[data-seat-id] .fleet-tile-heading{padding-right:20px}
+.fleet-card-grid article[data-seat-id] .seat-name{padding-right:52px}
+.fleet-card-grid .seat-grip:is(:focus-visible,:hover,[aria-pressed=true]){opacity:1;color:#e4dcff;background:#b9a2ff20}
+.fleet-card-grid article[data-dragging=true]{border-color:#bba2ff;box-shadow:0 6px 26px #8f68fa29}
+.fleet-card-grid article[data-drop=true]{outline:2px solid #67e2c6;outline-offset:2px;background:#1a3236;box-shadow:inset 4px 0 #67e2c6}
+.seat-arrange{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.seat-arrange:empty{display:none}
+.seat-arrange button{min-height:34px;padding:5px 10px}
+.seat-announcement{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+body:has(.group-editor[open]){overflow:hidden}
+.group-editor{margin:auto;border-radius:18px;border:1px solid #45445f;color:var(--fg);background:var(--panel);padding:0;width:min(920px,94vw);max-height:88dvh;box-shadow:var(--f5-shadow)}
+.group-editor::backdrop{background:#080913c9;backdrop-filter:blur(4px)}
+.group-editor form{border:0;background:transparent;padding:22px}
+.group-editor .group-remove{color:var(--f5-danger)}
+.station-groups .section-heading :is(h2,h3,p){margin:0}
+.station-groups .toolbar input{max-width:100%;width:240px}
+.group-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,390px),1fr));gap:14px;margin-top:16px}
+.group-cards .group-card{display:flex;flex-direction:column;gap:13px;background:linear-gradient(140deg,#262337,var(--inset) 60%);padding:16px}
+.group-card .section-heading{margin:0;align-items:center}
+.group-card h3{overflow-wrap:anywhere}
+.group-card .toolbar{margin-top:auto;border-top:1px solid var(--line);padding-top:12px}
+.group-card button,.station-groups .toolbar button{font-size:13px;padding:7px 10px;min-height:34px}
+.group-seats,.group-status{display:flex;gap:6px;flex-wrap:wrap;font-size:13px}
+.group-status{color:var(--muted);justify-content:space-between}
+.group-status strong{color:var(--fg)}
+.group-seats{max-height:158px;overflow:auto}
+.group-seats span{display:inline-flex;align-items:center;gap:7px;overflow-wrap:anywhere;padding:4px 8px;background:var(--raised);border-radius:8px}
+.group-seats span:before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:#a1acc3}
+.group-seats [data-online=true]:before{background:#6de4bd}
+.simple-shell .active-group{max-width:220px;overflow-wrap:anywhere;color:var(--accent)}
+.simple-shell .seat-health:empty,.simple-shell .seat-signals:empty{min-height:0}
+.simple-shell .simple-seat:has(.missing-links){border-color:#795c47}
+.simple-shell .fleet-selection{position:sticky;top:8px;z-index:3;box-shadow:0 6px 22px #0807182b}
+.simple-shell .simple-seat[data-selected=true]{background:linear-gradient(115deg,#342953,#232037);border-color:#b5a2ff;box-shadow:inset 0 1px #ffffff08}
+.simple-shell .batch-preflight:has(.command-channel[data-ready=true]){background:none;border:0;box-shadow:none;padding:0}
+.simple-shell .command-channel[data-ready=true]{display:flex;align-items:center;color:#74e4c2;gap:8px;font-size:13px}
+.simple-shell .command-channel[data-ready=true]::before{content:'✓';font-weight:bold}
+.simple-shell .dispatch-action button{width:100%}
+.simple-shell .command-targets p{max-height:5.5em;overflow:auto}
+@media(min-width:1051px){
+ .simple-shell main{padding-block-start:13px;background:radial-gradient(ellipse at 18% -27%,#694ac044,transparent 58%)}
+ .simple-shell .page-header{padding-bottom:11px;margin-bottom:11px}
+ .simple-shell .fleet-workspace,.simple-shell .fleet-workspace [role=tabpanel]>.settings-stack{gap:10px}
+ .simple-shell .simple-stats button{padding:9px 14px;min-height:53px}
+ .simple-shell .fleet-card-grid:not(.compact-fleet){grid-template-columns:repeat(auto-fill,minmax(min(100%,206px),1fr));gap:10px}
+ .simple-shell .simple-seat .seat-open{gap:6px 10px;padding:12px}
+ .simple-shell .compact-fleet .simple-seat .seat-open{padding:8px 55px 8px 14px}
+ .simple-shell .simple-seat .seat-name strong{font-size:17px}
+ .simple-shell .simple-seat .seat-version{grid-column:2;grid-row:3}
+ .simple-shell .simple-seat .seat-version:has(b){grid-column:1/-1}
+ .simple-shell .compact-fleet .simple-seat .seat-version{grid-column:4;grid-row:1}
+ .simple-shell .operations-panel{grid-template-columns:minmax(210px,1fr) minmax(0,2fr);gap:12px;padding:13px}
+ .simple-shell .operations-panel>:not(.compact-station-picker,.station-notices){grid-column:1/-1}
+ .simple-shell .operations-panel:has(.compact-station-picker[open],.notice-composer)>*{grid-column:1/-1}
+ .simple-shell .compact-station-picker:not([open])>summary{min-height:46px}
+ .simple-shell .station-notices .notice-choice{min-height:48px;padding:5px 12px;gap:12px}
+ .simple-shell .notice-choice .notice-icon{width:36px;height:26px}
+ .simple-shell .notice-choice small{font-size:11.5px}
+ .simple-shell .operations-workbench{grid-template-columns:minmax(0,1.35fr) minmax(400px,1fr);gap:15px}
+ .simple-shell .operations-inspector{gap:9px;padding:13px;background:linear-gradient(140deg,#201e30,var(--inset) 56%)}
+ .simple-shell .operations-inspector .command-help{margin:0;padding:8px 11px;font-size:13px}
+ .simple-shell .operations-inspector .command-targets{padding:7px 10px}
+ .simple-shell .operations-inspector .command-selection{padding-bottom:7px}
+ .simple-shell .operations-inspector .rgb-picker{padding:9px 11px;gap:8px}
+ .simple-shell .command-picker .command-grid{max-height:clamp(196px,calc(100dvh - 438px),600px)}
+ .simple-shell .command-picker .command-card{padding:9px 12px}
+ .simple-shell .command-picker .command-category{font-size:12px;padding:7px 9px}
+ .simple-shell .command-picker .command-list-title{padding-top:0}
+ .simple-shell .command-picker{gap:10px}
+ .simple-shell .compact-fleet .simple-seat .seat-open{grid-template-columns:minmax(150px,1.3fr) minmax(120px,2fr) minmax(95px,1fr) minmax(92px,1fr)}
+ .shell:not(.simple-shell) .fleet-hero{padding-block:10px;min-height:76px}
+ .shell:not(.simple-shell) .fleet-hero .station-model{font-size:9px}
+ .shell:not(.simple-shell) .fleet-summary-card{min-height:60px;padding-block:9px}
+ .shell:not(.simple-shell) .fleet-workspace{gap:11px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .fleet-card-grid article,.simple-shell .fleet-selection,.simple-stats button,.group-cards article,.seat-grip{transition:background-color .15s,border-color .17s,box-shadow .17s,opacity .14s}
+ .group-editor[open],.simple-shell .fleet-selection,.fleet-workspace [role=tabpanel]>.settings-stack,.simple-shell .policy-options>div:not([hidden]){animation:f5-reveal .19s var(--f5-ease)}
+ .simple-seat .seat-select[aria-pressed=true] svg{animation:seat-checked .22s var(--f5-ease)}
+ @keyframes seat-checked{from{transform:scale(.62);opacity:.2}}
+}

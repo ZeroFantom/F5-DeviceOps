@@ -49,6 +49,12 @@ try{
  await call(s+'/hardware','POST',pc.serviceToken,{...sample,eventHealth:{at:stamp,groups:[]}},400);
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
  await call(s+'/hardware','POST',pc.serviceToken,sample,204);
+ await call('admin/hardware/load','GET',pc.token,undefined,401);
+ const load=await call('admin/hardware/load');
+ checkResponse('get','/api/v1/admin/hardware/load',load);
+ const recent=load.stations.find(row=>row.id===pc.id).history;
+ assert.equal(recent.length,1);assert.equal(recent[0].cpuLoad,100);assert.equal(recent[0].ramLoad,50);
+ assert(Date.parse(load.at)>=Date.parse(recent[0].at));
  const softwarePath='admin/agents/'+pc.id+'/software';
  const steamReq={agentIds:[pc.id],kind:'update-steam',confirmInstallation:true};
  await call('admin/jobs/batch','POST',key,{...steamReq,confirmInstallation:false},400);
@@ -150,7 +156,7 @@ try{
  const [staleSdk]=await call('admin/jobs/batch','POST',key,sdkRequest);
  assert.equal(staleSdk.status,'queued');
  assert.equal((await heartbeatSdk('1.1.15')).job,null);
- await heartbeatSdk('1.1.32');
+ await heartbeatSdk('1.1.33');
  const repair={agentIds:[pc.id],kind:'fix-faceit-ac',confirmInstallation:true};
  await call('admin/jobs/batch','POST',key,{...repair,confirmInstallation:false},400);
  await call('admin/jobs/batch','POST',key,{...repair,agentIds:[pc.id,pc.id]},400);
@@ -160,11 +166,11 @@ try{
  assert.equal(aborted.status,'queued');
  assert.equal((await heartbeatSdk('1.1.25')).job,null);
  assert.equal((await call('admin/jobs/batch','POST',key,repair))[0].status,'old-service');
- await heartbeatSdk('1.1.32');
+ await heartbeatSdk('1.1.33');
  const [fix]=await call('admin/jobs/batch','POST',key,repair);
  assert.equal(fix.status,'queued');
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot})).job,null);
- const faceit=(await heartbeatSdk('1.1.32')).job;
+ const faceit=(await heartbeatSdk('1.1.33')).job;
  assert.equal(faceit.origin,'admin-api');
  assert.equal(faceit.kind,'fix-faceit-ac');
  await call(s+'/jobs/'+fix.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture only'});
@@ -172,7 +178,7 @@ try{
  const [sdk]=await call('admin/jobs/batch','POST',key,sdkRequest);
  assert.equal(sdk.status,'queued');
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot})).job,null);
- const {job:serviceSdk}=await heartbeatSdk('1.1.32');
+ const {job:serviceSdk}=await heartbeatSdk('1.1.33');
  assert.equal(serviceSdk.id,sdk.jobId);
  assert.equal(serviceSdk.origin,'admin-api');
  assert.equal(serviceSdk.color,null);

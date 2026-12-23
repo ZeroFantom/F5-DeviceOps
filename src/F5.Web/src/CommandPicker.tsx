@@ -21,13 +21,15 @@ function category(key:string):Category {
  if(key.startsWith('restart-'))return 'power';
  if(key.startsWith('update-launcher-')||key==='update-steam')return 'launchers';
  if(key==='fix-faceit-ac'||key.startsWith('update-'))return 'software';
- if(key.startsWith('browser-')||key==='fix-browser-privacy')return 'browser';
+ if(key.startsWith('chrome-check')||key.startsWith('browser-')||key==='fix-browser-privacy')return 'browser';
  if(key==='preparation-recheck'||key==='device-test-local'||key==='device-test'||key==='inventory'||key==='fix-windows-diagnose'||key.includes('diagnose')||key==='fix-storage-health'||key.endsWith('-check')||key.endsWith('-scan')||key.endsWith('-verify')||key.endsWith('-read'))return 'health';
  if(key.startsWith('fix-windows-'))return 'windows';
  if(key.includes('apex')||key.includes('network'))return 'network';
  return 'basic';
 }
 export function commandDescription(key:string){
+ if(key==='chrome-check')return 'Проверить ChromeDriver и чтение тестовой страницы в отдельном профиле Chrome';
+ if(key.startsWith('chrome-check-'))return 'Открыть сайт в отдельном профиле Chrome и измерить время загрузки. Вкладки гостя останутся без изменений';
  if(key.startsWith('app-'))return appHelp(key);
  if(key==='fix-faceit-ac')return 'Один ПК · «Не удалось найти указанный файл» после обновления. Закройте CS2 и античит.';
  if(key==='preparation-recheck')return 'Только чтение · SSH, BIOS и Wake-on-LAN одной станции';

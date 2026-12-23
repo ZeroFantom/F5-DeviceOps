@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useState,type ReactNode} from 'react';
 import {Copy, Download, KeyRound, MonitorCog} from 'lucide-react';
 import {useResource} from './TelemetryUi';
@@ -84,7 +85,7 @@ export function BootstrapPanel(props:PageProps&{club:string}){
  }
  async function savePolicy(){
   if(policyReason){m.setError(policyReason);return;}
-  if(!window.confirm((keyChanged?'Заменить сохранённый публичный ключ ключом сервера? ':'')+'Сохранить политику SSH для установки и восстановления на станциях? Она разрешит доступ указанному локальному администратору Windows.'))return;
+  if(!(await askConfirm((keyChanged?'Заменить сохранённый публичный ключ ключом сервера? ':'')+'Сохранить политику SSH для установки и восстановления на станциях? Она разрешит доступ указанному локальному администратору Windows.')))return;
   await m.run(async()=>{
    await writeAdmin('/bootstrap/defaults',props.session,{club:props.club,agentUser:agentUser.trim(),releasePublicKey:releaseKey.trim()||null,ssh:{adminUser:sshAdmin.trim(),publicKey,allowPreviewMsi:false,useGitHubPackage}});
    setEditing(false);data.refresh();m.setNotice('Политика SSH сохранена. Уже зарегистрированные ПК не переустанавливаются.');
@@ -135,8 +136,8 @@ export function BootstrapPanel(props:PageProps&{club:string}){
     {policy&&!editing&&<small>Источник OpenSSH · {policy.ssh.useGitHubPackage===false?'Компонент Windows':'GitHub · Microsoft 10.4 Preview'}</small>}
     {sshProblem&&<p className="feedback" role="status">{sshProblem}</p>}
     {!editing?<div className="toolbar">
-     {!keyReady&&<button type="button" className="secondary" disabled={m.busy||!clientReady||!!data.error} onClick={()=>{
-      if(window.confirm('Подготовить собственную пару ключей SSH на сервере F5?'))void m.run(async()=>{await writeAdmin('/bootstrap/ssh-identity',props.session,{confirm:true});data.refresh();});
+     {!keyReady&&<button type="button" className="secondary" disabled={m.busy||!clientReady||!!data.error} onClick={async ()=>{
+      if((await askConfirm('Подготовить собственную пару ключей SSH на сервере F5?')))void m.run(async()=>{await writeAdmin('/bootstrap/ssh-identity',props.session,{confirm:true});data.refresh();});
      }}><KeyRound aria-hidden size={16}/> Подготовить ключ SSH</button>}
      <button type="button" className={sshReady?'secondary':undefined} disabled={!clientReady||!keyReady||!props.club||m.busy||!!data.error} onClick={edit}>
       <MonitorCog aria-hidden size={16}/> {policy?'Изменить политику SSH':'Настроить политику SSH'}

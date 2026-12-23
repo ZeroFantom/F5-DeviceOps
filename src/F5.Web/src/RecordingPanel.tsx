@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useEffect,useRef,useState} from 'react';
 import {ArrowDown,ArrowUp,ArrowLeft,Check,Save,AppWindow,CircleDot,Download,Monitor,MousePointer2,PanelsTopLeft,Pause,Play,Square,Trash2} from 'lucide-react';
 import {ApiError,deleteAdmin,messageOf,writeAdmin} from './api';
@@ -84,7 +85,7 @@ export function RecordingPanel({draft,back,...props}:PageProps&{draft?:SavedReco
   if(busy)return;
   const start=command==='start'||command==='play';
   if(start&&!available||command==='play'&&(dirty||!saved||installer))return;
-  if(command==='start'&&steps.length&&!window.confirm('Заменить шаги после успешной записи? Сохранённая версия останется до сохранения изменений.'))return;
+  if(command==='start'&&steps.length&&!(await askConfirm('Заменить шаги после успешной записи? Сохранённая версия останется до сохранения изменений.')))return;
   const ticket=start?{path:'/agents/'+pc+'/recording',leaseId:guid(),play:command==='play'}:current.current;
   if(!ticket)return;
   if(start){current.current=ticket;setReport(undefined);}
@@ -138,7 +139,7 @@ export function RecordingPanel({draft,back,...props}:PageProps&{draft?:SavedReco
   setOrder(next);setNotice('');
  }
  async function remove(){
-  if(locked||!saved||!window.confirm('Удалить запись «'+saved.name+'»? Ранее запущенные сценарии продолжат работу.'))return;
+  if(locked||!saved||!(await askConfirm('Удалить запись «'+saved.name+'»? Ранее запущенные сценарии продолжат работу.')))return;
   setBusy(true);setError('');
   try{
    await deleteAdmin('/recordings/'+saved.key+'?revision='+saved.revision,session);
@@ -164,7 +165,7 @@ export function RecordingPanel({draft,back,...props}:PageProps&{draft?:SavedReco
  }
  async function submit(){
   if(!steps.length||locked)return;
-  if(installer&&!window.confirm('Утвердить показанные действия для этого SHA-256? Сценарий с таким же хешем будет заменён.'))return;
+  if(installer&&!(await askConfirm('Утвердить показанные действия для этого SHA-256? Сценарий с таким же хешем будет заменён.')))return;
   setBusy(true);setError('');
   try{
    if(dialog){
@@ -189,7 +190,7 @@ export function RecordingPanel({draft,back,...props}:PageProps&{draft?:SavedReco
  },[currentStep,displayed.length]);
  return <section className="studio-flow">
   <div className="section-heading">
-   <button className="secondary" disabled={busy} onClick={()=>{if(!dirty&&!running||window.confirm('Выйти без сохранения и завершить сеанс?'))back();}}><ArrowLeft size={16}/>К сценариям</button>
+   <button className="secondary" disabled={busy} onClick={async ()=>{if(!dirty&&!running||(await askConfirm('Выйти без сохранения и завершить сеанс?')))back();}}><ArrowLeft size={16}/>К сценариям</button>
    <div className="toolbar">
     {saved&&<button className="secondary" aria-label="Удалить запись" title="Удалить запись" disabled={locked} onClick={()=>void remove()}><Trash2 size={16}/></button>}
     {!!steps.length&&<button className="secondary" disabled={locked} onClick={download}><Download size={16}/>JSON</button>}

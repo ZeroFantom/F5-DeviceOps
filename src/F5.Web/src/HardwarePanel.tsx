@@ -1,3 +1,5 @@
+import {LiveLoad} from './LiveLoad';
+import {askConfirm} from './ActionDialog';
 import {SshConsole,sshConflict,sshEvidenceIssue,type SshEvidence} from './SshConsole';
 import {EventTime,EventType,EventProcess,JobAttribution,type RestartDetail} from './RestartDetails';
 import {DataTable} from './DataTable';
@@ -216,21 +218,21 @@ function SshCandidatePanel(props:PageProps&{stationId:string}){
  const canRecover=r?.state==='conflict'&&!r.conflict?.blocked&&!r.evidenceIssue&&!!r.conflictObservation&&fresh(r.conflictObservation.at)&&(!r.lastEvidenceAt||Date.parse(r.lastEvidenceAt)<=Date.parse(r.conflictObservation.at));
  const canDiagnose=r?.state==='candidate'&&r.probeState==='verified'&&!!r.fingerprint&&fresh(r.at)&&fresh(r.lastProbe);
  async function diagnose(){
-  if(busy||!canDiagnose||!r?.fingerprint||!window.confirm('Выполнить SSH-диагностику выбранной станции? Только чтение, без восстановления и изменений.'))return;
+  if(busy||!canDiagnose||!r?.fingerprint||!(await askConfirm('Выполнить SSH-диагностику выбранной станции? Только чтение, без восстановления и изменений.')))return;
   setBusy(true);setError('');setDiagnostic(null);
   try{const response=await writeAdmin(path+'/diagnose',props.session,{confirm:true,fingerprint:r.fingerprint});setDiagnostic({...response as {checkedAt:string;interactiveLogons?:string;service:string;agentFiles:string;serviceFiles:string;agentSha256?:string|null;serviceSha256?:string|null;updaterSha256?:string|null},fingerprint:r.fingerprint,ip:r.ip});}
   catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(messageOf(e));}
   finally{setBusy(false);result.refresh();}
  }
  async function check(){
-  if(busy||!canCheck||!window.confirm('Проверить SSH-вход на выбранный ПК? Только чтение имени, GUID и прав, без установки или изменения SSH.'))return;
+  if(busy||!canCheck||!(await askConfirm('Проверить SSH-вход на выбранный ПК? Только чтение имени, GUID и прав, без установки или изменения SSH.')))return;
   setBusy(true);setError('');try{await writeAdmin(path+'/check',props.session,{confirm:true});result.refresh();}catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(messageOf(e));}finally{setBusy(false);}
  }
  async function recover(){
   const observed=r?.conflictObservation;if(busy||!canRecover||!observed||!r?.fingerprint)return;
   const question=r.conflict?.reason==='ip'?'Проверить адрес '+observed.ip+' для '+observed.machine+' с сохранённым ключом?':
    'Отпечаток '+observed.fingerprint+' сверен на '+observed.machine+' ('+observed.ip+')?';
-  if(!window.confirm(question+' Привязка изменится только после проверки имени, GUID и прав администратора.'))return;
+  if(!(await askConfirm(question+' Привязка изменится только после проверки имени, GUID и прав администратора.')))return;
   setBusy(true);setError('');try{await writeAdmin(path+'/recover',props.session,{confirm:true,previousFingerprint:r.fingerprint,newFingerprint:observed.fingerprint,observedAt:observed.at});}catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(messageOf(e));}finally{result.refresh();setBusy(false);}
  }
  const status=(v:string|null)=>({'checking':'Проверяется','verified':'Вход, GUID и права администратора подтверждены','read-only':'Вход без прав администратора','windows-server':'Это Windows Server, не игровая станция','trust-review':'Требуется проверка существующего доверия','unsupported':'SSH-клиент или ключ недоступен','denied':'Вход или идентичность не подтверждены','invalidated':'Результат отклонён: изменились условия проверки','unconfirmed':'Свежий отчёт не подтверждает SSH; требуется перепроверка станции'} as Record<string,string>)[v||'']||'Не проверено';
@@ -281,7 +283,7 @@ function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:st
  useEffect(()=>{setPreparationNotice('');},[id]);
  const canRecheck=!busy&&!fleet.error&&!detail.error&&stations.some(x=>x.id===id&&x.serviceOnline)&&s?.preparationSupported&&d?.latest&&Date.now()-Date.parse(d.latest.at)<=180000;
  async function recheckPreparation(){
-  if(!canRecheck||!window.confirm('Перепроверить SSH и BIOS выбранной станции? Только чтение, без перезагрузки.'))return;
+  if(!canRecheck||!(await askConfirm('Перепроверить SSH и BIOS выбранной станции? Только чтение, без перезагрузки.')))return;
   setBusy(true);setError('');setPreparationNotice('');
   try{const r=await writeAdmin<{status:string;jobId:string|null}[]>('/agents/'+encodeURIComponent(id)+'/hardware/preparation-recheck',props.session,{confirm:true});
    setPreparationNotice(r[0]?.status==='queued'?'Проверка поставлена в очередь.':'Проверку не удалось запустить · '+(r[0]?.status||'нет ответа'));detail.refresh();
@@ -535,11 +537,11 @@ function ModelCard({model,open,back,...props}:PageProps&{model:CatalogRow;open:(
 }
 
 function Monitoring(props:PageProps){
- const [tab,setTab]=useState('ПК на обслуживание'),[query,setQuery]=useState(''),[filter,setFilter]=useState(''),[page,setPage]=useState(0),[size,setSize]=useState(25);
- const [id,setId]=useState(stationFromHash),[model,setModel]=useState<CatalogRow|null>(null),[compare,setCompare]=useState(false),[fresh,setFresh]=useState(false);
+ const [query,setQuery]=useState(''),[filter,setFilter]=useState(''),[page,setPage]=useState(0),[size,setSize]=useState(25);
+ const [id,setId]=useState(stationFromHash),[model,setModel]=useState<CatalogRow|null>(null),[compare,setCompare]=useState(()=>location.hash.split('?')[0]==='#compare'),[fresh,setFresh]=useState(false);
  const fleet=useResource<Station[]>('/agents',props,15000);
  const stations=[...fleet.data??[]].sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
- const parts=tab==='Комплектующие',listing=!id&&!compare&&!model;
+ const parts=location.hash.split('?')[0]==='#parts',listing=!id&&!compare&&!model;
  const params=new URLSearchParams({page:String(page),size:String(size),...(query.trim()?{query:query.trim()}:{}),
   ...(filter?{[parts?'category':'status']:filter}:{}),...(parts&&fresh?{freshOnly:'true'}:{})});
  const service=useResource<MaintenancePage>(listing&&!parts?'/diagnostics/maintenance?'+params:null,props,15000);
@@ -554,22 +556,23 @@ function Monitoring(props:PageProps){
  },[resource.data,page]);
  useEffect(()=>{
   function sync(){
-   if(location.hash.split('?')[0]!=='#hardware')return;
+   if(!['#hardware','#parts'].includes(location.hash.split('?')[0]))return;
    setId(stationFromHash());setCompare(false);
   }
   window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync);
  },[]);
  function open(station:string){
   setId(station);
-  location.hash=station?'hardware?pc='+encodeURIComponent(station):'hardware';
+  location.hash=(parts?'parts':'hardware')+(station?'?pc='+encodeURIComponent(station):'');
  }
- if(compare)return <CompareStations {...props} initial={id} stations={stations} back={()=>setCompare(false)}/>;
+ if(compare)return <CompareStations {...props} initial={id} stations={stations} back={()=>{if(location.hash.startsWith('#compare'))location.hash='analytics';else setCompare(false);}}/>;
  const canCompare=stations.length>=2&&!fleet.error;
  if(id)return <MaintenanceCard key={id} {...props} id={id} back={()=>open('')} fromModel={!!model} compare={canCompare?()=>setCompare(true):undefined}/>;
  if(model)return <ModelCard {...props} model={model} open={open} back={()=>setModel(null)}/>;
  return <div className="monitor-stack">
+  {!parts&&<LiveLoad {...props}/>}
   <div className="section-heading">
-   <Sections label="Мониторинг" items={['ПК на обслуживание','Комплектующие']} value={tab} onChange={v=>{setPage(0);setQuery('');setFilter('');setTab(v);}}/>
+   <h2>{parts?'Комплектующие':'ПК на обслуживание'}</h2>
    <button className="secondary" disabled={!canCompare} onClick={()=>setCompare(true)}><GitCompareArrows size={16}/>Сравнить ПК</button>
   </div>
   <section className="panel monitor-stack">

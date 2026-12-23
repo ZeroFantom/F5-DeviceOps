@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useState} from 'react';
 import {Cpu,Power,RotateCw} from 'lucide-react';
 import {writeAdmin,ApiError,messageOf} from './api';
@@ -103,7 +104,7 @@ export function PowerPanel(props:PageProps&{pc:PowerStation;fresh:boolean;refres
   if(cannotRestart||bios&&firmwareIssue)return;
   const title=bios?'Перезагрузить в BIOS / UEFI?':'Перезагрузить Windows?';
   const warning=bios?'\nНастройки откроются на мониторе ПК. Для выхода из UEFI потребуется клавиатура на месте.':'';
-  if(!window.confirm(pc.name+' · '+title+'\n'+restartWarning(mode)+warning))return;
+  if(!(await askConfirm(pc.name+' · '+title+'\n'+restartWarning(mode)+warning)))return;
   start();
   try{
    // The service validates UEFI locally. A hardware console is not required for this Windows job.
@@ -122,7 +123,7 @@ export function PowerPanel(props:PageProps&{pc:PowerStation;fresh:boolean;refres
   const why=reason.trim();
   if(busy||!why||!hardwareAction)return;
   const risk=hardwareAction.endsWith('-on')||hardwareAction==='wake'?'Выполнить один раз?':'Аварийное действие прервёт работу гостя. Несохранённые данные могут быть потеряны.';
-  if(!window.confirm(pc.name+' · '+actionLabel(hardwareAction)+'?\n'+risk))return;
+  if(!(await askConfirm(pc.name+' · '+actionLabel(hardwareAction)+'?\n'+risk)))return;
   start();
   try{
    const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');

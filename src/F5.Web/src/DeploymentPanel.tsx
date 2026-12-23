@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {ActionLink} from './PanelCard';
 import {BootstrapPanel} from './BootstrapPanel';
 import {RemoteDeploymentPanel} from './RemoteDeploymentPanel';
@@ -14,7 +15,7 @@ export function DeploymentPanel(props:PageProps){
  const [name,setName]=useState('');
  return <div className="settings-stack"><section className="panel"><div className="section-heading"><div><h2>Подготовка сервера</h2><p>Клуб: {club.data?.name||'не выбран'}</p></div></div><Feedback error={club.error||remote.error||m.error} notice={m.notice}/>
  {club.data?.conflict&&<p role="alert">Конфликт настроек клуба. Проверьте зарегистрированные станции и название клуба.</p>}
- {club.data&&!club.data.name&&!club.data.conflict&&<form className="settings-form" onSubmit={e=>{e.preventDefault();if(!name.trim()||!window.confirm('Закрепить сервер за клубом '+name.trim()+'?'))return;void m.run(async()=>{await writeAdmin('/server-club',props.session,{name:name.trim(),confirm:true});club.refresh();});}}><label>Название клуба<input required maxLength={80} value={name} onChange={e=>setName(e.target.value)} disabled={m.busy}/></label><button disabled={m.busy}>Подтвердить клуб</button></form>}
+ {club.data&&!club.data.name&&!club.data.conflict&&<form className="settings-form" onSubmit={async e=>{e.preventDefault();if(!name.trim()||!(await askConfirm('Закрепить сервер за клубом '+name.trim()+'?')))return;void m.run(async()=>{await writeAdmin('/server-club',props.session,{name:name.trim(),confirm:true});club.refresh();});}}><label>Название клуба<input required maxLength={80} value={name} onChange={e=>setName(e.target.value)} disabled={m.busy}/></label><button disabled={m.busy}>Подтвердить клуб</button></form>}
  <details className="server-kit"><summary>Комплект v{remote.data?.version||"—"} · {remote.data?.ready?"Готов":"Требуется настройка"} · {remote.data?.sshReady?"SSH готов":"SSH не готов"}</summary><div className="settings-columns"><article className="settings-card"><h3>Серверный комплект</h3><span className={remote.data?.ready?'online':'muted'}>{remote.data?.ready?'Готов':'Не готов'}</span><p>Версия: {remote.data?.version||'—'}</p><p>WinRM HTTPS · {remote.data?.sshReady?'SSH готов':'SSH не готов'}</p></article><article className="settings-card"><h3>Доверие обновлений</h3><code className="break-code">{remote.data?.updaterFingerprint||'Ключ не настроен'}</code>{remote.data?.updaterKeyError&&<p role="alert">{remote.data.updaterKeyError}</p>}<p>SSH-политика: {remote.data?.clubPolicy?.club||'автоматическая регистрация доступна независимо'}</p></article></div></details></section>
  <BootstrapPanel {...props} club={club.data?.name&&!club.data.conflict?club.data.name:''}/></div>;
 }

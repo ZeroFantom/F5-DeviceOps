@@ -55,6 +55,9 @@ internal sealed class GuestModel {
             var install=Cli()==null;
             if(install){
                 await LocalModelSetup.Install(Stage,(exe,token)=>Run(exe,["bootstrap"],TimeSpan.FromMinutes(3),token,true),ct);
+            }
+            if(install||!await DaemonReady(ct)){
+                Stage("starting");
                 await Lms(["daemon","up"],TimeSpan.FromSeconds(60),ct);
             }
             Stage("checking");
@@ -72,6 +75,12 @@ internal sealed class GuestModel {
         catch(InvalidDataException){setupStage="invalid-package";throw;}
         catch{setupStage=setupStage=="model"?"model-failed":setupStage=="installing"?"download-failed":"setup-failed";throw;}
         finally{gate.Release();}
+    }
+    static async Task<bool> DaemonReady(CancellationToken ct){
+        try{
+            using var state=JsonDocument.Parse(await Lms(["ps","--json"],TimeSpan.FromSeconds(15),ct));
+            return state.RootElement.ValueKind is JsonValueKind.Array or JsonValueKind.Object;
+        }catch(Exception e) when(!ct.IsCancellationRequested&&e is IOException or OperationCanceledException or JsonException){return false;}
     }
     async Task<bool> Loaded(CancellationToken ct){
         var data=await Lms(["ps","--json"],TimeSpan.FromSeconds(20),ct);using var doc=JsonDocument.Parse(data);
@@ -198,7 +207,14 @@ internal sealed class GuestModel {
         if(!profile.CanLoad(GuestResources.FreeRamMiB())&&(!mayBeLoaded||profile.MustStop(GuestResources.FreeRamMiB())))throw new IOException("Недостаточно свободной оперативной памяти.");
         await Prepare(status,ct);await gate.WaitAsync(ct);try{
             if(!profile.CanLoad(GuestResources.FreeRamMiB())&&(!mayBeLoaded||profile.MustStop(GuestResources.FreeRamMiB())))throw new IOException("Недостаточно свободной оперативной памяти.");
-            var already=await Loaded(ct);
+            bool already;
+            try{already=await Loaded(ct);}
+            catch(Exception e) when(!ct.IsCancellationRequested&&!profile.Gaming&&e is IOException or OperationCanceledException or JsonException){
+                // The runtime can be stopped after preparation, while the model remains on disk.
+                status("Перезапускаем локальный движок…");
+                await Lms(["daemon","up"],TimeSpan.FromSeconds(60),ct);
+                already=await Loaded(ct);
+            }
             if(already&&loadedProfile!=profile){await Lms(["unload",Identifier],TimeSpan.FromSeconds(25),ct);if(await Loaded(ct))throw new IOException("Выгрузка прежнего профиля не подтверждена.");already=false;mayBeLoaded=false;loadedProfile=null;}
             status("Загрузка модели · "+profile.Name+"…");
             if(!already){
@@ -238,14 +254,15 @@ internal sealed class GuestModel {
         }
         return content.GetString();
     }
-    internal async Task<GuestAction?> Plan(string question,string topic,GuestProfile profile,Action<string> status,CancellationToken ct){
-        if(profile.Gaming||GuestPlanner.Topic(question)!=topic||!GuestPlanner.IsPlanned(topic)||!prepared)return null;
+    internal async Task<GuestAction?> Plan(string question,string topic,GuestCapabilityInventory.Availability policy,GuestProfile profile,Action<string> status,CancellationToken ct){
+        if(profile.Gaming||GuestPlanner.Topic(question)!=topic||!GuestPlanner.IsPlanned(topic)||!policy.CanOffer(topic)||!prepared)return null;
+        var instruction=GuestPlanner.AllowedSystem(policy);
         profile=await Resolve(profile,status,ct);
-        if(question.Length>profile.QuestionChars||!profile.Fits(GuestPlanner.System,question,64,192))return null;
+        if(question.Length>profile.QuestionChars||!profile.Fits(instruction,question,64,192))return null;
         await ResumeCore(profile,status,ct);await gate.WaitAsync(ct);
         try{
             status("Подбираем действие…");using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(TimeSpan.FromSeconds(25));
-            using var response=await Http.PostAsJsonAsync("v1/chat/completions",new{model=Identifier,temperature=0,max_tokens=64,stream=false,messages=new[]{new{role="system",content=GuestPlanner.System},new{role="user",content=question}}},limit.Token);
+            using var response=await Http.PostAsJsonAsync("v1/chat/completions",new{model=Identifier,temperature=0,max_tokens=64,stream=false,messages=new[]{new{role="system",content=instruction},new{role="user",content=question}}},limit.Token);
             if(!response.IsSuccessStatusCode)return null;
             var raw=await response.Content.ReadAsStringAsync(limit.Token);if(raw.Length>32768)return null;
             using var doc=JsonDocument.Parse(raw);return GuestPlanner.Parse(CompletionText(doc.RootElement,profile,64),topic,question);

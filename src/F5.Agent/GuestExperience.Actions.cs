@@ -18,7 +18,7 @@ internal sealed partial class GuestExperience {
     // Разрешения, подтверждение, исполнение действий и отзыв согласия.
     GuestCapabilityInventory.Availability CurrentAvailability()=>new(
         GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct(),
-        profile.Gaming,networkTools,CanPlan(),displayChanges,peripheralChanges,GuestBrowserPilot.Ready);
+        profile.Gaming,networkTools,CanPlan(),displayChanges,peripheralChanges,GuestBrowserPilot.Ready,!mcp.RegionBlocks("zapret_start"));
     bool CanPlan()=>uiAutomation&&!profile.Gaming&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&GuestUiAutomation.GuestDesktop();
     bool CanExecute(GuestAction a)=>AssistantNavigation.IsWorker(a.Name)
         ? a.RemoteId==null&&NavigationAvailable&&AssistantActive&&(a.Name!=AssistantNavigation.Web||GuestBrowserPilot.Ready)

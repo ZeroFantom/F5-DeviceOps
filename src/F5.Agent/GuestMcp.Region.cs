@@ -16,8 +16,8 @@ internal sealed partial class GuestMcp {
     internal GuestMcp():this(new ZapretLease()){}
     GuestMcp(ZapretLease lease)=>zapret=lease;
     internal void UpdateRegion(PollResponse? poll)=>zapret.Observe(poll?.ZapretAllowed==true);
-    internal bool RegionBlocks(string name)=>
-        (name is "zapret_start" or "apex_network_fix" or "apex_warp" or "warp_connect")&&!zapret.Allowed();
+    internal static bool RequiresRegion(string name)=>name is "zapret_start" or "apex_network_fix" or "apex_warp" or "warp_connect";
+    internal bool RegionBlocks(string name)=>RequiresRegion(name)&&!zapret.Allowed();
 }
 
 internal sealed partial class GuestExperience {

@@ -30,7 +30,16 @@ internal static class GuestPlanner {
         name=x.Name,description=x.Description,risk=x.Risk.ToString(),transport="host-proposal",
         argumentsFrom="user-text",confirmation="host-policy",mcpTool=false
     }).ToArray();
-    // Laboratory candidate only. Production continues using System until model comparison.
+    // Execution still requires a matching intent from the user's text and a fresh host check.
+    internal static string AllowedSystem(GuestCapabilityInventory.Availability policy){
+        var actions=Capabilities.Where(x=>policy.CanOffer(x.Name)).Select(x=>x.Name+" ("+x.Description+")");
+        var tools=GuestMcp.AvailableNames(policy).ToArray();
+        return "Выбери одно действие из списка. Верни только JSON с единственным полем action. "+
+            string.Join(", ",actions.Append("none (вопрос, отказ, непонятная или иная просьба)"))+"."+
+            (tools.Length==0?"":" Отдельно приложение обрабатывает "+string.Join(", ",tools)+". Для этих действий выбери none.")+
+            " Не выполняй команды и не добавляй поля. Формат ответа {\"action\":\"none\"}.";
+    }
+    // Compact candidate for offline model comparison.
     internal static string? CompactSystem(string topic){
         var description=Capabilities.SingleOrDefault(x=>x.Name==topic)?.Description;
         if(description==null)return null;

@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useState,useEffect} from 'react';
 import {Tags} from 'lucide-react';
 import {DataTable} from './DataTable';
@@ -25,7 +26,7 @@ export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations
   if(!asset||!ready||busy)return;
   const n=operation==='reading'?Number(counter):null;
   if(operation==='reading'&&(!counter.trim()||n===null||!Number.isSafeInteger(n)||n<0||n>1000000000000||!counterSource.trim())||operation!=='reading'&&!note.trim()){setError('Заполните показание и источник либо описание обслуживания.');return;}
-  if(!window.confirm(actions[operation]+' · '+asset.tag+'? Проверьте физическое устройство и показание.'))return;
+  if(!(await askConfirm(actions[operation]+' · '+asset.tag+'? Проверьте физическое устройство и показание.')))return;
   setBusy(true);setError('');try{
    await writeAdmin<Asset>('/peripheral-assets/maintenance',props.session,{tag:asset.tag,revision:asset.revision,action:operation,control:individual?control:null,count:n,source:operation==='reading'?counterSource.trim():null,note:note.trim()||null,confirmed:true});
    setCounter('');setNote('');found.refresh();list.refresh();
@@ -40,7 +41,7 @@ export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations
   const n=kind==='headset'||!nominal.trim()?null:Number(nominal);
   if(!detach&&link&&link!=='clear'&&(!fresh||!candidates.some(x=>x.instance===link))){setError('Нужно обновить наблюдения периферии.');return;}
   if(!model.trim()||n!==null&&(!Number.isSafeInteger(n)||n<1||n>1000000000||!source.trim())){setError('Проверьте модель, номинал одного свитча и источник.');return;}
-  if(!window.confirm((detach?'Снять назначение':asset?'Переназначить / обновить':'Зарегистрировать')+' физическое устройство '+lookup+'? Проверьте наклейку на корпусе.'))return;
+  if(!(await askConfirm((detach?'Снять назначение':asset?'Переназначить / обновить':'Зарегистрировать')+' физическое устройство '+lookup+'? Проверьте наклейку на корпусе.')))return;
   setBusy(true);setError('');try{
    await writeAdmin<Asset>('/peripheral-assets/assign',props.session,{tag:lookup,kind,model:model.trim(),revision:asset?.revision||0,stationId:detach?null:props.stationId,nominalPerSwitch:n,nominalSource:n===null?null:source.trim(),confirmed:true,...(!detach&&link&&link!=='clear'?{instance:link,observedAt:observation.data!.at}:{}),clearLink:link==='clear'});
    found.refresh();list.refresh();

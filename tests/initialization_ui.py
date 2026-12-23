@@ -156,11 +156,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('✕ NAS', exact=True).wait_for()
             storage.click()
             switch = page.get_by_role('button', name='Перейти на диск сервера')
-            page.once('dialog', lambda dialog: dialog.dismiss())
+            confirm = page.get_by_role('dialog', name='Подтверждение действия')
             switch.click()
+            confirm.get_by_text('Перейти на диск сервера?', exact=False).wait_for()
+            confirm.get_by_role('button', name='Отмена', exact=True).click()
             assert 'setup/nas/local' not in calls
-            page.once('dialog', lambda dialog: dialog.accept())
             switch.click()
+            confirm.get_by_role('button', name='Подтвердить', exact=True).click()
             page.get_by_role('button', name='Продолжить без NAS').click()
             assert calls.count('setup/nas/local') == 1
             page.get_by_text('Подтверждаю завершение настройки. Сервер выполнит окончательную проверку.', exact=True).click()
