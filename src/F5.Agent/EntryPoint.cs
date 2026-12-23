@@ -28,6 +28,7 @@ internal static class EntryPoint {
                 F5.Shared.DesktopLayout.SelfTest();
                 DesktopRead.SelfTest();
                 DesktopContentTransfer.CaptureSelfTest();
+                DesktopBackgroundCapture.SelfTest();
                 DesktopPrograms.SelfTest();
                 stage="window placement";Ui.LayoutSelfTest();
                 // Geometry.Parse uses the platform render interface. Initialise Avalonia

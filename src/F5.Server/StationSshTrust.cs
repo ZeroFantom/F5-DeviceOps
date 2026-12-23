@@ -7,7 +7,7 @@ using Microsoft.Data.Sqlite;
 // successful SSH login. Never mutate external known_hosts. Replacement requires explicit recovery.
 internal static class StationSshTrust {
     internal record ConflictObservation(string Ip,string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser,DateTimeOffset ObservedAt);
-    internal record Candidate(string Id,string Ip,string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser,DateTimeOffset ObservedAt,string State,string? ProbeState=null,DateTimeOffset? LastProbe=null,bool AutoPending=false,string? ProbeOrigin=null,ConflictObservation? Conflict=null,DateTimeOffset? RecoveryAttempt=null,string? RecoveryOutcome=null,DateTimeOffset? LastEvidenceAt=null);
+    internal record Candidate(string Id,string Ip,string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser,DateTimeOffset ObservedAt,string State,string? ProbeState=null,DateTimeOffset? LastProbe=null,bool AutoPending=false,string? ProbeOrigin=null,ConflictObservation? Conflict=null,DateTimeOffset? RecoveryAttempt=null,string? RecoveryOutcome=null,DateTimeOffset? LastEvidenceAt=null,string? EvidenceIssue=null);
     internal record RecoveryHistory(DateTimeOffset At,string Actor,string PreviousFingerprint,string NewFingerprint,string PreviousIp,string NewIp);
     internal record RecoveryRequest(bool Confirm,string? PreviousFingerprint,string? NewFingerprint,DateTimeOffset ObservedAt);
     static readonly SemaphoreSlim Probes=new(1,1);
@@ -22,15 +22,28 @@ internal static class StationSshTrust {
             // A newer authenticated report without usable SSH evidence revokes the old
             // verification, but never replaces the pin or clears an existing conflict.
             if(old!=null)Database.Put(c,t,"settings",Key(id),Database.Json(old with{
-                ProbeState="unconfirmed",AutoPending=false,LastEvidenceAt=report.At}));
+                ProbeState="unconfirmed",AutoPending=false,LastEvidenceAt=report.At,
+                EvidenceIssue=report.SshHost==null?"host-unavailable":policy==null?"policy-unavailable":!SshManagement.PrivateIp(ip)?"address-unavailable":
+                    report.SshHost.ServerPublicKey!=policy.PublicKey?"server-key":"admin"}));
             return;
         }
         if(old!=null){
-            if(old.State=="conflict"||old.Ip!=ip||old.Machine!=h.Machine||old.HostPublicKey!=h.HostPublicKey||old.ServerPublicKey!=h.ServerPublicKey||old.AdminUser!=h.AdminUser){
+            var matches=old.Ip==ip&&old.Machine.Equals(h.Machine,StringComparison.OrdinalIgnoreCase)&&
+                old.HostPublicKey==h.HostPublicKey&&old.ServerPublicKey==h.ServerPublicKey&&old.AdminUser==h.AdminUser;
+            var collisionNow=Collision(c,t,id,ip,h.HostPublicKey);
+            Candidate next;
+            if(!matches||collisionNow){
                 var observation=new ConflictObservation(ip,h.Machine,h.HostPublicKey,h.ServerPublicKey,h.AdminUser,report.At);
-                Database.Put(c,t,"settings",Key(id),Database.Json(old with{State="conflict",AutoPending=false,Conflict=observation,LastEvidenceAt=report.At}));
-            }
-            else Database.Put(c,t,"settings",Key(id),Database.Json(old with{ObservedAt=report.At,LastEvidenceAt=report.At,ProbeState=old.ProbeState=="unconfirmed"?null:old.ProbeState,AutoPending=old.AutoPending&&initial&&now-old.ObservedAt<=TimeSpan.FromMinutes(10)}));
+                next=old with{State="conflict",AutoPending=false,Conflict=observation,LastEvidenceAt=report.At,EvidenceIssue=null};
+            }else if(old.State=="conflict"||old.Conflict!=null){
+                // The latest authenticated observation matches the saved identity again.
+                // Keep its pin. Never reuse login evidence from before a conflict.
+                next=new(id,old.Ip,old.Machine,old.HostPublicKey,old.ServerPublicKey,old.AdminUser,
+                    report.At,"candidate",LastEvidenceAt:report.At);
+            }else next=old with{ObservedAt=report.At,LastEvidenceAt=report.At,EvidenceIssue=null,
+                ProbeState=old.ProbeState=="unconfirmed"?null:old.ProbeState,
+                AutoPending=old.AutoPending&&initial&&now-old.ObservedAt<=TimeSpan.FromMinutes(10)};
+            Database.Put(c,t,"settings",Key(id),Database.Json(next));
             return;
         }
         // Reject reuse of an address or key from a different registered station.
@@ -38,14 +51,33 @@ internal static class StationSshTrust {
         var candidate=new Candidate(id,ip,h.Machine,h.HostPublicKey,h.ServerPublicKey,h.AdminUser,report.At,collision?"conflict":"candidate",AutoPending:!collision&&initial&&report.SshPolicy=="configured");
         Database.Put(c,t,"settings",Key(id),Database.Json(candidate));
     }
-    static bool Collision(SqliteConnection c,SqliteTransaction? t,string id,string ip,string hostKey){
+    internal record ConflictDetail(string Reason,string? OtherMachine=null,bool Blocked=false);
+    static bool Collision(SqliteConnection c,SqliteTransaction? t,string id,string ip,string hostKey)=>
+        Duplicate(c,t,id,ip,hostKey)!=null;
+    static ConflictDetail? Duplicate(SqliteConnection c,SqliteTransaction? t,string id,string ip,string hostKey){
         using var cmd=Database.Command(c,t,"SELECT payload FROM settings WHERE id LIKE 'station-ssh-candidate:%'");
         using var reader=cmd.ExecuteReader();
+        ConflictDetail? address=null;
         while(reader.Read()){
             var other=Database.Decode<Candidate>(reader.GetString(0));
-            if(other.Id!=id&&(other.Ip==ip||other.HostPublicKey==hostKey||other.Conflict?.Ip==ip||other.Conflict?.HostPublicKey==hostKey))return true;
+            if(other.Id==id)continue;
+            if(other.HostPublicKey==hostKey||other.Conflict?.HostPublicKey==hostKey)
+                return new("duplicate-key",other.Machine,true);
+            if(other.Ip==ip||other.Conflict?.Ip==ip)address=new("duplicate-ip",other.Machine,true);
         }
-        return false;
+        return address;
+    }
+    static ConflictDetail? Explain(SqliteConnection c,SqliteTransaction t,Candidate row){
+        var seen=row.Conflict;
+        var duplicate=Duplicate(c,t,row.Id,seen?.Ip??row.Ip,seen?.HostPublicKey??row.HostPublicKey);
+        if(duplicate!=null)return duplicate;
+        if(seen==null)return row.State=="conflict"?new("refresh",Blocked:true):null;
+        if(row.HostPublicKey!=seen.HostPublicKey)return new("host-key");
+        if(!row.Machine.Equals(seen.Machine,StringComparison.OrdinalIgnoreCase))return new("machine");
+        if(row.ServerPublicKey!=seen.ServerPublicKey)return new("server-key");
+        if(row.AdminUser!=seen.AdminUser)return new("admin");
+        if(row.Ip!=seen.Ip)return new("ip");
+        return new("refresh",Blocked:true);
     }
     // The existing deployment bridge is first-install only. Never reuse its enrollment
     // workflow for a station already represented by authenticated SSH evidence.
@@ -253,9 +285,10 @@ internal static class StationSshTrust {
     internal static object View(Database db,string id,SshProfile? policy=null){
         using var c=db.Open();using var t=c.BeginTransaction(deferred:true);
         var row=EquipmentHistory.Read<Candidate>(c,t,Key(id));
-        var state=row==null?"not-observed":Collision(c,t,id,row.Ip,row.HostPublicKey)?"conflict":row.State;
+        var conflict=row==null?null:Explain(c,t,row);
+        var state=row==null?"not-observed":conflict!=null?"conflict":row.State;
         var console=ConsoleFor(c,t,id,policy,DateTimeOffset.UtcNow);
-        return new{state,console,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,lastEvidenceAt=row?.LastEvidenceAt,recoveryAttempt=row?.RecoveryAttempt,recoveryOutcome=row?.RecoveryOutcome,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
+        return new{state,console,conflict,evidenceIssue=row?.EvidenceIssue,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,lastEvidenceAt=row?.LastEvidenceAt,recoveryAttempt=row?.RecoveryAttempt,recoveryOutcome=row?.RecoveryOutcome,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
     }
     internal static void SelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-ssh-candidate-"+Guid.NewGuid().ToString("N"));
@@ -279,6 +312,7 @@ internal static class StationSshTrust {
             Put(id,"192.168.10.3",report with{At=now.AddSeconds(2)},policy);
             Put(id,"192.168.10.2",report with{At=now.AddSeconds(3)},policy);
             if(Read(id) is not {State:"conflict",Ip:"192.168.10.2"}||Read(id)?.HostPublicKey!=host.HostPublicKey)throw new Exception("SSH conflict replaced original");
+            if(Explain(c,t,Read(id)!) is not {Reason:"duplicate-key",Blocked:true})throw new Exception("Missing duplicate SSH key detail");
             var changed=report with{At=now.AddSeconds(4),SshHost=host with{HostPublicKey=KeyMaterial(7)}};
             Put(id,"192.168.10.3",changed,policy);
             Put(id,"192.168.10.9",changed with{At=now.AddSeconds(3)},policy);
@@ -290,6 +324,7 @@ internal static class StationSshTrust {
                !BlocksFreshInstall(c,t,"192.168.10.99","pc-01")||
                BlocksFreshInstall(c,t,"192.168.10.99","PC-99"))
                 throw new Exception("Fresh SSH deployment must exclude existing and conflicting stations");
+            if(Explain(c,t,Read(id)!) is not {Reason:"host-key",Blocked:false})throw new Exception("Missing host key change");
             var request=new RecoveryRequest(true,Fingerprint(host.HostPublicKey),Fingerprint(changed.SshHost!.HostPublicKey),changed.At);
             if(ClaimRecovery(c,t,id,request with{Confirm=false},policy,now)!=null||
                ClaimRecovery(c,t,id,request with{ObservedAt=now},policy,now)!=null)throw new Exception("Unconfirmed or stale recovery");
@@ -352,6 +387,19 @@ internal static class StationSshTrust {
             if(Read(manual) is not {ProbeState:null,AutoPending:false}||
                MaintenanceTarget(c,t,manual,policy,now.AddSeconds(5))!=null||!Eligible(Read(manual),policy,now.AddSeconds(40)))
                 throw new Exception("Fresh SSH evidence must require explicit new probe");
+            var shifted=New(manual,4) with{At=now.AddSeconds(6)};
+            Observe(c,t,manual,"192.168.10.21",shifted,policy,now.AddSeconds(6));
+            if(Explain(c,t,Read(manual)!) is not {Reason:"ip"}||Read(manual)?.Ip!="192.168.10.6")
+                throw new Exception("SSH address move must keep the original binding until verified");
+            Observe(c,t,manual,"192.168.10.6",shifted with{At=now.AddSeconds(7)},policy,now.AddSeconds(7));
+            if(Read(manual) is not {State:"candidate",Conflict:null,ProbeState:null,LastProbe:null}||
+               MaintenanceTarget(c,t,manual,policy,now.AddSeconds(7))!=null||!Eligible(Read(manual),policy,now.AddSeconds(7)))
+                throw new Exception("Returned SSH identity requires a new probe, not a new pin");
+            Observe(c,t,manual,"192.168.10.5",shifted with{At=now.AddSeconds(8)},policy,now.AddSeconds(8));
+            if(Explain(c,t,Read(manual)!) is not {Reason:"duplicate-ip",Blocked:true})throw new Exception("Missing duplicate IP detail");
+            Observe(c,t,manual,"192.168.10.6",shifted with{At=now.AddSeconds(9),SshHost=StationPreparation.NormalizeHost(shifted.SshHost! with{Machine="pc-01"})},policy,now.AddSeconds(9));
+            if(Read(manual)?.State!="candidate")throw new Exception("Windows machine names are case insensitive");
+            Console.WriteLine("PASS: SSH address changes, duplicate hosts and fresh matching evidence after conflict");
             var abandoned=new string('f',32);
             Observe(c,t,abandoned,"192.168.10.8",New(abandoned,6),policy,now,true);
             Observe(c,t,abandoned,"192.168.10.8",New(abandoned,6) with{At=now.AddSeconds(1)},policy,now,false);

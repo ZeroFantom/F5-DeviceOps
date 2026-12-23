@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.31','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.32','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.31','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.32','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -354,9 +354,9 @@ with tempfile.TemporaryDirectory() as temp:
                         {'kind':'rgb-pc','color':body['pcColor'],'state':'waiting'},
                         {'kind':'rgb-mouse','color':body['mouseColor'],'state':'waiting'}]}]
                     return route.fulfill(json=[{'id':pcid,'status':'accepted','planId':plan_id}])
-                if path == 'admin/desktop/rollout' and method=='POST' and route.request.post_data_json.get('waitForAgent') is True:
+                if path == 'admin/desktop/rollout' and method=='POST' and route.request.post_data_json.get('agentIds')==[pcid]:
                     body=route.request.post_data_json
-                    assert body['agentIds']==[pcid] and body['confirm'] is True
+                    assert body['agentIds']==[pcid] and body['confirm'] is True and 'waitForAgent' not in body
                     assert not body.get('sourceId') and not body.get('capturedAt') and not body.get('includeContent')
                     assert body['background']['target']=='desktop' and body['background']['jpeg'].startswith('/9j/')
                     policy_wallpapers.append(body)
@@ -365,10 +365,19 @@ with tempfile.TemporaryDirectory() as temp:
                     body=route.request.post_data_json
                     assert body['agentIds']==['d'*32] and body['sourceId']==pcid
                     assert body['confirm'] and not body['applySource'] and not body['quarantineMissing']
+                    if body.get('profileBackgrounds'):
+                        assert not body.get('background') and 'waitForAgent' not in body
+                        assert body['profileBackgrounds']=='lock' and body['skipGrid'] and 'excludeIcons' not in body
+                        state['saved_images_sent']=True
+                        return route.fulfill(status=204)
                     assert body['background']['target']=='both' and body['background']['jpeg'].startswith('/9j/')
                     state['desktop_sent']=True
                     return route.fulfill(status=204)
                 if path == 'admin/desktop/capture' and method=='POST':
+                    if 'captureBackgrounds' in route.request.post_data_json:
+                        assert route.request.post_data_json=={'sourceId':pcid,'includeContent':True,'confirm':True,'captureBackgrounds':'both'}
+                        state['photo_capture']=True
+                        return route.fulfill(status=204)
                     assert route.request.post_data_json=={'sourceId':pcid,'includeContent':True,'confirm':True,'refreshMetadata':True,'capturedAt':now}
                     state['desktop_refreshed']=True
                     return route.fulfill(status=204)
@@ -578,6 +587,14 @@ with tempfile.TemporaryDirectory() as temp:
             copy_ssh.click()
             expect(command_line).to_have_count(0)
             assert page.evaluate('window.savedSSH') is None
+            fixtures[ssh_path].update(conflict={'reason':'ip','blocked':False},conflictObservation={**observation,'ip':'192.168.10.45'})
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(console).to_contain_text('192.168.10.11 → 192.168.10.45')
+            expect(console).to_contain_text('Ключ ПК совпадает')
+            fixtures[ssh_path]['conflict']={'reason':'duplicate-key','blocked':True,'otherMachine':'LAB-04'}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(console).to_contain_text('Вторая станция · LAB-04')
+            expect(command_line).to_have_count(0)
             page.evaluate('delete navigator.clipboard; delete window.savedSSH')
             fixtures[ssh_path]=old_ssh
             page.get_by_role('tab',name='Подсветка',exact=True).click()
@@ -847,7 +864,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.31'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.32'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1202,6 +1219,9 @@ with tempfile.TemporaryDirectory() as temp:
             profile=fixtures['admin/desktop/layouts']['profiles'][0]
             png=page.evaluate('''() => {const canvas=document.createElement("canvas");canvas.width=canvas.height=32;
               const ctx=canvas.getContext("2d");ctx.fillStyle="#3fb790";ctx.fillRect(0,0,32,32);return canvas.toDataURL().split(",")[1];}''')
+            wallpaper=page.evaluate('''() => {let c=document.createElement("canvas");c.width=160;c.height=90;
+              const g=c.getContext("2d");g.fillStyle="#615aa0";g.fillRect(0,0,160,90);return c.toDataURL("image/jpeg").split(",")[1];}''')
+            profile.update(hasDesktop=True,hasLock=True,backdrops={'desktop':wallpaper,'lock':wallpaper})
             profile['grid'].update(width=1920,height=1032,stepX=76,stepY=100,icons=[
                 {'key':'Steam.lnk','x':0,'y':0,'originalIconPng':png},
                 {'key':'Apex.lnk','x':76,'y':100},
@@ -1214,6 +1234,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('heading',name='Рабочий стол',exact=True).wait_for()
             expect(page.get_by_role('button',name='Содержимое и сетка',exact=True)).to_have_count(0)
             page.get_by_role('combobox',name='Эталон',exact=True).select_option(pcid)
+            desktop=page.locator('.desk-panel')
+            desktop.get_by_role('button',name='Снять эталон',exact=True).click()
+            desktop.get_by_role('button',name='Сохранить эталон',exact=True).click()
+            desktop.get_by_role('button',name='Новое задание',exact=True).click()
+            assert state['photo_capture']
             capture=page.get_by_role('button',name='Обновить значки и пути')
             expect(capture).to_be_enabled(timeout=9000)
             capture.click()
@@ -1263,7 +1288,21 @@ with tempfile.TemporaryDirectory() as temp:
                     'snapshot':{**station['snapshot'],'agentVersion':page.locator('html').get_attribute('data-release')}}
             fixtures['admin/agents']=[station,target,{**target,'id':'e'*32,'name':'LAB-05','online':False}]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            desktop.get_by_role('button',name='Обои',exact=True).click()
+            desk_choice=desktop.get_by_role('button',name='Рабочий стол',exact=True)
+            expect(desk_choice).to_have_attribute('aria-pressed','true')
+            desk_choice.click()
+            expect(desk_choice).to_have_attribute('aria-pressed','false')
+            expect(desktop.get_by_role('button',name='Экран блокировки')).to_have_attribute('aria-pressed','true')
+            for size in (390,1440):
+                page.set_viewport_size({'width':size,'height':850})
+                assert desktop.evaluate("p=>p.scrollWidth<=p.clientWidth+1")
+            desktop.get_by_role('button',name='К получателям').click()
+            desktop.get_by_role('button',name='Все доступные ПК · 1',exact=True).click()
+            desktop.get_by_role('button',name='Новое задание',exact=True).click()
+            assert state['saved_images_sent']
             page.get_by_role('button',name='Вместе',exact=True).click()
+            desktop.get_by_role('button',name='Свой файл',exact=True).click()
             page.get_by_label('Изображение',exact=True).set_input_files({'name':'test.png','mimeType':'image/png','buffer':page.screenshot()})
             page.get_by_text('test.png',exact=True).wait_for()
             page.get_by_role('combobox',name='Куда установить').select_option('both')
@@ -1357,6 +1396,9 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures['admin/guest-support/'+pcid+'/ai-profile']['runtime']={'at':now,'state':'unknown','probeIssue':'cli-missing'}
             page.get_by_role('tab',name='Модель и ресурсы').click()
             page.get_by_text('Не найден lms.exe',exact=False).wait_for()
+            fixtures['admin/guest-support/'+pcid+'/ai-profile']['runtime']={'at':now,'state':'busy','setupStage':'installing'}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ai-runtime')).to_contain_text('Устанавливаем LM Studio',timeout=8000)
             expect(page.get_by_role('switch',name='Автоподбор профиля')).to_be_checked()
             station['jobs']=[]
             nav.get_by_role('link',name='AI',exact=True).click()

@@ -14,7 +14,7 @@ internal sealed partial class GuestExperience {
     bool poolEnabled,poolHost,minecraftHost;
     CancellationTokenSource? hostLoop;
     bool PolicyFresh=>!stopping&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30);
-    bool HostIdle()=>PolicyFresh&&desktopSessionAvailable&&!adminMode&&!GuestSignedIn&&!maintenanceActive&&canAct()&&DesktopForeground()&&IdleForDownload();
+    bool HostAvailable()=>PolicyFresh&&desktopSessionAvailable&&!adminMode&&!GuestSignedIn&&!maintenanceActive&&canAct()&&Automation.Program.DesktopReady();
 
     void ApplyPool(GuestState state){
         if(poolEnabled!=state.PoolEnabled){
@@ -62,19 +62,19 @@ internal sealed partial class GuestExperience {
             while(PolicyFresh&&!ct.IsCancellationRequested){
                 try{
                     if(minecraftHost){
-                        var report=HostIdle()&&!await Task.Run(GuestResources.GameRunning,ct)?await MinecraftProbe.Observe(ct):null;
-                        using var sent=await send(HttpMethod.Post,"pool-worker/minecraft",HostIdle()&&report!=null?report:new MinecraftStatus("",0,0));
+                        var report=HostAvailable()&&!await Task.Run(GuestResources.GameRunning,ct)?await MinecraftProbe.Observe(ct):null;
+                        using var sent=await send(HttpMethod.Post,"pool-worker/minecraft",HostAvailable()&&report!=null?report:new MinecraftStatus("",0,0));
                     }else if(poolHost){
                         var state="occupied";
-                        if(HostIdle()&&!await Task.Run(GuestResources.GameRunning,ct)){
+                        if(HostAvailable()&&!await Task.Run(GuestResources.GameRunning,ct)){
                             state=!GuestProfile.Desktop.CanLoad(GuestResources.FreeRamMiB())?"no-memory":
                                 await PoolModelReady(ct)?"ready":"no-model";
                         }
                         ct.ThrowIfCancellationRequested();
-                        using var response=await send(HttpMethod.Post,"pool-worker/poll",new PoolWorker(HostIdle()?state:"occupied"));
+                        using var response=await send(HttpMethod.Post,"pool-worker/poll",new PoolWorker(HostAvailable()?state:"occupied"));
                         if(response.StatusCode==HttpStatusCode.OK){
                             var job=await response.Content.ReadFromJsonAsync<PoolAssignment>(ct);
-                            if(job!=null&&HostIdle())await AnswerOnHost(job,ct);
+                            if(job!=null&&HostAvailable())await AnswerOnHost(job,ct);
                         }
                     }
                 }catch(Exception) when(!ct.IsCancellationRequested){/* A failed probe is retried on the next cycle. */}
@@ -103,7 +103,7 @@ internal sealed partial class GuestExperience {
         async Task WatchDesktop(){
             while(!limit.IsCancellationRequested){
                 await Task.Delay(750,limit.Token);
-                if(!HostIdle()||GuestProfile.Desktop.MustStop(GuestResources.FreeRamMiB())){limit.Cancel();return;}
+                if(!HostAvailable()||GuestProfile.Desktop.MustStop(GuestResources.FreeRamMiB())){limit.Cancel();return;}
             }
         }
         var watch=WatchDesktop();
@@ -116,11 +116,11 @@ internal sealed partial class GuestExperience {
                 using var response=await send(HttpMethod.Post,"pool-worker/poll",new PoolWorker("running",job.Id));
                 if(response.StatusCode!=HttpStatusCode.OK)break;
             }
-            if(task.IsCompletedSuccessfully&&HostIdle()&&!await Task.Run(GuestResources.GameRunning,ct))answer=await task;
+            if(task.IsCompletedSuccessfully&&HostAvailable()&&!await Task.Run(GuestResources.GameRunning,ct))answer=await task;
         }finally{
             limit.Cancel();try{await watch;}catch(OperationCanceledException){}
             try{await task;}catch{}
-            if(!ct.IsCancellationRequested){using var sent=await send(HttpMethod.Post,"pool-worker/result",new PoolResult(job.Id,HostIdle()?answer:null));}
+            if(!ct.IsCancellationRequested){using var sent=await send(HttpMethod.Post,"pool-worker/result",new PoolResult(job.Id,HostAvailable()?answer:null));}
         }
     }
 

@@ -3,6 +3,20 @@ using System.Text.RegularExpressions;
 
 namespace F5.Shared;
 public sealed record DesktopBackground(string Target,byte[] Jpeg);
+// Only explicitly requested Windows personalization images, never a screen capture.
+public sealed record DesktopBackdrops(byte[]? Desktop,byte[]? Lock){
+    public const int MaxBytes=1280*1024;
+    public bool ValidFor(string? selection)=>selection is "desktop" or "lock" or "both" &&
+        (Desktop!=null||Lock!=null)&&
+        (Desktop==null||selection!="lock"&&Desktop.Length<=MaxBytes&&DesktopAppearance.ValidBackground(new("desktop",Desktop)))&&
+        (Lock==null||selection!="desktop"&&Lock.Length<=MaxBytes&&DesktopAppearance.ValidBackground(new("lock",Lock)));
+    public DesktopBackground[]? Select(string selection)=>selection switch{
+        "desktop" when Desktop!=null=>[new("desktop",Desktop)],
+        "lock" when Lock!=null=>[new("lock",Lock)],
+        "both" when Desktop!=null&&Lock!=null=>[new("desktop",Desktop),new("lock",Lock)],
+        _=>null
+    };
+}
 public sealed record DesktopProgram(string Name,string Target);
 public static class DesktopAppearance {
     public static IReadOnlyList<string> ProgramRoots {get;}=Array.AsReadOnly(new[]{
@@ -55,7 +69,7 @@ public static class DesktopAppearance {
         return false;
     }
 
-    // Only browser-encoded, bounded JPEGs. Full decoding and re-encoding happen
+    // Bounded JPEGs from the editor or the station. Full decoding and re-encoding happen
     // on the target before the image is passed to the shell.
     public static bool ValidBackground(DesktopBackground? bg){
         if(bg is not {Target:"desktop" or "lock" or "both",Jpeg:{Length:>=32 and <=3145728}})return false;

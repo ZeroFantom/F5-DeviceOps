@@ -32,7 +32,7 @@ internal sealed partial class GuestExperience {
     internal bool GuestEntryAvailable=>GuestLeaseAvailable&&!adminMode&&canAct();
     internal Action? OpenAdministrator {get;set;}
     internal bool LanAvailable=>GuestEntryAvailable&&GuestSignedIn;
-    internal Task<AiRuntime> ObserveRuntime(CancellationToken ct)=>model.Observe(enabled,working||preparing||unloading,ct);
+    internal Task<AiRuntime> ObserveRuntime(CancellationToken ct)=>model.Observe(enabled&&!poolEnabled,working||preparing||unloading,ct);
     readonly DispatcherTimer desktopTimer=new(){Interval=TimeSpan.FromMilliseconds(400)};
     readonly GuestTimer guestTimer=new(); bool noticeCentral;
     readonly string cache;
@@ -50,7 +50,7 @@ internal sealed partial class GuestExperience {
     bool autoDownload,extraPreparing;DateTimeOffset nextExtraCheck;CancellationTokenSource? extraCancel;
     DateTimeOffset nextProfileCheck,nextMemoryCheck,nextUnloadRetry;
     Task<bool>? profileProbe;
-    DateTimeOffset lastGameSeen=DateTimeOffset.UtcNow;
+    DateTimeOffset lastGameSeen;
     bool enabled,expanded,manualPaused,working,preparing,attempted,unloading,stopping,adminMode;
     DateTimeOffset checkedKnowledge;
     public GuestExperience(Func<HttpMethod,string,object?,string?,Task<HttpResponseMessage>> send,string folder,Func<bool> canAct,Func<string,int,string,CancellationToken,Task> receiveModelPart){
@@ -89,7 +89,7 @@ internal sealed partial class GuestExperience {
         if(!uiAutomation&&(uiTargetPid!=0||audioActionRunning))active?.Cancel();
         if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges||GuestPlanner.IsPeripheral(a.Name)&&!peripheralChanges||(AssistantNavigation.IsWorker(a.Name)||a.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(a.Name))&&!windowExploration))ClearAction();
         if(!state.Enabled){CloseAdminChat();CloseGuestPages();lastUiResult=null;lastUiResultAt=default;guestTimer.Stop();CloseLanSurfaces();if(guestAccount!=null)_=LeaveGuestAccount();}
-        if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){manualPaused=false;attempted=false;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
+        if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){manualPaused=false;attempted=false;preparationFailures=0;retryPreparation=default;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         GuestPolicyApplied?.Invoke();
         await PollBrowserRequest();
     }
@@ -120,10 +120,8 @@ internal sealed partial class GuestExperience {
         var desktop=DesktopForeground();
         bool showWidget=desktopWidget&&!embeddedAssistant&&GuestEntryAvailable&&(desktop||widget?.IsActive==true);
         if(!showWidget)HideDesktopChat();
-        var onDesktop=desktop||showWidget||embeddedAssistant&&IsAssistantVisible;
-        if(!onDesktop){extraCancel?.Cancel();ClearAction();preparation?.Cancel();if(model.MayBeLoaded&&!unloading&&DateTimeOffset.UtcNow>=nextUnloadRetry){nextUnloadRetry=DateTimeOffset.UtcNow.AddSeconds(5);_ = Suspend();}return;}
         var now=DateTimeOffset.UtcNow;
-        if(extraPreparing&&(!autoDownload||!canAct()||expanded||!IdleForDownload()||now-policyAt>TimeSpan.FromSeconds(30)))extraCancel?.Cancel();
+        if(extraPreparing&&(!autoDownload||!canAct()||expanded||now-policyAt>TimeSpan.FromSeconds(30)))extraCancel?.Cancel();
         if(profileProbe is {IsCompletedSuccessfully:true}){
             bool game=profileProbe.Result;profileProbe=null;if(game){lastGameSeen=now;extraCancel?.Cancel();}
             // Keep the cheaper profile for 10 seconds after the last known game exits.
@@ -133,6 +131,16 @@ internal sealed partial class GuestExperience {
         }else if(profileProbe is {IsCompleted:true}){profileProbe=null;lastGameSeen=now;profile=GuestProfile.Game;if(!poolEnabled&&working||model.MayBeLoaded)_ = Suspend();}
         if(profileProbe==null&&now>=nextProfileCheck){nextProfileCheck=now.AddSeconds(3);profileProbe=Task.Run(GuestResources.GameRunning);}
         if(now>=nextMemoryCheck){nextMemoryCheck=now.AddSeconds(2);if((!poolEnabled&&working||model.MayBeLoaded)&&profile.MustStop(GuestResources.FreeRamMiB())){manualPaused=true;Set("Мало RAM · модель выгружается");_ = Suspend();}}
+        // Preparing a local runtime requires neither an open chat nor an empty
+        // foreground window. Keep RAM-intensive inference tied to the visible assistant.
+        if(preparation!=null&&!CanStageLocalModel())preparation.Cancel();
+        if(!attempted&&!preparing&&!working&&now>=retryPreparation&&CanStageLocalModel())_ = Prepare();
+        var onDesktop=desktop||showWidget||embeddedAssistant&&IsAssistantVisible;
+        if(!onDesktop){
+            ClearAction();
+            if(model.MayBeLoaded&&!unloading&&now>=nextUnloadRetry){nextUnloadRetry=now.AddSeconds(5);_ = Suspend();}
+            return;
+        }
         if(showWidget){
             if(widget==null){
                 widget=WindowBase(64,64);
@@ -142,11 +150,8 @@ internal sealed partial class GuestExperience {
             if(!widget.IsVisible){Render(false);widget.Show();PlaceChat();}
             if(desktop&&widget.WindowState==WindowState.Minimized){widget.WindowState=WindowState.Normal;PlaceChat();}
         }
-        if(!poolEnabled&&!profile.Gaming&&!attempted&&!preparing&&!working&&(ChatAvailable||CanStageLocalModel())){attempted=true;_ = Prepare();}
-        if(!poolEnabled&&GuestSignedIn&&autoDownload&&model.Prepared&&!model.MayBeLoaded&&!profile.Gaming&&resourcePolicy?.Key is ("balanced" or "enhanced")&&!expanded&&!working&&!preparing&&!unloading&&canAct()&&now-policyAt<TimeSpan.FromSeconds(30)&&now-lastGameSeen>=TimeSpan.FromMinutes(5)&&IdleForDownload()&&now>=nextExtraCheck){nextExtraCheck=now.AddHours(6);_ = PrepareExtra();}
+        if(!poolEnabled&&GuestSignedIn&&autoDownload&&model.Prepared&&!model.MayBeLoaded&&!profile.Gaming&&resourcePolicy?.Key is ("balanced" or "enhanced")&&!expanded&&!working&&!preparing&&!unloading&&canAct()&&now-policyAt<TimeSpan.FromSeconds(30)&&now>=nextExtraCheck){nextExtraCheck=now.AddHours(6);_ = PrepareExtra();}
     }
-    [StructLayout(LayoutKind.Sequential)] struct LastInput {public uint Size,Tick;}
-    [DllImport("user32.dll")] [return:MarshalAs(UnmanagedType.Bool)] static extern bool GetLastInputInfo(ref LastInput data);
     GuestFloating.Layout? ChatLayout(){
         if(widget==null)return null;
         if(chatAnchor==null){Place(widget);chatAnchor=widget.Position;}

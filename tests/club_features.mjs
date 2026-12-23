@@ -41,6 +41,11 @@ try{
     const a=await call('admin/agents','POST',key,{name:'LAB-01',club:'LAB'}),b=await call('admin/agents','POST',key,{name:'LAB-02',club:'LAB'});
     const agent=(pc,body,token=pc.token,code=200)=>call('agent/'+pc.id+'/heartbeat','POST',token,body,code);
     const service=(pc,body={version:'1.0.0'},token=pc.serviceToken,code=200)=>call('service/'+pc.id+'/heartbeat','POST',token,body,code);
+    const sshEvidence={schema:1,stationId:a.id,at:new Date().toISOString(),sshPolicy:'unknown',sshService:'running',firmwareProfile:'unknown',wakeOnLan:'unknown'};
+    const observationRoute='service/'+a.id+'/ssh-observation';
+    await call(observationRoute,'POST',a.token,sshEvidence,401);
+    await call(observationRoute,'POST',a.serviceToken,{...sshEvidence,stationId:b.id},400);
+    await call(observationRoute,'POST',a.serviceToken,sshEvidence,403); // HTTP fixture cannot assert a LAN SSH identity
     const devicePolicy='admin/agents/'+a.id+'/device-use';
     const deviceRecord='agent/'+a.id+'/device-use/record';
     const reading={minute:Math.floor(Date.now()/60000)-1,samples:12,down:Array(10).fill(0),mic:1};
@@ -160,7 +165,7 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
         const path='admin/jobs/batch';
         const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
-        const ready={version:'1.1.31',firmwareRestartReady:true,restartConsentReady:true};
+        const ready={version:'1.1.32',firmwareRestartReady:true,restartConsentReady:true};
         await call(path,'POST',pc.token,req,401);
         await call(path,'POST',key,{...req,confirmRestart:false},400);
         await call(path,'POST',key,{...req,agentIds:[pc.id,b.id]},400);
@@ -234,7 +239,7 @@ try{
     const pending=async pc=>(await agent(pc,{})).guest.notices;
     {
         const offline=await call('admin/agents','POST',key,{name:'LAB-Notice',club:'LAB'});
-        await service(offline,{version:'1.1.31'});
+        await service(offline,{version:'1.1.32'});
         assert.equal((await noticeAgent(a,'1.1.18')).guest.enabled,false);
         assert.equal((await noticeAgent(b,'1.1.17')).guest.enabled,false);
         await call(noticePath,'POST',a.token,notice,401);

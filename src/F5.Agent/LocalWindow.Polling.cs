@@ -35,6 +35,7 @@ internal sealed partial class LocalWindow {
         using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();
         return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
     }
+    bool aiEnabled;
     readonly ConnectionRetry connectionRetry=new();
     bool RemoteReady=>desktopAvailable&&!exiting&&connected;
     bool RemoteJob(Job job)=>RemoteReady&&active?.Id==job.Id&&jobControl?.Requested!=true&&serviceJob==null&&!guest.ActionRunning;
@@ -99,7 +100,7 @@ internal sealed partial class LocalWindow {
         if(rgbProbe==null&&(refreshRgb||DateTimeOffset.UtcNow>=nextRgbProbe&&
             (rgbWatch==null||DateTimeOffset.UtcNow-rgbWatch.At>=TimeSpan.FromSeconds(30))))StartRgbProbe();
         if(aiProbe is {IsCompleted:true}){if(aiProbe.IsCompletedSuccessfully)aiRuntime=aiProbe.Result;else _=aiProbe.Exception;aiProbe=null;}
-        if(aiProbe==null&&DateTimeOffset.UtcNow>=nextAiProbe){nextAiProbe=DateTimeOffset.UtcNow.AddSeconds(30);aiProbe=guest.ObserveRuntime(lifetime.Token);}
+        if(aiProbe==null&&(DateTimeOffset.UtcNow>=nextAiProbe||aiRuntime?.SetupStage!=guest.SetupStage)){nextAiProbe=DateTimeOffset.UtcNow.AddSeconds(30);aiProbe=guest.ObserveRuntime(lifetime.Token);}
         UsageSample? usage=null;if(usageProbe is {IsCompleted:true}){try{usage=await usageProbe;if(Unlocked&&IsVisible){usageChart.Record(usage);usageLabel.Text=usage==null?"Нет свежих замеров игр и лаунчеров":usage.Resources is {Length:>0} r?"Наблюдаемые приложения: "+r.Length+" · "+DateTime.Now.ToString("HH:mm:ss"):"Нет наблюдаемых игр или лаунчеров";}else{usageChart.Record(null);usageLabel.Text="Нет свежих замеров игр и лаунчеров";}}catch(Exception e){usageChart.Record(null);usageLabel.Text="Замеры недоступны";WriteLog("Usage: "+e.GetType().Name);}finally{usageProbe=null;}}if(usageProbe==null)usageProbe=Task.Run(usageCollector.Collect);AudioEndpointReport? audioReport=null;if(audioStatusProbe is {IsCompleted:true}){try{var sample=await audioStatusProbe;if(audioStatusEnabled)audioReport=sample;}catch(Exception e){WriteLog("Audio status: "+e.GetType().Name);}finally{audioStatusProbe=null;}}if(audioStatusEnabled&&audioStatusProbe==null)audioStatusProbe=ReadEndpointStatus();var heartbeatSession=adminSession;var heartbeatRgb=rgbWatch;
         // A slow WMI inventory should not hold back the first RGB and AI reports.
         var current=snapshot??(heartbeatRgb!=null?new Snapshot(Environment.MachineName,Environment.OSVersion.VersionString,[],"Идёт проверка устройств."):null);
@@ -127,16 +128,17 @@ internal sealed partial class LocalWindow {
         // A signed-in guest is not a maintenance lock. Read-only inventory can proceed;
         // conflicting guest automation yields cooperatively before a mutating job starts.
         if((data?.Job is {} requested&&!AgentJobControl.Matches(requested,data)&&requested.Kind!="inventory"||serviceJob is {CancelRequested:false})&&guest.ActionRunning)guest.PauseGuestActions();transferPending=data?.TransferPending==true;if(tray!=null)tray.ToolTipText=(transferPending?"F5 DeviceOps · запрос передачи файла":"F5 DeviceOps")+(audioStatusEnabled?" · статус Mute и громкости передаётся":"");pinConfigured=data?.AdminPin?.Configured==true;if(heartbeatSession!=null&&adminSession==heartbeatSession&&data?.AdminPin?.SessionValid!=true)LockAdmin();if(adminSession==null&&!checkingPin)pinHint.Text=pinConfigured?(transferPending?"Есть запрос передачи файла. Введите PIN администратора." :"Используйте PIN клуба, а не пароль веб-панели."):"Единый PIN клуба не настроен.";delta=data?.SnapshotStored==true;if(full){sent=snapshot;rgbSent=heartbeatRgb?.At??default;aiSent=aiRuntime?.At??default;sentAt=DateTimeOffset.UtcNow;}connectionRetry.Reset();lastHeartbeatSuccess=DateTimeOffset.UtcNow;status.Text="● В сети · "+DateTime.Now.ToString("HH:mm:ss");status.Foreground=Green;pinConnection.Text="● Сервер на связи";pinConnection.Foreground=Green;if(!connected){journal.Add("connected");connected=true;}timer.Interval=data?.Inspection!=null?TimeSpan.FromMilliseconds(750):data?.Job!=null||serviceJob!=null||work!=null?TimeSpan.FromSeconds(1):TimeSpan.FromSeconds(5);
+        if(data?.Guest!=null&&data.Guest.Enabled!=aiEnabled){aiEnabled=data.Guest.Enabled;nextAiProbe=default;wake=true;}
         try{await guest.Apply(data?.Guest);}catch(Exception e){WriteLog("Guest policy: "+e.GetType().Name);}
         if(exiting)return;
         ShowAutomationProgress(serviceJob);
         LaunchRequestedAutomation(data);
-        if(replay is {IsCompleted:false})return;
-        LaunchRequestedApplication(data);
         try{await DesktopWork();}catch(Exception e){WriteLog("Desktop work: "+e.GetType().Name);}
+        if(exiting||replay is {IsCompleted:false})return;
+        LaunchRequestedApplication(data);
         if(exiting)return;
         if(data?.Job==null&&active==null&&serviceJob==null&&!guest.ActionRunning&&!localBusy&&!testing&&work==null&&(Unlocked||rgbRecovery.Persistent)&&rgbRecovery.Armed){
-            var epoch=lockEpoch;var before=rgbRecovery.Report;await rgbRecovery.Tick(()=>(rgbRecovery.Persistent||Unlocked&&epoch==lockEpoch)&&!exiting&&active==null&&serviceJob==null&&!guest.ActionRunning&&DesktopShell.Idle()&&Automation.Program.DesktopReady(),lifetime.Token);
+            var epoch=lockEpoch;var before=rgbRecovery.Report;await rgbRecovery.Tick(()=>(rgbRecovery.Persistent||Unlocked&&epoch==lockEpoch)&&!exiting&&active==null&&serviceJob==null&&!guest.ActionRunning&&DesktopShell.ReadyWithoutGame()&&Automation.Program.DesktopReady(),lifetime.Token);
             var after=rgbRecovery.Report;if(after!=before){rgbRecoveryLabel.Text=after==null?"Автовосстановление выключено":"Watchdog: "+after.Controller+" · "+after.State+" · попытки "+after.Attempts+"/2";rgbWatch=null;}
         }
         if(exiting)return;

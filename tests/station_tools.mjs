@@ -21,7 +21,7 @@ const tx=(p,op,body={},code=200,session=p.session)=>call('agent/'+p.id+'/transfe
 try{
  const a=await create('Layout-A','LAB'),b=await create('Layout-B','LAB'),c=await create('Layout-C','LAB'),d=await create('Layout-D','LAB');
  // Readiness is rechecked at dispatch. A stale service must never receive the queued installer.
- const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.1.31',...body});
+ const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.1.32',...body});
  const station=async p=>(await call('admin/agents')).find(row=>row.id===p.id);
  // Client preflight must not disclose raw digests to the dashboard or mask a local conflict.
  const network={combinedNetworkReady:true,clubNetworkInstallers:true,fixesReady:true,apexNetworkReady:true,warpFallbackReady:true};
@@ -201,7 +201,7 @@ try{
  // A different station receives the same approved plan. A web stop invalidates its next permit.
  const receiver=await create('Playback-E','LAB'),lease=randomBytes(16).toString('hex');
  const target='admin/agents/'+receiver.id+'/recording',rxPlay='agent/'+receiver.id+'/recording/play';
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.31',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.32',automationStatus:'on-demand'});
  const other=await call(target,'POST',key,{leaseId:lease,command:'play',key:save.key,revision:1});
  const waiting={...step,id:other.frame.id};
  const permit=await call(rxPlay,'POST',receiver.token,waiting);
@@ -233,7 +233,7 @@ try{
  const flow=await call(list,'POST',key,mixed);
  assert.equal(flow.target,'free');
  assert.deepEqual(flow.steps.map(x=>[x.application,x.windowIndex]),[['explorer',1],['Example',1],['Example',2]]);
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.31',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.1.32',automationStatus:'on-demand'});
  const multi=await call(target,'POST',key,{leaseId:lease,command:'play',key:mixed.key,revision:1});
  const multiPlay=state=>({id:multi.frame.id,state,completed:0});
  assert.deepEqual((await call(rxPlay,'POST',receiver.token,multiPlay('waiting'))).steps,flow.steps);
@@ -280,7 +280,7 @@ try{
  await hubSettings('waiting');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'waiting');
  await hubSettings('applied');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'applied');
  console.log('PASS: G HUB preference state, changed report without process scan, invalid and future state rejection');
- const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.1.31',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
+ const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.1.32',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
  await lampReport(false);
  assert.equal((await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'rgb-setup-msi'}))[0].status,'old-agent');
  for(const kind of ['rgb-msi-board','rgb-msi-dram','rgb-msi-both']){
@@ -323,7 +323,7 @@ try{
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true,stationTools:true});
  // Disallow capture on versions that still send entire files and unfiltered previews.
  await call('admin/desktop/capture','POST',key,{sourceId:a.id},409);
- const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.1.31'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.1.32'},pinProtection:true,stationTools:true,remoteCommands:true});
  for(const p of [a,b,c])await modernDesktop(p);
  const unknown='0'.repeat(32);
  await call('admin/desktop/capture','POST',a.token,{sourceId:a.id},401);
@@ -442,6 +442,74 @@ try{
  const atSource=await work(a);assert.equal(atSource.grid.icons[0].target,customization.icons[0].target);
  await result(a,{id:atSource.id,success:true,summary:'ok'});
  console.log('PASS: shortcut-only desktop, screenshot rejection, atomic validation and ordered wallpaper rollout');
+ // The source is an authorized remote agent with no PIN and no local admin session.
+ await modernDesktop(remote);
+ const imageWork=(pc,code=200)=>call('agent/'+pc.id+'/desktop/work?shortcuts=1&backgrounds=1','GET',pc.token,undefined,code);
+ const grab={sourceId:remote.id,includeContent:true,confirm:true,captureBackgrounds:'both'};
+ const detailImages=async()=>(await call('admin/desktop/layouts?detail='+remote.id)).profiles[0];
+ const jpeg=Buffer.from(picture.jpeg,'base64');
+ const backdrops={desktop:picture.jpeg,lock:Buffer.concat([jpeg.subarray(0,2),Buffer.from([255,254,0,3,65]),jpeg.subarray(2)]).toString('base64')};
+ const captured={success:true,summary:'captured',content:{entries:[]},grid,backdrops};
+ for(const body of [{...grab,confirm:false},{...grab,captureBackgrounds:'screen'},{...grab,refreshMetadata:true}]){
+  await call(captureUrl,'POST',key,body,400);
+ }
+ await call(captureUrl,'POST',key,grab,204);
+ await work(remote,204); // A legacy agent may not handle a background capture.
+ await call(captureUrl,'POST',key,{...grab,captureBackgrounds:null},204);
+ const noPhotos=await imageWork(remote);
+ await result(remote,{...captured,id:noPhotos.id},400);
+ await result(remote,{id:noPhotos.id,success:false,summary:'cancel'});
+ await call(captureUrl,'POST',key,grab,204);
+ const taking=(await call('admin/desktop/layouts')).tasks.find(t=>t.agentId===remote.id&&t.state==='queued');
+ assert.equal(Date.parse(taking.expiresAt)-Date.parse(taking.createdAt),10000);
+ const imageJob=await imageWork(remote);assert.equal(imageJob.captureBackgrounds,'both');
+ assert.equal(imageJob.id,taking.id);
+ await result(remote,{...captured,id:imageJob.id,backdrops:{desktop:'AA=='}},400);
+ await result(remote,{...captured,id:imageJob.id,preview:picture.jpeg},400);
+ await result(remote,{...captured,id:imageJob.id});
+ const sample=await detailImages();assert.deepEqual(sample.backdrops,backdrops);
+ const shortList=await call('admin/desktop/layouts');
+ assert.ok(shortList.profiles.some(p=>p.sourceId===remote.id&&p.hasDesktop&&p.hasLock&&!p.backdrops));
+ assert.ok(!JSON.stringify(shortList).includes(picture.jpeg));
+ const sendPhotos={agentIds:[b.id],sourceId:remote.id,capturedAt:sample.capturedAt,confirm:true,profileBackgrounds:'both',skipGrid:true};
+ for(const bad of [{...sendPhotos,background:picture},{...sendPhotos,includeContent:true},{...sendPhotos,profileBackgrounds:'screen'}])
+  await call('admin/desktop/rollout','POST',key,bad,400);
+ await rollout(sendPhotos);
+ for(const which of ['desktop','lock']){
+  const photo=await imageWork(b);
+  assert.equal(photo.kind,'wallpaper-'+which);
+  assert.deepEqual(photo.background,{target:which,jpeg:backdrops[which]});
+  assert.ok(!photo.grid&&!photo.content);
+  await result(b,{id:photo.id,success:true,summary:'ok'});
+ }
+ await imageWork(b,204);
+ await call(captureUrl,'POST',key,{...refresh,sourceId:remote.id,capturedAt:sample.capturedAt},204);
+ const refreshJob=await imageWork(remote);
+ assert.ok(!refreshJob.captureBackgrounds);
+ await result(remote,{...captured,id:refreshJob.id,backdrops:null});
+ const renewed=await detailImages();assert.deepEqual(renewed.backdrops,backdrops);
+ const adjusted=await call(editUrl,'POST',key,{...customization,sourceId:remote.id,capturedAt:renewed.capturedAt});
+ assert.deepEqual((await detailImages()).backdrops,backdrops);
+ await call('admin/desktop/rollout','POST',key,sendPhotos,409);
+ await rollout({...sendPhotos,capturedAt:adjusted.capturedAt,skipGrid:false,profileBackgrounds:'lock'});
+ const iconsOnly=await imageWork(b);assert.ok(iconsOnly.grid&&!iconsOnly.background);
+ await result(b,{id:iconsOnly.id,success:true,summary:'ok'});
+ const lockOnly=await imageWork(b);assert.equal(lockOnly.background.jpeg,backdrops.lock);
+ await result(b,{id:lockOnly.id,success:true,summary:'ok'});
+ await imageWork(b,204);
+ await call(captureUrl,'POST',key,{...grab,captureBackgrounds:'desktop'},204);
+ const oneImage=await imageWork(remote);
+ await result(remote,{...captured,id:oneImage.id},400);
+ await result(remote,{...captured,id:oneImage.id,grid:{...grid,icons:[]},backdrops:{desktop:backdrops.desktop}});
+ const justWallpaper=await detailImages();
+ assert.ok(justWallpaper.hasDesktop&&!justWallpaper.hasLock&&!justWallpaper.backdrops.lock);
+ await call('admin/desktop/rollout','POST',key,{...sendPhotos,capturedAt:justWallpaper.capturedAt},409);
+ await rollout({...sendPhotos,capturedAt:justWallpaper.capturedAt,profileBackgrounds:'desktop'});
+ const backgroundJob=await imageWork(b);
+ assert.equal(backgroundJob.kind,'wallpaper-desktop');
+ await result(b,{id:backgroundJob.id,success:true,summary:'ok'});
+ await call('agent/'+remote.id+'/admin-pin/software','POST',remote.token,{session:'invalid'},403);
+ console.log('PASS: immediate PIN-free capture, opt-in backgrounds, isolated summaries, revisions, partial and combined rollout');
  const studio='admin/agents/'+a.id+'/process-view',leaseId='f'.repeat(32);
  const startup={leaseId,startup:true};
  const entry={id:'a'.repeat(64),name:'Example',source:'run',enabled:true};

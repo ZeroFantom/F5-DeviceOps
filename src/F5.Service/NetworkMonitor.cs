@@ -17,8 +17,9 @@ sealed class NetworkMonitor {
     string? publicIp;
     readonly AddressCheck addressCheck=new();
 
-    // Track active interface IDs only in memory. Invalidate the previous exit
-    // immediately, even when waiting for the rate limit after a VPN switch.
+    // Change detection stays on the PC. Never send adapter IDs, tunnel addresses or
+    // gateways to the public address provider.
+    internal bool NetworkChanged {get;private set;}
     sealed class AddressCheck {
         HashSet<string>? previous;
         DateTimeOffset due=DateTimeOffset.MinValue,earliest=DateTimeOffset.MinValue;
@@ -27,22 +28,37 @@ sealed class NetworkMonitor {
             previous=current;
             if(changed)due=earliest;
             if(now<due)return false;
-            earliest=now.AddMinutes(1);
-            due=now.AddMinutes(15);
+            earliest=now.AddSeconds(5);
+            due=now.AddSeconds(60);
             return true;
         }
+        internal void Failed(DateTimeOffset now)=>due=now.AddSeconds(10);
+    }
+    static HashSet<string> RouteSignature(NetworkInterface[] interfaces){
+        var state=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var n in interfaces.Where(i=>i.OperationalStatus==OperationalStatus.Up&&i.NetworkInterfaceType!=NetworkInterfaceType.Loopback)){
+            state.Add(n.Id);
+            try{
+                var info=n.GetIPProperties();
+                foreach(var a in info.UnicastAddresses)state.Add(n.Id+"/ip/"+a.Address);
+                foreach(var a in info.GatewayAddresses)state.Add(n.Id+"/gw/"+a.Address);
+            }catch(NetworkInformationException){}
+        }
+        return state;
     }
     internal static void AddressCheckSelfTest(){
         var check=new AddressCheck();var t=DateTimeOffset.UnixEpoch;
-        if(!check.ShouldQuery(["lan"],t,out _)||
-            check.ShouldQuery(["lan","tunnel"],t.AddSeconds(10),out var changed)||!changed||
-            check.ShouldQuery(["lan"],t.AddSeconds(20),out _)||
-            !check.ShouldQuery(["lan"],t.AddMinutes(1),out _)||
-            check.ShouldQuery(["lan"],t.AddMinutes(14),out _)||
-            !check.ShouldQuery(["lan"],t.AddMinutes(16),out _)||
-            !check.ShouldQuery(["tunnel","lan"],t.AddMinutes(18),out _)||
-            check.ShouldQuery(["lan","tunnel"],t.AddMinutes(20),out _))
-            throw new Exception("Public IP refresh timing");
+        if(!check.ShouldQuery(["lan/ip/1"],t,out _)||
+            check.ShouldQuery(["lan/ip/2"],t.AddSeconds(1),out var changed)||!changed||
+            !check.ShouldQuery(["lan/ip/2"],t.AddSeconds(5),out _)||
+            !check.ShouldQuery(["lan/ip/2","vpn"],t.AddSeconds(10),out changed)||!changed||
+            check.ShouldQuery(["vpn","lan/ip/2"],t.AddSeconds(69),out changed)||changed||
+            !check.ShouldQuery(["vpn","lan/ip/2"],t.AddSeconds(70),out _))
+            throw new Exception("Address change, throttling or public refresh");
+        check.Failed(t.AddSeconds(71));
+        if(check.ShouldQuery(["vpn","lan/ip/2"],t.AddSeconds(80),out _)||
+            !check.ShouldQuery(["vpn","lan/ip/2"],t.AddSeconds(81),out _))throw new Exception("IP lookup retry");
+        Console.WriteLine("PASS: DHCP renewal, tunnel change, public address refresh and retry");
     }
     static NetworkTools? RunningTools(NetworkInterface[] interfaces){
         if(!OperatingSystem.IsWindows())return null;
@@ -141,9 +157,8 @@ sealed class NetworkMonitor {
         Dictionary<int,(long Rx,long Tx)> counts;double elapsed;bool applicationMeasured;
         lock(gate){var sampled=Stopwatch.GetTimestamp();counts=appBytes;appBytes=new();elapsed=Stopwatch.GetElapsedTime(appLast,sampled).TotalSeconds;applicationMeasured=traceReady&&appLast>=traceStarted&&elapsed>=1&&elapsed<=120;appLast=sampled;}
         var apps=applicationMeasured?counts.GroupBy(x=>AppName(x.Key),StringComparer.OrdinalIgnoreCase).Select(g=>new NetworkApplication(g.Key,Rate(g.Sum(x=>x.Value.Rx),elapsed),Rate(g.Sum(x=>x.Value.Tx),elapsed),Routing(g.Key))).OrderByDescending(a=>a.DownloadMbps+a.UploadMbps).Take(30).ToArray():[];
-        var connected=interfaces.Where(n=>n.OperationalStatus==OperationalStatus.Up&&n.NetworkInterfaceType!=NetworkInterfaceType.Loopback)
-            .Select(n=>n.Id).ToHashSet(StringComparer.Ordinal);
-        bool query=addressCheck.ShouldQuery(connected,DateTimeOffset.UtcNow,out var changed);
+        bool query=addressCheck.ShouldQuery(RouteSignature(interfaces),DateTimeOffset.UtcNow,out var changed);
+        NetworkChanged=changed;
         bool enabled=!string.Equals(Environment.GetEnvironmentVariable("F5_NETWORK_PUBLIC_IP"),"false",StringComparison.OrdinalIgnoreCase);
         if(changed||query||!enabled)publicIp=null;
         if(query&&enabled){
@@ -154,6 +169,7 @@ sealed class NetworkMonitor {
                     if(IPAddress.TryParse(value?.ip,out var ip)&&!IPAddress.IsLoopback(ip))publicIp=ip.ToString();
                 }
             }catch(Exception) when(!ct.IsCancellationRequested){}
+            if(publicIp==null)addressCheck.Failed(DateTimeOffset.UtcNow);
         }
         return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,applicationMeasured?"estimated":"unavailable",publicIp,valid?rx:null,valid?tx:null,valid?seconds:null,TraceState:traceState,Tools:RunningTools(interfaces));
     }

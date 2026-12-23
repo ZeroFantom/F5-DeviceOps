@@ -19,44 +19,59 @@ internal sealed class GuestModel {
     static string ProfileKey(GuestProfile p)=>p.Gaming?"gaming":p.Model==AiResourceProfiles.Balanced.Model?"balanced":p.Model!=Name?"enhanced":p.Name=="Economy"?"economy":"standard";
     internal bool Prepared=>prepared;
     internal bool MayBeLoaded=>mayBeLoaded;
-    static string? Cli(){var p=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".lmstudio","bin","lms.exe");return File.Exists(p)?p:null;}
-    static async Task<string> Run(string exe,string[] args,TimeSpan timeout,CancellationToken ct){
+    volatile string? setupStage;
+    internal string? SetupStage=>setupStage;
+    static string? Cli()=>LocalModelSetup.Cli();
+    static async Task<string> Run(string exe,string[] args,TimeSpan timeout,CancellationToken ct,bool bootstrap=false){
         ct.ThrowIfCancellationRequested();
         var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var a in args)info.ArgumentList.Add(a);
         ct.ThrowIfCancellationRequested();
+        if(bootstrap){
+            info.WorkingDirectory=Path.GetDirectoryName(exe)!;
+            info.Environment["LMS_BOOTSTRAP_INSTALL_SH"]="1";
+            info.Environment["LMS_NO_MODIFY_PATH"]="1";
+        }
         using var p=Process.Start(info)??throw new IOException("Не удалось запустить локальный инструмент.");p.StandardInput.Close();
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(timeout);
         var output=p.StandardOutput.ReadToEndAsync(limit.Token);var errors=p.StandardError.ReadToEndAsync(limit.Token);
         try{await p.WaitForExitAsync(limit.Token);var result=await output;await errors;if(p.ExitCode!=0)throw new IOException("Локальная операция завершилась с ошибкой "+p.ExitCode);return result;}
         catch{try{if(!p.HasExited)p.Kill(true);}catch{}throw;}
     }
-    static Task<string> Lms(string[] args,TimeSpan timeout,CancellationToken ct)=>Run(Cli()??throw new IOException("LM Studio CLI не обнаружен. Требуется первый запуск LM Studio."),args,timeout,ct);
+    static Task<string> Lms(string[] args,TimeSpan timeout,CancellationToken ct)=>Run(Cli()??throw new IOException("CLI LM Studio ещё не установлен."),args,timeout,ct);
     public async Task Prepare(Action<string> status,CancellationToken ct){
         await gate.WaitAsync(ct);try{
             if(prepared&&Cli()!=null)return;
             prepared=false;
-            if(Cli()==null){
-                var local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                var app=Path.Combine(local,"Programs","LM Studio","LM Studio.exe");
-                if(!File.Exists(app)){
-                    status("Установка LM Studio…");
-                    var winget=Path.Combine(local,"Microsoft","WindowsApps","winget.exe");
-                    if(!File.Exists(winget))throw new IOException("WinGet недоступен. Сообщите администратору.");
-                    try{
-                        await Run(winget,["install","--id","ElementLabs.LMStudio","--exact","--source","winget","--scope","user","--silent","--disable-interactivity","--accept-package-agreements","--accept-source-agreements"],TimeSpan.FromMinutes(20),ct);
-                    }catch(IOException) when(File.Exists(app)||Cli()!=null){ /* Existing installation, first run pending. */ }
-                }
-                if(Cli()==null&&File.Exists(app)){
-                    ct.ThrowIfCancellationRequested();
-                    status("Первый запуск LM Studio…");
-                    using var launch=Process.Start(new ProcessStartInfo(app){UseShellExecute=true,WindowStyle=ProcessWindowStyle.Minimized});
-                    for(var i=0;i<30&&Cli()==null;i++)await Task.Delay(1000,ct);
-                }
+            void Stage(string stage){
+                setupStage=stage;
+                status(stage switch{
+                    "installing"=>"Устанавливаем LM Studio в фоновом режиме…",
+                    "starting"=>"Запускаем локальный движок…",
+                    "model"=>"Загружаем базовую модель…",
+                    _=>"Проверяем локальную модель…"
+                });
             }
-            status("Проверка локальной модели…");var models=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
-            if(!models.Contains(Name,StringComparison.OrdinalIgnoreCase)){status("Загрузка модели · около 1 ГБ…");await Lms(["get",Download,"--gguf"],TimeSpan.FromMinutes(40),ct);}
-            prepared=true;status("Модель на диске · не загружена");
-        }finally{gate.Release();}
+            Stage("checking");
+            var install=Cli()==null;
+            if(install){
+                await LocalModelSetup.Install(Stage,(exe,token)=>Run(exe,["bootstrap"],TimeSpan.FromMinutes(3),token,true),ct);
+                await Lms(["daemon","up"],TimeSpan.FromSeconds(60),ct);
+            }
+            Stage("checking");
+            var models=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
+            if(!models.Contains(Name,StringComparison.OrdinalIgnoreCase)){
+                Stage("model");
+                await Lms(["get",Download,"--gguf"],TimeSpan.FromMinutes(40),ct);
+                var updated=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
+                if(!updated.Contains(Name,StringComparison.OrdinalIgnoreCase))throw new IOException("Не удалось подтвердить модель на диске.");
+            }
+            prepared=true;setupStage=null;status("Модель готова к первому запросу");
+        }catch(OperationCanceledException) when(ct.IsCancellationRequested){setupStage=null;throw;}
+        catch(InsufficientMemoryException){setupStage="storage";throw;}
+        catch(UnauthorizedAccessException){setupStage="permissions";throw;}
+        catch(InvalidDataException){setupStage="invalid-package";throw;}
+        catch{setupStage=setupStage=="model"?"model-failed":setupStage=="installing"?"download-failed":"setup-failed";throw;}
+        finally{gate.Release();}
     }
     async Task<bool> Loaded(CancellationToken ct){
         var data=await Lms(["ps","--json"],TimeSpan.FromSeconds(20),ct);using var doc=JsonDocument.Parse(data);
@@ -68,7 +83,7 @@ internal sealed class GuestModel {
         JsonValueKind.Object=>element.EnumerateObject().Any(x=>HasIdentifier(x.Value)),
         _=>false};
     internal async Task<AiRuntime> Observe(bool enabled,bool busy,CancellationToken ct){
-        AiRuntime Report(string state,string? profile=null,string? issue=null){lock(metricsGate)return new(DateTimeOffset.UtcNow,state,profile,lastInference,recent.ToArray(),preparationReport,issue);}
+        AiRuntime Report(string state,string? profile=null,string? issue=null){lock(metricsGate)return new(DateTimeOffset.UtcNow,state,profile,lastInference,recent.ToArray(),preparationReport,issue,enabled?setupStage:null);}
         if(busy||!await gate.WaitAsync(0,ct))return Report("busy");
         try{
             if(!enabled&&!mayBeLoaded)return Report("disabled");
@@ -157,6 +172,7 @@ internal sealed class GuestModel {
         finally{gate.Release();}
     }
     internal static void AdaptiveSelfTest(){
+        LocalModelSetup.SelfTest().GetAwaiter().GetResult();
         ModelCacheReceiver.SelfTest().GetAwaiter().GetResult();
         using var balanced=JsonDocument.Parse("""[{"modelKey":"qwen2.5-3b-instruct","path":"Qwen/Qwen2.5-3B-Instruct-GGUF/qwen2.5-3b-instruct-q4_k_m.gguf"}]""");
         if(FindModelKey(balanced.RootElement,AiResourceProfiles.Balanced.Model)!="qwen2.5-3b-instruct"||FindEnhancedKey(balanced.RootElement)!=null||DownloadFor(GuestProfile.Game)!=null)throw new Exception("Balanced model catalog failed");

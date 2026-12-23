@@ -133,7 +133,7 @@ internal static class DesktopContentTransfer {
         }
     }
     // Inputs are the top-level shortcut names supplied by Explorer. Never enumerate subdirectories.
-    internal static (DesktopGrid Grid,DesktopContent Links) Capture(DesktopGrid grid){
+    internal static (DesktopGrid Grid,DesktopContent Links) Capture(DesktopGrid grid,bool allowEmpty=false){
         int available=1024*1024;
         var entries=new List<DesktopContentEntry>();
         var icons=new List<DesktopIcon>();
@@ -173,7 +173,7 @@ internal static class DesktopContentTransfer {
                 if(available>0&&ReadIcon(location,iconFallback) is {} image&&image.Length<=available){png=image;available-=image.Length;}
                 icons.Add(icon with{OriginalTarget=target,OriginalIconPng=png});
             }
-            if(icons.Count==0)throw new DesktopReadError("Не нашлось доступных ярлыков .lnk или .url. Проверьте показ значков в Проводнике.");
+            if(icons.Count==0&&!allowEmpty)throw new DesktopReadError("Не нашлось доступных ярлыков .lnk или .url. Проверьте показ значков в Проводнике.");
             return(grid with{Icons=icons.ToArray(),Programs=DesktopPrograms.Collect()},new(entries.ToArray()));
         }finally{Release(shell);}
     }

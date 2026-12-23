@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using F5.Shared;
 sealed partial class NetworkTrafficStore(ClubAnalytics analytics) {
+    internal Action? AddressesChanged {get;init;}
     internal DependencyDiagnostics? Diagnostics {get;set;}
     readonly object gate=new();
     readonly Dictionary<string,Entry> latest=new(StringComparer.Ordinal);
@@ -73,6 +74,10 @@ sealed partial class NetworkTrafficStore(ClubAnalytics analytics) {
             sample=ConfirmWarp(sample);
             analytics.Network(id,sample,new(now,sample.DownloadMbps,sample.UploadMbps));
             latest[id]=new(now,source is {IsIPv4MappedToIPv6:true}?source.MapToIPv4().ToString():source?.ToString(),sample with{Applications=sample.Applications.Select(a=>a with{Routing=NetworkRouting.IsTool(a.Name)}).ToArray()});
+            var current=latest[id];
+            if(!Fresh(before,now)||before!.ObservedIp!=current.ObservedIp||before.Sample.PublicIp!=sample.PublicIp||
+                !before.Sample.LocalIps.SequenceEqual(sample.LocalIps)||before.Vpn!=current.Vpn||before.Sample.Tools!=sample.Tools)
+                AddressesChanged?.Invoke();
             if(sample.PublicIp is {} ip&&!string.Equals(Environment.GetEnvironmentVariable("F5_NETWORK_GEO"),"false",StringComparison.OrdinalIgnoreCase)&&(!geo.TryGetValue(ip,out var g)||!g.Fresh(now))&&resolving.Count<8&&resolving.Add(ip))_ = Resolve(ip);
             return true;
         }
@@ -143,6 +148,7 @@ sealed partial class NetworkTrafficStore(ClubAnalytics analytics) {
                 if(geo.Count>=1024&&!geo.ContainsKey(ip))geo.Remove(geo.OrderBy(x=>x.Value.At).First().Key);
                 geo[ip]=location??new(DateTimeOffset.UtcNow);
                 resolving.Remove(ip);
+                if(location?.Code!=null)AddressesChanged?.Invoke();
             }
         }
     }

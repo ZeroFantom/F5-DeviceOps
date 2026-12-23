@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.31",
-    "description": "REST API 1.1.31: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.32",
+    "description": "REST API 1.1.32: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -4115,6 +4115,55 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/service/{id}/ssh-observation": {
+      "post": {
+        "summary": "Свежее наблюдение SSH после смены адреса или ручной проверки",
+        "responses": {
+          "204": {
+            "description": "Принято"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "401": {
+            "description": "Нет доступа"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          },
+          "403": {
+            "description": "Нужна прямая связь с сервером клуба"
+          }
+        },
+        "description": "Только Service по локальному HTTPS в клубе станции. IP берётся из соединения. Отчёт не заменяет закреплённый ключ и не запускает вход.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StationPreparationReport"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/service/{id}/network-traffic": {
@@ -11106,7 +11155,7 @@
     "/api/v1/admin/desktop/layouts": {
       "get": {
         "summary": "Профили рабочего стола",
-        "description": "Без параметров возвращает список эталонов с координатами ярлыков. Параметр detail ограничивает выборку одним эталоном и добавляет значки, пути и каталог программ grid.programs для выбора цели. Снимки экрана не собираются.",
+        "description": "Список эталонов и заданий. Параметр detail возвращает один эталон со значками, путями, каталогом программ и сохранёнными изображениями персонализации Windows.",
         "security": [
           {
             "bearerAuth": []
@@ -11148,6 +11197,36 @@
                           },
                           "grid": {
                             "type": "object"
+                          },
+                          "hasDesktop": {
+                            "type": "boolean"
+                          },
+                          "hasLock": {
+                            "type": "boolean"
+                          },
+                          "backdrops": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "desktop": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "contentEncoding": "base64",
+                                "description": "JPEG до 1280 КиБ, до 3840 × 2160."
+                              },
+                              "lock": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "contentEncoding": "base64",
+                                "description": "JPEG до 1280 КиБ, до 3840 × 2160."
+                              }
+                            }
                           }
                         }
                       }
@@ -11188,18 +11267,13 @@
                           "expiresAt": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
                           }
                         }
                       }
-                    },
-                    "offlineReady": {
-                      "type": "array",
-                      "uniqueItems": true,
-                      "items": {
-                        "type": "string",
-                        "pattern": "^[a-fA-F0-9]{32}$"
-                      },
-                      "description": "Только без detail. Отключённые ПК своего клуба, чей последний отчёт Agent подтвердил текущую версию, stationTools и remoteCommands. Занятость проверяйте отдельно по tasks."
                     }
                   }
                 }
@@ -11230,7 +11304,7 @@
     "/api/v1/admin/desktop/capture": {
       "post": {
         "summary": "Снять профиль рабочего стола",
-        "description": "Получить сетку ярлыков доступной станции с актуальным агентом. Папки и файлы рабочего стола не переносятся.",
+        "description": "Немедленно запросить ярлыки и выбранные изображения персонализации. Для изображений требуется confirm=true. Режим обновления метаданных сохраняет прежние изображения.",
         "security": [
           {
             "bearerAuth": []
@@ -11264,11 +11338,24 @@
                   },
                   "confirm": {
                     "type": "boolean"
+                  },
+                  "captureBackgrounds": {
+                    "type": "string",
+                    "enum": [
+                      "desktop",
+                      "lock",
+                      "both"
+                    ]
                   }
                 },
                 "required": [
                   "sourceId"
-                ]
+                ],
+                "dependentRequired": {
+                  "captureBackgrounds": [
+                    "confirm"
+                  ]
+                }
               }
             }
           }
@@ -11387,7 +11474,7 @@
     "/api/v1/admin/desktop/rollout": {
       "post": {
         "summary": "Развернуть рабочий стол",
-        "description": "Одна очередь для ремонта, ярлыков и обоев на выбранных ПК. Для ярлыков укажите sourceId и capturedAt. Для перемещения ненайденных ярлыков требуется repair=true. Лимит запроса 5 МиБ.",
+        "description": "Сразу отправить выбранные операции на доступные ПК. Эталон задают sourceId и capturedAt. Выберите сохранённые изображения или один свой файл. Лимит запроса 5 МиБ.",
         "security": [
           {
             "bearerAuth": []
@@ -11472,10 +11559,18 @@
                     ],
                     "additionalProperties": false
                   },
-                  "waitForAgent": {
+                  "skipGrid": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Разрешить ожидание отключённых ПК из offlineReady только для раскладки и обоев. Без ремонта. Срок очереди 20 минут. Выдача задания только при подключении подходящего Agent."
+                    "description": "Только изображения эталона без ярлыков. Укажите profileBackgrounds и исключите includeContent=true и excludeIcons."
+                  },
+                  "profileBackgrounds": {
+                    "type": "string",
+                    "enum": [
+                      "desktop",
+                      "lock",
+                      "both"
+                    ]
                   }
                 },
                 "required": [
@@ -11514,27 +11609,42 @@
                   ],
                   "excludeIcons": [
                     "sourceId"
+                  ],
+                  "profileBackgrounds": [
+                    "sourceId",
+                    "capturedAt"
                   ]
                 },
                 "if": {
                   "required": [
-                    "waitForAgent"
+                    "skipGrid"
                   ],
                   "properties": {
-                    "waitForAgent": {
+                    "skipGrid": {
                       "const": true
                     }
                   }
                 },
                 "then": {
+                  "required": [
+                    "profileBackgrounds"
+                  ],
                   "properties": {
-                    "repair": {
-                      "const": false
-                    },
-                    "quarantineMissing": {
+                    "includeContent": {
                       "const": false
                     }
+                  },
+                  "not": {
+                    "required": [
+                      "excludeIcons"
+                    ]
                   }
+                },
+                "not": {
+                  "required": [
+                    "background",
+                    "profileBackgrounds"
+                  ]
                 }
               }
             }
@@ -11726,6 +11836,18 @@
                 "1"
               ]
             }
+          },
+          {
+            "name": "backgrounds",
+            "in": "query",
+            "required": false,
+            "description": "Укажите 1, если Agent поддерживает получение изображений рабочего стола и экрана блокировки Windows.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
           }
         ],
         "responses": {
@@ -11747,7 +11869,7 @@
     "/api/v1/agent/{id}/desktop/result": {
       "post": {
         "summary": "Результат задачи рабочего стола",
-        "description": "Сетка принимается только при успешном получении эталона. Изображения экрана запрещены. Повтор результата не запускает задание заново.",
+        "description": "Сетка и выбранные обои принимаются только при успешном получении эталона. Снимки экрана запрещены. Лимит 8 МиБ.",
         "security": [
           {
             "bearerAuth": []
@@ -11802,15 +11924,28 @@
                         "type": "integer"
                       },
                       "programs": {
-                        "type": ["array", "null"],
+                        "type": [
+                          "array",
+                          "null"
+                        ],
                         "maxItems": 500,
                         "description": "Доступные программы с уникальным локальным путём. Каталог не передаётся станциям-получателям.",
                         "items": {
                           "type": "object",
-                          "required": ["name", "target"],
+                          "required": [
+                            "name",
+                            "target"
+                          ],
                           "properties": {
-                            "name": {"type": "string", "minLength": 1, "maxLength": 120},
-                            "target": {"type": "string", "maxLength": 260}
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 120
+                            },
+                            "target": {
+                              "type": "string",
+                              "maxLength": 260
+                            }
                           }
                         }
                       },
@@ -11901,6 +12036,30 @@
                     "required": [
                       "entries"
                     ]
+                  },
+                  "backdrops": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "desktop": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "contentEncoding": "base64",
+                        "description": "JPEG до 1280 КиБ, до 3840 × 2160."
+                      },
+                      "lock": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "contentEncoding": "base64",
+                        "description": "JPEG до 1280 КиБ, до 3840 × 2160."
+                      }
+                    }
                   }
                 },
                 "required": [
@@ -18334,6 +18493,32 @@
                         "expiresAt"
                       ],
                       "additionalProperties": false
+                    },
+                    "evidenceIssue": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "conflict": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "reason": {
+                          "type": "string"
+                        },
+                        "otherMachine": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "blocked": {
+                          "type": "boolean"
+                        }
+                      }
                     }
                   },
                   "required": [
@@ -24595,6 +24780,25 @@
                             "type": "null"
                           }
                         ]
+                      },
+                      "setupStage": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "installing",
+                          "starting",
+                          "checking",
+                          "model",
+                          "storage",
+                          "permissions",
+                          "invalid-package",
+                          "download-failed",
+                          "setup-failed",
+                          "model-failed",
+                          null
+                        ]
                       }
                     },
                     "required": [
@@ -30846,6 +31050,25 @@
               "loaded",
               "busy",
               "unknown"
+            ]
+          },
+          "setupStage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "installing",
+              "starting",
+              "checking",
+              "model",
+              "storage",
+              "permissions",
+              "invalid-package",
+              "download-failed",
+              "setup-failed",
+              "model-failed",
+              null
             ]
           },
           "probeIssue": {

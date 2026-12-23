@@ -42,14 +42,15 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         var restartMonitoring=RestartEventCollector.Run(cfg.Id,Path.Combine(Operations.Root,"journal"),Post,log,stoppingToken);
         var monitoring=ServiceBackgroundTasks.MonitorHardware(hardwareCollector,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
         var network=new NetworkMonitor();
-        using var publicHttp=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(4)};
+        using var publicHttp=new HttpClient(new SocketsHttpHandler{AllowAutoRedirect=false,PooledConnectionLifetime=TimeSpan.FromSeconds(4)}){Timeout=TimeSpan.FromSeconds(4)};
         var trace=network.Trace(stoppingToken);
         var keepAlive=new CabinetKeepAlive(u);
         var cabinetMonitoring=keepAlive.Run(log,stoppingToken);
 
         Task? sdkCheck=null;
         int maintenanceActive=0;
-        var networkMonitoring=ServiceBackgroundTasks.MonitorNetwork(network,publicHttp,()=>Volatile.Read(ref maintenanceActive)==0,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
+        var addressReports=new StationAddressReports(cfg.Id,Post,log,stoppingToken);
+        var networkMonitoring=ServiceBackgroundTasks.MonitorNetwork(network,publicHttp,addressReports.Updated,()=>Volatile.Read(ref maintenanceActive)==0,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
         using var softwareGate=new SemaphoreSlim(1,1);
         Task<string> RefreshSoftware()=>ServiceBackgroundTasks.RefreshSoftware(softwareGate,Post,journal,stoppingToken);
 
@@ -158,6 +159,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                             if(now-last>=2000&&Interlocked.CompareExchange(ref lastProgressWake,now,last)==last)Wake();
                         },()=>ServiceBackgroundTasks.RefreshSoftware(softwareGate,Post,journal,stoppingToken,
                             j.Kind=="update-software-scan"?j.Id:null,j.Kind=="update-software-scan"?cancel:default),cfg.Id,cancel,ZapretAllowed);
+                        if(j.Kind==MaintenanceJobs.PreparationRecheck&&result.State=="completed")
+                            await addressReports.SendRecheck();
                         if(MaintenanceJobs.NeedsAutomation(j.Kind)&&result.State=="completed"){
                             Volatile.Write(ref progress,"Обновление инвентаризации после установки");
                             try{await RefreshSoftware();}catch(Exception){journal.Add("software-failed");}
@@ -211,6 +214,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         await restartMonitoring;
         await peripheralMonitoring;
         await networkMonitoring;
+        await addressReports.Stop();
         await trace;
         await cabinetMonitoring;
         await softwareMonitoring;

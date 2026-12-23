@@ -7,7 +7,8 @@ sealed partial class NetworkTrafficStore {
         var root=Directory.CreateTempSubdirectory("f5-zapret-region-");
         try{
             var db=new Database(root.FullName);
-            var traffic=new NetworkTrafficStore(new ClubAnalytics(db));
+            int refreshes=0;
+            var traffic=new NetworkTrafficStore(new ClubAnalytics(db)){AddressesChanged=()=>refreshes++};
             var store=new Store(db){NetworkTraffic=traffic};
             store.ConfigureClub("LAB");
             var id=store.CreateBatch([new("PC-01","PC-01","LAB")])[0].Id;
@@ -29,6 +30,14 @@ sealed partial class NetworkTrafficStore {
             if(traffic.Badges(id) is not {PublicIp:address,CountryCode:null,Warp:null,Vpn:null})throw new Exception("Missing evidence reported as known");
             var otherCountry=Geo("DE") with{Country="Germany",Region="Berlin"};
             traffic.geo[address]=otherCountry;
+            var original=System.Net.IPAddress.Parse(report.ObservedIp!);
+            traffic.latest[id]=report with{At=now.AddSeconds(-10)};
+            if(!traffic.Append(id,original,report.Sample)||refreshes!=0)throw new Exception("Redundant network update");
+            traffic.latest[id]=report with{At=now.AddSeconds(-10)};
+            if(!traffic.Append(id,original,report.Sample with{LocalIps=["192.168.1.9"]})||refreshes!=1)
+                throw new Exception("Local address change did not refresh the fleet");
+            traffic.latest[id]=report;
+            Console.WriteLine("PASS: live address refresh and unchanged network sample suppression");
             if(store.ZapretAllowed(id)||store.Views().Single() is not {ZapretAllowed:false,NetworkBadges:{PublicIp:address,CountryCode:"DE",Country:"Germany",Region:"Berlin",Vpn:null}})
                 throw new Exception("Foreign country is not VPN evidence");
             StationAdapter Adapter(string name,string driver,bool connected=true)=>new(Guid.NewGuid(),name,driver,true,connected);

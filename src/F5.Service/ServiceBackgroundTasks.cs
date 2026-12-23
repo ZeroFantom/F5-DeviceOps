@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Net;
+using System.Net.NetworkInformation;
 using F5.Shared;
 using Microsoft.Extensions.Logging;
 
@@ -12,39 +13,59 @@ internal static class ServiceBackgroundTasks
     internal static async Task MonitorHardware(HardwareMonitor hardwareCollector,Func<bool> connected,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,ILogger log,CancellationToken stoppingToken){try{await Task.Delay(TimeSpan.FromSeconds(Random.Shared.Next(5,31)),stoppingToken);}catch(OperationCanceledException){return;}while(!stoppingToken.IsCancellationRequested){try{if(connected()){var sample=await hardwareCollector.Collect(stoppingToken,false);using var result=await Post("hardware",sample);if(result.StatusCode!=HttpStatusCode.TooManyRequests)result.EnsureSuccessStatusCode();}}catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}catch(Exception e){journal.Add("hardware-failed");log.LogWarning("Hardware monitoring: {ExceptionType}",e.GetType().Name);}try{await Task.Delay(TimeSpan.FromSeconds(60),stoppingToken);}catch(OperationCanceledException){break;}}}
 
     /// <summary>Собирает сетевые измерения и отправляет их при действующем соединении.</summary>
-    internal static async Task MonitorNetwork(NetworkMonitor network,HttpClient publicHttp,Func<bool> idle,Func<bool> connected,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,ILogger log,CancellationToken stoppingToken){
+    internal static async Task MonitorNetwork(NetworkMonitor network,HttpClient publicHttp,Action<string[]> reportAddress,Func<bool> idle,Func<bool> connected,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,ILogger log,CancellationToken stoppingToken){
         StationNetworkControl? control=null;
-        while(!stoppingToken.IsCancellationRequested){
-            try{
-                control??=new();
-                await control.Recover(stoppingToken);
-                await Task.Delay(TimeSpan.FromSeconds(10),stoppingToken);
-                await control.Recover(stoppingToken);
-                if(!connected())continue;
-                var sample=await network.Collect(publicHttp,stoppingToken);
-                try{sample=sample with{StationNetwork=await control.Read(stoppingToken)};}
-                catch(Exception e) when(!stoppingToken.IsCancellationRequested){log.LogWarning("Adapter inventory: {Error}",e.GetType().Name);}
-                using var result=await Post("network-traffic",sample);
-                if(result.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.TooManyRequests)continue;
-                result.EnsureSuccessStatusCode();
-                control.ConfirmConnection(sample.StationNetwork?.Result);
-                if(idle()&&result.StatusCode==HttpStatusCode.OK&&await result.Content.ReadFromJsonAsync<NetworkCommand>(cancellationToken:stoppingToken) is {} cmd)
-                {
-                    // Heartbeats release the updater gate between polls. Own it for the
-                    // complete mutation instead of sampling another task's lock state.
-                    FileStream gate;
-                    try{gate=new(Path.Combine(Operations.Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
-                    catch(IOException){continue;} // Server redelivers until the request expires.
-                    using(gate){
-                        if(idle()&&connected())await control.Apply(cmd,stoppingToken);
-                    }
-                }
-            }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
-            catch(Exception e){
-                journal.Add("network-monitor-failed");log.LogWarning("Network monitoring: {ExceptionType}",e.GetType().Name);
-                await Task.Delay(5000,stoppingToken);
-            }
+        using var addressChanged=new SemaphoreSlim(0,1);
+        void OnChange(object? sender,EventArgs args){
+            try{addressChanged.Release();}catch(SemaphoreFullException){}catch(ObjectDisposedException){}
         }
+        long nextPost=0;
+        bool first=true,watching=false;
+        try{
+            try{NetworkChange.NetworkAddressChanged+=OnChange;watching=true;}
+            catch(Exception e) when(e is NetworkInformationException or PlatformNotSupportedException){/* Periodic sampling still works. */}
+            while(!stoppingToken.IsCancellationRequested){
+                try{
+                    control??=new();
+                    await control.Recover(stoppingToken);
+                    await addressChanged.WaitAsync(TimeSpan.FromSeconds(first?2:10),stoppingToken);
+                    // The server admits one traffic sample every five seconds. Coalesce
+                    // address notifications without dropping the latest route change.
+                    var wait=nextPost-Environment.TickCount64;
+                    if(wait>0)await Task.Delay((int)wait,stoppingToken);
+                    addressChanged.Wait(0);
+                    await control.Recover(stoppingToken);
+                    if(!connected())continue;
+                    var sample=await network.Collect(publicHttp,stoppingToken);
+                    // Never put a slow PowerShell adapter inventory ahead of a new IP.
+                    if(network.NetworkChanged||first)control.Invalidate();
+                    else try{sample=sample with{StationNetwork=await control.Read(stoppingToken)};}
+                    catch(Exception e) when(!stoppingToken.IsCancellationRequested){log.LogWarning("Adapter inventory: {Error}",e.GetType().Name);}
+                    first=false;
+                    using var result=await Post("network-traffic",sample);
+                    nextPost=Environment.TickCount64+5100;
+                    if(result.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.TooManyRequests)continue;
+                    result.EnsureSuccessStatusCode();
+                    reportAddress(sample.LocalIps);
+                    control.ConfirmConnection(sample.StationNetwork?.Result);
+                    if(idle()&&result.StatusCode==HttpStatusCode.OK&&await result.Content.ReadFromJsonAsync<NetworkCommand>(cancellationToken:stoppingToken) is {} cmd)
+                    {
+                        // Heartbeats release the updater gate between polls. Own it for the
+                        // complete mutation instead of sampling another task's lock state.
+                        FileStream gate;
+                        try{gate=new(Path.Combine(Operations.Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
+                        catch(IOException){continue;} // Server redelivers until the request expires.
+                        using(gate){
+                            if(idle()&&connected())await control.Apply(cmd,stoppingToken);
+                        }
+                    }
+                }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
+                catch(Exception e){
+                    journal.Add("network-monitor-failed");log.LogWarning("Network monitoring: {ExceptionType}",e.GetType().Name);
+                    await Task.Delay(5000,stoppingToken);
+                }
+            }
+        }finally{if(watching)NetworkChange.NetworkAddressChanged-=OnChange;}
     }
 
     /// <summary>Последовательно собирает и отправляет инвентаризацию ПО, освобождая общий семафор при ошибке.</summary>

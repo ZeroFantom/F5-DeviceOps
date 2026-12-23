@@ -6,12 +6,12 @@ import {linuxLighting,linuxMode} from './LinuxStation';
 
 export interface PolicyStation extends Station {
  policyBrowsers?:string[];policyRgbReady?:boolean;
- remoteCommands?:boolean;adminPinConfigured?:boolean;adminPinReady?:boolean;stationToolsReady?:boolean;
+ remoteCommands?:boolean;stationToolsReady?:boolean;
  snapshot?:{agentVersion?:string;maintenanceAllowed?:boolean}|null;
  jobs:{id:string;state:string;cancelRequested?:boolean;result?:string}[];
  browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]|null;
 }
-export type Layouts=DesktopData&{offlineReady?:string[]};
+export type Layouts=DesktopData;
 export type Plan={id:string;planId:string;created:string;steps:{kind:string;color?:string|null;state:string;jobId?:string|null}[]};
 export type Receipt={id:string;planId?:string|null;status:string};
 export type ActionReport={names:string[];action:string;ok:boolean;message:string};
@@ -30,7 +30,6 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
  const updates=browsers.flatMap(([key])=>modes[key]==='skip'?[]:[{key,state:modes[key]}]);
  const hasLights=lights.pc.enabled||lights.mouse.enabled;
  const deskBusy=new Set(layouts?.tasks.filter(t=>ongoing(t.state)).map(t=>t.agentId));
- const offline=new Set(layouts?.offlineReady);
  const pending=new Set(plans.filter(active).map(p=>p.id));
  const recipients=targets.map(p=>{
   const notes:string[]=[];
@@ -46,16 +45,17 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
   if(color&&(!p.policyRgbReady||linux&&!linuxLighting(p))){
    color=false;notes.push('Нет совместимого агента или разрешения на подсветку');
   }
-  let layout=!linux&&!!desk.sourceId&&desk.sourceId!==p.id,wall=!linux&&!!desk.image;
-  if(desk.sourceId===p.id)notes.push('Эталон · сетку пропускаем');
+  const useSource=!linux&&!!desk.sourceId&&desk.sourceId!==p.id;
+  let layout=useSource&&!desk.skipGrid,wall=!linux&&!!desk.image||useSource&&!!desk.profileBackgrounds;
+  if(desk.sourceId===p.id)notes.push('Эталон · свои настройки пропускаем');
   if(layout||wall){
    const reason=deskBusy.has(p.id)?'Рабочий стол занят':
-    !p.online?(offline.has(p.id)?'':'Нет подтверждённого доступа к рабочему столу'):
+    !p.online?'ПК вне сети · рабочий стол пропущен':
     p.snapshot?.agentVersion!==document.documentElement.dataset.release?'Для рабочего стола обновите агент':
-    !p.stationToolsReady||!(p.remoteCommands||p.adminPinConfigured&&p.adminPinReady)?'Рабочий стол недоступен':'';
+    !p.stationToolsReady||!p.remoteCommands?'Рабочий стол недоступен':'';
    if(reason){layout=false;wall=false;notes.push(reason);}
   }
-  const waits=(browser&&!p.serviceOnline)||((color||layout||wall)&&!p.online);
+  const waits=(browser&&!p.serviceOnline)||(color&&!p.online);
   if(waits)notes.push('После подключения');
   if((browser||color)&&p.jobs.some(j=>ongoing(j.state)))notes.push('После текущего задания');
   if(browser&&p.browserModes?.some(b=>b.override&&updates.some(u=>u.key===b.key)))notes.push('Личные исключения сохранятся');
@@ -71,7 +71,8 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
  }
  if(lights.pc.enabled)summary.push({title:'Подсветка платы',detail:lights.pc.value,hex:lights.pc.value,count:count('color')});
  if(lights.mouse.enabled)summary.push({title:'Подсветка мыши',detail:lights.mouse.value,hex:lights.mouse.value,count:count('color')});
- if(source)summary.push({title:desk.content?'Ярлыки и сетка':'Только сетка',detail:source.sourceName,count:count('layout')});
+ if(source&&!desk.skipGrid)summary.push({title:desk.content?'Ярлыки и сетка':'Только сетка',detail:source.sourceName,count:count('layout')});
+ if(source&&desk.profileBackgrounds)summary.push({title:'Фоны из эталона',detail:source.sourceName+' · '+({desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'})[desk.profileBackgrounds],count:count('wall')});
  if(desk.image)summary.push({title:'Обои',detail:desk.file+' · '+({desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'})[desk.screen],count:count('wall')});
  return {recipients,summary,count:count('send'),updates,desk,lights,sourcePc};
 }
@@ -111,12 +112,14 @@ export async function submitReview(review:Review,session:Session,report:(row:Act
  }
  // The reference PC may get wallpaper, but must never receive its own shortcut layout.
  for(const layout of [true,false]){
-  const action=layout?(desk.image?'Рабочий стол и обои':'Рабочий стол'):'Обои';
+  const action=layout?(desk.image||desk.profileBackgrounds?'Рабочий стол и обои':'Рабочий стол'):'Обои';
   await batches(action,recipients.filter(r=>r.layout===layout&&(r.wall||r.layout)),async list=>{
-   await writeAdmin('/desktop/rollout',session,{confirm:true,waitForAgent:true,agentIds:list.map(p=>p.id),
-    ...(layout?{sourceId:desk.sourceId,capturedAt:desk.capturedAt,includeContent:desk.content}:{}),
+   await writeAdmin('/desktop/rollout',session,{confirm:true,agentIds:list.map(p=>p.id),
+    ...(layout||desk.profileBackgrounds?{sourceId:desk.sourceId,capturedAt:desk.capturedAt}:{}),
+    ...(layout?{includeContent:desk.content}:{}),
+    ...(desk.profileBackgrounds?{profileBackgrounds:desk.profileBackgrounds,skipGrid:!layout}:{}),
     ...(desk.image?{background:{jpeg:desk.image,target:desk.screen}}:{})});
-   report({names:list.map(p=>p.name),action,ok:true,message:'В очереди'});
+   report({names:list.map(p=>p.name),action,ok:true,message:'Отправлено'});
   });
  }
 }

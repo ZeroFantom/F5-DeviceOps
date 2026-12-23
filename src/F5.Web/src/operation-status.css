@@ -1,0 +1,33 @@
+/* State remains legible with motion and colour turned off. */
+.desk-progress{position:relative}
+.desk-progress::after{content:"";position:absolute;bottom:-1px;left:0;height:2px;border-radius:4px;background:var(--accent);width:33.33%}
+.desk-progress[data-step="1"]::after{width:66.66%}
+.desk-progress[data-step="2"]::after{width:100%}
+.desk-progress span[data-past=true] b{color:var(--good);background:#39debb14}
+.desk-results,.desk-status,.ai-runtime,.care-key{display:flex;align-items:center;gap:8px;min-width:0;font-size:13px}
+.desk-results{flex-wrap:wrap;column-gap:18px;color:var(--muted)}
+.desk-results strong{color:var(--fg)}
+.desk-status,.ai-runtime{display:inline-flex;font-weight:550;line-height:1.45;overflow-wrap:anywhere}
+.ai-runtime{max-width:min(100%,42ch);padding:7px 11px;background:var(--inset);border:1px solid var(--line);border-radius:11px;color:var(--muted)}
+.desk-status::before,.ai-runtime::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
+.desk-status[data-state=queued],.desk-status[data-state=delivered],.ai-runtime[data-state=pending]{color:var(--accent)}
+.desk-status[data-state=completed],.ai-runtime[data-state=loaded]{color:var(--good)}
+.desk-status[data-state=expired],.desk-status[data-state=failed],.desk-warning,.ai-runtime[data-state=warning],.station-ssh[data-state=conflict] strong{color:#ffbd83}
+.station-ssh[data-state=conflict]{border-color:#e9a15555;background:#ffc78508}
+.ssh-pin{display:block;color:var(--accent);font:13px/1.5 Consolas,monospace;overflow-wrap:anywhere}
+.care-key{color:#e2d6ff;font-weight:600}
+.care-key kbd{font:inherit;border:1px solid #756798;border-bottom-width:3px;padding:3px 9px;border-radius:6px;background:#b9a2ff18}
+@media (prefers-reduced-motion:no-preference){
+ .desk-photos button,.desk-photos i,.desk-photo-source button,.ui-tabs button,.desk-modes button{transition:background-color .17s,border-color .17s,color .17s,box-shadow .17s}
+ .desk-photos button[aria-pressed=true] i svg,.desk-progress [aria-current] b,.fleet-select[aria-pressed=true] svg{animation:f5-selection .23s ease-out}
+ .desk-progress::after{transition:width .24s cubic-bezier(.22,.7,.25,1)}
+ .desk-photos,.desk-overview,.desk-results,.desk-capture,.ai-runtime,.ui-tab-panel:not([hidden]){animation:f5-enter .18s ease-out}
+ .desk-photos button canvas{transition:opacity .2s}
+ .desk-photos button[aria-pressed=false]:not(:hover) canvas{opacity:.7}
+ .desk-status:is([data-state=queued],[data-state=delivered])::before,.ai-runtime[data-state=pending]::before{animation:f5-sending 1.5s ease-out infinite}
+ .desk-next button svg{transition:translate .18s ease-out}
+ .desk-next button:hover:enabled svg{translate:3px}
+ @keyframes f5-selection{0%{scale:.82}70%{scale:1.06}100%{scale:1}}
+ @keyframes f5-enter{from{opacity:.55}to{opacity:1}}
+ @keyframes f5-sending{0%,100%{box-shadow:0 0 0 0 #b9a2ff00}50%{box-shadow:0 0 0 4px #b9a2ff24}}
+}

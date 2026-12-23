@@ -7,12 +7,10 @@ namespace F5.AgentInternal;
 internal sealed class DesktopShell:IDisposable {
     [StructLayout(LayoutKind.Sequential)] struct Point {public int X,Y;public Point(int x,int y){X=x;Y=y;}}
     [StructLayout(LayoutKind.Sequential)] struct Rect {public int Left,Top,Right,Bottom;}
-    [StructLayout(LayoutKind.Sequential)] struct LastInput {public uint Size,Time;}
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out Rect r);
     [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h,ref Point p);
     [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action,uint param,out Rect rect,uint flags);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
-    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
     [DllImport("shell32.dll",ExactSpelling=true)] static extern int SHCreateItemWithParent(IntPtr parent,IntPtr folder,IntPtr child,ref Guid iid,out IntPtr item);
     [ComImport,Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface ShellItem {
@@ -63,11 +61,8 @@ internal sealed class DesktopShell:IDisposable {
     static void Check(int hr)=>Marshal.ThrowExceptionForHR(hr);
     T Own<T>(T obj) where T:class {com.Add(obj);return obj;}
     static object Obj(IntPtr p){if(p==IntPtr.Zero)throw new IOException("Explorer interface missing.");try{return Marshal.GetObjectForIUnknown(p);}finally{Marshal.Release(p);}}
-    internal static bool Idle()=>CommandReady()&&!GuestResources.GameRunning();
-    internal static bool CommandReady(){
-        var i=new LastInput{Size=(uint)Marshal.SizeOf<LastInput>()};
-        return GetLastInputInfo(ref i)&&Automation.Program.DesktopReady();
-    }
+    internal static bool ReadyWithoutGame()=>CommandReady()&&!GuestResources.GameRunning();
+    internal static bool CommandReady()=>Automation.Program.DesktopReady();
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
     internal static bool Available=>GetShellWindow()!=IntPtr.Zero;
 
