@@ -1993,7 +1993,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('shutdown.exe',exact=False).wait_for()
             page.get_by_text('BugCheck: 0x00000116',exact=True).wait_for()
             page.get_by_text('Код PnP: 10',exact=True).wait_for()
-            page.get_by_text('Правый аудиоканал · Требуется проверка',exact=True).wait_for()
+            page.get_by_text('Правый аудиоканал · Сигнал не слышен или звучит неверно',exact=True).wait_for()
             page.get_by_text('fixture',exact=True).wait_for()
             page.get_by_text('Код причины 0x50001',exact=True).wait_for()
             page.get_by_text('fixture.exe · PID 4212',exact=True).wait_for()
@@ -2059,7 +2059,8 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.monitor-vs')).not_to_contain_text('i7-14700KF')
             expect(page.locator('.monitor-vs')).to_contain_text('4070 Ti SUPER')
             page.get_by_role('button',name='Назад',exact=True).click()
-            fixtures['admin/agents']=[station]
+            connected={'at':now,'devices':[{'kind':k,'since':now,'connected':True} for k in ('mouse','keyboard','monitor','headset')]}
+            fixtures['admin/agents']=[{**station,'serviceOnline':True,'peripheralLinks':connected}]
             fixtures['admin/agents/'+pcid+'/hardware']=reference_hardware
             fixtures['admin/analytics']['games']=[]
             nav.get_by_role('link',name='Проблемы и логи',exact=True).click()
@@ -2067,6 +2068,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('heading',name='Что проверить').wait_for()
             page.get_by_role('button',name='Оборудование и графики',exact=True).click()
             page.get_by_role('button',name='Периферия',exact=True).click()
+            live_links=page.get_by_role('region',name='Подключение устройств')
+            expect(live_links.locator('.link-status[data-state="online"]')).to_have_count(4)
+            expect(live_links.locator('.link-status').filter(has_text='Наушники')).to_contain_text('Подключено')
+            expect(live_links).to_contain_text('Слышимость проверяется отдельно')
+            fixtures['admin/agents']=[station]
             page.get_by_text('F5-M-001 · Мышь · Test mouse',exact=True).wait_for()
             page.get_by_role('button',name='Открыть паспорт',exact=True).click()
             page.get_by_text('ЛКМ · поколение 1',exact=True).wait_for()

@@ -132,7 +132,7 @@ internal static class GuestAudio {
         [PreserveSig]int GetAt(uint index,out PropertyKey key);
         [PreserveSig]int GetValue(ref PropertyKey key,out PropVariant value);
     }
-    [ComImport,Guid("0BD7A1BE-7A1A-44DB-8397-C0A3BDAECF7C"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport,Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IDeviceCollection{
         [PreserveSig]int GetCount(out uint count);
         [PreserveSig]int Item(uint index,[MarshalAs(UnmanagedType.Interface)]out IDevice device);
@@ -196,6 +196,8 @@ internal static class GuestAudio {
     }
     internal static void SelfTest(){
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest audio contract failed");}
+        // mmdeviceapi.h, IID_IMMDeviceCollection. CI machines need no audio hardware.
+        Assert(typeof(IDeviceCollection).GUID==new Guid("0bd7a1be-7a1a-44db-8397-cc5392387b5e"));
         GuestAction up=new(GuestPlanner.VolumeUp,null,""),down=new(GuestPlanner.VolumeDown,null,""),set=new(GuestPlanner.VolumeSet,"35",""),read=new(GuestPlanner.AudioCheck,null,"");
         Assert(Target(up,75)==80&&Target(up,95)==95&&Target(down,5)==0&&Target(set,60)==35);
         Assert(Target(set with{Value="101"},60)==null&&Target(set with{Value="-1"},60)==null);
