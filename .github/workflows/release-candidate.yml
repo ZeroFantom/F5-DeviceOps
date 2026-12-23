@@ -85,7 +85,7 @@ jobs:
           disclaimer='Предварительный релиз. Физический пилот необходим.' if prerelease else 'Стабильный выпуск по решению владельца; физическая приёмка отложена и не подтверждена. Перед массовым развёртыванием необходим пилот.'
           (root/'release-tag').write_text(tag,encoding='ascii')
           (root/'notes.md').write_text(notes+'\n\nПроверенный коммит: `'+os.environ['SOURCE_SHA']+'`.\nCI: https://github.com/'+os.environ['GH_REPO']+'/actions/runs/'+os.environ['RUN_ID']+'\n\n'+disclaimer+' Установщик без подписи Authenticode.\n',encoding='utf-8')
-          with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as f: f.write('TAG='+tag+'\nBASE=F5-DeviceOps-'+version+'-win-x64\nLINUX=F5-DeviceOps-'+version+'-linux-x64\nPRERELEASE='+str(prerelease).lower()+'\n')
+          with open(os.environ['GITHUB_ENV'],'a',encoding='utf-8') as f: f.write('TAG='+tag+'\nBASE=F5-DeviceOps-'+version+'-win-x64\nPRERELEASE='+str(prerelease).lower()+'\n')
           PY
           tag=$(cat "$RUNNER_TEMP/release-tag")
           # Read all release pages; a network or permission failure must not look like a missing release.
@@ -112,7 +112,6 @@ jobs:
         run: |
           set -euo pipefail
           gh run download "$RUN_ID" --name F5-DeviceOps-win-x64 --dir "$RUNNER_TEMP/windows"
-          gh run download "$RUN_ID" --name F5-DeviceOps-linux-x64 --dir "$RUNNER_TEMP/linux"
       - name: Verify release files and checksums
         if: steps.request.outputs.publish == 'true'
         shell: bash
@@ -143,7 +142,6 @@ jobs:
                   seen.add(name)
               assert seen==expected, 'Incomplete checksums'
           verify('windows',{os.environ['BASE']+'-Server.exe'})
-          verify('linux',{os.environ['LINUX']})
           (package/'SHA256SUMS.txt').write_text('\n'.join(lines)+'\n',encoding='ascii')
           PY
           (cd package && sha256sum --strict -c SHA256SUMS.txt)
@@ -162,6 +160,6 @@ jobs:
           else
             echo 'Invalid release type'; exit 1
           fi
-          gh release create "$TAG" "$BASE-Server.exe" "$LINUX" SHA256SUMS.txt \
+          gh release create "$TAG" "$BASE-Server.exe" SHA256SUMS.txt \
             --target "$SOURCE_SHA" --title "F5 DeviceOps $TAG" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
-          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets,url | jq -e --arg tag "$TAG" --arg base "$BASE" --arg linux "$LINUX" --argjson pre "$PRERELEASE" '.tagName==$tag and .isDraft==false and .isPrerelease==$pre and ([.assets[].name]|sort)==([$base+"-Server.exe",$linux,"SHA256SUMS.txt"]|sort)'
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets,url | jq -e --arg tag "$TAG" --arg base "$BASE" --argjson pre "$PRERELEASE" '.tagName==$tag and .isDraft==false and .isPrerelease==$pre and ([.assets[].name]|sort)==([$base+"-Server.exe","SHA256SUMS.txt"]|sort)'

@@ -91,7 +91,7 @@ public static class MaintenanceJobs {
 public static class ReleaseVersion {
     public static string Current => typeof(ReleaseVersion).Assembly.GetName().Version!.ToString(3);
     // Only the explicitly reviewed stable release is added; future versions require review.
-    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3" or "1.1.4" or "1.1.5" or "1.1.6" or "1.1.7" or "1.1.8" or "1.1.9" or "1.1.10" or "1.1.11" or "1.1.12" or "1.1.13" or "1.1.14" or "1.1.15" or "1.1.16" or "1.1.17" or "1.1.18" or "1.1.19" or "1.1.20" or "1.1.21" or "1.1.22" or "1.1.23" or "1.1.24" or "1.1.25" or "1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32";
+    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3" or "1.1.4" or "1.1.5" or "1.1.6" or "1.1.7" or "1.1.8" or "1.1.9" or "1.1.10" or "1.1.11" or "1.1.12" or "1.1.13" or "1.1.14" or "1.1.15" or "1.1.16" or "1.1.17" or "1.1.18" or "1.1.19" or "1.1.20" or "1.1.21" or "1.1.22" or "1.1.23" or "1.1.24" or "1.1.25" or "1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33";
     public static bool ServiceCompatible(string? v)=>StableV1(v)||v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
     // Package protocol 1 is independent of the runtime API capability whitelist.
     // Canonical 1.x.y releases use the same signed manifest contract; a new major
@@ -143,14 +143,16 @@ public record GHubLightingStatus(string State,DateTimeOffset At){
 }
 public record RgbWatch(DateTimeOffset At,RgbProcess[] Processes,OpenRgbDevice[]? OpenRgb=null,RgbRecoveryReport? Recovery=null,RgbSdkReport[]? Sdks=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    GHubLightingStatus? GhubSettings=null,bool SetupAvailable=false);
+    GHubLightingStatus? GhubSettings=null,bool SetupAvailable=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    PcLightingReport? PcLighting=null);
 public static class RgbControllers {
     public static readonly string[] Keys=["ghub","msi","signalrgb","fury-ctrl","openrgb"];
     static bool ValidSdks(RgbSdkReport[]? rows)=>rows==null||rows.Length is 1 or 2&&rows.Any(r=>r?.Key=="ghub")&&
         rows.All(r=>r!=null&&(!r.RuntimeMissing||r.Key=="ghub")&&r.Key is "ghub" or "msi"&&r.Version is {Length:>0 and <=24}&&Version.TryParse(r.Version,out _)&&
             r.State is "installed" or "manual" or "cached" or "missing" or "damaged" or "setup-required" or "unavailable")&&
         rows.Select(x=>x.Key).Distinct().Count()==rows.Length;
-    public static bool Valid(RgbWatch? watch,DateTimeOffset now)=>watch==null||(watch.GhubSettings?.Valid(now)??true)&&ValidSdks(watch.Sdks)&&watch.At<=now.AddMinutes(2)&&watch.Processes is {Length:5}&&watch.Processes.All(p=>p!=null&&Keys.Contains(p.Key)&&p.State is ("observed" or "not-observed" or "unknown"))&&watch.Processes.Select(p=>p.Key).Distinct().Count()==5&&RgbRecoveryPolicy.Valid(watch.Recovery,now)&&(watch.OpenRgb==null||watch.OpenRgb.Length<=32&&watch.OpenRgb.All(d=>d!=null&&Safe(d.Name,160)&&Safe(d.Vendor,160)&&Safe(d.Mode,160)&&d.Leds is >=0 and <=4096&&d.Zones is {Length:<=64}&&d.Zones.All(z=>Safe(z,160))&&(d.Target==null||OpenRgbCommand.ValidTarget(d.Target)))&&watch.OpenRgb.Sum(d=>d.Name.Length+d.Vendor.Length+d.Mode.Length+d.Zones.Sum(z=>z.Length))<=24000);
+    public static bool Valid(RgbWatch? watch,DateTimeOffset now)=>watch==null||OpenRgbMachine.Valid(watch.PcLighting)&&(watch.GhubSettings?.Valid(now)??true)&&ValidSdks(watch.Sdks)&&watch.At<=now.AddMinutes(2)&&watch.Processes is {Length:5}&&watch.Processes.All(p=>p!=null&&Keys.Contains(p.Key)&&p.State is ("observed" or "not-observed" or "unknown"))&&watch.Processes.Select(p=>p.Key).Distinct().Count()==5&&RgbRecoveryPolicy.Valid(watch.Recovery,now)&&(watch.OpenRgb==null||watch.OpenRgb.Length<=32&&watch.OpenRgb.All(d=>d!=null&&Safe(d.Name,160)&&Safe(d.Vendor,160)&&Safe(d.Mode,160)&&d.Leds is >=0 and <=4096&&d.Zones is {Length:<=64}&&d.Zones.All(z=>Safe(z,160))&&(d.Target==null||OpenRgbCommand.ValidTarget(d.Target)))&&watch.OpenRgb.Sum(d=>d.Name.Length+d.Vendor.Length+d.Mode.Length+d.Zones.Sum(z=>z.Length))<=24000);
     static bool Safe(string? s,int max)=>s!=null&&s.Length<=max&&!s.Any(char.IsControl);
 }
 
@@ -166,8 +168,9 @@ public static class OpenRgbCommand {
         target=value[..64];color=value[65..];return ValidTarget(target)&&ValidColor(color);
     }
     public static bool Ready(RgbWatch? w,string? value,DateTimeOffset now){
-        if(!Decode(value,out var key,out _)||w==null||w.At>now.AddMinutes(1)||now-w.At>TimeSpan.FromSeconds(90)||!RgbControllers.Valid(w,now)||w.OpenRgb==null||!w.Processes.All(p=>p.Key=="openrgb"?p.State=="observed":p.State=="not-observed"))return false;
-        var matches=w.OpenRgb.Where(d=>d.Target==key).ToArray();return matches.Length==1&&matches[0].Direct&&matches[0].Leds>0;
+        if(!Decode(value,out var key,out _)||w==null||w.At>now.AddMinutes(1)||now-w.At>TimeSpan.FromSeconds(90)||!RgbControllers.Valid(w,now)||w.OpenRgb==null||!w.Processes.All(p=>p.Key=="openrgb"?p.State=="observed":p.State=="not-observed"||p.Key=="ghub"&&w.PcLighting?.Mode=="openrgb"))return false;
+        var matches=w.OpenRgb.Where(d=>d.Target==key).ToArray();return matches.Length==1&&matches[0].Direct&&matches[0].Leds>0&&
+            (w.PcLighting==null||OpenRgbMachine.PcType(matches[0].Type));
     }
 }
 

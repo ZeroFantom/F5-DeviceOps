@@ -48,7 +48,7 @@ internal sealed partial class GuestExperience {
             return;
         }
         if(q.StartsWith("Идея:",StringComparison.OrdinalIgnoreCase)||q.StartsWith("Предложение:",StringComparison.OrdinalIgnoreCase)){var idea=q[(q.IndexOf(':')+1)..].Trim();if(idea.Length is <5 or >1000){history.Text+="\n\nВведите идею (5–1000 символов). Не включайте личные данные.";return;}Offer(new("guest_idea",idea,"Передать текст идеи и номер ПК администраторам. Не включайте личные данные; сохранение до 90 дней"));return;}
-        if(q.TrimEnd('?','!','.').Equals("Возможности AI",StringComparison.OrdinalIgnoreCase)){
+        if(GuestCapabilityInventory.IsHelp(q)){
             var policy=CurrentAvailability();
             var options=GuestMcp.AvailableDescriptions(policy).Concat(GuestPlanner.AvailableDescriptions(policy)).ToArray();
             history.Text+="\n\nF5 · AI: "+(options.Length==0?"Сейчас действия недоступны.":"Доступны для предложения (потребуется подтверждение):\n"+string.Join("\n",options.Select(x=>"• "+x)));
@@ -97,8 +97,8 @@ internal sealed partial class GuestExperience {
             Reply(chat,"F5 · AI: "+answer);
             return;
         }
-        if(GuestPlanner.Topic(q) is {} topic&&CurrentAvailability().CanOffer(topic)){
-            GuestAction? planned=null;try{planned=await model.Plan(q,topic,profile,Set,active.Token);}catch(OperationCanceledException) when(active.IsCancellationRequested){throw;}catch{/* No model proposal: never invent an action. */}
+        if(GuestPlanner.Topic(q) is {} topic&&CurrentAvailability() is var available&&available.CanOffer(topic)){
+            GuestAction? planned=null;try{planned=await model.Plan(q,topic,available,profile,Set,active.Token);}catch(OperationCanceledException) when(active.IsCancellationRequested){throw;}catch{/* No model proposal: never invent an action. */}
             active.Token.ThrowIfCancellationRequested();
             if(!SameChat(chat))return;
             if(planned!=null&&CanExecute(planned)){Offer(planned);return;}

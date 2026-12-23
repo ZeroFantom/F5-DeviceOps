@@ -20,6 +20,9 @@ internal sealed class AgentJobControl : IDisposable {
     internal void Observe(PollResponse poll){
         if(!stop.IsCancellationRequested&&(poll.CancelJobId==id||poll.Job is {CancelRequested:true} j&&j.Id==id))stop.Cancel();
     }
+    internal static string OutcomeEvent(string kind,string state)=>
+        kind=="rgb-mouse"&&state=="failed"?EventCodes.MouseLightingFailed:
+        OpenRgbMachine.ColorJob(kind)&&state=="failed"?"rgb-switch-failed":"job-"+state;
     internal static JobResult Cancelled(string message="Задание отменено до запуска.")=>new("cancelled",message);
     public void Dispose()=>stop.Dispose();
 }
@@ -64,17 +67,22 @@ internal sealed partial class LocalWindow {
         try{
             if(control.Requested){
                 // If this is a retry of an already committed RGB job the journal wins.
-                if(job.Kind is "rgb-pc" or "rgb-mouse"||MaintenanceJobs.MsiColor(job.Kind)||MaintenanceJobs.SignalRgb(job.Kind))
+                if(job.Kind is "rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board||MaintenanceJobs.MsiColor(job.Kind)||MaintenanceJobs.SignalRgb(job.Kind))
                     return await Maintenance.Run(job,()=>false,()=>control.Requested);
                 return AgentJobControl.Cancelled();
             }
             if(job.Kind=="inventory")return await RemoteInventory(control.Token);
             if(!RemoteJob(job))return new("declined","Рабочий стол Windows недоступен или станция занята.");
+            if(BrowserAutomation.Command(job.Kind)){
+                if(job.Origin!="admin-api"||job.Color!=null||AgentElevated())return new("declined","Для проверки требуется обычный агент Windows и команда администратора.");
+                bool Allowed()=>ReadPermission(()=>RemoteJob(job)&&DateTimeOffset.UtcNow<job.Created.AddMinutes(2),control.Token);
+                return await Task.Run(()=>GuestBrowserPilot.Diagnose(job.Kind,Allowed,control.Token),control.Token);
+            }
             if(MaintenanceJobs.LightingSetup(job.Kind)){
                 if(job.Origin is not ("admin-api" or "telegram")||job.Color!=null)return new("declined","Настройка доступна только администратору.");
                 bool Allowed()=>LightingPermission(()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen&&
                     DateTimeOffset.UtcNow<job.Created.AddMinutes(3));
-                var outcome=await Task.Run(()=>LightingSetup.Run(job.Kind,Allowed,control.Token));
+                var outcome=await Task.Run(()=>job.Kind=="rgb-setup-msi"?PcLighting.MsiSettings(Allowed,control.Token):LightingSetup.Run(job.Kind,Allowed,control.Token));
                 if(outcome.State=="completed"){
                     if(job.Kind=="rgb-setup-ghub")HubStatus("ready",TimeSpan.FromMinutes(10));
                     checkColorsAfter=default;
@@ -94,15 +102,16 @@ internal sealed partial class LocalWindow {
             }
             var applied=await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
                 ()=>LightingPermission(()=>RemoteJob(job)&&job.Origin is ("admin-api" or "telegram")&&
-                    !localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen)));
-            if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse")){
+                    !localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen),control.Token));
+            if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board)){
                 try{SavedLights().Remember(job,applied.Summary);}
                 catch(Exception e){WriteLog("RGB · "+e.Message);journal.Add("rgb-storage-failed",job.Id);}
             }
             return applied;
         }
         catch(OperationCanceledException e) when(control.Requested&&e.CancellationToken==control.Token&&
-            job.Kind is "device-test" or "device-test-local" or "inventory"){
+            (BrowserAutomation.Command(job.Kind)||job.Kind is "device-test" or "device-test-local" or "inventory")){
+            if(BrowserAutomation.Command(job.Kind))return AgentJobControl.Cancelled();
             return AgentJobControl.Cancelled(job.Kind switch{
                 "inventory"=>"Запрос инвентаризации отменён.",
                 "device-test"=>"Проверка отменена. Уже открытые вкладки браузера оставлены открытыми.",

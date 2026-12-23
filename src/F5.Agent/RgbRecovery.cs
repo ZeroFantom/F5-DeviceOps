@@ -48,7 +48,7 @@ internal sealed class RgbRecovery {
     static bool ExactRunning(string file){using var self=Process.GetCurrentProcess();var ps=Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file));try{return ps.Any(p=>p.SessionId==self.SessionId&&string.Equals(p.MainModule?.FileName,file,StringComparison.OrdinalIgnoreCase));}finally{foreach(var p in ps)p.Dispose();}}
     static bool AllAbsent()=>RgbControllers.Keys.All(k=>!Running(k,true));
     internal static Approved Approve(string key){
-        if(!Normal()||!RgbRecoveryPolicy.Supported(key))throw new InvalidOperationException("RGB: требуется обычный пользовательский сеанс");
+        if(!Normal()||key!="ghub")throw new InvalidOperationException("RGB: требуется обычный пользовательский сеанс");
         var file=FileFor(key);CheckPath(file);if(!ExactRunning(file)||RgbControllers.Keys.Any(k=>k!=key&&Running(k,true)))throw new InvalidOperationException("RGB: сначала запустите единственный контроллер из стандартного каталога");
         return new(key,file,Hash(file));
     }
@@ -57,6 +57,7 @@ internal sealed class RgbRecovery {
     internal void Disarm(){approval=null;absent=null;next=default;attempts=0;Report=null;persistent=false;}
     internal async Task Tick(Func<bool> permitted,CancellationToken ct){
         var a=approval;if(a==null)return;try{
+            if(a.Key!="ghub"){State("blocked");return;}
             if(Running(a.Key,false)){absent=null;State("observed");return;}
             if(!AllAbsent()){absent=null;State("blocked");return;}
             var now=DateTimeOffset.UtcNow;absent??=now;
@@ -69,7 +70,7 @@ internal sealed class RgbRecovery {
             if(hash!=a.Hash){next=DateTimeOffset.MaxValue;Save();State("changed");return;}
             ct.ThrowIfCancellationRequested();CheckPath(a.File);
             attempts++;next=DateTimeOffset.UtcNow.AddMinutes(10);absent=null;Save();
-            using var child=Process.Start(new ProcessStartInfo(a.File){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(a.File)!})??throw new IOException("RGB launch");
+            using var child=Process.Start(GHubMouse.TrayStart(a.File))??throw new IOException("RGB launch");
             State("started");
         }catch(OperationCanceledException){return;}catch{if(approval==a){if(next!=DateTimeOffset.MaxValue)next=DateTimeOffset.UtcNow.AddMinutes(10);absent=null;State("failed");}}
     }

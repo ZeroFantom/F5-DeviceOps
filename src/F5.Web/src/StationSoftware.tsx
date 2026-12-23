@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useSoftwareScan,type ScanSource} from './SoftwareScan';
 import {appReady,launcherStatus,appHelp,appCommands} from './DesktopApps';
 import {Wrench,ClipboardCheck,Info,ChevronDown,Play,Globe,Download,BookOpen,History,FileCheck2,Gamepad2} from 'lucide-react';
@@ -149,8 +150,8 @@ function ManualLauncherMaintenance({pc,launcher,...props}:PageProps&{pc:Station;
  const labels:Record<string,string>={'active':'Ожидает обслуживания и новой проверки ПО','unchanged':'Версия не изменилась','version-increased':'Наблюдаемая версия увеличилась','version-decreased':'Наблюдаемая версия уменьшилась','changed-unclassified':'Версия изменилась; направление не подтверждено','unverified':'Завершено без подтверждения'};
  async function change(action:'start'|'finish'|'cancel'){
   if(m.busy||resource.error||resource.loading&&!resource.data)return;
-  if(action==='start'&&!window.confirm('Записать исходную версию клиента без запуска установки?'))return;
-  if(action==='finish'&&!window.confirm('Подтвердите, что обслуживание завершено, и после него выполнена новая проверка ПО. Изменение версии не подтверждает запуск клиента или сохранность игр.'))return;
+  if(action==='start'&&!(await askConfirm('Записать исходную версию клиента без запуска установки?')))return;
+  if(action==='finish'&&!(await askConfirm('Подтвердите, что обслуживание завершено, и после него выполнена новая проверка ПО. Изменение версии не подтверждает запуск клиента или сохранность игр.')))return;
   if(action==='cancel'&&!note.trim())return;
   await m.run(async()=>{await writeAdmin(path+'/'+action,props.session,{confirm:true,note:note.trim()||null});setNote('');resource.refresh();m.setNotice('Запись обслуживания сохранена.');});
  }
@@ -184,7 +185,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station&ScanSource})
  function clientLocated(c:Component){return fresh&&c.state==='installed'&&['C:','D:'].includes(c.installDrive||'');}
  function canUpdate(c:Component){return !workerReason(pc)&&pc.launcherWorkflowReady===true&&age<=180000&&clientLocated(c)&&!!c.version;}
  async function updateLauncher(c:Component){
-  if(!canUpdate(c)||m.busy||!window.confirm('Обслужить клиент '+(names[c.key]||c.key)+' на '+pc.name+'? Порядок: CLI → FlaUI до трёх попыток → утверждённая переустановка. Вход в аккаунт лаунчера не выполняется.'))return;
+  if(!canUpdate(c)||m.busy||!(await askConfirm('Обслужить клиент '+(names[c.key]||c.key)+' на '+pc.name+'? Порядок: CLI → FlaUI до трёх попыток → утверждённая переустановка. Вход в аккаунт лаунчера не выполняется.')))return;
   await m.run(async()=>{
    const result=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind:'update-launcher-'+c.key,confirmInstallation:true});
    const row=result.find(x=>x.id===pc.id);
@@ -193,7 +194,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station&ScanSource})
   });
  }
  async function scan(){
-  if(!pc.serviceOnline||scanStatus.busy||m.busy||!window.confirm('Запросить инвентаризацию ПО на '+pc.name+'? Проверка не устанавливает обновления.'))return;
+  if(!pc.serviceOnline||scanStatus.busy||m.busy||!(await askConfirm('Запросить инвентаризацию ПО на '+pc.name+'? Проверка не устанавливает обновления.')))return;
   await m.run(async()=>{const result=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind:'update-software-scan',confirmInstallation:true});
    const row=result.find(x=>x.id===pc.id);
    if(row?.status!=='queued'){m.setError('Проверка не поставлена в очередь: '+(row?.status||'нет подтверждения'));return;}
@@ -202,7 +203,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station&ScanSource})
   });
  }
  async function recovery(game:string,name:string,action:'repair'|'update'='repair'){
-  if(!readiness?.ready||readiness.reviewPending||m.busy||!window.confirm('Выполнить на '+pc.name+' для '+name+' действие «'+(action==='update'?'целевое обновление игры':'проверка и ремонт')+'»? Действие выполняет техник на станции.'))return;
+  if(!readiness?.ready||readiness.reviewPending||m.busy||!(await askConfirm('Выполнить на '+pc.name+' для '+name+' действие «'+(action==='update'?'целевое обновление игры':'проверка и ремонт')+'»? Действие выполняет техник на станции.')))return;
   await m.run(async()=>{const job=await writeAdmin<{id:string;state:string}>('/agents/'+encodeURIComponent(pc.id)+'/game-recovery/'+encodeURIComponent(game),props.session,action==='update'?{confirm:true,action}:{confirm:true});
    if(job.state!=='queued'){m.setError('Задание не подтверждено сервером.');return;}
    m.setNotice('Задание поставлено в очередь: '+job.id+'. Проверьте журнал и фактический итог в лаунчере.');maintenance.refresh();recoveryJobs.refresh();
@@ -216,7 +217,7 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station&ScanSource})
  }
  async function desktopApp(kind:string){
   const label=appCommands.find(([,key])=>key===kind)?.[0];
-  if(!label||m.busy||!appReady(pc,kind)||!pc.online||!pc.serviceOnline||!window.confirm(label+' · '+pc.name+'\n'+appHelp(kind)))return;
+  if(!label||m.busy||!appReady(pc,kind)||!pc.online||!pc.serviceOnline||!(await askConfirm(label+' · '+pc.name+'\n'+appHelp(kind))))return;
   await m.run(async()=>{
    const [r]=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,confirmInstallation:kind.startsWith('app-refresh-')});
    if(r?.id!==pc.id||r.status!=='queued'||!r.jobId){m.setError('Команда не принята. Проверьте готовность станции и историю заданий.');return;}

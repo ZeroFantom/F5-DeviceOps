@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {History} from 'lucide-react';
 import {writeAdmin} from './api';
 import {useMutation,Feedback} from './AdminUi';
@@ -16,7 +17,7 @@ export function ClubCompatibilityPanel(props:PageProps&{pcId:string}){
  const profile=session.error?null:session.data?.profile;
  async function endGuest(){
    const current=profile;
-   if(!current||!window.confirm('Завершить F5-профиль '+current.nick+' на этом ПК? Это не завершает оплаченный сеанс LANGAME/Gizmo и не закрывает игру.'))return;
+   if(!current||!(await askConfirm('Завершить F5-профиль '+current.nick+' на этом ПК? Это не завершает оплаченный сеанс LANGAME/Gizmo и не закрывает игру.')))return;
    await m.run(async()=>{try{await writeAdmin('/guest-accounts/end-session',props.session,{profileId:current.profileId,sessionId:current.sessionId,confirmed:true});m.setNotice('Гостевой F5-сеанс завершён.');}finally{session.refresh();}});
  }
 

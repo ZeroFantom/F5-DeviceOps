@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {createContext,useContext,useMemo,type ReactNode} from 'react';
 import {ShieldAlert} from 'lucide-react';
 import {useResource,date,type PageProps} from './TelemetryUi';
@@ -44,8 +45,8 @@ export function DownloadReview({id,...props}:PageProps & {id:string}){
  const {byPc,refresh}=useContext(Alerts),m=useMutation(props);
  const matches=byPc.get(id);
  if(!matches)return null;
- function dismiss(a:Alert){
-  if(!window.confirm('Снять отметку «'+a.reason+'» на '+a.name+' после проверки?'))return;
+ async function dismiss(a:Alert){
+  if(!(await askConfirm('Снять отметку «'+a.reason+'» на '+a.name+' после проверки?')))return;
   void m.run(async()=>{
    try{await writeAdmin('/agents/'+encodeURIComponent(id)+'/download-alerts/dismiss',props.session,{evidence:a.evidence});}
    finally{refresh();}

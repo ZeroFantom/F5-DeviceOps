@@ -30,12 +30,25 @@ internal static class LocalAgentBridge {
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-2"),PipeAccessRights.FullControl,AccessControlType.Deny));
         foreach(var sid in new[]{"S-1-5-18","S-1-5-32-544"})acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid),PipeAccessRights.FullControl,AccessControlType.Allow));
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-4"),PipeAccessRights.ReadWrite,AccessControlType.Allow));
-        long nextWarning=0;
+        long nextWarning=0,lastConsoleHeartbeat=0;uint consolePid=0;
         void Warn(string code){var now=Environment.TickCount64;var previous=Interlocked.Read(ref nextWarning);if(now>=previous&&Interlocked.CompareExchange(ref nextWarning,now+60000,previous)==previous){log.LogWarning("Local IPC failure: {Code}",code);record(code.ToLowerInvariant().Replace('_','-'));}}
         async Task Listen(){while(!stop.IsCancellationRequested){try{
             await using var pipe=NamedPipeServerStreamAcl.Create(LocalTransport.PipeName,PipeDirection.InOut,4,PipeTransmissionMode.Byte,PipeOptions.Asynchronous,65536,65536,acl);
             await pipe.WaitForConnectionAsync(stop);using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop);timeout.CancelAfter(TimeSpan.FromSeconds(15));var ct=timeout.Token;
             var request=await LocalTransport.Read<LocalAgentRequest>(pipe,ct);
+            if(request.Method=="RGB"){
+                if(!OpenRgbMachine.IsSwitch(request)||!InstalledAgent(pipe,true)||
+                    !GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var client)||client!=Volatile.Read(ref consolePid)||
+                    Environment.TickCount64-Volatile.Read(ref lastConsoleHeartbeat)>180000||
+                    File.Exists(Path.Combine(Operations.Root,"migration.json"))){
+                    await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;
+                }
+                timeout.CancelAfter(TimeSpan.FromSeconds(28));
+                bool done=false;
+                try{done=await MsiLightingServices.Switch(request.Path=="openrgb",ct);}
+                catch(Exception e){log.LogWarning("MSI lighting controller switch: {Type}",e.GetType().Name);}
+                await LocalTransport.Write(pipe,new LocalAgentReply(done?200:409,null),ct);continue;
+            }
             // The installed recorder can only exchange bounded UIA steps for its own station.
             if(request.Method=="RECORD"){
                 bool admin=false;
@@ -72,6 +85,9 @@ internal static class LocalAgentBridge {
             // Only a successful authenticated agent heartbeat advertises this session's address.
             var confirmed=request.Method=="POST"&&request.Path=="heartbeat"&&response.IsSuccessStatusCode?server.AbsoluteUri:null;
             bool trusted=confirmed!=null&&request.WorkerAvailable!=null&&InstalledAgent(pipe,true);
+            if(trusted&&GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var installedPid)){
+                Volatile.Write(ref consolePid,installedPid);Volatile.Write(ref lastConsoleHeartbeat,Environment.TickCount64);
+            }
             var launch=trusted?WorkerLaunch.Observe(request.WorkerAvailable==true,request.WorkerDeclined):null;
             var app=trusted?AppDispatch.Observe(request.AppsSupported,request.AppResult,request.AppsStatus):null;
             await LocalTransport.Write(pipe,new LocalAgentReply((int)response.StatusCode,body,confirmed,launch,app),ct);

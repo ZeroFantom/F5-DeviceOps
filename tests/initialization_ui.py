@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.goto(f'http://127.0.0.1:{server.server_port}/setup')
             page.get_by_role('heading', name='Настройте F5 Server').wait_for()
             guide=page.locator('.setup-entry').inner_text()
-            assert 'Linux' in guide and 'Скопировать код' in guide and 'Windows' in guide and 'клавишу C' in guide and 'в терминале' in guide
+            assert 'Linux' not in guide and 'Windows' in guide and 'клавишу C' in guide and 'в терминале' in guide
             page.get_by_label('Одноразовый код').fill('123')
             page.get_by_role('button', name='Подтвердить локальный доступ').click()
             page.get_by_role('alert').filter(has_text='32 шестнадцатеричных').wait_for()
@@ -156,11 +156,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('✕ NAS', exact=True).wait_for()
             storage.click()
             switch = page.get_by_role('button', name='Перейти на диск сервера')
-            page.once('dialog', lambda dialog: dialog.dismiss())
+            confirm = page.get_by_role('dialog', name='Подтверждение действия')
             switch.click()
+            confirm.get_by_text('Перейти на диск сервера?', exact=False).wait_for()
+            confirm.get_by_role('button', name='Отмена', exact=True).click()
             assert 'setup/nas/local' not in calls
-            page.once('dialog', lambda dialog: dialog.accept())
             switch.click()
+            confirm.get_by_role('button', name='Подтвердить', exact=True).click()
             page.get_by_role('button', name='Продолжить без NAS').click()
             assert calls.count('setup/nas/local') == 1
             page.get_by_text('Подтверждаю завершение настройки. Сервер выполнит окончательную проверку.', exact=True).click()

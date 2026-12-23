@@ -32,9 +32,9 @@ export function SectionSearch({sections,onNavigate}:{sections:Section[];onNaviga
   document.getElementById('main-content')?.focus({preventScroll:true});
  }
  return <>
-  <button className="secondary section-search" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" onClick={show}>
+  <button className="secondary section-search" aria-label="Найти раздел" title="Поиск по панели · Ctrl+K" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" onClick={show}>
    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-   Найти раздел <kbd>Ctrl K</kbd>
+
   </button>
   <dialog ref={dialog} className="section-dialog" aria-label="Переход к разделу" onKeyDown={e=>{
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dialog.current?.close();return;}

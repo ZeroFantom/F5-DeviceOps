@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {NavAction} from './WorkspaceUi';
 import {useState} from 'react';
 import {useResource,Metrics,number,date} from './TelemetryUi';
@@ -5,7 +6,7 @@ import type {PageProps} from './TelemetryUi';
 import {writeAdmin,ApiError,messageOf} from './api';
 interface Seat {stationId:string;x:number;y:number}
 interface Zone {name:string;x:number;y:number;width:number;height:number}
-interface Layout {revision:number;seats:Seat[];zones:Zone[]}
+export interface Layout {revision:number;seats:Seat[];zones:Zone[]}
 interface LiveStation {id:string;name:string;agentOnline:boolean;serviceOnline:boolean;healthScore:number|null;healthCoverage:number;equipment:string;measuredAt:string|null;cpuTemperature:number|null;gpuTemperature:number|null;cpuLoad:number|null;gpuLoad:number|null;fps:number|null;game:string|null;fpsAt:string|null}
 interface Live {evaluatedAt:string;stations:LiveStation[]}
 const W=24,H=18,C=74;
@@ -47,7 +48,7 @@ export function ClubMapPanel(props:PageProps){
   setDraft({...draft,zones:[...zones,z]});setZone({...zone,name:''});setError('');
  }
  async function save(){
-  if(!draft||busy||changed||!canEdit||!window.confirm('Сохранить физическую планировку клуба?'))return;
+  if(!draft||busy||changed||!canEdit||!(await askConfirm('Сохранить физическую планировку клуба?')))return;
   setBusy(true);setError('');setNotice('');
   try{await writeAdmin<Layout>('/club-map',props.session,{...draft,confirm:true});setDraft(null);layout.refresh();setNotice('Планировка сохранена.');}
   catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(messageOf(e));}

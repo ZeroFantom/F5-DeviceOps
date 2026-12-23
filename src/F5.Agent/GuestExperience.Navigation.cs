@@ -89,7 +89,7 @@ internal sealed partial class GuestExperience {
     }
 
     bool OfferNavigation(string q){
-        if(q.TrimEnd('?','!','.').Equals("Возможности AI",StringComparison.OrdinalIgnoreCase)){
+        if(GuestCapabilityInventory.IsHelp(q)){
             if(history!=null)history.Text+="\n\n"+NavigationHelp();
             return AdminChatOpen;
         }
@@ -104,7 +104,7 @@ internal sealed partial class GuestExperience {
         return true;
     }
     string NavigationHelp(){
-        if(AdminChatOpen&&HasGuestSession)return "Завершите гостевой сеанс перед управлением приложениями из режима администратора.";
+        if(AdminChatOpen&&HasGuestSession)return "Для управления приложениями из режима администратора сначала выйдите из профиля гостя.";
         if(!windowExploration)return "Навигация отключена. В разрешениях ИИ для этого ПК включите «Гостевые сценарии» и «Окна и браузер».";
         if(!NavigationAvailable)return "Для навигации откройте чат на обычном рабочем столе Windows без повышения прав и закройте игру.";
         return "FlaUI · «В Steam открой библиотеку», «Посмотри вкладки в G HUB», «В MSI Center нажми Mystic Light».\n"+

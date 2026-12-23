@@ -30,7 +30,6 @@ export function StationPicker<T extends Station>({stations,selected,onChange,dis
  const picked=new Set(selected);
  const waiting=selected.filter(id=>jobs.get(id)).length;
  const remaining=selected.filter(id=>allowed.has(id)||jobs.get(id));
- const addable=visible.filter(s=>allowed.has(s.id)&&!picked.has(s.id));
  const full=selected.length>=max;
  function add(id:string){
   if(disabled||full||!allowed.has(id)||picked.has(id))return;
@@ -72,8 +71,6 @@ export function StationPicker<T extends Station>({stations,selected,onChange,dis
  return <div className="station-picker">
   <div className="toolbar">
    {(stations.length>size||query)&&<input type="search" aria-label="Фильтр по имени ПК" placeholder="Найти в списке ПК…" disabled={disabled} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/>}
-   <button type="button" className="secondary" disabled={disabled||full||!addable.length} onClick={()=>onChange([...selected,...addable.map(s=>s.id)].slice(0,max))}>Выбрать видимые</button>
-   <button type="button" className="secondary" disabled={disabled||!selected.length} onClick={()=>onChange([])}>Снять выбор</button>
    <small>Выбрано {selected.length} / {max} · {waiting?'с заданием '+waiting:'доступно '+allowed.size}</small>
   </div>
   {remaining.length!==selected.length&&<div className="fleet-warning" role="status">Недоступно среди выбранных · {selected.length-remaining.length}

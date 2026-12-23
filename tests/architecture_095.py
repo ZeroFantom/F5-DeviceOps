@@ -83,6 +83,11 @@ react=(p/'src/F5.Web/src/StationsPanel.tsx').read_text(encoding='utf-8-sig')
 html=(p/'src/F5.Server/wwwroot/index.html').read_text(encoding='utf-8-sig')
 entries=react.split('const commands=[',1)[1].split('] as const;',1)[0]
 main_ids=re.findall(r"\['[^']+','([^']+)'\]",entries)
+# Windows OpenRGB commands share the PC colour picker in the primary panel.
+lighting=react.split('const lightingOptions=[',1)[1].split('];',1)[0]
+rgb_windows=re.findall(r"value:'(rgb-openrgb-[^']+)'",lighting)
+assert set(rgb_windows)=={'rgb-openrgb-pc','rgb-openrgb-board'}
+main_ids.extend(rgb_windows)
 legacy_ids=re.findall(r'<option value="([^"]+)">',html.split('id="operation">',1)[1].split('</select>',1)[0])
 scopes={f'browser-{scope}-{mode}' for scope in ('all','edge','yandex','firefox','chrome') for mode in ('force','normal')}
 assert len(main_ids)==len(set(main_ids)) and len(legacy_ids)==len(set(legacy_ids))
@@ -101,7 +106,11 @@ assert 'process-close' in main_ids and '<ProcessesPanel' in react and 'process-c
 assert {'network-stop-zapret','network-stop-warp','network-stop-both'} <= set(main_ids)
 assert 'fix-faceit-ac' in main_ids and 'fix-faceit-ac' not in legacy_ids and "single=processClose||kind==='fix-faceit-ac'" in react
 assert 'rgb-setup-ghub' in main_ids and "kind==='rgb-setup-ghub'" in react
-expected_fallback=(set(main_ids)-{'rgb-setup-ghub','preparation-recheck','browser-overrides','process-close','fix-faceit-ac'})|scopes|{'fix-browser-privacy'}
+# Chromium diagnostics require the current React station eligibility check.
+diagnostics={'chrome-check','chrome-check-steam','chrome-check-discord','chrome-check-youtube'}
+assert {name for name in main_ids if name.startswith('chrome-check')}==diagnostics
+assert all('"'+name+'"' in (p/'src/F5.Shared/BrowserAutomation.cs').read_text() for name in diagnostics)
+expected_fallback=(set(main_ids)-diagnostics-{'rgb-setup-ghub','preparation-recheck','browser-overrides','process-close','fix-faceit-ac'})|scopes|{'fix-browser-privacy'}
 assert set(legacy_ids)==expected_fallback, f'Batch catalog mismatch: {set(legacy_ids)^expected_fallback}'
 assert 'update-steam' not in legacy_ids and {'device-test','inventory'} <= set(legacy_ids)
 

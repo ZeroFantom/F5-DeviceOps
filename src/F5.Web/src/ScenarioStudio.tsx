@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {LightingScenarios} from './LightingScenarios';
 import {RecordingPanel,type SavedRecording} from './RecordingPanel';
 import {ArrowUpRight,ArrowLeft,ChevronRight,Workflow,CircleDot,ChevronDown,Search,Plus,Library,AppWindow,GitBranch,ScanSearch,FileCheck2,Package,type LucideIcon} from 'lucide-react';
@@ -42,7 +43,7 @@ function LinearEditor(props:PageProps&{catalog:Catalog;active:boolean;draft?:Sav
  const saved=useResource<SavedLinear[]>('/guest-scenario-drafts',props),m=useMutation(props),[draft,setDraft]=useState<LinearDraft>(()=>props.draft?{...props.draft,name:props.draft.autoName?null:props.draft.name,description:props.draft.autoDescription?null:props.draft.description}:initial(props.catalog.dialogs[0]?.id||'sound'));
  useEffect(()=>{if(props.active)saved.refresh();},[props.active]);
  const dialog=props.catalog.dialogs.find(x=>x.id===draft.dialog);
- function load(d:SavedLinear){if(!window.confirm('Открыть сохранённый черновик? Несохранённые правки будут заменены.'))return;setDraft({key:d.key,revision:d.revision,scenarioId:d.scenarioId,name:d.autoName?null:d.name,description:d.autoDescription?null:d.description,dialog:d.dialog,days:d.days,steps:d.steps});}
+ async function load(d:SavedLinear){if(!(await askConfirm('Открыть сохранённый черновик? Несохранённые правки будут заменены.')))return;setDraft({key:d.key,revision:d.revision,scenarioId:d.scenarioId,name:d.autoName?null:d.name,description:d.autoDescription?null:d.description,dialog:d.dialog,days:d.days,steps:d.steps});}
  async function save(copy=false){await m.run(async()=>{const req={...draft,key:copy?guid():draft.key,revision:copy?0:draft.revision,scenarioId:copy?null:draft.scenarioId,name:draft.name?.trim()||null,description:draft.description?.trim()||null};const r=await writeAdmin<SavedLinear>('/guest-scenario-drafts',props.session,req);setDraft({key:r.key,revision:r.revision,scenarioId:r.scenarioId,name:r.autoName?null:r.name,description:r.autoDescription?null:r.description,dialog:r.dialog,days:r.days,steps:r.steps});saved.refresh();m.setNotice('Черновик сохранён.');});}
  return <div className="settings-stack"><section className="settings-card settings-form"><h3>Системное окно</h3>
  <div className="studio-presets"><small>Быстрый старт · Windows на русском</small><div className="toolbar">
@@ -51,12 +52,12 @@ function LinearEditor(props:PageProps&{catalog:Catalog;active:boolean;draft?:Sav
   if(!d?.tabs.includes(p.tab)||p.button&&!d.buttons.includes(p.button))return null;
   const steps:Step[]=[{kind:'tab',name:p.tab}];
   if(p.button)steps.push({kind:'button',name:p.button});
-  return <button type="button" className="secondary" disabled={m.busy} key={p.label} onClick={()=>{
-   if((draft.steps.length||draft.name||draft.description)&&!window.confirm('Заменить текущий черновик шаблоном?'))return;
+  return <button type="button" className="secondary" disabled={m.busy} key={p.label} onClick={async ()=>{
+   if((draft.steps.length||draft.name||draft.description)&&!(await askConfirm('Заменить текущий черновик шаблоном?')))return;
    setDraft({...initial(p.dialog),name:p.label,steps});
   }}>{p.label}</button>;
- })}</div><small>Проверьте названия вкладок на ПК. В окне звука откроются свойства выбранного устройства.</small></div>{props.active&&<StudioConnect {...props} key={draft.dialog} dialog={dialog} disabled={m.busy||draft.steps.length>=props.catalog.maxSteps} add={step=>setDraft({...draft,steps:[...draft.steps,step]})}/>}<div className="toolbar"><button className="secondary" disabled={m.busy} onClick={()=>{if(window.confirm('Создать новый черновик?'))setDraft(initial(draft.dialog));}}>Новый</button><button className="secondary" disabled={m.busy} onClick={()=>void save(true)}>Сохранить копию</button></div><label>Черновики<select value="" disabled={m.busy} onChange={e=>{const d=saved.data?.find(x=>x.key===e.target.value);if(d)load(d);}}><option value="">Открыть сохранённый</option>{saved.data?.map(x=><option key={x.key} value={x.key}>{x.name} · r{x.revision}</option>)}</select></label>
- <label>Название<input value={draft.name||''} maxLength={80} disabled={m.busy} onChange={e=>setDraft({...draft,name:e.target.value})}/></label><label>Описание<textarea rows={2} maxLength={500} value={draft.description||''} disabled={m.busy} onChange={e=>setDraft({...draft,description:e.target.value})}/></label><div className="form-grid"><label>Окно<select value={draft.dialog} disabled={m.busy} onChange={e=>{if(!draft.steps.length||window.confirm('Смена окна очистит шаги.'))setDraft({...draft,dialog:e.target.value,steps:[]});}}>{props.catalog.dialogs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label><label>Срок, дней<input type="number" min={1} max={90} value={Number.isFinite(draft.days)?draft.days:''} disabled={m.busy} onChange={e=>setDraft({...draft,days:e.target.valueAsNumber})}/></label></div>
+ })}</div><small>Проверьте названия вкладок на ПК. В окне звука откроются свойства выбранного устройства.</small></div>{props.active&&<StudioConnect {...props} key={draft.dialog} dialog={dialog} disabled={m.busy||draft.steps.length>=props.catalog.maxSteps} add={step=>setDraft({...draft,steps:[...draft.steps,step]})}/>}<div className="toolbar"><button className="secondary" disabled={m.busy} onClick={async ()=>{if((await askConfirm('Создать новый черновик?')))setDraft(initial(draft.dialog));}}>Новый</button><button className="secondary" disabled={m.busy} onClick={()=>void save(true)}>Сохранить копию</button></div><label>Черновики<select value="" disabled={m.busy} onChange={e=>{const d=saved.data?.find(x=>x.key===e.target.value);if(d)load(d);}}><option value="">Открыть сохранённый</option>{saved.data?.map(x=><option key={x.key} value={x.key}>{x.name} · r{x.revision}</option>)}</select></label>
+ <label>Название<input value={draft.name||''} maxLength={80} disabled={m.busy} onChange={e=>setDraft({...draft,name:e.target.value})}/></label><label>Описание<textarea rows={2} maxLength={500} value={draft.description||''} disabled={m.busy} onChange={e=>setDraft({...draft,description:e.target.value})}/></label><div className="form-grid"><label>Окно<select value={draft.dialog} disabled={m.busy} onChange={async e=>{const dialog=e.target.value;if(!draft.steps.length||(await askConfirm('Смена окна очистит шаги.')))setDraft({...draft,dialog,steps:[]});}}>{props.catalog.dialogs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label><label>Срок, дней<input type="number" min={1} max={90} value={Number.isFinite(draft.days)?draft.days:''} disabled={m.busy} onChange={e=>setDraft({...draft,days:e.target.valueAsNumber})}/></label></div>
  {draft.steps.map((s,i)=><div className="toolbar" key={i}><span>{i+1}.</span><ElementPicker dialog={dialog} value={s} disabled={m.busy} onChange={step=>setDraft({...draft,steps:draft.steps.map((x,j)=>j===i?step:x)})}/><button className="secondary" disabled={m.busy||i===0} onClick={()=>{const steps=[...draft.steps];[steps[i-1],steps[i]]=[steps[i],steps[i-1]];setDraft({...draft,steps});}}>↑</button><button className="secondary" disabled={m.busy} onClick={()=>setDraft({...draft,steps:draft.steps.filter((_,j)=>i!==j)})}>Удалить</button></div>)}
  <div className="toolbar"><button className="secondary" disabled={m.busy||draft.steps.length>=props.catalog.maxSteps||!dialog?.tabs.length} onClick={()=>setDraft({...draft,steps:[...draft.steps,{kind:'tab',name:dialog!.tabs[0]}]})}>Добавить шаг</button><button disabled={m.busy||!Number.isInteger(draft.days)||draft.days<1||draft.days>90} onClick={()=>void save()}>Сохранить · r{draft.revision}</button><button className="secondary" disabled={m.busy||!draft.steps.length||!draft.scenarioId||!draft.revision} onClick={()=>void m.run(async()=>{const result=await writeAdmin<unknown>('/guest-scenario-draft',props.session,{id:draft.scenarioId,name:draft.name?.trim()||saved.data?.find(x=>x.key===draft.key)?.name||'Сценарий',dialog:draft.dialog,days:draft.days,steps:draft.steps});download(draft.scenarioId+'.unsigned.json',result);m.setNotice('Черновик выгружен для отдельного подписания.');})}>Выгрузить на подпись</button></div><Feedback error={saved.error||m.error} notice={m.notice}/></section></div>;
 }
@@ -156,8 +157,8 @@ function GraphEditor(props:PageProps&{catalog:Catalog;active:boolean;draft?:Save
    node(source.id,{[linkMode.field]:id});setSelected(source.id);setLinkMode(null);return;
   }setSelected(id);
  }
- function template(withCondition:boolean){
-  if(graph.nodes.length&&!window.confirm('Заменить текущий граф готовым шаблоном?'))return;
+ async function template(withCondition:boolean){
+  if(graph.nodes.length&&!(await askConfirm('Заменить текущий граф готовым шаблоном?')))return;
   const nodes=graphTemplate(dialog,withCondition);if(!nodes.length)return;
   setPositions([]);setLinkMode(null);setSelected(nodes[0].id);
   edit({...graph,entry:nodes[0].id,nodes});
@@ -166,15 +167,15 @@ function GraphEditor(props:PageProps&{catalog:Catalog;active:boolean;draft?:Save
  function node(id:string,patch:Partial<Node>){edit({...graph,nodes:graph.nodes.map(n=>n.id===id?{...n,...patch}:n)});}
  function create(kind:Node['kind'],choice?:Step){if(graph.nodes.length>=12)return;const id='node-'+guid().slice(0,12),element=choice??elements(dialog)[0];if(kind!=='end'&&!element)return;const n:Node=kind==='end'?{id,kind,result:'success'}:kind==='condition'?{id,kind,element,whenTrue:null,whenFalse:null}:{id,kind,element,timeoutMs:5000,next:null,onFailure:null,onTimeout:null};edit({...graph,entry:graph.entry||(kind!=='end'?id:''),nodes:[...graph.nodes,n]});setSelected(id);}
  function link(n:Node,field:EdgeField,label:string){return <div className="studio-link-row"><label>{label}<select value={n[field]||''} disabled={m.busy} onChange={e=>node(n.id,{[field]:e.target.value||null})}><option value="">Нет связи</option>{graph.nodes.filter(x=>x.id!==n.id&&(!(n.kind==='action'&&n.element?.kind==='button')||x.kind==='end'||x.id===n[field])).map(x=><option key={x.id} value={x.id}>{graph.nodes.indexOf(x)+1}. {nodeName(x)} · {x.element?.name||x.result||''}</option>)}</select></label><button type="button" className="secondary" aria-label={'Соединить: '+label} aria-pressed={linkMode?.source===n.id&&linkMode.field===field} disabled={m.busy||!graph.nodes.some(x=>x.id!==n.id&&(!(n.kind==='action'&&n.element?.kind==='button')||x.kind==='end'))} onClick={()=>setLinkMode({source:n.id,field})}><ArrowUpRight size={16} aria-hidden="true"/></button></div>;}
- function load(d:SavedGraph){if(!window.confirm('Заменить текущий граф сохранённым черновиком?'))return;setKey(d.key);setRevision(d.revision);setDescription(d.autoDescription?'':d.description);setPositions(d.positions);setSelected('');edit({schema:2,id:'graph-'+d.key,name:d.autoName?'':d.name,dialog:d.dialog,entry:d.entry||'',nodes:d.nodes});}
+ async function load(d:SavedGraph){if(!(await askConfirm('Заменить текущий граф сохранённым черновиком?')))return;setKey(d.key);setRevision(d.revision);setDescription(d.autoDescription?'':d.description);setPositions(d.positions);setSelected('');edit({schema:2,id:'graph-'+d.key,name:d.autoName?'':d.name,dialog:d.dialog,entry:d.entry||'',nodes:d.nodes});}
  const named=()=>({...graph,name:graph.name.trim()||'Гостевой сценарий'});
  async function save(copy=false){await m.run(async()=>{const id=copy?guid():key;const r=await writeAdmin<SavedGraph>('/guest-scenario-graph-drafts',props.session,{key:id,revision:copy?0:revision,name:graph.name.trim()||null,description:description.trim()||null,dialog:graph.dialog,entry:graph.entry||null,nodes:graph.nodes,positions:currentPositions});setKey(r.key);setRevision(r.revision);edit({...graph,id:'graph-'+r.key});saved.refresh();m.setNotice('Черновик графа сохранён.');});}
  async function validate(){await m.run(async()=>{setValidation(null);setSimulation(null);setObservations([]);const result=await writeAdmin<Validation>('/guest-scenario-graph/validate',props.session,named());setValidation(result);if(result.valid)m.setNotice('Граф прошёл серверную проверку.');else m.setError(result.error||'Граф содержит ошибки.');});}
  async function simulate(next:Observation[]){await m.run(async()=>{const result=await writeAdmin<Simulation>('/guest-scenario-graph/simulate',props.session,{graph:named(),observations:next});setObservations(next);setSimulation(result);});}
  const waiting=graph.nodes.find(n=>n.id===simulation?.waitingFor);
- return <section className="settings-card settings-form"><div className="studio-shortcuts">{props.active&&<StudioConnect {...props} key={graph.dialog} dialog={dialog} disabled={m.busy||graph.nodes.length>=12} add={step=>create('action',step)}/>}<details className="graph-settings"><summary>Шаблоны, название и сохранённые графы · {graph.name||"Без названия"}</summary><div className="studio-template-grid"><button type="button" className="studio-template" disabled={m.busy||!elements(dialog).length} onClick={()=>template(false)}><strong>Быстрый сценарий</strong><small>Действие → успех / ошибка / таймаут</small></button><button type="button" className="studio-template" disabled={m.busy||!elements(dialog).length} onClick={()=>template(true)}><strong>Проверка и действие</strong><small>Условие → действие → результат</small></button></div><div className="toolbar"><button className="secondary" disabled={m.busy} onClick={()=>{if(window.confirm('Создать новый граф?')){const id=guid();setKey(id);setRevision(0);setDescription('');setPositions([]);setSelected('');edit({schema:2,id:'graph-'+id,name:'',dialog:first,entry:'',nodes:[]});}}}>Новый граф</button><button className="secondary" disabled={m.busy} onClick={()=>void save(true)}>Сохранить копию</button></div>
+ return <section className="settings-card settings-form"><div className="studio-shortcuts">{props.active&&<StudioConnect {...props} key={graph.dialog} dialog={dialog} disabled={m.busy||graph.nodes.length>=12} add={step=>create('action',step)}/>}<details className="graph-settings"><summary>Шаблоны, название и сохранённые графы · {graph.name||"Без названия"}</summary><div className="studio-template-grid"><button type="button" className="studio-template" disabled={m.busy||!elements(dialog).length} onClick={()=>template(false)}><strong>Быстрый сценарий</strong><small>Действие → успех / ошибка / таймаут</small></button><button type="button" className="studio-template" disabled={m.busy||!elements(dialog).length} onClick={()=>template(true)}><strong>Проверка и действие</strong><small>Условие → действие → результат</small></button></div><div className="toolbar"><button className="secondary" disabled={m.busy} onClick={async ()=>{if((await askConfirm('Создать новый граф?'))){const id=guid();setKey(id);setRevision(0);setDescription('');setPositions([]);setSelected('');edit({schema:2,id:'graph-'+id,name:'',dialog:first,entry:'',nodes:[]});}}}>Новый граф</button><button className="secondary" disabled={m.busy} onClick={()=>void save(true)}>Сохранить копию</button></div>
  <div className="studio-properties"><label>Сохранённые графы<select value="" disabled={m.busy} onChange={e=>{const d=saved.data?.find(x=>x.key===e.target.value);if(d)load(d);}}><option value="">Открыть</option>{saved.data?.map(d=><option key={d.key} value={d.key}>{d.name} · r{d.revision}</option>)}</select></label>
- <label>Название<input value={graph.name} maxLength={80} disabled={m.busy} onChange={e=>edit({...graph,name:e.target.value})}/></label><details><summary>Описание</summary><label>Описание<textarea rows={2} maxLength={500} value={description} disabled={m.busy} onChange={e=>setDescription(e.target.value)}/></label></details><label>Окно<select value={graph.dialog} disabled={m.busy} onChange={e=>{if(!graph.nodes.length||window.confirm('Смена окна очистит узлы.')){setPositions([]);setSelected('');edit({...graph,dialog:e.target.value,entry:'',nodes:[]});}}}>{props.catalog.dialogs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
+ <label>Название<input value={graph.name} maxLength={80} disabled={m.busy} onChange={e=>edit({...graph,name:e.target.value})}/></label><details><summary>Описание</summary><label>Описание<textarea rows={2} maxLength={500} value={description} disabled={m.busy} onChange={e=>setDescription(e.target.value)}/></label></details><label>Окно<select value={graph.dialog} disabled={m.busy} onChange={async e=>{const dialog=e.target.value;if(!graph.nodes.length||(await askConfirm('Смена окна очистит узлы.'))){setPositions([]);setSelected('');edit({...graph,dialog,entry:'',nodes:[]});}}}>{props.catalog.dialogs.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
  </div></details></div><div className="studio-add"><div className="toolbar">{([['action','Действие'],['condition','Условие'],['end','Завершение']] as const).map(([k,label])=><button className="secondary" key={k} disabled={m.busy||graph.nodes.length>=12} onClick={()=>create(k)}>+ {label}</button>)}</div><label>Вход<select aria-label="Входной узел" value={graph.entry} disabled={m.busy} onChange={e=>edit({...graph,entry:e.target.value})}><option value="">Выберите узел</option>{graph.nodes.filter(n=>n.kind!=='end').map(n=><option key={n.id} value={n.id}>{graph.nodes.indexOf(n)+1}. {nodeName(n)}</option>)}</select></label>
  </div>{linkMode&&<div className="studio-link-prompt" role="status"><span>Выберите на графе целевой узел для перехода «{edgeTitle(linkMode.field)}».</span><button type="button" className="secondary" onClick={()=>setLinkMode(null)}>Отмена связи</button></div>}
  <div className="studio-workbench"><GraphCanvas graph={graph} positions={currentPositions} selected={selectedNode} onSelect={selectNode} disabled={m.busy} onReset={()=>setPositions([])} onArrange={()=>setPositions(routePositions(graph))} reveal={reveal} simulation={simulation} onMove={(id,x,y)=>setPositions(prev=>[...prev.filter(p=>p.nodeId!==id),{nodeId:id,x,y}])}/><div className="studio-inspector"><p className="eyebrow">ПАРАМЕТРЫ УЗЛА</p>{!selectedNode&&<p>Выберите или добавьте узел.</p>}{graph.nodes.filter(n=>n.id===selectedNode).map(n=><article className="settings-card" key={n.id}><div className="section-heading"><strong>{n.kind==='action'?'Действие':n.kind==='condition'?'Условие':'Завершение'}{graph.entry===n.id?' · вход':''}</strong><button className="secondary" disabled={m.busy} onClick={()=>edit({...graph,entry:graph.entry===n.id?'':graph.entry,nodes:graph.nodes.filter(x=>x.id!==n.id).map(x=>({...x,next:x.next===n.id?null:x.next,onFailure:x.onFailure===n.id?null:x.onFailure,onTimeout:x.onTimeout===n.id?null:x.onTimeout,whenTrue:x.whenTrue===n.id?null:x.whenTrue,whenFalse:x.whenFalse===n.id?null:x.whenFalse}))})}>Удалить</button></div><small>Шаг {graph.nodes.indexOf(n)+1} из {graph.nodes.length}</small>{n.kind!=='end'&&<ElementPicker dialog={dialog} value={n.element} disabled={m.busy} onChange={element=>node(n.id,{element})}/>}
@@ -191,13 +192,13 @@ function SignedLibrary(props:PageProps){
  function reset(){epoch.current++;setFile(null);setPreview(null);setAssignment(null);}
  function refresh(){linear.refresh();graphs.refresh();}
  async function choose(f?:File){const id=++epoch.current;setFile(null);setPreview(null);if(!f)return;try{if(f.size>16384)throw Error('Максимальный размер — 16 КиБ.');const data=JSON.parse(await f.text());if(!data||typeof data!=='object'||typeof data.signature!=='string'||typeof data.keyId!=='string'||!data[kind==='linear'?'scenario':'graph'])throw Error('Требуется подписанный JSON-конверт.');if(id===epoch.current){setFile(f);setPreview(data);}}catch(e){if(id===epoch.current)m.setError(messageOf(e));}}
- async function publish(){if(!file||!keyId||!window.confirm('Опубликовать подписанный сценарий? Сервер проверит подпись и ограничения.'))return;
+ async function publish(){if(!file||!keyId||!(await askConfirm('Опубликовать подписанный сценарий? Сервер проверит подпись и ограничения.')))return;
   await m.run(async()=>{const response=await fetch('/api/v1/admin'+path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Authorization:'Bearer '+props.session.token,'Content-Type':'application/json'},body:await file.text()});if(!response.ok){let msg='Ошибка HTTP '+response.status;try{const error=await response.json();if(typeof error.error==='string')msg=error.error;}catch{}throw new ApiError(response.status,msg);}reset();refresh();m.setNotice('Подписанный сценарий опубликован.');});
  }
  return <section className="settings-card settings-form"><h3>Подписанная библиотека</h3><p>Подпись выполняется отдельно, доверенный закрытый ключ не передаётся в браузер.</p><div className="toolbar"><select value={kind} disabled={m.busy} onChange={e=>{reset();setKind(e.target.value==='graph'?'graph':'linear');}}><option value="linear">Линейные</option><option value="graph">Графы</option></select></div><code className="break-code">{keyId||'Доверенный ключ не настроен'}</code>
  <label>Импорт подписанного файла<input type="file" accept=".json,application/json" disabled={m.busy||!keyId} onChange={e=>{void choose(e.target.files?.[0]);e.target.value='';}}/></label>{file&&<><p>{file.name}</p><pre className="job-result">{JSON.stringify(preview,null,2)}</pre><button disabled={m.busy} onClick={()=>void publish()}>Опубликовать</button></>}
- {rows.map(x=><article className="settings-card" key={x.id}><div className="section-heading"><strong>{x.name}</strong><span>{x.revoked?'Отозван':x.verified?'Подпись подтверждена':'Недоступен'}</span></div><p>{x.dialog} · до {date(x.expiresAt)} · {x.agentIds.length} ПК</p><details><summary>Содержимое</summary><pre className="job-result">{JSON.stringify(x.body,null,2)}</pre></details><div className="toolbar"><button className="secondary" disabled={m.busy||!x.verified} onClick={()=>setAssignment({row:x,ids:[...x.agentIds]})}>Назначить ПК</button><button className="secondary" disabled={m.busy||x.revoked} onClick={()=>{if(window.confirm('Отозвать '+x.name+'?'))void m.run(async()=>{await writeAdmin(path+'/'+encodeURIComponent(x.id)+'/revoke',props.session,{confirmed:true});setAssignment(null);refresh();});}}>Отозвать</button></div></article>)}
- {assignment&&<div className="settings-card"><h3>Назначение · {assignment.row.name}</h3><StationPicker stations={fleet.data||[]} available={s=>s.online} selected={assignment.ids} onChange={ids=>setAssignment({...assignment,ids})} disabled={m.busy}/><div className="toolbar"><button disabled={m.busy||!!fleet.error||assignment.ids.length>100||assignment.ids.some(id=>!assignment.row.agentIds.includes(id)&&!fleet.data?.some(s=>s.online&&s.id===id))} onClick={()=>{if(window.confirm('Сохранить назначение на '+assignment.ids.length+' ПК?'))void m.run(async()=>{await writeAdmin(path+'/'+encodeURIComponent(assignment.row.id)+'/assign',props.session,{confirmed:true,agentIds:assignment.ids,expected:assignment.row.agentIds});setAssignment(null);refresh();m.setNotice('Назначение сохранено.');});}}>Сохранить</button><button className="secondary" disabled={m.busy} onClick={()=>setAssignment(null)}>Отмена</button></div></div>}<Feedback error={linear.error||graphs.error||fleet.error||m.error} notice={m.notice}/></section>;
+ {rows.map(x=><article className="settings-card" key={x.id}><div className="section-heading"><strong>{x.name}</strong><span>{x.revoked?'Отозван':x.verified?'Подпись подтверждена':'Недоступен'}</span></div><p>{x.dialog} · до {date(x.expiresAt)} · {x.agentIds.length} ПК</p><details><summary>Содержимое</summary><pre className="job-result">{JSON.stringify(x.body,null,2)}</pre></details><div className="toolbar"><button className="secondary" disabled={m.busy||!x.verified} onClick={()=>setAssignment({row:x,ids:[...x.agentIds]})}>Назначить ПК</button><button className="secondary" disabled={m.busy||x.revoked} onClick={async ()=>{if((await askConfirm('Отозвать '+x.name+'?')))void m.run(async()=>{await writeAdmin(path+'/'+encodeURIComponent(x.id)+'/revoke',props.session,{confirmed:true});setAssignment(null);refresh();});}}>Отозвать</button></div></article>)}
+ {assignment&&<div className="settings-card"><h3>Назначение · {assignment.row.name}</h3><StationPicker stations={fleet.data||[]} available={s=>s.online} selected={assignment.ids} onChange={ids=>setAssignment({...assignment,ids})} disabled={m.busy}/><div className="toolbar"><button disabled={m.busy||!!fleet.error||assignment.ids.length>100||assignment.ids.some(id=>!assignment.row.agentIds.includes(id)&&!fleet.data?.some(s=>s.online&&s.id===id))} onClick={async ()=>{if((await askConfirm('Сохранить назначение на '+assignment.ids.length+' ПК?')))void m.run(async()=>{await writeAdmin(path+'/'+encodeURIComponent(assignment.row.id)+'/assign',props.session,{confirmed:true,agentIds:assignment.ids,expected:assignment.row.agentIds});setAssignment(null);refresh();m.setNotice('Назначение сохранено.');});}}>Сохранить</button><button className="secondary" disabled={m.busy} onClick={()=>setAssignment(null)}>Отмена</button></div></div>}<Feedback error={linear.error||graphs.error||fleet.error||m.error} notice={m.notice}/></section>;
 }
 type Page={kind:'flow';draft?:SavedRecording}|{kind:'linear';draft?:SavedLinear}|{kind:'graph';draft?:SavedGraph}|{kind:'signed'|'app'|'installer'};
 const createOptions:[string,LucideIcon,Page][]=[
@@ -301,7 +302,7 @@ export function ScenarioStudio(props:PageProps){
 }
 
 const scanHints:Record<string,string>={
- 'studio-busy':'Agent занят. Нужен свободный ПК без игры и гостевой сессии.',
+ 'studio-busy':'Агент занят. Завершите игру или другое действие перед чтением окна.',
  'studio-focus':'Оставьте нужное окно на переднем плане и проверьте тип окна в редакторе.',
  'uia-unsupported':'FlaUI запущен, но окно не поддерживает запрошенное свойство UI Automation. Проверьте, доступны ли элементы окна для чтения.',
  'studio-interrupted':'Исполнитель FlaUI не подтвердил чтение. Проверьте сеанс Windows и журнал Agent.',
@@ -309,31 +310,64 @@ const scanHints:Record<string,string>={
  'studio-empty':'FlaUI прочитал окно, но не нашёл доступных кнопок или вкладок с уникальными названиями.'
 };
 interface ConnectedWindow {dialog:string;pid:number;controls:Step[];application?:string}
+type Frame={at:string;window:ConnectedWindow};
 function StudioConnect({dialog,disabled,add,...props}:PageProps&{dialog?:Dialog;disabled:boolean;add:(step:Step,snapshot:ConnectedWindow)=>void}){
  const application=dialog?.id==='application';
- const [open,setOpen]=useState(application),[pc,setPc]=useState(''),[lease,setLease]=useState('');
- const [windowData,setWindowData]=useState<ConnectedWindow>(),[error,setError]=useState('');
- const [scanHint,setScanHint]=useState('');
+ const [open,setOpen]=useState(application),[pc,setPc]=useState(''),[mode,run]=useState<'once'|'watch'|null>(null);
+ const [history,remember]=useState<Frame[]>([]),[chosen,pick]=useState(-1);
+ const [error,setError]=useState(''),[scanHint,setScanHint]=useState(''),[query,filter]=useState('');
  const fleet=useResource<Station[]>(open?'/agents':null,props);
  const {session,onExpire}=props;
+ const index=chosen<0?history.length-1:chosen;
+ const frame=history[index],previous=history[index-1],windowData=frame?.window;
+ const matches=windowData?.controls.filter(x=>x.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))??[];
+ const same=(a:Step,b:Step)=>a.kind===b.kind&&a.name===b.name;
+ const changed=previous&&windowData&&previous.window.pid===windowData.pid;
+ const added=changed?windowData.controls.filter(x=>!previous.window.controls.some(y=>same(x,y))):[];
+ const removed=changed?previous.window.controls.filter(x=>!windowData.controls.some(y=>same(x,y))):[];
+ function reset(){remember([]);pick(-1);setError('');setScanHint('');filter('');}
+ useEffect(()=>{reset();run(null);},[pc,dialog?.id]);
  useEffect(()=>{
-  if(!pc||!dialog||!lease)return;
+  if(!pc||!dialog||!mode||!open)return;
   const path='/agents/'+pc+'/process-view';
-  const deadline=Date.now()+25000;
-  let active=true,timer=0;
-  function stop(){setLease('');}
+  const id=dialog.id,watch=mode==='watch';
+  const deadline=Date.now()+(watch?60000:25000);
+  const controller=new AbortController();
+  let active=true,timer=0,lease=guid(),checks=0;
+  async function release(){
+   const old=lease;
+   lease='';
+   if(old)await writeAdmin(path+'/stop',session,{leaseId:old}).catch(()=>{});
+  }
+  function stop(){active=false;controller.abort();run(null);}
+  function timeout(){if(!checks)setError('Не удалось получить окно. Проверьте активное приложение на ПК.');stop();}
+  const expiry=window.setTimeout(timeout,deadline-Date.now());
   async function inspect(){
+   if(!active||document.hidden||Date.now()>=deadline){stop();return;}
+   if(!lease)lease=guid();
    try{
-    const report=await writeAdmin<{window?:ConnectedWindow;result?:string|null}>(path,session,{leaseId:lease,studioDialog:dialog!.id});
+    const report=await writeAdmin<{window?:ConnectedWindow;result?:string|null;at?:string}>(path,session,{leaseId:lease,studioDialog:id},controller.signal);
     if(!active)return;
-    if(report.window?.dialog===dialog!.id){
-     setWindowData(report.window);stop();return;
+    if(report.window?.dialog===id){
+     const result={at:report.at||new Date().toISOString(),window:report.window};
+     remember(old=>{
+      const last=old.at(-1)?.window;
+      return last&&JSON.stringify(last)===JSON.stringify(result.window)?old:[...old,result];
+     });
+     checks++;
+     // Each observation uses a new read-only lease. End the old one before
+     // requesting a new foreground snapshot, including on hidden tabs.
+     await release();
+     if(!active)return;
+     if(!watch||checks>=12){stop();return;}
+     setScanHint('Наблюдение · проверок '+checks+' из 12');
+     timer=window.setTimeout(inspect,4800);
+     return;
     }
     const reason=report.result||'';
     const hint=Object.hasOwn(scanHints,reason)?scanHints[reason]:'';
     if(hint&&reason!=='studio-busy'&&reason!=='studio-focus'){setError(hint);stop();return;}
     setScanHint(hint);
-    if(Date.now()>deadline){setError(hint||'Окно не найдено. Проверьте активное окно, отсутствие гостевой сессии и версию Agent.');stop();return;}
     timer=window.setTimeout(inspect,1500);
    }catch(e){if(active){if(e instanceof ApiError&&e.status===401)onExpire();setError(messageOf(e));stop();}}
   }
@@ -341,20 +375,37 @@ function StudioConnect({dialog,disabled,add,...props}:PageProps&{dialog?:Dialog;
   document.addEventListener('visibilitychange',hide);
   void inspect();
   return ()=>{
-   active=false;clearTimeout(timer);document.removeEventListener('visibilitychange',hide);
-   void writeAdmin(path+'/stop',session,{leaseId:lease}).catch(()=>{});
+   active=false;controller.abort();clearTimeout(timer);clearTimeout(expiry);document.removeEventListener('visibilitychange',hide);
+   void release();
   };
- },[pc,lease,dialog?.id,session,onExpire]);
- return <details className="studio-connect" open={open} onToggle={e=>{setOpen(e.currentTarget.open);if(!e.currentTarget.open)setLease('');}}>
+ },[pc,mode,open,dialog?.id,session,onExpire]);
+ const canRead=!!pc&&!!dialog&&!fleet.error&&fleet.data?.some(p=>p.id===pc&&p.online);
+ return <details className="studio-connect" open={open} onToggle={e=>{setOpen(e.currentTarget.open);if(!e.currentTarget.open){run(null);reset();}}}>
   <summary>Подключиться к открытому окну · {dialog?.name}</summary>
-  <p>На свободной станции без гостевой сессии оставьте нужное окно на переднем плане. Нажмите «Получить элементы окна», чтобы прочитать названия кнопок и вкладок.</p>
-  <div className="toolbar"><label>ПК для подключения<select value={pc} disabled={!!lease} onChange={e=>{setPc(e.target.value);setWindowData(undefined);setError('');}}>
+  <p>FlaUI читает кнопки и вкладки активного окна. Выбор элемента добавляет шаг в черновик. На ПК ничего не нажимается.</p>
+  <div className="toolbar"><label>ПК для подключения<select value={pc} disabled={!!mode} onChange={e=>setPc(e.target.value)}>
    <option value="">Выберите станцию</option>{fleet.data?.filter(p=>p.online).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-   <button type="button" disabled={!lease&&(!pc||!dialog||!!fleet.error||!fleet.data?.some(p=>p.id===pc&&p.online))} onClick={()=>{setWindowData(undefined);setError('');setScanHint('');setLease(lease?'':guid());}}>{lease?'Остановить поиск':'Получить элементы окна'}</button>
+   {mode?<button type="button" onClick={()=>run(null)}>Остановить поиск</button>:<>
+    <button type="button" disabled={!canRead} onClick={()=>{reset();run('once');}}>Получить элементы окна</button>
+    <button type="button" className="secondary" disabled={!canRead} onClick={()=>{reset();run('watch');}}>Наблюдать 1 минуту</button>
+   </>}
   </div>
-  {lease&&<p role="status">{scanHint||'FlaUI · ожидаем ответ Agent…'}</p>}
+  {mode&&<p role="status">{scanHint||'FlaUI · ожидаем ответ агента…'}</p>}
   {(error||fleet.error)&&<p role="alert">{error||fleet.error}</p>}
-  {windowData&&<><h4>{windowData.application||dialog?.name} · PID {windowData.pid}</h4><div className="toolbar">{windowData.controls.map((step,i)=><button type="button" className="secondary" disabled={disabled} key={i} onClick={()=>add(step,windowData)}>＋ {step.kind==='tab'?'Вкладка':'Кнопка'} · {step.name}</button>)}</div></>}
+  {windowData&&<section className="window-observation">
+   <div className="section-heading"><h4>{windowData.application||dialog?.name} · PID {windowData.pid}</h4>
+    <small>{windowData.controls.length} элементов · {date(frame.at)}</small>
+    <button type="button" className="secondary" onClick={()=>download('flaui-windows.json',{schema:1,source:'FlaUI',readOnly:true,frames:history})}>Скачать наблюдения JSON</button>
+   </div>
+   {history.length>1&&<div className="toolbar">
+    <button type="button" className="secondary" aria-pressed={chosen===-1} onClick={()=>pick(-1)}>Последний снимок</button>
+    {history.map((item,i)=><button type="button" className="secondary" aria-pressed={chosen===i} key={i} onClick={()=>pick(i)}>{i+1} · {item.window.application||dialog?.name}</button>)}
+   </div>}
+   {changed&&<p>Появилось · {added.length}　Исчезло · {removed.length}{removed.length?' ('+removed.map(x=>x.name).join(', ')+')':''}</p>}
+   {windowData.controls.length>6&&<input type="search" aria-label="Поиск элемента окна" placeholder="Кнопка или вкладка" value={query} onChange={e=>filter(e.target.value)}/>}
+   <div className="toolbar">{matches.map((step,i)=><button type="button" className="secondary" disabled={disabled} key={i} data-added={added.includes(step)} onClick={()=>add(step,windowData)}>＋ {step.kind==='tab'?'Вкладка':'Кнопка'} · {step.name}</button>)}
+    {!matches.length&&<small>Нет совпадений</small>}</div>
+  </section>}
  </details>;
 }
 

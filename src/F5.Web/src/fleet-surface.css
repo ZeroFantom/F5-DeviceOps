@@ -1,0 +1,193 @@
+/* One neutral palette for the three layouts. Status colours are local to
+   the small indicator or the alert they describe. */
+.shell[data-layout]{
+ --bg:#101218;--sidebar:#14171e;--panel:#1b1f28;--inset:#161a22;--raised:#242831;
+ --line:#30353e;--muted:#a4aebb;--fg:#e8ebf0;--accent:#a9baff;--tint:#2b3350;
+ --active-edge:#465771;--accent-ink:#131d2b;--good:#93c4af;--warn:#dab488;--danger:#df9998;
+ --lit:var(--accent);--focus:var(--accent);background:var(--bg)
+}
+.shell[data-layout] main{max-width:none;width:100%;margin:0}
+.shell[data-layout] :is(.brand>b,.simple-logo){background:#b2bcff;color:var(--accent-ink);box-shadow:none}
+.shell[data-layout] .sidebar nav a[aria-current=page]{background:var(--tint);color:var(--fg);border-color:transparent}
+.shell[data-layout] .sidebar nav h2{color:var(--muted)}
+.shell[data-layout] .header-actions button.design-button{background:transparent;color:var(--fg);border-color:transparent}
+.shell[data-layout] .header-actions button.design-button:hover{background:var(--raised)}
+.shell[data-layout] .header-actions .account-menu button>span:first-child{background:var(--raised);border-color:var(--line);color:var(--fg)}
+.shell[data-layout] .design-dialog{--accent:#a9baff;--tint:#2b3350}
+@media(min-width:1050px){
+ .shell[data-layout]:not(.simple-shell){grid-template-columns:212px minmax(0,1fr)}
+ .shell[data-layout] main{padding-inline:clamp(16px,1.5vw,32px)}
+}
+.shell[data-layout] .fleet-workspace .fleet-list.panel{
+ display:grid;grid-template-columns:minmax(0,1fr);gap:0;padding:0;
+ background:var(--inset);border:1px solid var(--line);border-radius:15px;box-shadow:none
+}
+.fleet-list :is(.fleet-summary,.simple-stats){border-bottom:1px solid var(--line)}
+.shell .fleet-workspace .fleet-list :is(.fleet-summary,.simple-stats){
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));
+ gap:4px;padding:8px;margin:0;background:var(--panel);border-radius:15px 15px 0 0;
+ border-width:0 0 1px;box-shadow:none
+}
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button{
+ display:flex;flex-flow:row nowrap;justify-content:center;align-items:center;
+ gap:8px;min-height:48px;min-width:0;padding:5px 8px;border:0;border-radius:8px;
+ background:transparent;box-shadow:none;color:var(--muted);text-align:left
+}
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button:is(:hover,[aria-pressed=true]){
+ background:#ffffff08;color:var(--fg)
+}
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button[aria-pressed=true]{background:var(--tint)}
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button::after,
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button::before{display:none}
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button strong{margin:0;color:var(--fg);order:0;font-size:20px;line-height:1;font-weight:600}
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button span{font-size:12px;line-height:1.2;color:inherit;order:1}
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button svg{position:static;order:-1;color:inherit;width:17px;height:17px;flex-shrink:0}
+.shell .fleet-list .simple-stats button svg.fleet-ring{width:21px;height:21px}
+.shell .fleet-list button[data-filter=disconnected] svg{color:var(--warn)}
+.fleet-controls,.fleet-tools,.fleet-selected,.fleet-controls .fleet-views{
+ display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0;margin:0
+}
+.fleet-controls{
+ padding:10px 14px;min-height:62px;justify-content:space-between;border-bottom:1px solid var(--line);
+ background:var(--panel);border-radius:14px 14px 0 0;position:sticky;top:0;z-index:4
+}
+:is(.fleet-summary,.simple-stats)+.fleet-controls{border-radius:0}
+.shell .fleet-workspace .fleet-list .fleet-tools>h2{font-size:14px;font-weight:600;padding:0 14px 0 0;margin:0 5px 0 0;border-right:1px solid var(--line)}
+.fleet-list .fleet-controls button{display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:6px 10px;font-size:13px;border-radius:8px}
+.shell .fleet-list .fleet-controls .fleet-tools>button{border-color:transparent;background:transparent;color:#c1cad6}
+.shell .fleet-list .fleet-controls .fleet-tools>button:is(:hover,[aria-expanded=true]){background:var(--raised);color:var(--fg)}
+.fleet-controls .pick-help,.fleet-selected span{color:var(--muted);font-size:12px}
+.fleet-controls .fleet-selected{margin-left:auto}
+.fleet-selected span{color:var(--accent);font-weight:600;padding-inline:5px}
+.fleet-list .fleet-views [role=group]{border-color:var(--line);background:var(--inset)}
+.fleet-list .fleet-views .view-switch button.secondary[aria-pressed=true]{background:var(--tint);color:#c1cdff}
+.fleet-list .fleet-controls .fleet-views button{min-height:30px}
+.fleet-list .fleet-filter-fields:not([hidden]),.fleet-list .simple-filter-panel:not([hidden]){
+ background:var(--panel);border-width:0 0 1px;border-radius:0;padding:12px 16px
+}
+.fleet-list>.active-group,.fleet-list>.fleet-warning{margin:8px 14px;justify-self:start}
+.fleet-list .fleet-body>div:not([class]),.fleet-list .fleet-body>p{padding:16px}
+.fleet-list .fleet-body{min-width:0}
+.fleet-list .fleet-body>:is(.hall-view,.duty-view,.fleet-card-grid:not(.compact-fleet)){padding:14px}
+.fleet-list>nav,.fleet-list>.pagination{padding:9px 14px;margin:0}
+.fleet-body [data-pick-open]{user-select:none;touch-action:pan-y;cursor:pointer}
+.fleet-body [data-pick-id]{position:relative}
+.fleet-body .fleet-card-grid.compact-fleet{gap:0;border:0;border-radius:0;background:var(--inset)}
+.fleet-body .fleet-card-grid article:not([data-drop=true]){background:var(--panel);box-shadow:none}
+.fleet-body .fleet-card-grid article .station-model{filter:saturate(.82)}
+.fleet-body .fleet-card-grid article .fleet-state,.fleet-body .simple-seat .seat-name small{color:var(--muted)}
+.fleet-body .fleet-card-grid .fleet-tile .fleet-state i,.fleet-body .simple-seat .seat-name small i{box-shadow:none}
+.fleet-body .fleet-tile .fleet-components i,.fleet-body .fleet-state i,.fleet-body .seat-name i{filter:none}
+.fleet-body .fleet-card-grid article .missing-links{background:#d9ae7712;color:#deb788;border-color:#d9ae7726}
+.fleet-body .fleet-card-grid article[data-connection=offline] .station-model{opacity:.55}
+.fleet-body .fleet-card-grid article:not([data-drop=true]):hover{background:#20242c}
+.shell .fleet-workspace .fleet-body .fleet-card-grid article:is([data-selected=true],.chosen):not([data-drop=true]){
+ background:#26304b;border-color:#475d7c;box-shadow:inset 3px 0 0 var(--accent)
+}
+.shell .fleet-body .selection-mark,.policy-machines [aria-pressed=true] svg{
+ border-radius:50%;min-height:0;min-width:0;width:24px;height:24px;border:0;
+ background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;box-shadow:none;padding:0
+}
+.fleet-card-grid .selection-mark{position:absolute;top:11px;right:11px;z-index:1}
+.compact-fleet .selection-mark{top:calc(50% - 12px);right:15px}
+.fleet-card-grid .selection-mark:hover{outline:3px solid #acbfeb35}
+.fleet-body .fleet-card-grid .fleet-tile .seat-grip{right:40px}
+.fleet-body .fleet-card-grid .fleet-tile .fleet-tile-heading{padding-right:52px}
+.fleet-body .fleet-card-grid .fleet-tile .fleet-state{font-size:12px}
+.fleet-body .fleet-card-grid .fleet-tile .fleet-tile-main{border:0;background:transparent;box-shadow:none}
+.shell .fleet-workspace .fleet-body .compact-fleet .fleet-tile-main{padding:10px 50px 10px 16px}
+.fleet-body .compact-fleet .fleet-tile .fleet-tile-heading{padding:0}
+.shell .fleet-body .compact-fleet .fleet-tile .fleet-tile-heading .fleet-state{grid-column:2;grid-row:2}
+.shell .fleet-body .compact-fleet .fleet-tile .fleet-tile-heading{gap:2px 12px}
+.fleet-body .compact-fleet .fleet-monitor{grid-row:1/3;align-self:center}
+.fleet-body .compact-fleet .fleet-tile .fleet-versions{align-self:center}
+.fleet-body .compact-fleet .fleet-tile .fleet-health{max-width:180px}
+.shell .fleet-body .watch-line[data-selected=true]{background:var(--tint);border-color:var(--accent)}
+.shell .fleet-body .watch-line button.selection-mark{width:22px;height:22px;padding:0;min-height:0}
+.fleet-body .watch-mark{display:grid;place-items:center;width:30px}
+.fleet-body .hall-stage{background:var(--inset);border-color:var(--line);box-shadow:none}
+.fleet-body .hall-scroll{background:radial-gradient(#343b47 .8px,transparent 1px) 0 0/18px 18px,var(--inset)}
+.fleet-body .hall-zone rect{stroke:#444e60;fill:#22283266}
+.fleet-body .hall-zone text{fill:#b8c2d2}
+.fleet-body :is(.hall-desk,.hall-focus){filter:saturate(.89)}
+.fleet-body .hall-place[aria-pressed=true] circle{fill:var(--accent);stroke:var(--accent)}
+.fleet-body .hall-place[aria-pressed=true] path{stroke:var(--accent-ink)}
+.fleet-body .hall-place[aria-pressed=true] .seat-base{fill:#273345;stroke:var(--accent)}
+.fleet-body .hall-place[aria-pressed=true] text{fill:white}
+.station-option .f5-checkbox{border-radius:50%}
+.policy-targets .fleet-body{display:contents}
+.policy-machines [aria-pressed=true] svg{width:17px;height:17px;padding:2px}
+.scope-numbers{display:grid;gap:5px;margin-bottom:12px}
+.scope-numbers input{min-width:0;width:100%}
+.scope-dialog [role=alert]{color:var(--warn);line-height:1.4}
+@container(max-width:980px){
+ .fleet-controls .pick-help{display:none}
+ .fleet-controls .fleet-selected button{font-size:12px;padding-inline:7px}
+}
+@media(max-width:850px){
+ .fleet-controls{position:static}
+ .fleet-controls .pick-help{display:none}
+}
+/* A failed command and a missing peripheral stay visible even when the
+   connection is healthy. Selection uses a separate blue edge and check. */
+.fleet-list{--ok:#60d9ae;--partial:#efbd7e;--absent:#ed8e95;--check:#ffc77e}
+.fleet-list :is([data-connection=full],[data-filter=full],[data-metric=full],[data-signal=good]){--signal:var(--ok)}
+.fleet-list :is([data-connection=service],[data-connection=agent],[data-filter=agent-offline],[data-filter=agent-only],[data-metric=partial]){--signal:var(--partial)}
+.fleet-list :is([data-connection=offline],[data-filter=offline],[data-metric=offline],[data-signal=down]){--signal:var(--absent)}
+.fleet-list :is([data-filter=disconnected],[data-metric=disconnected],[data-signal=attention]){--signal:var(--check)}
+.fleet-list [data-filter=busy]{--signal:var(--accent)}
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button[data-empty=false] svg{color:var(--signal,var(--accent))}
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button[data-empty=false]:is([data-filter=offline],[data-metric=offline],[data-filter=disconnected],[data-metric=disconnected]) strong{color:var(--signal)}
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button[data-empty=false]:is([data-filter=disconnected],[data-metric=disconnected]):not([aria-pressed=true]){background:#ffb24610;color:#efc899}
+.shell .fleet-list :is(.fleet-summary,.simple-stats) button[data-empty=true] strong{color:var(--muted)}
+.fleet-body .fleet-card-grid article[data-connection] .fleet-state,.fleet-body .simple-seat[data-connection] .seat-name small{color:var(--signal,var(--muted))}
+.fleet-body .fleet-card-grid article .fleet-state i,.fleet-body .simple-seat .seat-name i{background:var(--signal,var(--muted));box-shadow:0 0 0 3px color-mix(in srgb,var(--signal,var(--muted)) 9%,transparent)}
+.fleet-body .fleet-card-grid article .missing-links,.fleet-body .seat-failed{
+ display:inline-flex;align-items:center;gap:6px;padding:4px 8px;line-height:1.35;
+ border:1px solid #efb75c47;background:#f5ae4221;color:#ffca84;font-size:12px;border-radius:7px
+}
+.fleet-body .seat-failed{border-color:#f88b8c47;background:#f76f7921;color:#ffa2a7}
+.fleet-body .station-flags{display:flex;flex-wrap:wrap;gap:5px;align-items:center;grid-column:1/-1}
+.fleet-body .station-flags:empty{display:none}
+.fleet-body .fleet-card-grid:not(.compact-fleet) article:has(.missing-links){border-color:#8c6742}
+.fleet-body .fleet-card-grid:not(.compact-fleet) article:has(.seat-failed){border-color:#9c535d}
+.fleet-body [data-priority="0"]{color:#ff979d}
+.fleet-body [data-priority="1"]{color:var(--check)}
+.fleet-body [data-priority="5"]{color:#5fc4ab}
+.hall-view .seat-inspector .seat-cause{color:var(--check);background:#ffb24614}
+.fleet-columns{display:none}
+@container(min-width:740px){
+ .fleet-list .fleet-columns,.shell .fleet-workspace .fleet-body .compact-fleet .fleet-tile-main{
+  display:grid;grid-template-columns:minmax(168px,1.5fr) minmax(124px,.85fr) minmax(100px,.8fr) minmax(130px,1fr);
+  gap:14px;padding:8px 50px 8px 16px;align-items:center
+ }
+ .fleet-columns{font-size:12px;color:var(--muted);background:#191d26;border-bottom:1px solid var(--line);font-weight:550}
+ .fleet-body .compact-fleet .fleet-tile :is(.timestamp-label,.score-label,.fleet-health-empty){display:none}
+ .fleet-body .compact-fleet .fleet-tile .fleet-health{max-width:118px}
+ .fleet-body .compact-fleet .fleet-tile .fleet-tile-bottom small{font-size:12px;font-variant-numeric:tabular-nums}
+ .fleet-body .compact-fleet .fleet-tile .fleet-monitor{width:44px;height:46px}
+ .fleet-body .compact-fleet .fleet-tile .fleet-tile-main .fleet-tile-heading{grid-template-columns:44px minmax(88px,1fr) auto;grid-template-rows:auto auto}
+ .fleet-body .compact-fleet .fleet-tile .station-flags{grid-row:1/3;grid-column:3;justify-content:end;max-width:165px}
+ .fleet-body .compact-fleet .fleet-tile .fleet-tile-name{align-self:end}
+ .fleet-body .compact-fleet .fleet-tile .fleet-state{align-self:start}
+}
+.fleet-body .fleet-card-grid:not(.compact-fleet) .fleet-tile-main{
+ width:100%;flex:1;justify-items:stretch;grid-template-columns:minmax(0,1fr);
+ grid-template-rows:auto auto 1fr auto;align-content:stretch;gap:12px;padding:15px
+}
+.fleet-body .fleet-card-grid:not(.compact-fleet) .fleet-health{align-self:end}
+.fleet-body .fleet-card-grid:not(.compact-fleet) .fleet-versions{justify-content:space-between}
+.fleet-body .fleet-card-grid:not(.compact-fleet) .fleet-versions b{color:var(--fg)}
+.fleet-body .fleet-card-grid:not(.compact-fleet) .fleet-tile-bottom{align-self:end;padding-top:9px;border-top:1px solid var(--line)}
+/* Keep the toolbar the same height once a gesture has started. */
+@container(max-width:1020px){
+ .fleet-controls .pick-help{display:none}
+ .fleet-list .fleet-controls .fleet-tools>h2{display:none}
+ .fleet-list .fleet-controls .view-switch button{font-size:0;gap:0}
+ .fleet-list .fleet-controls .view-switch button svg{width:17px;height:17px}
+}
+@container(max-width:810px){
+ .fleet-list .fleet-controls .fleet-tools>button{font-size:12px;padding-inline:5px}
+ .fleet-selected span{display:none}
+ .fleet-list .fleet-controls .fleet-selected{gap:4px}
+}

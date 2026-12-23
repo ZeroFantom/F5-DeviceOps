@@ -49,7 +49,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         var keepAlive=new CabinetKeepAlive(u);
         var cabinetMonitoring=keepAlive.Run(log,stoppingToken);
 
-        Task? sdkCheck=null;
+        Task? lightingPackage=null,browserPackage=null;
+        var browserCheck=DateTimeOffset.MinValue;
         int maintenanceActive=0;
         var addressReports=new StationAddressReports(cfg.Id,Post,log,stoppingToken);
         var networkMonitoring=ServiceBackgroundTasks.MonitorNetwork(network,publicHttp,addressReports.Updated,()=>Volatile.Read(ref maintenanceActive)==0,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
@@ -126,16 +127,14 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 if(work is {IsCompleted:false}&&cancellation?.Observe(data)==true)
                     Volatile.Write(ref progress,"Запрошена отмена. Ждём безопасной остановки текущего действия.");
                 if(!Volatile.Read(ref connected)){journal.Add("connected");Volatile.Write(ref connected,true);}
-                // Includes first enrollment and signed updates performed by an older Updater.
                 // Keep vendor downloads out of the installation and heartbeat critical paths.
-                if(sdkCheck==null&&!migrationPaused&&u.Scheme=="https"&&!cfg.AllowInsecureLab){
-                    sdkCheck=Task.Run(async()=>{
-                        try{
-                            var result=await RgbSdkProvisioning.PrepareMachine(stoppingToken);
-                            if(result.State!="completed")log.LogWarning("RGB SDK: {Details}",result.Summary);
-                        }catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){}
-                        catch(Exception e){log.LogWarning("RGB SDK: {Type}",e.GetType().Name);}
-                    });
+                if(!migrationPaused&&(lightingPackage==null||DateTimeOffset.UtcNow>=browserCheck)&&
+                    StationProvisioning.Ready(Operations.Root,u,cfg.AllowInsecureLab)){
+                    if(browserPackage is not {IsCompleted:false}&&DateTimeOffset.UtcNow>=browserCheck){
+                        browserCheck=DateTimeOffset.UtcNow.AddMinutes(10);
+                        browserPackage=Task.Run(()=>ChromeDriverPackage.Prepare(code=>journal.Add(code),log,stoppingToken));
+                    }
+                    lightingPackage??=Task.Run(()=>StationProvisioning.Lighting(code=>journal.Add(code),log,stoppingToken));
                 }
                 if(!migrationPaused&&data.WebsitePolicy is {} policy&&(webReport?.Revision!=policy.Revision||DateTimeOffset.UtcNow-webChecked>TimeSpan.FromMinutes(1))){
                     try{webReport=WebsitePolicyAgent.Apply(policy);webChecked=DateTimeOffset.UtcNow;}
@@ -218,6 +217,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         session.Cancel();
         if(sshRepair!=null)await sshRepair;
         operationGate?.Dispose();
+        if(lightingPackage!=null)await lightingPackage;
+        if(browserPackage!=null)await browserPackage;
         await localBridge;
         await monitoring;
         await restartMonitoring;
@@ -229,7 +230,6 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         await softwareMonitoring;
         await componentLogging;
         await sshRefresh;
-        if(sdkCheck!=null)await sdkCheck;
         // A running installer is not killed deliberately. The durable journal prevents automatic replay.
         return recovered;
     }

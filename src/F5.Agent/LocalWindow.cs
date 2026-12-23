@@ -80,6 +80,7 @@ internal sealed partial class LocalWindow : Window {
         useTimer.Tick+=async(_,_)=>await SampleDeviceUse();
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1210;Height=796;MinWidth=640;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(SendGuest,folder,()=>!exiting&&connected&&!PinValid&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
+        guest.MouseLightingFailed+=()=>journal.Add(EventCodes.MouseLightingFailed);
         var root=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto")};shell=new Border{Background=Portal.Background,CornerRadius=new CornerRadius(18),BorderBrush=Brush.Parse("#292A32"),BorderThickness=new Thickness(1),ClipToBounds=true,Child=root};Content=shell;
         var head=new Grid{ColumnDefinitions=new("Auto,*,Auto"),RowDefinitions=new("54,Auto"),Margin=new(12,0),Background=Brushes.Transparent};
         var badge=Portal.Text("F5",14,Portal.Background,true);badge.HorizontalAlignment=HorizontalAlignment.Center;badge.VerticalAlignment=VerticalAlignment.Center;
@@ -107,7 +108,7 @@ internal sealed partial class LocalWindow : Window {
         root.Children.Add(new Border{Child=head,BorderBrush=Line,BorderThickness=new(0,0,0,1)});
         var body=new Grid{ColumnDefinitions=new("214,*")};adminBody=body;
         Grid.SetRow(body,1);root.Children.Add(body);
-        var left=new StackPanel{Spacing=10,Margin=new(12,20,12,8),Children={
+        var left=new StackPanel{Spacing=8,Margin=new(10,14,10,8),Children={
             Portal.Text("Управление",17,strong:true),nav}};
         var rail=new ScrollViewer{Content=left,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
         body.Children.Add(new Border{Background=Brush.Parse("#15161C"),BorderBrush=Line,BorderThickness=new(0,0,1,0),Child=rail});
@@ -116,8 +117,8 @@ internal sealed partial class LocalWindow : Window {
         void AdaptLayout(double width){
             var compact=width<902;
             bool stacked=width<(wideNetwork?1320:1100);
-            body.ColumnDefinitions=new(compact?"158,*":"214,*");
-            pageScroll.Margin=compact?new(12,14):new(24,18,24,8);
+            body.ColumnDefinitions=new(compact?"158,*":"201,*");
+            pageScroll.Margin=compact?new(12,14):new(18,14,18,8);
             host.IsVisible=width>=774;
             head.ColumnDefinitions=new(stacked?"*,0,Auto":"Auto,*,Auto");
             Grid.SetRow(networkStrip,stacked?1:0);Grid.SetColumn(networkStrip,stacked?0:1);
@@ -255,7 +256,7 @@ internal sealed partial class LocalWindow : Window {
                 var devices=snapshot?.Devices.Where(d=>classes.Contains(d.Class,StringComparer.OrdinalIgnoreCase)).ToArray()??[];
                 var title=Label(label,13,Ink);var observed=snapshot==null||snapshot.InventoryError!=null?"Нет данных":devices.Length==0?"Не обнаружено":string.Join(" · ",devices.Take(2).Select(d=>d.Name))+(devices.Length>2?" +"+(devices.Length-2):"");
                 var info=Label(observed,12,Muted);info.MaxLines=1;info.TextTrimming=TextTrimming.CharacterEllipsis;ToolTip.SetTip(info,observed);
-                var line=new Grid{ColumnDefinitions=new("125,*"),ColumnSpacing=10,Margin=new(0,4)};line.Children.Add(NeonUi.IconLabel(label,title,devices.Length>0?NeonUi.Cyan:Muted));Grid.SetColumn(info,1);line.Children.Add(info);overviewPeripheralRows.Children.Add(line);
+                var line=new Grid{ColumnDefinitions=new("125,*"),ColumnSpacing=10,Margin=new(0,2)};line.Children.Add(NeonUi.IconLabel(label,title,devices.Length>0?NeonUi.Cyan:Muted));Grid.SetColumn(info,1);line.Children.Add(info);overviewPeripheralRows.Children.Add(line);
             }
         }
         overviewActivity.Text=stage.Text??"Готов к работе";overviewPin.Text=Unlocked?"Подтверждён":"Заблокирован";overviewPin.Foreground=Unlocked?Green:Muted;

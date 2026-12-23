@@ -51,7 +51,10 @@ internal sealed partial class LocalWindow {
                 finally{if(Allowed()){rgbWatch=null;sdkStatus.Message=Lighting.Status();}}
             })));
         }
-        var preview=new Border{Background=Brush.Parse("#F54927"),Width=10,CornerRadius=new(5)};
+        var deviceArt=new StationArt{Width=300,Height=164,IsHitTestVisible=false};
+        var art=new Border{Child=new Viewbox{Stretch=Stretch.Uniform,Child=deviceArt},
+            Padding=new(10),CornerRadius=new(14),Height=185,Background=NeonUi.Gradient("#2A2541","#1C1B2F")};
+        var swatches=new Dictionary<string,Button>(StringComparer.OrdinalIgnoreCase);
         var color=new TextBox{Text="#F54927",MaxLength=7,MinWidth=104,VerticalAlignment=VerticalAlignment.Center};
         Avalonia.Automation.AutomationProperties.SetName(color,"Код цвета HEX");
         var colors=new WrapPanel();
@@ -60,27 +63,55 @@ internal sealed partial class LocalWindow {
             sw.Content=new Border{Width=25,Height=25,CornerRadius=new(13),Background=Brush.Parse(hex)};
             sw.MinWidth=0;sw.Width=36;sw.Height=36;sw.CornerRadius=new(18);sw.Padding=new(0);sw.Background=NeonUi.Raised;
             sw.HorizontalContentAlignment=HorizontalAlignment.Center;sw.VerticalContentAlignment=VerticalAlignment.Center;
-            ToolTip.SetTip(sw,hex);Avalonia.Automation.AutomationProperties.SetName(sw,"Цвет "+hex);colors.Children.Add(sw);
+            sw.Margin=new(0,0,5,4);sw.BorderThickness=new(2);swatches.Add(hex,sw);ToolTip.SetTip(sw,hex);Avalonia.Automation.AutomationProperties.SetName(sw,"Цвет "+hex);colors.Children.Add(sw);
         }
         var picker=new Avalonia.Controls.ColorPicker{Color=Color.Parse("#F54927"),IsAlphaEnabled=false};
         picker.ColorChanged+=(_,_)=>{var c=picker.Color;var hex=$"#{c.R:X2}{c.G:X2}{c.B:X2}";if(color.Text!=hex)color.Text=hex;};
-        color.TextChanged+=(_,_)=>{if(MaintenanceJobs.Valid("rgb-pc",color.Text)){var c=Color.Parse(color.Text!);if(c!=picker.Color)picker.Color=c;preview.Background=Brush.Parse(color.Text!);}};
-        var colorRow=new Grid{ColumnDefinitions=new ColumnDefinitions("Auto,*"),ColumnSpacing=12};colorRow.Children.Add(picker);Grid.SetColumn(color,1);colorRow.Children.Add(color);
-        var targets=new WrapPanel();
-        foreach(var (kind,name) in new[]{("rgb-pc","К ПК · Mystic Light"),("rgb-mouse","К мыши · G HUB")})
-            targets.Children.Add(Btn(name,()=>Local("Применяем подсветку",async()=>{
+        var colorRow=new WrapPanel();
+        picker.Margin=new(0,0,10,6);color.Margin=new(0,0,16,6);
+        colorRow.Children.Add(picker);colorRow.Children.Add(color);
+        var modes=new (string title,string job)[]{
+            ("ПК · доступные зоны MSI","rgb-pc"),("MSI · материнская плата",MaintenanceJobs.MsiBoard),
+            ("MSI · память",MaintenanceJobs.MsiRam),("MSI · плата и память",MaintenanceJobs.MsiBoth),
+            ("ПК · OpenRGB",OpenRgbMachine.Command),("Мышь · G HUB","rgb-mouse")};
+        var target=new ComboBox{ItemsSource=modes.Select(x=>x.title).ToArray(),SelectedIndex=0,MinWidth=248,Margin=new(0,0,12,6)};
+        Avalonia.Automation.AutomationProperties.SetName(target,"Куда применить цвет");
+        var validation=Label("Введите цвет в формате #RRGGBB.",13,Brush.Parse("#FFAA94"));
+        var apply=Btn("Применить цвет",()=>Local("Применяем подсветку",async()=>{
+                if(target.SelectedIndex<0||target.SelectedIndex>=modes.Length)throw new InvalidOperationException("Выберите устройство");
+                var kind=modes[target.SelectedIndex].job;
                 if(active!=null||serviceJob!=null)throw new InvalidOperationException("Дождитесь завершения задания");
                 var selected=color.Text;var epoch=lockEpoch;
                 var result=await Task.Run(()=>Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,Color:selected),()=>Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null,allowMsiUi:()=>!guest.ActionRunning));
-                sdkStatus.Message=Lighting.Status();rgbWatch=null;detail.Text=result.Summary;WriteLog(result.Summary);journal.Add(result.State=="completed"?"local-rgb-applied":"local-rgb-failed");
-            }),true));
-        var palette=new Grid{ColumnDefinitions=new("Auto,*"),ColumnSpacing=16};
-        palette.Children.Add(preview);
-        var pickerBody=new StackPanel{Spacing=10,Children={
-            colors,colorRow,targets,rgbWatchLabel,
-            Label("Цвет из политики клуба применяется автоматически.",12,Muted)}};
-        Grid.SetColumn(pickerBody,1);palette.Children.Add(pickerBody);
-        rgb.Children.Add(NeonUi.Section("Цвет подсветки",palette,"Подсветка"));
+                sdkStatus.Message=Lighting.Status();rgbWatch=null;detail.Text=result.Summary;WriteLog(result.Summary);journal.Add(result.State=="completed"?"local-rgb-applied":
+                    kind=="rgb-mouse"?EventCodes.MouseLightingFailed:"local-rgb-failed");
+            }),true);
+        void SyncColor(){
+            var valid=MaintenanceJobs.Valid("rgb-pc",color.Text);
+            apply.IsEnabled=valid;validation.IsVisible=!valid;
+            foreach(var (hex,swatch) in swatches)
+                swatch.BorderBrush=string.Equals(hex,color.Text,StringComparison.OrdinalIgnoreCase)?Portal.Ink:Brushes.Transparent;
+            if(!valid){deviceArt.Preview(null,false,false,false);return;}
+            var c=Color.Parse(color.Text!);
+            if(c!=picker.Color)picker.Color=c;
+            if(target.SelectedIndex<0||target.SelectedIndex>=modes.Length)return;
+            var kind=modes[target.SelectedIndex].job;
+            deviceArt.Preview(Brush.Parse(color.Text!),kind is not (MaintenanceJobs.MsiRam or "rgb-mouse"),
+                kind is not (MaintenanceJobs.MsiBoard or "rgb-mouse"),kind=="rgb-mouse");
+        }
+        target.SelectionChanged+=(_,_)=>{if(target.SelectedIndex>=0)SyncColor();};
+        color.TextChanged+=(_,_)=>SyncColor();SyncColor();
+        var palette=new StackPanel{Spacing=8,Children={
+            colorRow,validation,colors,new WrapPanel{Children={target,apply}},rgbWatchLabel}};
+        var preview=new StackPanel{Spacing=6,Children={art,Label("Предпросмотр цвета",12,Muted)}};
+        var body=new Grid{ColumnDefinitions=new("3*,2*"),ColumnSpacing=18,Children={palette,preview}};
+        Grid.SetColumn(preview,1);
+        body.SizeChanged+=(_,_)=>{
+            bool wide=body.Bounds.Width>=730;
+            if(wide==preview.IsVisible)return;
+            preview.IsVisible=wide;body.ColumnDefinitions=new(wide?"3*,2*":"*,0");
+        };
+        rgb.Children.Add(NeonUi.Section("Цвет и устройство",body,"Подсветка"));
         var brightness=new TextBox{Text="50",MaxLength=3,Watermark="0–100",Width=80,Margin=new(0,0,8,6)};
         Avalonia.Automation.AutomationProperties.SetName(brightness,"Яркость SignalRGB в процентах");
         var signalActions=new WrapPanel{Children={brightness}};
@@ -101,7 +132,7 @@ internal sealed partial class LocalWindow {
         open.Children.Add(Btn("Найти устройства",()=>Local("OpenRGB SDK",async()=>{
             if(active!=null||serviceJob!=null)throw new InvalidOperationException("ПК занят");
             sdkList=[];sdkDevices.ItemsSource=null;sdkEpoch=lockEpoch;
-            var found=await OpenRgbSdk.List();if(!Unlocked||sdkEpoch!=lockEpoch)return;sdkList=found;sdkAt=DateTimeOffset.UtcNow;
+            var found=await OpenRgbSdk.List();if(OpenRgbProfile.Owned())found=found.Where(d=>OpenRgbSdk.PcTarget(d,"all")).ToArray();if(!Unlocked||sdkEpoch!=lockEpoch)return;sdkList=found;sdkAt=DateTimeOffset.UtcNow;
             sdkDevices.ItemsSource=found.Select((d,i)=>$"{i+1}. {d.Public.Name} · {d.Public.Leds} LED · {d.Public.Mode}").ToArray();sdkDevices.SelectedIndex=-1;
             detail.Text=found.Length==0?"SDK доступен; устройств нет":"Выберите устройство из "+found.Length;
         })));
@@ -112,21 +143,23 @@ internal sealed partial class LocalWindow {
             detail.Text=await OpenRgbSdk.Apply(target,color.Text??"",()=>Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null);
             journal.Add("local-rgb-applied");
         }),true));
-        rgb.Children.Add(NeonUi.AdaptiveGrid(350,NeonUi.Section("SignalRGB",signal),NeonUi.Section("OpenRGB",open)));
+        rgb.Children.Add(new Expander{Header="Ручная настройка SignalRGB и OpenRGB",
+            Content=NeonUi.AdaptiveGrid(350,NeonUi.Section("SignalRGB",signal),NeonUi.Section("OpenRGB",open)),
+            HorizontalAlignment=HorizontalAlignment.Stretch});
         var recovery=new StackPanel{Spacing=10,Children={
-            Label("Автоматически перезапускать ранее работавший контроллер при сбое.",13,Muted)}};
-        var recoveryChoice=new ComboBox{ItemsSource=new[]{"Logitech G HUB","OpenRGB"},SelectedIndex=0,MinWidth=200};recovery.Children.Add(recoveryChoice);var rememberRecovery=new CheckBox{Content="Сохранить разрешение между сеансами Windows и перезапусками агента"};recovery.Children.Add(rememberRecovery);
+            Label("Перезапускать G HUB в трее после сбоя. Автозапуск OpenRGB определяется выбором подсветки ПК.",13,Muted)}};
+        var rememberRecovery=new CheckBox{Content="Сохранить разрешение между сеансами Windows и перезапусками агента"};recovery.Children.Add(rememberRecovery);
         recovery.Children.Add(Btn("Разрешить автовосстановление",()=>Local("RGB Watchdog",async()=>{
             if(active!=null||serviceJob!=null)throw new InvalidOperationException("ПК занят");
-            var epoch=lockEpoch;var remember=rememberRecovery.IsChecked==true;var key=recoveryChoice.SelectedIndex==0?"ghub":"openrgb";
+            var epoch=lockEpoch;var remember=rememberRecovery.IsChecked==true;const string key="ghub";
             var approved=await Task.Run(()=>RgbRecovery.Approve(key));
             if(!Unlocked||epoch!=lockEpoch)throw new InvalidOperationException("PIN-сеанс завершён");
             rgbRecovery.Arm(approved,remember);rgbRecoveryLabel.Text="Watchdog: "+key+(remember?" · сохранено":" · разрешён до блокировки PIN");rgbWatch=null;
         })));
         recovery.Children.Add(Btn("Отключить автовосстановление",()=>{rgbRecovery.Disable();rgbWatch=null;rgbRecoveryLabel.Text="Автовосстановление выключено";return Task.CompletedTask;}));
         recovery.Children.Add(rgbRecoveryLabel);
-        rgb.Children.Add(new Expander{Header="Библиотеки SDK",Content=libraries,HorizontalAlignment=HorizontalAlignment.Stretch});
-        rgb.Children.Add(new Expander{Header="Автовосстановление",Content=recovery,HorizontalAlignment=HorizontalAlignment.Stretch});
+        rgb.Children.Add(new Expander{Header="Библиотека Logitech LED",Content=libraries,HorizontalAlignment=HorizontalAlignment.Stretch});
+        rgb.Children.Add(new Expander{Header="Автовосстановление G HUB",Content=recovery,HorizontalAlignment=HorizontalAlignment.Stretch});
     }
 
     void BuildSoftware(){

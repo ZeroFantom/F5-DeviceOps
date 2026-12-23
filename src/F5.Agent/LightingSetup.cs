@@ -34,11 +34,13 @@ internal static class LightingSetup {
     internal static void Activate(IntPtr hwnd,Func<bool> verified){
         if(GetForegroundWindow()!=hwnd&&Interactive()&&verified())SetForegroundWindow(hwnd);
     }
-    internal static async Task<bool> Launch(string key,Func<bool> allowed,CancellationToken ct){
-        var hub=key=="ghub";
-        var file=new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86}
+    internal static string? InstalledExecutable(bool hub)=>
+        new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86}
             .Select(root=>Path.Combine(Environment.GetFolderPath(root),hub?@"LGHUB\lghub.exe":@"MSI\MSI Center\MSI Center.exe"))
             .FirstOrDefault(path=>Path.IsPathFullyQualified(path)&&File.Exists(path));
+    internal static async Task<bool> Launch(string key,Func<bool> allowed,CancellationToken ct){
+        var hub=key=="ghub";
+        var file=InstalledExecutable(hub);
         var appId=file==null&&!hub?await MsiAppId(ct):null;
         if(file==null&&appId==null)return false;
         if(file!=null)LauncherWorkflow.RequireOrdinaryFile(file);

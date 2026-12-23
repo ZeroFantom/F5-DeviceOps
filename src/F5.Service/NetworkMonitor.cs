@@ -144,13 +144,26 @@ sealed class NetworkMonitor {
     static string AppName(int pid){if(pid<=0)return "Не определено";try{using var p=Process.GetProcessById(pid);var n=p.ProcessName;return n.Length>80?n[..80]:n;}catch{return "Не определено";}}
     public async Task<NetworkSample> Collect(HttpClient publicHttp,CancellationToken ct){
         var now=Stopwatch.GetTimestamp();var seconds=Stopwatch.GetElapsedTime(last,now).TotalSeconds;last=now;
-        var next=new Dictionary<string,(long Rx,long Tx)>();var ips=new HashSet<string>();long rx=0,tx=0;int matched=0;
+        var flows=new List<AdapterFlow>();var next=new Dictionary<string,(long Rx,long Tx)>();var ips=new HashSet<string>();long rx=0,tx=0;int matched=0;
         var interfaces=NetworkInterface.GetAllNetworkInterfaces();
         foreach(var n in interfaces.Where(Physical)){
             try{
-                foreach(var a in n.GetIPProperties().UnicastAddresses){if(a.Address.AddressFamily==AddressFamily.InterNetwork&&!IPAddress.IsLoopback(a.Address))ips.Add(a.Address.ToString());}
+                var info=n.GetIPProperties();
+                var addresses=info.UnicastAddresses.Where(a=>a.Address.AddressFamily==AddressFamily.InterNetwork&&!IPAddress.IsLoopback(a.Address)).ToArray();
+                foreach(var a in addresses)ips.Add(a.Address.ToString());
                 var s=n.GetIPStatistics();next[n.Id]=(s.BytesReceived,s.BytesSent);
-                if(previous.TryGetValue(n.Id,out var old)&&s.BytesReceived>=old.Rx&&s.BytesSent>=old.Tx){rx+=s.BytesReceived-old.Rx;tx+=s.BytesSent-old.Tx;matched++;}
+                double? down=null,up=null;
+                if(previous.TryGetValue(n.Id,out var old)&&s.BytesReceived>=old.Rx&&s.BytesSent>=old.Tx){
+                    long received=s.BytesReceived-old.Rx,sent=s.BytesSent-old.Tx;
+                    rx+=received;tx+=sent;matched++;
+                    if(seconds is >=1 and <=120){down=Rate(received,seconds);up=Rate(sent,seconds);}
+                }
+                if(addresses.Length!=1||flows.Count>=16||string.IsNullOrWhiteSpace(n.Name)||n.Name.Length>100||n.Name.Any(char.IsControl))continue;
+                var gateways=info.GatewayAddresses.Where(g=>g.Address.AddressFamily==AddressFamily.InterNetwork&&!g.Address.Equals(IPAddress.Any)).ToArray();
+                var link=n.Speed/1_000_000;
+                var address=addresses[0];
+                flows.Add(new(n.Name,address.Address.ToString(),address.PrefixLength,gateways.Length==1?gateways[0].Address.ToString():null,
+                    link is >0 and <=1_000_000?link:null,down,up));
             }catch(NetworkInformationException){}
         }
         var valid=matched>0&&matched==next.Count&&matched==previous.Count&&seconds>=1&&seconds<=120;previous=next;
@@ -171,7 +184,8 @@ sealed class NetworkMonitor {
             }catch(Exception) when(!ct.IsCancellationRequested){}
             if(publicIp==null)addressCheck.Failed(DateTimeOffset.UtcNow);
         }
-        return new(ips.Order().Take(16).ToArray(),valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,applicationMeasured?"estimated":"unavailable",publicIp,valid?rx:null,valid?tx:null,valid?seconds:null,TraceState:traceState,Tools:RunningTools(interfaces));
+        var local=ips.Order().Take(16).ToArray();
+        return new(local,valid?Rate(rx,seconds):null,valid?Rate(tx,seconds):null,apps,applicationMeasured?"estimated":"unavailable",publicIp,valid?rx:null,valid?tx:null,valid?seconds:null,TraceState:traceState,Tools:RunningTools(interfaces),Flows:flows.Where(f=>local.Contains(f.LocalIp)).ToArray());
     }
     sealed record PublicResult(string ip);
     internal static void SelfTest(){if(Rate(125000,1)!=1||!Routing("warp-svc")||!Routing("winws")||!Routing("Fixnet.Client.exe")||!Routing("Cloudflare WARP")||Routing("steam"))throw new InvalidOperationException("Network rates");}

@@ -48,6 +48,14 @@ internal sealed class StationDiagnostics(Database database)
         ["device-tests-defect"] = new("warning", "Проверьте периферию, кабель и подключение; при необходимости замените устройство."),
         ["rgb-restore-board-failed"] = new("error", "Не удалось восстановить цвет платы за 3 попытки. Проверьте Mystic Light в MSI Center."),
         ["rgb-restore-dram-failed"] = new("error", "Не удалось восстановить цвет памяти за 3 попытки. Проверьте Mystic Light в MSI Center."),
+        ["chrome-driver-failed"] = new("warning", "Проверьте доступ к Chrome for Testing и журнал службы. F5 повторит проверку драйвера через 10 минут."),
+        ["rgb-sdk-failed"] = new("error", "Откройте подсветку ПК и повторите загрузку SDK Logitech. Проверьте доступ к Microsoft и Logitech."),
+        ["rgb-sdk-reboot"] = new("warning", "Установщик Visual C++ запросил перезагрузку. Запланируйте её на свободное время."),
+        ["rgb-package-failed"] = new("error", "Проверьте загрузку OpenRGB и подпись установщика PawnIO в журнале службы F5."),
+        ["rgb-pawn-reboot"] = new("warning", "Для завершения установки PawnIO перезагрузите станцию, когда она освободится."),
+        ["rgb-openrgb-fallback"] = new("info", "После ошибки MSI цвет подтверждён через OpenRGB. Для возврата примените цвет через MSI Center."),
+        ["rgb-switch-failed"] = new("error", "Проверьте доступ к службам MSI, SDK OpenRGB и драйвер PawnIO. Подробности в истории команд."),
+        [EventCodes.MouseLightingFailed] = new("error", "Проверьте установку G HUB, разрешение игровой подсветки и подключение мыши. Для удалённой команды причина указана в истории заданий."),
         ["rgb-restore-mouse-failed"] = new("error", "Не удалось восстановить цвет мыши за 3 попытки. Проверьте G HUB и доступ к мыши."),
         ["rgb-storage-failed"] = new("error", "Ошибка сохранения настроек подсветки. Проверьте доступ к профилю Windows."),
         ["local-rgb-failed"] = new("warning", "Проверьте RGB-профиль, подключение устройства и соответствующий SDK."),
@@ -163,6 +171,15 @@ internal sealed class StationDiagnostics(Database database)
                 !view.Read(pc,"service","error",200).Any(x=>x.Code=="heartbeat-registration-rejected")||
                 !view.Read(pc,"service","warning",200).Any(x=>x.Code=="server-address-recovered"))
                 throw new InvalidOperationException("Connection diagnostic projection failed.");
+            foreach(var code in new[]{"chrome-driver-ready","chrome-driver-failed","rgb-sdk-failed","rgb-sdk-reboot"}){
+                if(!new EventStore(db).Append(pc,"service",new([new(Guid.NewGuid().ToString("N"),now,code)]))||
+                    view.Read(pc,"service",null,200).Any(x=>x.Code==code)!=(code!="chrome-driver-ready"))
+                    throw new InvalidOperationException("Provisioning diagnostic projection: "+code);
+            }
+            var mouse=new ClientEvent(Guid.NewGuid().ToString("N"),now,EventCodes.MouseLightingFailed,Guid.NewGuid().ToString("N"));
+            if(!new EventStore(db).Append(pc,"agent",new([mouse,mouse]))||
+                view.Read(pc,"agent","error",200).Single(x=>x.Code==mouse.Code).JobId!=mouse.JobId)
+                throw new InvalidOperationException("G HUB failure missing or duplicated in station diagnostics.");
             try { view.Read(null,"server",null,1); throw new InvalidOperationException("Invalid filter accepted."); }
             catch (InvalidDataException) { }
             using(var c = db.Open()) Database.Execute(c,null,"DELETE FROM agents WHERE id=$id",("$id",other));

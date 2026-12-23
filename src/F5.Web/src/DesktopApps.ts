@@ -7,8 +7,10 @@ export const appCommands=[
 export const appGroups:Record<string,string>={'app-open-steam':'Открыть лаунчер','app-refresh-steam':'Обновить лаунчер','app-site-steam':'Сайт лаунчера'};
 export const appGroup=(key:string)=>key.replace(/^(app-(open|refresh|site)-).+$/,'$1steam');
 export const mediaCommand=(key:string)=>['app-youtube','app-discord','app-stop-media'].includes(key);
-export function appReady(pc:{desktopAppsReady?:boolean;launcherOpenReady?:boolean},kind:string){
- return !!pc.desktopAppsReady||!!pc.launcherOpenReady&&/^app-(open|site)-/.test(kind);
+export function appReady(pc:{desktopAppsReady?:boolean;launcherOpenReady?:boolean;appsStatus?:string|null;serviceVersion?:string|null},kind:string){
+ if(kind==='app-stop-media')return pc.appsStatus!=='paused'&&(!!pc.desktopAppsReady||!!pc.serviceVersion&&pc.serviceVersion===document.documentElement.dataset.release);
+ if(!appCommands.some(([,id])=>id===kind))return false;
+ return !!pc.desktopAppsReady||!!pc.launcherOpenReady&&(mediaCommand(kind)||/^app-(open|site)-/.test(kind));
 }
 export function appHelp(kind:string){
  if(kind==='app-stop-media')return 'Завершить только профиль Zapret, запущенный F5 на этом ПК.';
@@ -28,14 +30,14 @@ const reasons:Record<string,string>={
  paused:'Идёт обновление компонентов F5.',
  stale:'Служба ждёт сигнал установленного агента в локальном сеансе Windows.',
  unavailable:'Проверьте Проводник Windows и запустите Agent без повышения прав.',
- shell:'Запуск через Проводник доступен. Для установки обновлений нужен Agent без повышения прав.'
+ shell:'Приложения и сайты доступны через Проводник. Обновление лаунчеров пока недоступно.'
 };
 export function launcherStatus(pc:{appsStatus?:string|null;automationStatus?:string|null;online:boolean;serviceOnline:boolean;desktopAppsReady?:boolean;launcherOpenReady?:boolean}){
  if(!pc.serviceOnline)return 'Нет связи со службой F5.';
  if(!pc.online)return 'Агент не в сети.';
  if(pc.desktopAppsReady)return 'Открытие приложений доступно.';
  if(pc.appsStatus&&reasons[pc.appsStatus])return reasons[pc.appsStatus];
- if(pc.launcherOpenReady)return 'Можно открыть лаунчер или сайт. Для обновления дождитесь готовности Worker.';
+ if(pc.launcherOpenReady)return reasons.shell;
  if(pc.automationStatus==='occupied')return reasons.busy;
  return 'Запуск не подтверждён. Обновите Agent и Service до 1.1.27 или новее для диагностики сеанса.';
 }

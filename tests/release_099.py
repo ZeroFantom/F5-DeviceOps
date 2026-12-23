@@ -21,10 +21,12 @@ assert all(ci.index(a)<ci.index(b) for a,b in zip(linux_order,linux_order[1:]))
 assert 'binary="dist/F5-DeviceOps-$version-linux-x64"' in ci
 assert 'linux-x64-Agent' not in ci and 'linux-x64-Server' not in ci
 release=(p/'.github/workflows/release-candidate.yml').read_text()
-assert all(f'gh run download "$RUN_ID" --name F5-DeviceOps-{platform}-x64' in release for platform in ('win','linux'))
-assert "verify('linux',{os.environ['LINUX']})" in release
-assert release.index('sha256sum --strict -c SHA256SUMS.txt') < release.index('gh release create "$TAG" "$BASE-Server.exe" "$LINUX" SHA256SUMS.txt')
-assert '$LINUX-' not in release and '$linux+"-' not in release
+assert "  linux:\n    needs: windows\n    if: github.event_name == 'workflow_dispatch'" in ci
+assert 'gh run download "$RUN_ID" --name F5-DeviceOps-win-x64' in release
+assert "verify('windows',{os.environ['BASE']+'-Server.exe'})" in release
+assert 'linux' not in release.lower()
+assert release.index('sha256sum --strict -c SHA256SUMS.txt') < release.index('gh release create "$TAG" "$BASE-Server.exe" SHA256SUMS.txt')
+assert '([$base+"-Server.exe","SHA256SUMS.txt"]|sort)' in release
 t=(p/'scripts/Test-WindowsService.ps1').read_text()
 for marker in ['github-hosted','Existing F5 installation','New-Service','Start-Service','Stop-Service','sc.exe delete','serviceOnline','127.0.0.1','-eq 200','-eq 401','-eq 403','F5DeviceOpsServer','Remove-Item Env:F5_ADMIN_KEY']:
     assert marker in t,marker
@@ -46,7 +48,7 @@ compat=(p/'src/F5.Shared/Contracts.cs').read_text()
 match=re.search(r'StableV1\(string\? v\)=>v is ([^;]+);',compat)
 assert match, 'Missing release compatibility table'
 stable=re.findall(r'"([^"]+)"',match.group(1))
-assert stable==['1.0.0','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11','1.1.12','1.1.13','1.1.14','1.1.15','1.1.16','1.1.17','1.1.18','1.1.19','1.1.20','1.1.21','1.1.22','1.1.23','1.1.24','1.1.25','1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32']
+assert stable==['1.0.0','1.1.0','1.1.1','1.1.2','1.1.3','1.1.4','1.1.5','1.1.6','1.1.7','1.1.8','1.1.9','1.1.10','1.1.11','1.1.12','1.1.13','1.1.14','1.1.15','1.1.16','1.1.17','1.1.18','1.1.19','1.1.20','1.1.21','1.1.22','1.1.23','1.1.24','1.1.25','1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33']
 assert v in stable, 'Review runtime API compatibility before changing release'
 assert 'Package protocol 1 is independent of the runtime API capability whitelist.' in compat
 legacy=(p/'src/F5.Server/wwwroot/app.js').read_text()
@@ -59,7 +61,7 @@ assert "Retired Telegram Web App assets in publish output" in (p/'scripts/Build.
 assert 'TelegramInitData' not in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['components']['securitySchemes']
 assert not any(x.startswith('/api/v1/telegram') for x in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['paths'])
 updater=(p/'scripts/Test-WindowsUpdater.ps1').read_text()
-assert "$previous='1.1.31';$target=$version" in updater and f"$version -ne '{v}'" in updater
+assert "$previous='1.1.32';$target=$version" in updater and f"$version -ne '{v}'" in updater
 
 # CI extracts silently. Interactive runs must wait for enrollment and only upgrade on a handoff.
 bootstrap=(p/'installer/F5.Bootstrap.iss').read_text(encoding='utf-8-sig')

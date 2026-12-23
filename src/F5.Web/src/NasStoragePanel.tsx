@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useEffect,useState,useRef} from 'react';
 import type {FormEvent} from 'react';
 import {readAdmin,writeAdmin,deleteAdmin,ApiError,messageOf} from './api';
@@ -63,8 +64,8 @@ export function NasStoragePanel({session,onExpire}:Props){
     },300);
     return()=>{window.clearTimeout(timer);c.abort();};
   },[root,retry,session,onExpire,saved,expanded]);
-  function choose(address:string){
-    if(search.kind!=='candidates'||!search.addresses.includes(address)||!window.confirm('Подтвердите, что '+address+' принадлежит NAS вашего клуба.'))return;
+  async function choose(address:string){
+    if(search.kind!=='candidates'||!search.addresses.includes(address)||!(await askConfirm('Подтвердите, что '+address+' принадлежит NAS вашего клуба.')))return;
     const [, , host, share]=root.trim().split('\\');if(!host||!share)return;
     if(!user.includes('\\')&&!user.includes('@'))setUser(host+'\\'+user);
     setRoot('\\\\'+address+'\\'+share);
@@ -82,9 +83,9 @@ export function NasStoragePanel({session,onExpire}:Props){
     setError('');setNotice('');setProfile(null);setDefaultsLoading(false);
     setRetry(0);setSearch({kind:'idle'});setExpanded(!expanded);
   }
-  function useLocal(){
+  async function useLocal(){
     if(busy||filesBusy||!club?.name||club.conflict||!saved||saved.local)return;
-    if(!window.confirm('Перейти на диск сервера? Сервер удалит настройки подключения. Файлы останутся на NAS.'))return;
+    if(!(await askConfirm('Перейти на диск сервера? Сервер удалит настройки подключения. Файлы останутся на NAS.')))return;
     const query=new URLSearchParams({club:club.name});
     void changeStorage(()=>deleteAdmin('/storage?'+query,session),'Выбран диск сервера. Файлы остались на NAS.');
   }

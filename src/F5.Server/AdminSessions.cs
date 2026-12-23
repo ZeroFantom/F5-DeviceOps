@@ -18,10 +18,15 @@ internal sealed class AdminSessions(string adminKey,AdminAccounts? accounts=null
         lock(gate){if(!entries.TryGetValue(hash,out var s)||s.End.IsCancellationRequested||s.AccountId!=null&&accounts?.IsActive(s.AccountId)!=true||marker!=null&&marker!=s.Marker)return null;s.LastUsed=Environment.TickCount64;return s;}
     }
     internal bool Authorize(HttpContext ctx,string bearer)=>bearer.StartsWith("f5-session:",StringComparison.Ordinal)?Find(ctx,bearer)!=null:KeyValid(bearer);
+    IResult Describe(Entry s){
+        var account=s.AccountId==null?null:accounts?.FindActive(s.AccountId);
+        return Results.Ok(new{token=s.Marker,expiresAt=(DateTimeOffset?)null,accountId=s.AccountId,role="admin",
+            name=s.AccountId==null?"Аварийный вход":account?.Name??"Администратор",workspace=account?.Workspace});
+    }
     internal IResult Restore(HttpContext ctx){
         if(ctx.Request.Headers["X-F5-Session"].ToString()!="restore"||!SameOrigin(ctx))return Results.Unauthorized();
         if(Find(ctx) is not {} s)return Results.NoContent();
-        return Results.Ok(new{token=s.Marker,expiresAt=(DateTimeOffset?)null,accountId=s.AccountId,role="admin",name=s.AccountId==null?"Аварийный вход":accounts?.FindActive(s.AccountId)?.Name??"Администратор"});
+        return Describe(s);
     }
     internal IResult Login(HttpContext ctx,string bearer){
         if(!SameOrigin(ctx)||!KeyValid(bearer))return Results.Unauthorized();
@@ -48,7 +53,7 @@ internal sealed class AdminSessions(string adminKey,AdminAccounts? accounts=null
             token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));s=new("f5-session:"+Convert.ToHexString(RandomNumberGenerator.GetBytes(16)),new CancellationTokenSource(),accountId);
             entries.Add(Secrets.Hash(token),s);
         }
-        ctx.Response.Cookies.Append(Cookie,token,Options(ctx));return Results.Ok(new{token=s.Marker,expiresAt=(DateTimeOffset?)null,accountId=s.AccountId,role="admin",name=s.AccountId==null?"Аварийный вход":accounts?.FindActive(s.AccountId)?.Name??"Администратор"});
+        ctx.Response.Cookies.Append(Cookie,token,Options(ctx));return Describe(s);
     }
     internal void RevokeAccount(string id){
         lock(gate){

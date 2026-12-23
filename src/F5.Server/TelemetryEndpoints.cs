@@ -57,6 +57,7 @@ internal static class TelemetryEndpoints
         admin.MapGet("/agents/{id}/software", (string id)=>store.Exists(id)?Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))):Results.NotFound());
         admin.MapGet("/software/baselines", ()=>software.Baselines());
         admin.MapPost("/software/baselines", (Dictionary<string,string> req)=>{try{software.Set(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
+        admin.MapGet("/hardware/load",()=>Results.Ok(hardware.LiveLoad(store.Views())));
         admin.MapGet("/hardware/configuration",(string? status,string? query,int? page,int? size,string? stationId)=>{
             if(stationId!=null&&!Guid.TryParseExact(stationId,"N",out _))return Results.BadRequest();
             if(!ConfigurationProfiles.FilterValid(status,query)||page is <0 or >10000||size is not (null or 25 or 50 or 100))return Results.BadRequest();

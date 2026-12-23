@@ -58,4 +58,4 @@ export function RealtimeProvider({session,children}:{session:Session|null;childr
  return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export const useRealtime=()=>useContext(Context);
-export function RealtimeStatus(){const {connected}=useRealtime();return <span className={'transport-status '+(connected?'online':'muted')} role="status">{connected?'SignalR · в сети':'HTTP · резервный режим'}</span>;}
+export function RealtimeStatus(){const {connected}=useRealtime();return <span className={'transport-status '+(connected?'online':'muted')} role="status" title={connected?'Сервер на связи':'Переподключение к серверу'}>{connected?'SignalR · в сети':'HTTP · резервный режим'}</span>;}

@@ -66,8 +66,8 @@ export function WorkspaceTabs<T extends string>({id,label,tabs,value,onChange}:{
  }
  return <div className="ui-tabs" role="tablist" aria-label={label}>{tabs.map(([key,name,Icon],i)=><button type="button" key={key} id={id+'-tab-'+key} ref={el=>{buttons.current[i]=el;}} role="tab" aria-selected={key===value} aria-controls={key===value?id+'-panel-'+key:undefined} tabIndex={key===value?0:-1} onClick={()=>onChange(key)} onKeyDown={e=>keys(e,i)}>{Icon&&<Icon aria-hidden="true" size={16} strokeWidth={1.8}/>}{name}</button>)}</div>;
 }
-export function WorkspaceTabPanel({id,value,children}:{id:string;value:string;children:ReactNode}){
- return <div className="ui-tab-panel" role="tabpanel" id={id+'-panel-'+value} aria-labelledby={id+'-tab-'+value} tabIndex={0}>{children}</div>;
+export function WorkspaceTabPanel({id,value,children,label}:{id:string;value:string;children:ReactNode;label?:string}){
+ return <div className="ui-tab-panel" role={label?'region':'tabpanel'} id={id+'-panel-'+value} aria-label={label} aria-labelledby={label?undefined:id+'-tab-'+value} tabIndex={0}>{children}</div>;
 }
 export function NavAction({to,children,primary=false}:{to:string;children:ReactNode;primary?:boolean}){
  return <a className={'action ui-nav-action'+(primary?'':' secondary')} href={to}>{children}<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 8h10m-4-4 4 4-4 4"/></svg></a>;

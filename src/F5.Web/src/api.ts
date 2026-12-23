@@ -1,4 +1,6 @@
-export interface Session { token: string; role: 'admin'; expiresAt: string|null; name?: string }
+type Layout='overview'|'hall'|'duty';
+export interface WorkspacePreferences {layout:Layout;simpleLayout:Layout;simple:boolean;cards:boolean;order:string[]}
+export interface Session { token: string; role: 'admin'; expiresAt: string|null; name?: string; accountId?:string|null; workspace?:WorkspacePreferences|null }
 interface RequestOptions { method?: string; token?: string; body?: unknown; signal?: AbortSignal; headers?: Record<string,string> }
 export class ApiError extends Error {
   constructor(public readonly status: number, message?: string, public readonly code?: string) {

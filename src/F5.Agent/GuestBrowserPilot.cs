@@ -7,13 +7,35 @@ using OpenQA.Selenium.Chrome;
 
 namespace F5.AgentInternal;
 
-/// <summary>Установленный администратором драйвер для изолированных сеансов Chrome.</summary>
+/// <summary>Chrome sessions always use a new temporary profile and an explicitly verified driver.</summary>
 internal static class GuestBrowserPilot {
-    static string Root=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5","BrowserPilot");
-    static string Driver=>Path.Combine(Root,"chromedriver.exe");
-    static string Digest=>Path.Combine(Root,"chromedriver.sha256");
-    static string Chrome=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Google","Chrome","Application","chrome.exe");
-    internal static bool Ready=>File.Exists(Driver)&&File.Exists(Digest)&&File.Exists(Chrome);
+    static string Chrome=>BrowserAutomation.Chrome;
+    static string Manual=>BrowserAutomation.Root;
+    static string ManualFile=>Path.Combine(Manual,"chromedriver.exe");
+    static string ManualDigest=>Path.Combine(Manual,"chromedriver.sha256");
+    // Cache the short-lived capability hint only. Every launch verifies the
+    // file again, independently of the hint, just before creating the driver.
+    static readonly object readinessGate=new();
+    static long checkAfter;
+    static bool ready;
+    internal static bool Ready{
+        get{
+            lock(readinessGate){
+                var now=Environment.TickCount64;
+                if(now>=checkAfter){
+                    ready=VerifiedFolder()!=null;
+                    checkAfter=now+(ready?10000:1000);
+                }
+                return ready;
+            }
+        }
+    }
+
+    static string? VerifiedFolder(){
+        if(!Ordinary(Chrome))return null;
+        if(BrowserAutomation.Current is {} p&&Ordinary(Path.Combine(p.Folder,"chromedriver.exe"))&&p.Installed())return p.Folder;
+        return HashMatches(ManualFile,ManualDigest)?Manual:null;
+    }
 
     static bool Ordinary(string path){
         try{
@@ -57,8 +79,8 @@ internal static class GuestBrowserPilot {
     // A visible assistant session owns its driver, temporary profile and window.
     internal static ChromeDriver StartInteractive(Action guard){
         guard();
-        if(!Ready||!HashMatches(Driver,Digest)||!Ordinary(Chrome))throw new InvalidOperationException();
-        var service=ChromeDriverService.CreateDefaultService(Root,"chromedriver.exe");
+        if(VerifiedFolder() is not {} folder)throw new InvalidOperationException();
+        var service=ChromeDriverService.CreateDefaultService(folder,"chromedriver.exe");
         try{
             service.HideCommandPromptWindow=true;
             service.InitializationTimeout=TimeSpan.FromSeconds(10);
@@ -74,8 +96,8 @@ internal static class GuestBrowserPilot {
     }
 
     internal static bool VerifyYouTube(Func<bool> guard){
-        if(!guard()||!Ready||!HashMatches(Driver,Digest)||!Ordinary(Chrome))return false;
-        using var service=ChromeDriverService.CreateDefaultService(Root,"chromedriver.exe");
+        if(!guard()||VerifiedFolder() is not {} folder)return false;
+        using var service=ChromeDriverService.CreateDefaultService(folder,"chromedriver.exe");
         service.HideCommandPromptWindow=true;
         service.InitializationTimeout=TimeSpan.FromSeconds(10);
         var options=new ChromeOptions{BinaryLocation=Chrome,PageLoadStrategy=PageLoadStrategy.Eager};
@@ -91,10 +113,8 @@ internal static class GuestBrowserPilot {
 
     static WikiBrowser.PilotResult? RunPlan(string kind,string value,Func<bool> guard,CancellationToken ct){
         ct.ThrowIfCancellationRequested();
-        // Администратор вручную размещает проверенный драйвер и хеш в защищённом Program Files.
-        // Не скачивать бинарники, не использовать Selenium Manager, не подключаться к существующим Chrome.
-        if(!guard()||!HashMatches(Driver,Digest)||!Ordinary(Chrome))return null;
-        using var service=ChromeDriverService.CreateDefaultService(Root,"chromedriver.exe");
+        if(!guard()||VerifiedFolder() is not {} folder)return null;
+        using var service=ChromeDriverService.CreateDefaultService(folder,"chromedriver.exe");
         service.HideCommandPromptWindow=true;
         service.InitializationTimeout=TimeSpan.FromSeconds(10);
         var options=new ChromeOptions{BinaryLocation=Chrome,PageLoadStrategy=PageLoadStrategy.Eager};
@@ -108,9 +128,61 @@ internal static class GuestBrowserPilot {
         return WikiBrowser.Navigate(browser,kind,value,guard);
     }
 
+    internal static async Task<JobResult> Diagnose(string kind,Func<bool> guard,CancellationToken ct){
+        if(!BrowserAutomation.Command(kind)||!guard())return new("declined","Диагностика Chrome недоступна.");
+        if(BrowserAutomation.VersionOnDisk() is not {} version)return new("failed","Не найден системный Google Chrome x64.");
+        var label="Chrome "+version;
+        // The first service heartbeat may still be provisioning the approved driver.
+        for(int i=0;i<15&&!Ready&&BrowserAutomation.Current!=null;i++){
+            if(!guard())return AgentJobControl.Cancelled();
+            await Task.Delay(1000,ct);
+        }
+        if(VerifiedFolder() is not {} folder)return new("failed",label+(BrowserAutomation.Current==null?
+            " · нет проверенного выпуска ChromeDriver для этой сборки. Обновите F5 или установите драйвер и SHA-256 вручную.":
+            " · драйвер не установлен или контрольная сумма не совпала. Проверьте службу F5 и доступ к Google."));
+        var target=kind switch{
+            BrowserAutomation.Steam=>("store.steampowered.com","Steam"),
+            BrowserAutomation.Discord=>("discord.com","Discord"),
+            BrowserAutomation.YouTube=>("www.youtube.com","YouTube"),
+            _=>("","")
+        };
+        try{
+            if(!guard())return AgentJobControl.Cancelled();
+            using var service=ChromeDriverService.CreateDefaultService(folder,"chromedriver.exe");
+            service.HideCommandPromptWindow=true;service.InitializationTimeout=TimeSpan.FromSeconds(10);
+            var options=new ChromeOptions{BinaryLocation=Chrome,PageLoadStrategy=PageLoadStrategy.Eager};
+            options.AddArgument("--headless=new");
+            options.AddUserProfilePreference("profile.default_content_setting_values.notifications",2);
+            options.AddUserProfilePreference("profile.default_content_setting_values.automatic_downloads",2);
+            using var browser=new ChromeDriver(service,options,TimeSpan.FromSeconds(18));
+            if(!guard())return AgentJobControl.Cancelled();
+            browser.Manage().Timeouts().PageLoad=TimeSpan.FromSeconds(12);
+            var timer=Stopwatch.StartNew();
+            if(kind==BrowserAutomation.Verify){
+                browser.Navigate().GoToUrl("data:text/html,<title>F5</title><button id='probe'>F5</button>");
+                var passed=browser.Title=="F5"&&browser.FindElement(By.Id("probe")).Displayed;
+                return !guard()?AgentJobControl.Cancelled():passed?new("completed",label+" · ChromeDriver и Selenium готовы. Локальная проверка пройдена."):
+                    new("failed",label+" · не удалось прочитать тестовую страницу.");
+            }
+            browser.Navigate().GoToUrl("https://"+target.Item1+"/");
+            var ok=Uri.TryCreate(browser.Url,UriKind.Absolute,out var page)&&page.Scheme=="https"&&page.IsDefaultPort&&
+                page.Host==target.Item1&&browser.Title.Contains(target.Item2,StringComparison.OrdinalIgnoreCase);
+            if(!guard())return AgentJobControl.Cancelled();
+            return ok?new("completed",target.Item2+" · страница открылась за "+timer.ElapsedMilliseconds+" мс. "+label):
+                new("failed",target.Item2+" · сайт или заголовок не подтверждён. Возможна переадресация или проверка доступа.");
+        }catch(WebDriverTimeoutException){return new("failed",label+" · превышено время ожидания браузера или страницы.");}
+        catch(WebDriverException){return new("failed",label+" · проверьте совместимость ChromeDriver, настройки Chrome и подключение к сайту.");}
+    }
+
     // Не запускает браузер и не использует сеть. Физический пилот отдельный.
     internal static void SelfTest(){
         GuestWebSession.SelfTest();
+        if(BrowserAutomation.Match(new Version(159,0,8154,1)) is not {} known||
+            BrowserAutomation.Match(new Version(159,0,8155,1))!=null||BrowserAutomation.Match(new Version(159,0))!=null)
+            throw new InvalidOperationException("Unexpected ChromeDriver compatibility");
+        try{known.Read([1,2,3]);throw new InvalidOperationException("Unverified driver package accepted");}
+        catch(InvalidDataException){}
+
         if(WikiBrowser.CleanHeading("  История\n   игры  ")!="История игры"||WikiBrowser.ValidHeading("x","bad\u0001")||WikiBrowser.ValidHeading("", "ok"))throw new InvalidOperationException("Browser headings fixture");
         var root=Directory.CreateTempSubdirectory("f5-browser-hash-");
         try{

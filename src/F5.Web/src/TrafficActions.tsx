@@ -1,3 +1,4 @@
+import {askConfirm} from './ActionDialog';
 import {useEffect,useRef,useState} from 'react';
 import {Network,Router,Gauge,X} from 'lucide-react';
 import {ApiError,messageOf,readAdmin,writeAdmin} from './api';
@@ -71,7 +72,7 @@ export function useTrafficActions({session,onExpire}:PageProps,rows:Traffic[],no
   const affected=targets.map(({pc,adapter})=>pc.name+(adapter?' · '+adapter.name:'')).join('\n');
   const caution=['disable','restart','link'].includes(action)?
    '\n\nСвязь с ПК может прерваться. Проверьте канал управления. При потере связи служба попытается восстановить адаптер.':'';
-  if(!window.confirm(title+'?\n\nСтанций · '+targets.length+'\n'+affected+caution))return;
+  if(!(await askConfirm(title+'?\n\nСтанций · '+targets.length+'\n'+affected+caution)))return;
   const controller=new AbortController();
   sending.current=controller;
   setResults(targets.map(({pc})=>({id:pc.id,name:pc.name,text:'Отправка…',phase:'sending'})));

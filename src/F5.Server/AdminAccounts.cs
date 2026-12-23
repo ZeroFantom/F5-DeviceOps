@@ -4,7 +4,8 @@ using System.Text.RegularExpressions;
 
 // Personal admins and the designated owner share credentials policy. Owner-only actions check the setup receipt.
 internal sealed class AdminAccounts {
-    internal sealed record Account(string Id,string Login,string Name,string Salt,string Hash,long? TelegramId,bool Disabled=false);
+    internal sealed record Account(string Id,string Login,string Name,string Salt,string Hash,long? TelegramId,bool Disabled=false,Workspace? Workspace=null);
+    internal sealed record Workspace(string Layout,string SimpleLayout,bool Simple,bool Cards,string[] Order);
     internal sealed record Credentials(string Login,string Password,string? Name=null);
     internal sealed record PasswordChange(string CurrentPassword,string NewPassword);
     internal sealed record PasswordReset(string NewPassword,bool Confirm);
@@ -59,6 +60,20 @@ internal sealed class AdminAccounts {
             using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,next);stream.Flush(true);}
             File.Move(temp,file,true);rows=next;
         }finally{if(File.Exists(temp))File.Delete(temp);}
+    }
+    internal bool SetWorkspace(string id,Workspace value){
+        static bool ValidLayout(string? layout)=>layout is "overview" or "hall" or "duty";
+        if(!ValidLayout(value.Layout)||!ValidLayout(value.SimpleLayout)||value.Order is not {Length:<=2000}
+            ||value.Order.Any(key=>!Guid.TryParseExact(key,"N",out _))
+            ||value.Order.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=value.Order.Length)return false;
+        lock(gate){
+            var account=rows.FirstOrDefault(x=>x.Id==id&&!x.Disabled);
+            if(account==null)return false;
+            if(account.Workspace is {} existing&&existing.Order.SequenceEqual(value.Order)
+                &&existing==value with{Order=existing.Order})return true;
+            Save(rows.Select(x=>x.Id==id?x with{Workspace=value}:x).ToArray());
+            return true;
+        }
     }
     internal Account? FindTelegram(long id){lock(gate)return rows.FirstOrDefault(x=>x.TelegramId==id&&!x.Disabled);}
     internal Account? Authenticate(Credentials? input){
