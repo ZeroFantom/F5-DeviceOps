@@ -25,16 +25,22 @@ internal static partial class Program {
             var buttons=items.Where(i=>i.Type==ControlType.Button&&i.Id=="ButtonInstall").ToArray();
             if(items.Any(i=>i.Type==ControlType.Button&&i.Id is not ("ButtonClose" or "ButtonInstall"))||
                buttons.Length>1||buttons.Any(i=>i.Text!="УСТАНОВИТЬ"))return Screen.Unknown;
+            // 2026.8 keeps ButtonInstall enabled and the entire UserAgreement subtree
+            // in UIA while downloading and extracting. Only observe. Never invoke.
+            var bars=items.Where(i=>i.Type==ControlType.ProgressBar&&i.Id=="Progressbar").ToArray();
+            bool path=OneText("УСТАНОВКА В "+Normalize(destination));
+            if(version&&path&&OneText("ПОДОЖДИТЕ, ПОКА ЗАВЕРШИТСЯ УСТАНОВКА G HUB.")&&bars is [var progress]&&
+               (progress.Advanced||items.Any(i=>i.Type==ControlType.Text&&i.Id=="InstallationInfo"&&
+                   i.Text is "ИЗВЛЕЧЕНИЕ ФАЙЛОВ" or "УСТАНОВКА")))return Screen.Running;
             var agreements=items.Where(i=>i.Id=="UserAgreement").ToArray();
             if(agreements.Length>1||agreements.Any(i=>i.Text!="ЛИЦЕНЗИОННОЕ СОГЛАШЕНИЕ С КОНЕЧНЫМ ПОЛЬЗОВАТЕЛЕМ")||
                 items.Any(i=>i.Id!="UserAgreement"&&InstallerConsent.Required(i.Text,i.Id)))return Screen.Decision;
             if(buttons is [{Enabled:true}]){
-                if(!version||!OneText("УСТАНОВКА В "+Normalize(destination)))return Screen.Unknown;
+                if(!version||!path)return Screen.Unknown;
                 return agreements.Length==1?Screen.Decision:Screen.Ready;
             }
             // These three controls already exist at 0% on the welcome screen.
             // Require evidence of activity in this exact installer session.
-            var bars=items.Where(i=>i.Type==ControlType.ProgressBar&&i.Id=="Progressbar").ToArray();
             if(!(seenPrompt||version)||bars.Length!=1)return Screen.Unknown;
             bool active=items.Any(i=>i.Type==ControlType.Text&&(i.Id is "DownloadInfo" or "InstallationInfo")&&
                 (i.Text.StartsWith("ЗАГРУЗКА ")||i.Text.StartsWith("УСТАНОВКА ")&&!i.Text.StartsWith("УСТАНОВКА В ")));
@@ -133,6 +139,18 @@ internal static partial class Program {
                 Identify([..start,new(ControlType.CheckBox,"CheckboxSaveSettings","")],folder,false)!=Screen.Modal||
                 Identify([bar],folder,true)==Screen.Running||Identify([bar with{Advanced=true}],folder,false)==Screen.Running)
                 throw new InvalidOperationException("G HUB installer identity and modal isolation");
+            Item[] during=[..start[..6],bar with{Advanced=true},Text("Подождите, пока завершится установка G HUB."),
+                Text("66.7 МБ из 212.9 МБ (7.69 МБ/с)","DownloadInfo"),
+                Text("Нажимая кнопку «Установить», вы принимаете условия")];
+            if(Identify(during,folder,true)!=Screen.Running||Identify(during,folder+"2",true)==Screen.Running||
+               Identify([..during,Text("Удалить","DialogDescription")],folder,true)!=Screen.Modal||
+               Identify([..during,Text("Ошибка установки")],folder,true)!=Screen.Failed||
+               Identify([..during,bar],folder,true)==Screen.Running)
+                throw new InvalidOperationException("G HUB active progress with retained install controls");
+            during[6]=bar;
+            if(Identify(during,folder,true)==Screen.Running||
+               Identify([..during,Text("Извлечение файлов","InstallationInfo")],folder,true)!=Screen.Running)
+                throw new InvalidOperationException("G HUB zero progress and extraction");
             var session=new GHubInstaller{Detected=true};
             session.Record(Identify(start,folder,false),_=>{});
             if(session.CanVerify(0))throw new InvalidOperationException("G HUB welcome is not progress");
