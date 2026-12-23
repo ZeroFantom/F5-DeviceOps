@@ -213,6 +213,7 @@ internal static partial class Program
     {
         NvidiaAppWorker.SelfTest();
         GameReadyWizard.SelfTest();
+        GHubInstaller.SelfTest();
         if(IsActionProgress(InstallerProgress(1,1,[]))||IsActionProgress(ConsentMessage)||
            !IsActionProgress("MSAA: Установка")||!IsActionProgress("FlaUI: шаг 2/3"))
             throw new InvalidOperationException("Worker step attribution");

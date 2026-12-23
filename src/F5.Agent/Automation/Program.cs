@@ -229,6 +229,7 @@ internal static partial class Program {
         var startedUtc=root.StartTime.ToUniversalTime();
         var tracked=new Dictionary<int,DateTime>{{root.Id,startedUtc}};
         NvidiaAppWorker? app=kind=="update-nvidia-app"?new():null;
+        GHubInstaller? ghub=kind=="update-ghub"?new():null;
         var driverSession=new GameReadyWizard.Session();
         var verifiedSetup=new Dictionary<int,DateTime>();
         bool VerifiedSetup(int pid){
@@ -260,6 +261,7 @@ internal static partial class Program {
             var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
             if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20)){
                 if(!root.HasExited)return false;
+                if(ghub?.Detected==true)return ghub.CanVerify(root.ExitCode);
                 if(app!=null){
                     if(root.ExitCode==3010)throw new NvidiaAppWorker.Review(NvidiaAppWorker.RebootCode);
                     return root.ExitCode==0&&NvidiaAppWorker.Completed(done);
@@ -267,6 +269,10 @@ internal static partial class Program {
                 return (root.ExitCode is 0 or 3010)&&(kind=="update-nvidia-driver"?GameReadyWizard.Completed(done):done.Contains("Обновление"));
             }
             if(living.Count>0)beforeStep();
+            if(ghub?.TryObserve(automation,living,tracked,progress,pulse)==true){
+                Thread.Sleep(600);
+                continue;
+            }
             if(app!=null){
                 var count=done.Count;
                 app.Tick(automation,living,tracked,root.Id,VerifiedSetup,done,progress,()=>{pulse();beforeStep();});
