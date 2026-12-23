@@ -21,7 +21,7 @@ internal static partial class Program
             MissingCode=>"NVIDIA App · ошибка 0x80070002. Проверьте журнал NVIDIA на отсутствие файлов. После выхода из обоих окон повторно распакуйте проверенный пакет.",
             ErrorCode=>"NVIDIA App · ошибка пакета. Проверьте установщик и версию на ПК. Автоматического повтора не было.",
             DecisionCode=>"NVIDIA App · истекло время ожидания решения о лицензии и передаче данных. Проверьте окно и версию на ПК.",
-            FailedCode=>"NVIDIA App · установщик сообщил о сбое. Проверьте окно и журнал NVIDIA на ПК.",
+            FailedCode=>"NVIDIA App · мастер сообщил о сбое. Проверьте причину в окне NVIDIA. После удаления компонентов может потребоваться перезагрузка.",
             RebootCode=>"NVIDIA App · установщик запросил перезагрузку. Решение остаётся за оператором. После перезагрузки проверьте версию.",
             IoCode=>"NVIDIA App · ошибка ввода-вывода при работе с установщиком. Завершение не подтверждено. Проверьте окно и версию на ПК.",
             _=>throw new InvalidDataException()
@@ -38,6 +38,9 @@ internal static partial class Program
         static Screen ClassifyScreen(string[] labels,string[] buttons,bool uncertain,bool eligible){
             var text=labels.Concat(buttons).Select(Caption).ToArray();
             if(text.Any(s=>Regex.IsMatch(s,@"(?<![A-Z0-9])0X80070002(?![A-Z0-9])",RegexOptions.CultureInvariant)))return Screen.Missing;
+            // The generic failure heading and a more specific constraint can coexist.
+            // 0xE4000020 alone only means that some constraint blocked installation.
+            if(text.Any(NeedsRestart))return Screen.Reboot;
             if(text.Any(s=>s is "СБОЙ" or "FAILED" or "NVIDIA INSTALLER FAILED" or "NVIDIA INSTALLER CANNOT CONTINUE"
                 or "НЕ УДАЛОСЬ УСТАНОВИТЬ ПРОГРАММНОЕ ОБЕСПЕЧЕНИЕ NVIDIA" or "ПРОДОЛЖИТЬ УСТАНОВКУ NVIDIA НЕВОЗМОЖНО"||
                 s.StartsWith("ВОЗНИКЛА ПРОБЛЕМА ПРИ ОБНОВЛЕНИИ NVIDIA APP",StringComparison.Ordinal)||
@@ -50,6 +53,10 @@ internal static partial class Program
             if(!finished&&!terminal)return Screen.Other;
             return eligible&&finished&&terminal&&buttons.Length==1&&!uncertain?Screen.Finish:Screen.Review;
         }
+        static bool NeedsRestart(string label)=>label.Contains("ТРЕБУЕТСЯ ПЕРЕЗАГРУЗИТЬ СИСТЕМУ",StringComparison.Ordinal)||
+            label.Contains("ПЕРЕЗАГРУЗИТЕ СИСТЕМУ И ПОВТОРИТЕ ПОПЫТКУ",StringComparison.Ordinal)||
+            label.Contains("A SYSTEM RESTART IS REQUIRED",StringComparison.Ordinal)||
+            label.Contains("RESTART THE SYSTEM AND TRY AGAIN",StringComparison.Ordinal);
         static Screen Inspect(AutomationElement window,int pid,bool eligible){
             var controls=window.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(ControlType.Text)
                 .Or(cf.ByControlType(ControlType.Button)).Or(cf.ByControlType(ControlType.RadioButton))
@@ -69,7 +76,14 @@ internal static partial class Program
             }
             var screen=ClassifyScreen(labels.ToArray(),buttons.ToArray(),uncertain,eligible);
             if(screen==Screen.Missing)throw new Review(MissingCode);
-            if(screen==Screen.Failure)throw new Review(FailedCode);
+            if(screen==Screen.Failure){
+                // Some versions expose the reason as an owner-drawn constraint list.
+                // Its text can only refine the reason for stopping. Never use it for input.
+                var details=window.FindAllDescendants(cf=>cf.ByProcessId(pid));
+                if(details.Take(240).Any(c=>c.Properties.IsOffscreen.TryGetValue(out var hidden)&&!hidden&&
+                    NeedsRestart(Caption(c.Properties.Name.ValueOrDefault??""))))throw new Review(RebootCode);
+                throw new Review(FailedCode);
+            }
             if(screen==Screen.Reboot)throw new Review(RebootCode);
             return screen;
         }
@@ -241,6 +255,10 @@ internal static partial class Program
                MaySwitch(1,false,false)||MaySwitch(0,true,false)||MaySwitch(0,false,true)||!MaySwitch(0,false,false))
                 throw new InvalidOperationException("NVIDIA package dialog contract");
             string[] success=["Установка NVIDIA завершена"],close=["ЗАКРЫТЬ"];
+            if(ClassifyScreen(["Продолжить установку NVIDIA невозможно","Требуется перезагрузить систему. Перезагрузите систему и повторите попытку."],close,false,false)!=Screen.Reboot||
+               ClassifyScreen(["NVIDIA installer cannot continue","A system restart is required. Restart the system and try again."],close,false,false)!=Screen.Reboot||
+               ClassifyScreen(["NVIDIA installer cannot continue","0xe4000020"],close,false,false)!=Screen.Failure)
+                throw new InvalidOperationException("NVIDIA App blocking constraint precedence");
             if(!WaitForChild(CppCode,false,false,1200)||WaitForChild(CppCode,false,false,15000)||
                !WaitForChild(CppCode,true,true,20000)||WaitForChild(CppCode,false,true,1000)||
                WaitForChild(ErrorCode,true,true,0)||
