@@ -13,25 +13,68 @@ internal static partial class Program
     sealed class NvidiaAppWorker
     {
         const string Kind="update-nvidia-app";
-        internal const string ErrorCode="nv-package-error", CppCode="nv-package-cpp", DecisionCode="nv-decision";
+        internal const string ErrorCode="nv-package-error", CppCode="nv-package-cpp", DecisionCode="nv-decision",
+            FailedCode="nv-app-failed", RebootCode="nv-app-reboot", IoCode="nv-app-io";
         internal sealed class Review(string reason):Exception { internal string Reason=>reason; }
         internal static string Detail(string reason)=>reason switch{
             CppCode=>"NVIDIA App · Package сообщил об ошибке 0xe06d7363. Установка не подтверждена. Проверьте окно ошибки, журнал установки и версию на ПК.",
             ErrorCode=>"NVIDIA App · ошибка пакета. Проверьте установщик и версию на ПК. Автоматического повтора не было.",
             DecisionCode=>"NVIDIA App · истекло время ожидания решения о лицензии и передаче данных. Проверьте окно и версию на ПК.",
+            FailedCode=>"NVIDIA App · установщик сообщил о сбое. Проверьте окно и журнал NVIDIA на ПК.",
+            RebootCode=>"NVIDIA App · установщик запросил перезагрузку. Решение остаётся за оператором. После перезагрузки проверьте версию.",
+            IoCode=>"NVIDIA App · ошибка ввода-вывода при работе с установщиком. Завершение не подтверждено. Проверьте окно и версию на ПК.",
             _=>throw new InvalidDataException()
         };
         internal static bool PackageError(string title)=>title.Trim().ToLowerInvariant() is
             "package: ошибка" or "package: error" or "package:ошибка" or "package:error";
         internal static string Classify(string message)=>Regex.IsMatch(message,@"(?<![a-z0-9])0xe06d7363(?![a-z0-9])",
             RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)?CppCode:ErrorCode;
-        internal static bool Completed(HashSet<string> done)=>done.Contains("Установка")||
-            done.Contains("Обновить версию")&&done.Contains("Готово");
-        internal static string? Next(HashSet<string> done,string label){
-            var step=Steps(Kind).SingleOrDefault(s=>s.Names.Contains(label.Trim(),StringComparer.OrdinalIgnoreCase));
+        const string ConfirmedFinish="nv-app-finish-confirmed";
+        internal static bool Completed(HashSet<string> done)=>done.Contains(ConfirmedFinish)&&done.Contains("Готово");
+        static string Caption(string label)=>label.Replace("&","").Trim().ToUpperInvariant();
+        enum Screen { Other, Failure, Reboot, Consent, Finish, Review }
+        // Even a restart prompt can display InstallerFinished. Never treat a caption alone as proof.
+        static Screen ClassifyScreen(string[] labels,string[] buttons,bool uncertain,bool eligible){
+            var text=labels.Concat(buttons).Select(Caption).ToArray();
+            if(text.Any(s=>s is "СБОЙ" or "FAILED" or "NVIDIA INSTALLER FAILED" or "NVIDIA INSTALLER CANNOT CONTINUE"
+                or "НЕ УДАЛОСЬ УСТАНОВИТЬ ПРОГРАММНОЕ ОБЕСПЕЧЕНИЕ NVIDIA" or "ПРОДОЛЖИТЬ УСТАНОВКУ NVIDIA НЕВОЗМОЖНО"||
+                s.StartsWith("ВОЗНИКЛА ПРОБЛЕМА ПРИ ОБНОВЛЕНИИ NVIDIA APP",StringComparison.Ordinal)||
+                s.StartsWith("THERE WAS A PROBLEM UPDATING NVIDIA APP",StringComparison.Ordinal)))return Screen.Failure;
+            if(text.Any(s=>s.Contains("RESTART")||s.Contains("REBOOT")||s.Contains("ПЕРЕЗАГРУЗ")))return Screen.Reboot;
+            if(text.Any(s=>InstallerConsent.Required(s,null)))return Screen.Consent;
+            bool finished=labels.Any(s=>Caption(s) is "INSTALL COMPLETE" or "NVIDIA INSTALLER HAS FINISHED"
+                or "УСТАНОВКА ЗАВЕРШЕНА" or "УСТАНОВКА NVIDIA ЗАВЕРШЕНА");
+            bool terminal=buttons.Any(s=>Caption(s) is "DONE" or "ГОТОВО" or "CLOSE" or "ЗАКРЫТЬ");
+            if(!finished&&!terminal)return Screen.Other;
+            return eligible&&finished&&terminal&&buttons.Length==1&&!uncertain?Screen.Finish:Screen.Review;
+        }
+        static Screen Inspect(AutomationElement window,int pid,bool eligible){
+            var controls=window.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(ControlType.Text)
+                .Or(cf.ByControlType(ControlType.Button)).Or(cf.ByControlType(ControlType.RadioButton))
+                .Or(cf.ByControlType(ControlType.CheckBox)).Or(cf.ByControlType(ControlType.Edit))));
+            if(controls.Length>240)return Screen.Review;
+            List<string> labels=[],buttons=[];
+            bool uncertain=false;
+            foreach(var item in controls){
+                if(!item.Properties.IsOffscreen.TryGetValue(out var hidden)){uncertain=true;continue;}
+                if(hidden)continue;
+                if(item.ControlType==ControlType.Text)labels.Add(item.Properties.Name.ValueOrDefault??"");
+                else if(item.ControlType==ControlType.Button){
+                    var name=item.Properties.Name.ValueOrDefault??"";
+                    if(!item.Properties.IsEnabled.ValueOrDefault||InstallerConsent.Required(name,UiaSupport.OptionalId(item)))uncertain=true;
+                    buttons.Add(name);
+                }else uncertain=true;
+            }
+            var screen=ClassifyScreen(labels.ToArray(),buttons.ToArray(),uncertain,eligible);
+            if(screen==Screen.Failure)throw new Review(FailedCode);
+            if(screen==Screen.Reboot)throw new Review(RebootCode);
+            return screen;
+        }
+        internal static string? Next(HashSet<string> done,string label,bool verifiedFinish=false){
+            var step=Steps(Kind).SingleOrDefault(s=>s.Names.Contains(Caption(label),StringComparer.OrdinalIgnoreCase));
             if(step==null||done.Contains(step.Id)||done.Contains("Готово"))return null;
             return step.Id switch{
-                "Готово" when done.Contains("Установка")||done.Contains("Обновить версию")=>step.Id,
+                "Готово" when verifiedFinish=>step.Id,
                 "Установка" when !done.Contains("Установка")=>step.Id,
                 "Обновить версию" when done.Count==0=>step.Id,
                 _=>null
@@ -50,6 +93,7 @@ internal static partial class Program
         internal static bool MaySwitch(int completed,bool attempted,bool ambiguous)=>completed==0&&!attempted&&!ambiguous;
         readonly MsaaInstallerWorker fallback=new();
         bool useMsaa,attempted;
+        (int Pid,DateTime Start)? presented;
         long? waitingSince;
         internal bool AwaitingDecision {get;private set;}
         string lastStatus="";
@@ -81,25 +125,44 @@ internal static partial class Program
             void Consent(){
                 waitingSince=null;
                 AwaitingDecision=true;
+                // Evidence of a displayed decision, never of acceptance.
+                if(tracked.TryGetValue(target.Pid,out var start))presented=(target.Pid,start);
                 Status("NVIDIA App · ожидается решение на ПК о лицензии и передаче данных. Автоматическое принятие отключено.");
             }
             string? Select(string name)=>Next(done,name);
-            void Commit(string backend,string action){
+            void Commit(string backend,string action,bool verifiedFinish=false){
                 done.Add(action);
+                if(action=="Готово"&&verifiedFinish)done.Add(ConfirmedFinish);
                 Status(backend+": "+action);
+            }
+            void TryMsaa(){
+                var result=fallback.TryStep(target,Select,Authorized,beforeStep,out var step);
+                if(result==MsaaInstallerWorker.Outcome.Invoked)Commit("MSAA",step!);
+                else if(result==MsaaInstallerWorker.Outcome.Consent)Consent();
+                else Status(result==MsaaInstallerWorker.Outcome.Review?"MSAA · проверьте диалог NVIDIA App на ПК":
+                    "MSAA · NVIDIA App, ожидание доступного действия");
             }
             if(!Authorized())return;
             AwaitingDecision=false;
-            if(!useMsaa){
+            bool afterDecision=tracked.TryGetValue(target.Pid,out var started)&&presented==(target.Pid,started);
+            bool eligible=!done.Contains("Готово")&&(afterDecision||done.Contains("Установка")||done.Contains("Обновить версию"));
+            if(!useMsaa||eligible){
                 bool ambiguous=false;
                 try{
                     var window=automation.FromHandle(target.Window);
                     if(window.Properties.ProcessId.ValueOrDefault!=target.Pid||window.Name!=target.Title)return;
                     if(ManualDecision([window],living)){Consent();return;}
+                    var screen=Inspect(window,target.Pid,eligible);
+                    if(screen==Screen.Consent){Consent();return;}
+                    if(screen==Screen.Review){Status("NVIDIA App · проверьте результат установки и дополнительные действия на ПК");return;}
+                    bool finish=screen==Screen.Finish;
+                    // MSAA may recognize consent, but cannot attest a successful final page.
+                    if(useMsaa&&!finish&&done.Count>0){TryMsaa();return;}
+                    string? Choose(string name)=>Next(done,name,finish);
                     AutomationElement[] Buttons(AutomationElement w)=>w.FindAllDescendants(cf=>cf.ByProcessId(target.Pid)
                         .And(cf.ByControlType(ControlType.Button))).Where(b=>b.Properties.IsEnabled.ValueOrDefault&&
                             b.Properties.IsOffscreen.TryGetValue(out var hidden)&&!hidden&&
-                            Select(b.Properties.Name.ValueOrDefault??"")!=null).ToArray();
+                            Choose(b.Properties.Name.ValueOrDefault??"")!=null).ToArray();
                     var candidates=Buttons(window);
                     ambiguous=candidates.Length>1;
                     if(ambiguous){waitingSince=null;Status("NVIDIA App · несколько доступных действий. Проверьте окно на ПК.");return;}
@@ -108,32 +171,30 @@ internal static partial class Program
                         if(!first.Patterns.Invoke.IsSupported)throw new UiaSupport.UnsupportedOperation();
                         beforeStep();
                         var current=automation.FromHandle(target.Window);
-                        if(current.Properties.ProcessId.ValueOrDefault!=target.Pid||current.Name!=target.Title||
-                            ManualDecision([current],living)){Consent();return;}
+                        if(current.Properties.ProcessId.ValueOrDefault!=target.Pid||current.Name!=target.Title||!automation.Compare(window,current))return;
+                        if(ManualDecision([current],living)){Consent();return;}
+                        if(Inspect(current,target.Pid,eligible)!=screen)return;
                         if(Buttons(current) is not [var button]||button.Name!=first.Name||
+                            !automation.Compare(first,button)||
                             UiaSupport.OptionalId(button)!=UiaSupport.OptionalId(first)||
                             InstallerConsent.Required(button.Name,UiaSupport.OptionalId(button))||
-                            Select(button.Name) is not { } action||!Authorized())return;
+                            Choose(button.Name) is not { } action||finish!=(action=="Готово")||!Authorized())return;
                         var pattern=button.Patterns.Invoke.Pattern;
                         beforeStep();attempted=true;
                         pattern.Invoke();
-                        Commit("FlaUI",action);
+                        Commit("FlaUI",action,finish);
                         return;
                     }
                     waitingSince??=Environment.TickCount64;
-                    if(!MaySwitch(done.Count,attempted,false)||Environment.TickCount64-waitingSince<8000){
+                    if(afterDecision||!MaySwitch(done.Count,attempted,false)||Environment.TickCount64-waitingSince<8000){
                         Status("FlaUI · NVIDIA App, ожидание доступного действия");
                         return;
                     }
-                }catch(Exception e) when(UiaSupport.Unsupported(e)&&MaySwitch(done.Count,attempted,ambiguous)){}
+                }catch(Exception e) when(UiaSupport.Unsupported(e)&&!afterDecision&&MaySwitch(done.Count,attempted,ambiguous)){}
                 useMsaa=true;
                 Status("MSAA · проверка окна NVIDIA App без повторного запуска установки");
             }
-            var result=fallback.TryStep(target,Select,Authorized,beforeStep,out var step);
-            if(result==MsaaInstallerWorker.Outcome.Invoked)Commit("MSAA",step!);
-            else if(result==MsaaInstallerWorker.Outcome.Consent)Consent();
-            else Status(result==MsaaInstallerWorker.Outcome.Review?"MSAA · проверьте диалог NVIDIA App на ПК":
-                "MSAA · NVIDIA App, ожидание доступного действия");
+            TryMsaa();
         }
 
         internal static void SelfTest(){
@@ -141,13 +202,32 @@ internal static partial class Program
                Classify("Код исключения:\n0xe06d7363")!=CppCode||Classify("0xe06d73630")!=ErrorCode||
                MaySwitch(1,false,false)||MaySwitch(0,true,false)||MaySwitch(0,false,true)||!MaySwitch(0,false,false))
                 throw new InvalidOperationException("NVIDIA package dialog contract");
+            string[] success=["Установка NVIDIA завершена"],close=["ЗАКРЫТЬ"];
+            if(ClassifyScreen(success,close,false,true)!=Screen.Finish||
+               ClassifyScreen(["Install Complete"],["C&LOSE"],false,true)!=Screen.Finish||
+               ClassifyScreen([],close,false,true)!=Screen.Review||
+               ClassifyScreen(success,close,false,false)!=Screen.Review||
+               ClassifyScreen(success,close,true,true)!=Screen.Review||
+               ClassifyScreen(success,["CLOSE","DONE"],false,true)!=Screen.Review||
+               ClassifyScreen(success,["CLOSE","AGREE AND CONTINUE"],false,true)!=Screen.Consent||
+               ClassifyScreen(["Лицензионное соглашение"],["УСТАНОВИТЬ"],false,false)!=Screen.Consent||
+               ClassifyScreen([..success,"Сбой"],close,false,true)!=Screen.Failure||
+               ClassifyScreen(["NVIDIA Installer failed"],["Close"],false,true)!=Screen.Failure||
+               ClassifyScreen(success,["ПЕРЕЗАГРУЗИТЬ ПОЗЖЕ"],false,true)!=Screen.Reboot||
+               ClassifyScreen(["NVIDIA Installer has finished","Do you want to restart now?"],["Close"],false,true)!=Screen.Reboot||
+               Next([],"ПРИНИМАЮ. ПРОДОЛЖИТЬ",true)!=null||Next([],"AGREE && CONTINUE",true)!=null||
+               Next([],"CLOSE",true)!="Готово"||Next(["Готово"],"CLOSE",true)!=null||
+               Next(["Установка"],"Close")!=null||Completed(["Готово"])||Completed(["Установка"])||
+               !Completed(["Готово",ConfirmedFinish]))throw new InvalidOperationException("NVIDIA manual decision and final screen contract");
             foreach(var route in new[]{new[]{"UPGRADE","DONE"},new[]{"ОБНОВИТЬ ВЕРСИЮ","УСТАНОВИТЬ","ГОТОВО"},new[]{"INSTALL","CLOSE"}}){
                 var done=new HashSet<string>();
                 if(Next(done,"DONE")!=null||Next(done,"ПРИНИМАЮ. ПРОДОЛЖИТЬ")!=null||Next(done,"OK")!=null||
                     Next(done,"RESTART")!=null||Next(done,"НЕ УСТАНАВЛИВАТЬ")!=null)throw new InvalidOperationException("Unexpected NVIDIA action");
                 foreach(var label in route){
-                    if(Next(done,label) is not {} action||!done.Add(action)||Next(done,label)!=null||
+                    var finish=label==route[^1];
+                    if(Next(done,label,finish) is not {} action||!done.Add(action)||Next(done,label,finish)!=null||
                         done.SetEquals(["Обновить версию"])&&Completed(done))throw new InvalidOperationException("NVIDIA route");
+                    if(finish)done.Add(ConfirmedFinish);
                 }
                 if(!Completed(done))throw new InvalidOperationException("NVIDIA final step");
             }

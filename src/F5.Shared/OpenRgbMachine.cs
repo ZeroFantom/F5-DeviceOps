@@ -36,6 +36,6 @@ public static class OpenRgbMachine {
     public static bool Valid(PcLightingReport? report)=>report==null||
         report.Mode is "msi" or "openrgb"&&report.Package is "ready" or "reboot" or "driver" or "failed" or "preparing";
     public static bool IsSwitch(LocalAgentRequest r)=>r.Method=="RGB"&&r.Path is "msi" or "openrgb"&&r.Id==""&&r.Token==""&&
-        r.Body==null&&r.GuestToken==null&&r.WorkerAvailable==null&&r.WorkerDeclined==null&&!r.AppsSupported&&r.AppResult==null&&r.AppsStatus==null;
+        r.Body==null&&r.GuestToken==null&&r.WorkerAvailable==null&&r.WorkerDeclined==null&&!r.AppsSupported&&r.AppResult==null&&r.AppsStatus==null&&r.GameStatus==null;
 }
 public record PcLightingReport(string Mode,string Package);

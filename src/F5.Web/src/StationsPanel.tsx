@@ -24,6 +24,7 @@ import {TrafficPanel} from './TrafficPanel';
 import {DeviceCarePanel} from './DeviceCarePanel';
 import {FeatureSwitch,SelectField,choices,WorkspaceTabs,WorkspaceTabPanel} from './WorkspaceUi';
 import {StationSoftware} from './StationSoftware';
+import {GameLaunchStatus} from './GameLaunchStatus';
 import {DesktopPanel} from './DesktopPanel';
 import {PolicyPanel} from './PolicyPanel';
 import {StationNotices,type NoticeKind} from './StationNotices';
@@ -200,12 +201,13 @@ function CancelJobButton({station,job,cancel,compact}:{station:Pc;job:Job;cancel
   <CircleStop size={15} aria-hidden="true"/>{compact?'Отменить':'Отменить задание'}
  </button>;
 }
-function CurrentJob({station,job,cancel}:{station:Pc;job:Job;cancel?:CancelJob}){
+function gameLaunch(job:Job){return job.kind==='app-open-gta6'&&inProgress(job);}
+function CurrentJob({station,job,cancel,compact=false}:{station:Pc;job:Job;cancel?:CancelJob;compact?:boolean}){
  return <div className="station-job-current">
-  <div className="station-job-summary" data-pending={job.cancelRequested}>
+  {!compact&&gameLaunch(job)?<GameLaunchStatus job={job}/>:<div className="station-job-summary" data-pending={job.cancelRequested}>
    <strong role="status">{jobStatus(job)}</strong><small>{jobTitle(job)}</small>
    <Progress job={job}/>
-  </div>
+  </div>}
   <CancelJobButton station={station} job={job} cancel={cancel} compact/>
  </div>;
 }
@@ -572,7 +574,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   const job=commandState(p),current=currentJob(p);
   return <tr key={p.id}><td>{p.name}</td>
    <td>{!fresh?'Неизвестно':channelIssue(p)||'Доступен по каналу'}</td>
-   <td data-job={job}>{!fresh?'—':current?<CurrentJob station={p} job={current} cancel={cancel}/>:job?jobStates[job]:'Нет активных заданий'}</td>
+   <td data-job={job}>{!fresh?'—':current?<CurrentJob station={p} job={current} cancel={cancel} compact/>:job?jobStates[job]:'Нет активных заданий'}</td>
   </tr>;
  })}</DataTable>}
  {fresh&&busyTargets.length>0&&<p className="command-wait" role="status">Следующая команда станет доступна после завершения или отмены задания.</p>}
@@ -592,8 +594,10 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    {r.status==='queued'&&<>
     {fresh&&state==='queued'&&!job&&<small>Ожидаем запись задания в истории</small>}
     {fresh&&job&&<>
-     {inProgress(job)&&job.progress&&job.progress!==job.result&&<p className="job-result">{job.progress}</p>}
-     <Progress job={job}/>
+     {gameLaunch(job)?<GameLaunchStatus job={job}/>:<>
+      {inProgress(job)&&job.progress&&job.progress!==job.result&&<p className="job-result">{job.progress}</p>}
+      <Progress job={job}/>
+     </>}
      {job.result&&<p className="job-result">{job.result}</p>}
      {station&&<CancelJobButton station={station} job={job} cancel={cancel}/>}
     </>}
@@ -652,7 +656,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <button className="secondary" disabled={m.busy||!fresh||!!linux&&!linuxLighting(pc)} onClick={()=>{setSelected([pc.id]);openView('rollout');}}>Назначить политику</button>
  {linux!=='headless'&&<button className="secondary" disabled={m.busy||!fresh||!pc.online} onClick={()=>{setSelected([pc.id]);setNotice('toast');openView('commands');}}>Отправить уведомление</button>}
  <button className="secondary" onClick={()=>openDetail('')}>Закрыть</button></div></div>
- {running&&detailTab!=='jobs'&&<CurrentJob station={pc} job={running} cancel={cancel}/>}
+ {running&&detailTab!=='jobs'&&!(detailTab==='software'&&gameLaunch(running))&&<CurrentJob station={pc} job={running} cancel={cancel}/>}
  {!linux&&<DownloadReview {...props} id={pc.id}/>}
   <WorkspaceTabs<DetailTab> id="station-details" label="Разделы компьютера" tabs={linux?linuxTabs:stationTabs} value={primary} onChange={changeDetail}/>
   <WorkspaceTabPanel id="station-details" value={primary}>
@@ -661,7 +665,8 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {detailTab==='overview'&&<><StationConsole key={'ssh-'+pc.id} {...props} stationId={pc.id} machine={pc.snapshot?.machine}
   unavailable={!fresh?'Нет свежих данных':!pc.serviceOnline?'Служба не в сети':''}/><StationOverview key={pc.id} {...props} pc={pc}/></>}{detailTab==='power'&&<><PowerPanel key={'power-'+pc.id} {...props} pc={pc} fresh={fresh} refresh={fleet.refresh}/><ClubCompatibilityPanel key={'compat-'+pc.id} {...props} pcId={pc.id}/></>}
  {detailTab==='features'&&<StationFeatures key={pc.id} {...props} pc={pc}/>}
- {detailTab==='software'&&<StationSoftware key={pc.id} {...props} pc={pc}/>}
+ {detailTab==='software'&&<StationSoftware key={pc.id} {...props} pc={pc}
+   gameStatus={running&&gameLaunch(running)&&<CurrentJob station={pc} job={running} cancel={cancel}/>}/>}
  {detailTab==='network'&&<TrafficPanel key={pc.id} {...props} stationId={pc.id}/>}
  {detailTab==='equipment'&&<HardwarePanel key={pc.id} {...props} stationId={pc.id}/>}
  {detailTab==='desktop'&&<DesktopPanel {...props} stations={rows} selected={[pc.id]} fresh={fresh} disabled={m.busy}/>}
@@ -678,7 +683,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {detailTab==='startup'&&<ProcessesPanel startup key={'startup-'+pc.id} {...props} pcId={pc.id} pcName={pc.name} online={fresh&&pc.online}/>}
  {detailTab==='processes'&&<ProcessesPanel key={pc.id} {...props} pcId={pc.id} pcName={pc.name} online={fresh&&pc.online}/>}
  {detailTab==='jobs'&&<><h3>Задания ПК</h3>{!pc.jobs.length&&<p>История команд пока пуста.</p>}{[...pc.jobs].reverse().slice(Math.min(jobPage,Math.max(0,Math.ceil(pc.jobs.length/12)-1))*12,(Math.min(jobPage,Math.max(0,Math.ceil(pc.jobs.length/12)-1))+1)*12).map(j=><article key={j.id} className="diagnostic-row"><strong>{jobTitle(j)} · {jobStatus(j)}</strong>
- <p>{date(j.updated||j.created)}{j.progress&&' · '+j.progress}</p><Progress job={j}/>
+ {fresh&&gameLaunch(j)?<GameLaunchStatus job={j}/>:<><p>{date(j.updated||j.created)}{j.progress&&' · '+j.progress}</p><Progress job={j}/></>}
  {fresh&&<CancelJobButton station={pc} job={j} cancel={cancel}/>}
  {j.cancelledBy&&<p>{j.state==='cancelled'?'Отменил':'Запросил отмену'} · {j.cancelledBy}</p>}{j.restartConsent&&<p>{j.restartConsent==='silent'?'Без уведомления гостя':j.restartConsent==='urgent'?'Срочная перезагрузка':'Запрос согласия'} · {j.origin||'—'} · {j.actor||'—'}</p>}{j.restartReason&&<p>Причина: {j.restartReason}</p>}{j.result&&<p className="job-result">{j.result}</p>}{j.kind==='device-test-local'?<PeripheralFindings findings={j.findings} note={j.operatorNote}/>:j.findings?.map((f,i)=><p key={i}>{f.key} · {f.state}</p>)}</article>)}<Pagination total={pc.jobs.length} page={jobPage} size={12} onPage={setJobPage} label="Страницы истории команд"/>
  <button className="secondary" disabled={m.busy} onClick={async ()=>{if((await askConfirm('Удалить '+pc.name+', историю и отозвать токены?')))void m.run(async()=>{await deleteAdmin('/agents/'+encodeURIComponent(pc.id),props.session);openDetail('');setSelected(old=>old.filter(x=>x!==pc.id));fleet.refresh();});}}>Удалить регистрацию ПК</button></>}</WorkspaceTabPanel></WorkspaceTabPanel></section>}</WorkspaceTabPanel></div>;

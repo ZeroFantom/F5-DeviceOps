@@ -134,12 +134,13 @@ static partial class SoftwareInventory {
         fury=StoreApp(fury,packages.Fury,"Kingston FURY CTRL");
         var openrgb=Component(apps,"openrgb",["OpenRGB"],[Path.Combine(pf,"OpenRGB","OpenRGB.exe")],Running("OpenRGB")?"Процесс обнаружен":"Известный процесс не обнаружен");
         openrgb=ManagedOpenRgb(openrgb,OpenRgbMachine.Installed);
-        var games=Games().ToList();if(apps.Any(a=>a.Name.Equals("Roblox Player",StringComparison.OrdinalIgnoreCase)||a.Name.StartsWith("Roblox Player for ",StringComparison.OrdinalIgnoreCase)))games.Insert(0,new InstalledGame("Roblox","Машинный реестр (кандидат)",null));var launchers=LauncherInventory.Collect();
+        var games=Games().Distinct().ToList();if(apps.Any(a=>a.Name.Equals("Roblox Player",StringComparison.OrdinalIgnoreCase)||a.Name.StartsWith("Roblox Player for ",StringComparison.OrdinalIgnoreCase)))games.Insert(0,new InstalledGame("Roblox","Машинный реестр (кандидат)",null));var launchers=LauncherInventory.Collect();
+        // Keep separate VODKA copies on the same drive. The UI must reject ambiguous paths.
         foreach(var installation in LocalGameFiles.Find()){
             var drive=DriveLabel(installation.Launcher);
             games.Insert(0,new InstalledGame("VODKA","Локальная папка (кандидат)",drive));
             if(installation.Game!=null)games.Insert(0,new InstalledGame("Grand Theft Auto VI (VODKA)","VODKA",drive));
         }
-        return new(DateTimeOffset.UtcNow,[nv,gh,msi,z,warp,fix,nvapp,signal,fury,openrgb],games.Distinct().Take(1000).ToArray(),["Игры: Steam/Epic — локальные манифесты; C и D — известные игровые папки с EXE (кандидаты, не подтверждение). Полный обход дисков не выполняется.","MSI Center: учитываются зарегистрированные пакеты вошедших пользователей и обычные установки. Один SDK не подтверждает наличие приложения.","WARP: наличие службы не подтверждает подключение.","Для SignalRGB и FURY CTRL проверяется машинный реестр. Для FURY CTRL также учитываются зарегистрированные пакеты Microsoft Store вошедших пользователей."],launchers.Where(x=>!SoftwareStatus.IsAdditionalLauncher(x.Key)).ToArray(),launchers.Where(x=>SoftwareStatus.IsAdditionalLauncher(x.Key)).ToArray(),AntiCheatInventory.Collect());
+        return new(DateTimeOffset.UtcNow,[nv,gh,msi,z,warp,fix,nvapp,signal,fury,openrgb],games.Take(1000).ToArray(),["Игры: Steam/Epic — локальные манифесты; C и D — известные игровые папки с EXE (кандидаты, не подтверждение). Полный обход дисков не выполняется.","MSI Center: учитываются зарегистрированные пакеты вошедших пользователей и обычные установки. Один SDK не подтверждает наличие приложения.","WARP: наличие службы не подтверждает подключение.","Для SignalRGB и FURY CTRL проверяется машинный реестр. Для FURY CTRL также учитываются зарегистрированные пакеты Microsoft Store вошедших пользователей."],launchers.Where(x=>!SoftwareStatus.IsAdditionalLauncher(x.Key)).ToArray(),launchers.Where(x=>SoftwareStatus.IsAdditionalLauncher(x.Key)).ToArray(),AntiCheatInventory.Collect());
     }
 }

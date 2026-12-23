@@ -1645,6 +1645,48 @@ with tempfile.TemporaryDirectory() as temp:
                 review_action(button.click,'Нужна локальная проверка SHA-256.', 'Поддерживается только обычный сеанс Windows.')
                 page.get_by_text('Открыть · '+label+' · команда поставлена в очередь.',exact=False).wait_for()
                 assert commands.pop()['kind']==kind
+            # LocalGameLaunch requires a single client, even if only one copy includes the game.
+            installed_games=fixtures['admin/agents/'+pcid+'/software']['sample']['games']
+            installed_games.append(dict(name='VODKA',launcher='Локальная папка (кандидат)',drive='C:'))
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(local.get_by_text('Найдено несколько копий VODKA',exact=True)).to_be_visible()
+            expect(local.locator('button:disabled')).to_have_count(2)
+            installed_games.pop()
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(local.locator('button:enabled')).to_have_count(2)
+            # Elapsed time and bytes read are observations, never a completion percentage.
+            previous_jobs=station['jobs']
+            launch=dict(id='e'*32,kind='app-open-gta6',state='queued',created=now)
+            station['jobs']=[launch]
+            def refresh_launch(**fields):
+                launch.update(fields)
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            launch_card=page.get_by_role('region',name='Запуск GTA 6 через VODKA')
+            refresh_launch()
+            expect(launch_card).to_contain_text('В очереди')
+            expect(launch_card.get_by_role('timer')).to_contain_text('С отправки')
+            refresh_launch(state='delivered',progress='VODKA · Подготовка шейдеров · 02:13 · прочитано 15,2 ГБ')
+            expect(launch_card).to_contain_text('Подготовка шейдеров')
+            expect(launch_card).to_contain_text('прочитано 15,2 ГБ')
+            expect(launch_card.get_by_role('timer')).to_contain_text('02:13')
+            expect(launch_card).not_to_contain_text('%')
+            assert launch_card.get_by_role('progressbar').get_attribute('aria-valuenow') is None
+            expect(local.locator('button:disabled')).to_have_count(2)
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert launch_card.evaluate("e=>[e,...e.querySelectorAll('*')].every(x=>!x.clientWidth||x.scrollWidth<=x.clientWidth+2)"),width
+            refresh_launch(progress='VODKA · Подготовка шейдеров · 60:00')
+            expect(launch_card.get_by_role('timer')).to_contain_text('60:00')
+            expect(launch_card).not_to_contain_text('прочитано')
+            refresh_launch(progress='VODKA · Запуск GTA 6')
+            expect(launch_card).to_contain_text('Запуск GTA 6')
+            refresh_launch(cancelRequested=True)
+            expect(launch_card).to_contain_text('Отмена запрошена')
+            refresh_launch(state='cancelled')
+            expect(launch_card).to_have_count(0)
+            expect(local.locator('button:enabled')).to_have_count(2)
+            station['jobs']=previous_jobs
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             inventory.get_by_role('button',name='Список',exact=True).click()
             software_tabs.get_by_role('button',name='Программы',exact=True).click()
             page.get_by_role('heading',name='Logitech G HUB',exact=True).wait_for()

@@ -15,6 +15,11 @@ internal static partial class Program
     private sealed class InstallerWorkerFailure(string reason,bool vendor=false):IOException(
         vendor?reason:"FlaUI · "+reason+". Установка могла продолжиться. Проверьте окно и версию на ПК перед повтором.");
 
+    static bool RunNvidiaApp(Func<bool> run){
+        try{return run();}
+        catch(IOException){throw new NvidiaAppWorker.Review(NvidiaAppWorker.IoCode);}
+    }
+
     /// <summary>Запускает один изолированный исполнитель для уже захваченного задания.</summary>
     /// <remarks>Не повторяет установку. При отказе внешний claim сохраняется; дерево установщика не завершается.</remarks>
     private static bool IsolatedInstall(string id, Action<string> progress, Action<string>? nativeResult) =>
@@ -24,7 +29,7 @@ internal static partial class Program
     private static async Task<bool> RunInstallerChild(string id, Action<string> progress, TimeSpan budget,
         TimeSpan startup, TimeSpan silence, Action<string>? nativeResult=null)
     {
-        if (!Guid.TryParseExact(id, "N", out _) && id is not ("test-hang" or "test-result" or "test-fail" or "test-unsupported" or "test-stop"))
+        if (!Guid.TryParseExact(id, "N", out _) && id is not ("test-hang" or "test-result" or "test-fail" or "test-unsupported" or "test-stop" or "test-nv-io"))
             throw new InvalidDataException("Invalid worker job");
         var channel = "F5.Install." + Guid.NewGuid().ToString("N");
         await using var pipe = new NamedPipeServerStream(channel, PipeDirection.In, 1, PipeTransmissionMode.Byte,
@@ -63,7 +68,8 @@ internal static partial class Program
                     throw new InstallerCancellation.ReviewRequired();
                 if (child.ExitCode == 0 && !message.Finished && message.Text == UiaSupport.Code)
                     throw new UiaSupport.UnsupportedOperation();
-                if(child.ExitCode==0&&!message.Finished&&message.Text is NvidiaAppWorker.ErrorCode or NvidiaAppWorker.CppCode or NvidiaAppWorker.DecisionCode)
+                if(child.ExitCode==0&&!message.Finished&&message.Text is NvidiaAppWorker.ErrorCode or NvidiaAppWorker.CppCode or NvidiaAppWorker.DecisionCode
+                    or NvidiaAppWorker.FailedCode or NvidiaAppWorker.RebootCode or NvidiaAppWorker.IoCode)
                     throw new InstallerWorkerFailure(NvidiaAppWorker.Detail(message.Text),vendor:true);
                 if(child.ExitCode==0&&!message.Finished&&message.Text is GameReadyWizard.Failed or GameReadyWizard.Package or GameReadyWizard.Cpp)
                     throw new InstallerWorkerFailure(GameReadyWizard.Detail(message.Text),vendor:true);
@@ -117,6 +123,7 @@ internal static partial class Program
             try
             {
                 if(id=="test-stop")throw new InstallerCancellation.ReviewRequired();
+                if(id=="test-nv-io")RunNvidiaApp(()=>throw new IOException("test only"));
                 if(id=="test-unsupported")throw new InvalidOperationException("wrapper",new NotImplementedException());
                 using var identity=WindowsIdentity.GetCurrent();
                 if(!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!DesktopReady()||
@@ -151,7 +158,9 @@ internal static partial class Program
                 if(r.Kind=="update-steam"&&scenario==null)return 4;
                 Progress(scenario==null?"FlaUI: встроенный сценарий":fromCentral?"FlaUI: центральный сценарий SHA-256":"FlaUI: локально утверждённый сценарий SHA-256");
                 // Pulse is issued from the actual executor loop, not an independent heartbeat thread.
-                var outcome=scenario==null?RunInstaller(file,r.Kind,Progress,Pulse,BeforeStep):Replay(file,scenario,Progress,Pulse,BeforeStep);
+                bool BuiltIn()=>RunInstaller(file,r.Kind,Progress,Pulse,BeforeStep);
+                var outcome=scenario!=null?Replay(file,scenario,Progress,Pulse,BeforeStep):
+                    r.Kind=="update-nvidia-app"?RunNvidiaApp(BuiltIn):BuiltIn();
                 Send(new("result",Finished:outcome));
                 return 0;
             }
@@ -200,6 +209,8 @@ internal static partial class Program
         catch(UiaSupport.UnsupportedOperation){}
         try{await RunInstallerChild("test-stop",_=>{},budget,initial,silence);throw new InvalidOperationException("Stopped installer accepted");}
         catch(InstallerCancellation.ReviewRequired){}
+        try{await RunInstallerChild("test-nv-io",_=>{},budget,initial,silence);throw new InvalidOperationException("NVIDIA I/O error accepted");}
+        catch(InstallerWorkerFailure e) when(e.Message==NvidiaAppWorker.Detail(NvidiaAppWorker.IoCode)){}
         var watch=Stopwatch.StartNew();
         try{await RunInstallerChild("test-hang",_=>{},budget,initial,silence);throw new InvalidOperationException("Hanging installer worker accepted");}
         catch(IOException){}

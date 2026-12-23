@@ -17,13 +17,20 @@ internal static class LocalGameLaunch {
             try{
                 var root=Path.GetDirectoryName(installation.Launcher)!;
                 var files=new List<string>{installation.Launcher,installation.Engine};
-                if(installation.Game!=null)files.Add(installation.Game);
+                if(installation.Game!=null){
+                    files.Add(installation.Game);
+                    var gameFolder=Path.GetDirectoryName(installation.Game)!;
+                    if((File.GetAttributes(gameFolder)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException();
+                    files.AddRange(Directory.EnumerateFiles(gameFolder,"*.dll").Take(33));
+                }
                 foreach(var sub in new[]{"","D3D12","dlss"}){
                     var dir=Path.Combine(root,sub);
                     if(!Directory.Exists(dir))continue;
                     if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException();
                     files.AddRange(Directory.EnumerateFiles(dir,"*.dll").Take(33));
                 }
+                // A flat test installation can share a directory with its launcher.
+                files=files.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 if(files.Count>32)throw new InvalidDataException("Слишком много библиотек.");
                 using var digest=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 long total=0;
@@ -55,7 +62,13 @@ internal static class LocalGameLaunch {
             UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(app.Launcher)!
         };
         if(kind==DesktopApps.Gta6){
+            // Same as the Windows launcher. Suppress the console, not the presenter.
+            info.CreateNoWindow=true;
             info.ArgumentList.Add("run");info.ArgumentList.Add(app.Game!);info.ArgumentList.Add("--execute");
+        }else if(app.Game!=null){
+            // The GUI's initial directory search cannot see Game next to Launcher.
+            // This hint applies to this child only. VODKA retains its saved settings.
+            info.Environment["LARP_GAME_DIR"]=Path.GetDirectoryName(app.Game)!;
         }
         return info;
     }
@@ -63,7 +76,8 @@ internal static class LocalGameLaunch {
         var running=Process.GetProcessesByName(name);
         try{return running.Length!=0;}finally{foreach(var item in running)item.Dispose();}
     }
-    internal static async Task<string> Open(string kind,Func<bool> guard,CancellationToken ct){
+    internal static async Task<string> Open(string kind,Func<bool> guard,CancellationToken ct,Action<GameProgress>? gameProgress=null){
+        if(kind==DesktopApps.Gta6)gameProgress?.Invoke(new(GameStage.Checking));
         var matches=LocalGameFiles.Find();
         if(matches is not [var app]||StartInfo(kind,app) is not {} start)return "missing";
         if(AlreadyRunning("vodka")||AlreadyRunning("vodka-launcher"))return "game-active";
@@ -71,28 +85,35 @@ internal static class LocalGameLaunch {
         using var files=new VerifiedFiles(app);
         if(!Approved(files.Digest))return "game-untrusted";
         if(kind==DesktopApps.Gta6){
-            if(await LocalGameCache.Prepare(app,files.Digest,guard,ct) is {} failure)return failure;
+            if(await LocalGameCache.Prepare(app,files.Digest,guard,ct,gameProgress) is {} failure)return failure;
             if(AlreadyRunning("vodka")||AlreadyRunning("vodka-launcher"))return "game-active";
         }
         ct.ThrowIfCancellationRequested();
         if(!guard()||!GuestUiAutomation.GuestDesktop()||GuestResources.GameRunning()||
             LocalGameFiles.Find() is not [var again]||app!=again||!Approved(files.Digest))return "declined";
+        if(kind==DesktopApps.Gta6)gameProgress?.Invoke(new(GameStage.Launching));
         using var child=Process.Start(start);
         if(child==null)return "failed";
         // The child may have taken ownership. Never start it again on an uncertain result.
-        await Task.Delay(2500);
-        if(child.HasExited)return "game-exited";
-        if(kind!=DesktopApps.Gta6)return "opened";
+        if(kind!=DesktopApps.Gta6){
+            await Task.Delay(2500);
+            return child.HasExited?"game-exited":"opened";
+        }
+        if(await LocalGameWindow.Wait(child,ct) is {} observation)return observation;
         try{return LocalGameCache.MarkRunning(files.Digest)?"game-first":"game-repeat";}
         catch(Exception e) when(e is not OutOfMemoryException){return "game-no-record";}
     }
     internal static void SelfTest(){
         LocalGameCache.SelfTest();
+        LocalGameWindow.SelfTest();
         var test=new LocalGameFiles.Installation(@"D:\Games\Vodka\vodka-launcher.exe",@"D:\Games\Vodka\vodka.exe",
             @"D:\Games\GTA 6\Game\game_scarlett_master.exe");
         var ui=StartInfo(DesktopApps.Vodka,test)!;
         var game=StartInfo(DesktopApps.Gta6,test)!;
         if(ui.UseShellExecute||game.UseShellExecute||ui.ArgumentList.Count!=0||game.FileName!=test.Engine||
+           !game.CreateNoWindow||ui.FileName!=test.Launcher||ui.WorkingDirectory!=Path.GetDirectoryName(test.Launcher)||
+           !ui.Environment.TryGetValue("LARP_GAME_DIR",out var folder)||folder!=Path.GetDirectoryName(test.Game)||
+           StartInfo(DesktopApps.Vodka,test with{Game=null})==null||
            !game.ArgumentList.SequenceEqual(new[]{"run",test.Game!,"--execute"})||
            StartInfo("app-open-anything",test)!=null||StartInfo(DesktopApps.Gta6,test with{Game=null})!=null)
             throw new InvalidOperationException("Local game command boundaries");
@@ -107,6 +128,13 @@ internal static class LocalGameLaunch {
             if(first==Read())throw new InvalidOperationException("Game change undetected");
             var next=Read();Fixture("next.dll");
             if(next==Read())throw new InvalidOperationException("Library change undetected");
+            var other=Directory.CreateDirectory(Path.Combine(dir.FullName,"Game")).FullName;
+            var testGame=Path.Combine(other,"game.exe");
+            File.WriteAllText(testGame,"game");
+            entry=entry with{Game=testGame};
+            var before=Read();
+            File.WriteAllText(Path.Combine(other,"extra.dll"),"extra");
+            if(before==Read())throw new InvalidOperationException("Game library change undetected");
         }finally{dir.Delete(true);}
     }
 }

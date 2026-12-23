@@ -11,17 +11,12 @@ assert 'or "0.9.9" || ReleaseVersion.StableV1(v)' in (p/'src/F5.Agent/Setup/Upgr
 ci=(p/'.github/workflows/ci.yml').read_text()
 order=['./scripts/Build.ps1 -SelfContained','./scripts/Smoke.ps1','./scripts/Test-WindowsService.ps1','./scripts/Package-Windows.ps1','./scripts/Test-WindowsInstaller.ps1','name: F5-DeviceOps-win-x64']
 assert all(ci.index(a)<ci.index(b) for a,b in zip(order,order[1:]))
-linux_order=['./scripts/Package-Windows.ps1','scripts/Package-Linux.py --stage-from out',
-             '  linux:\n    needs: windows','scripts/Package-Linux.py --assets linux-assets --dist dist',
-             '"$binary" --version','"$binary" --help','"$binary" --linux-server-self-test',
-             '"$binary" --agent --self-test','"$binary" --agent --inventory',
-             'tests/initialization_gate.mjs "$binary"','python3 tests/linux_station.py "$binary"',
-             'name: F5-DeviceOps-linux-x64']
-assert all(ci.index(a)<ci.index(b) for a,b in zip(linux_order,linux_order[1:]))
-assert 'binary="dist/F5-DeviceOps-$version-linux-x64"' in ci
-assert 'linux-x64-Agent' not in ci and 'linux-x64-Server' not in ci
+# The current release builds only the Windows kit. Web and Selenium runners
+# can still use their own host operating systems.
+for marker in ('  linux:\n','scripts/Package-Linux.py','linux-assets','F5-DeviceOps-linux-x64','linux-x64-Agent','linux-x64-Server'):
+    assert marker not in ci, marker
+assert 'F5.LinuxAgent' not in (p/'F5.DeviceOps.slnx').read_text()
 release=(p/'.github/workflows/release-candidate.yml').read_text()
-assert "  linux:\n    needs: windows\n    if: github.event_name == 'workflow_dispatch'" in ci
 assert 'gh run download "$RUN_ID" --name F5-DeviceOps-win-x64' in release
 assert "verify('windows',{os.environ['BASE']+'-Server.exe'})" in release
 assert 'linux' not in release.lower()

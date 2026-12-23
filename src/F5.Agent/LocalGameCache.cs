@@ -78,14 +78,29 @@ internal static class LocalGameCache {
     static bool ShaderFile(string path){
         if(!SoftwareInventory.LocalPath(path,false))return false;
         using var file=File.OpenHandle(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
-        return GetFileInformationByHandleEx(file,1,out var info,(uint)Marshal.SizeOf<FileStandardInfo>())&&
-            info is {Links:1,Length:>0,Directory:0,DeletePending:0};
+        if(!GetFileInformationByHandleEx(file,1,out var info,(uint)Marshal.SizeOf<FileStandardInfo>())||
+           info is not {Links:1,Directory:0,DeletePending:0})return false;
+        // VODKA 0.9.1 shader_cache.rs: header, DXIL, at least 21 metadata words, digest.
+        // This is a presence check. The engine validates the full entry against its key.
+        Span<byte> header=stackalloc byte[16]; // Include the DXIL container signature.
+        if(RandomAccess.Read(file,header,0)!=header.Length||!header[..4].SequenceEqual("VSH5"u8)||
+           !header[12..].SequenceEqual("DXBC"u8))return false;
+        var stage=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[4..]);
+        var size=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
+        return stage<8&&size>=4&&size<=info.Length-12-21*4-32;
     }
     static bool HasShaders(string path){
         if(!LocalDirectory(path))return false;
-        var options=new System.IO.EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=4,
+        static bool HexName(string item,int length){
+            var name=Path.GetFileName(item);
+            return name.Length==length&&name.All(char.IsAsciiHexDigitLower);
+        }
+        // cache.rs splits a 64-character lowercase key after its first two digits.
+        var options=new System.IO.EnumerationOptions{
             AttributesToSkip=FileAttributes.ReparsePoint|FileAttributes.Device,IgnoreInaccessible=false};
-        return Directory.EnumerateFiles(path,"*",options).Take(512).Any(ShaderFile);
+        return Directory.EnumerateDirectories(path,"*",options).Where(dir=>HexName(dir,2))
+            .SelectMany(dir=>Directory.EnumerateFiles(dir,"*",options)).Where(file=>HexName(file,62))
+            .Take(512).Any(ShaderFile);
     }
     static string? Read(string file){
         if(!File.Exists(file))return null;
@@ -129,7 +144,12 @@ internal static class LocalGameCache {
     [DllImport("kernel32.dll")]
     static extern bool AssignProcessToJobObject(SafeFileHandle job,SafeProcessHandle process);
 
-    internal static async Task<string?> Prepare(LocalGameFiles.Installation app,string digest,Func<bool> guard,CancellationToken ct){
+    [StructLayout(LayoutKind.Sequential)] struct IoCounters {
+        public ulong Reads,Writes,Other,ReadBytes,WrittenBytes,OtherBytes;
+    }
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    static extern bool GetProcessIoCounters(SafeProcessHandle process,out IoCounters counters);
+    internal static async Task<string?> Prepare(LocalGameFiles.Installation app,string digest,Func<bool> guard,CancellationToken ct,Action<GameProgress>? gameProgress=null){
         bool Allowed()=>!ct.IsCancellationRequested&&GuestUiAutomation.GuestDesktop()&&guard();
         try{
             if(app.Game==null||!Valid(digest)||!Allowed())return "declined";
@@ -145,7 +165,10 @@ internal static class LocalGameCache {
                 var id=Key(digest,User(),drivers+"\0"+shaders);
                 var receipt=Path.Combine(dir,id+".ready");
                 if(!Allowed())return "declined";
-                if(HasShaders(shaders)&&Read(receipt)==id)return null;
+                if(Read(receipt)==id&&HasShaders(shaders)){
+                    gameProgress?.Invoke(new(GameStage.Cached));
+                    return null;
+                }
                 // The caller holds VerifiedFiles through preparation and launch.
                 if(LocalGameFiles.Find() is not [var current]||current!=app||Read(LocalGameLaunch.Approval)!=digest)return "declined";
                 using var job=CreateJobObjectW(IntPtr.Zero,IntPtr.Zero);
@@ -161,8 +184,15 @@ internal static class LocalGameCache {
                     return "cache-failed";
                 }
                 using var stop=deadline.Token.Register(job.Dispose);
+                var elapsed=Stopwatch.StartNew();
                 while(!child.HasExited){
                     if(!Allowed())return "declined";
+                    if(gameProgress!=null){
+                        var sampled=GetProcessIoCounters(child.SafeHandle,out var counters);
+                        gameProgress(new(GameStage.Preparing,(int)elapsed.Elapsed.TotalSeconds,
+                            sampled&&counters.ReadBytes<=long.MaxValue?(long)counters.ReadBytes:null,
+                            sampled&&counters.WrittenBytes<=long.MaxValue?(long)counters.WrittenBytes:null));
+                    }
                     await Task.Delay(1000,deadline.Token).ConfigureAwait(false);
                 }
                 if(!Allowed())return "declined";
@@ -222,10 +252,31 @@ internal static class LocalGameCache {
                    ShaderFolder(engine,root,root)!=Path.Combine(root,"shaders"))
                     throw new InvalidOperationException("Portable shader cache");
                 Directory.CreateDirectory(path);
-                var file=Path.Combine(path,"fixture");
+                var pending=Directory.CreateDirectory(Path.Combine(path,"prep-inflight","offline")).FullName;
+                File.WriteAllText(Path.Combine(pending,"recovery"),"pending");
+                File.WriteAllText(Path.Combine(path,"prep-crashes.log"),"failed");
+                if(HasShaders(path))throw new InvalidOperationException("Shader diagnostics counted as cache");
+                var bucket=Directory.CreateDirectory(Path.Combine(path,"0a")).FullName;
+                var file=Path.Combine(bucket,new string('b',62));
                 File.WriteAllText(file,"");
                 if(HasShaders(path))throw new InvalidOperationException("Empty shader");
-                File.WriteAllText(file,"fixture");
+                var sample=new byte[132];
+                "VSH5"u8.CopyTo(sample);
+                sample[4]=7;
+                sample[8]=4;
+                "DXBC"u8.CopyTo(sample.AsSpan(12));
+                File.WriteAllBytes(file,sample[..11]);
+                if(HasShaders(path))throw new InvalidOperationException("Truncated shader header");
+                File.WriteAllBytes(file,sample[..^1]);
+                if(HasShaders(path))throw new InvalidOperationException("Truncated shader body");
+                sample[12]=0;
+                File.WriteAllBytes(file,sample);
+                if(HasShaders(path))throw new InvalidOperationException("Invalid shader container");
+                sample[12]=(byte)'D';
+                File.WriteAllBytes(Path.Combine(bucket,".tmp-1-1"),sample);
+                File.WriteAllBytes(Path.Combine(pending,Path.GetFileName(file)),sample);
+                if(HasShaders(path))throw new InvalidOperationException("Temporary shader counted as cache");
+                File.WriteAllBytes(file,sample);
                 if(!HasShaders(path))throw new InvalidOperationException("Shader not detected");
                 File.Delete(file);
                 if(HasShaders(path))throw new InvalidOperationException("Removed shader");

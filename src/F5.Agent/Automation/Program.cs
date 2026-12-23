@@ -254,8 +254,14 @@ internal static partial class Program {
             pulse();
             if(!DesktopReady())throw new InvalidOperationException("Рабочий стол заблокирован во время установки; автоматизация остановлена");
             var living=ProcessTree.Update(tracked);if(living.Count>0)lastAlive=DateTime.UtcNow;
-            if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20))return root.HasExited&&(root.ExitCode is 0 or 3010)&&
-                (app!=null?NvidiaAppWorker.Completed(done):kind=="update-nvidia-driver"?GameReadyWizard.Completed(done):done.Contains("Обновление"));
+            if(living.Count==0&&DateTime.UtcNow-lastAlive>TimeSpan.FromSeconds(20)){
+                if(!root.HasExited)return false;
+                if(app!=null){
+                    if(root.ExitCode==3010)throw new NvidiaAppWorker.Review(NvidiaAppWorker.RebootCode);
+                    return root.ExitCode==0&&NvidiaAppWorker.Completed(done);
+                }
+                return (root.ExitCode is 0 or 3010)&&(kind=="update-nvidia-driver"?GameReadyWizard.Completed(done):done.Contains("Обновление"));
+            }
             if(living.Count>0)beforeStep();
             if(app!=null){
                 var count=done.Count;

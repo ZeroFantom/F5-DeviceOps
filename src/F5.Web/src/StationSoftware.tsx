@@ -6,7 +6,7 @@ import {WorkerStatus,workerReason} from './StationReadiness';
 import {DataTable} from './DataTable';
 import {Sections} from './Timeline';
 import {ActionLink} from './PanelCard';
-import {useState} from 'react';
+import {useState,type ReactNode} from 'react';
 import {useResource,date} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,Pagination} from './AdminUi';
@@ -31,6 +31,7 @@ function LocalLaunchControls({games,pc,fresh,busy,open}:{
   {localLaunchers.map(entry=>{
    const isGame=entry.kind==='app-open-gta6',matches=isGame?game:client;
    const note=!fresh?'Обновите опись ПО':!matches.length?'Нет в описи':matches.length>1?'Найдено несколько копий':
+    isGame&&client.length>1?'Найдено несколько копий VODKA':
     isGame&&!client.some(c=>c.drive===matches[0].drive)?'На диске игры не найден VODKA':'';
    return <div key={entry.kind}>
     <strong>{entry.label}</strong>
@@ -191,7 +192,7 @@ function ManualLauncherMaintenance({pc,launcher,...props}:PageProps&{pc:Station;
  <p>Сохраняется только последняя сверка. ПК остаётся доступным для других задач. Проверьте запуск до возвращения гостей.</p>
  </div>;
 }
-export function StationSoftware({pc,...props}:PageProps&{pc:Station&ScanSource}){
+export function StationSoftware({pc,gameStatus,...props}:PageProps&{pc:Station&ScanSource;gameStatus?:ReactNode}){
  const path='/agents/'+encodeURIComponent(pc.id)+'/software',resource=useResource<SoftwareView>(path,props,15000),m=useMutation(props);
  const maintenance=useResource<GameMaintenance>('/agents/'+encodeURIComponent(pc.id)+'/game-maintenance',props,15000);
  const readiness=maintenance.error?null:maintenance.data;
@@ -288,13 +289,15 @@ export function StationSoftware({pc,...props}:PageProps&{pc:Station&ScanSource})
   <small>{sample?(fresh?'Сведения на ':'Последний отчёт · ')+date(sample.at):'Ожидаем отчёт службы'}{!pc.serviceOnline?' · Нет связи':''}</small></div>
   <button type="button" className="secondary" disabled={!pc.serviceOnline||m.busy||scanStatus.busy} onClick={()=>void scan()}>Проверить ПО</button></div>
  <Feedback error={resource.error||m.error||(!m.notice?scanStatus.error:undefined)} notice={m.notice||(!m.error?scanStatus.notice:undefined)}/>
+ {(!sample||section!=='Лаунчеры')&&gameStatus}
  {!view?<p role="status">{resource.loading?'Чтение отчёта…':'Отчёт недоступен.'}</p>:!sample?<p>После проверки службой здесь появится список программ.</p>:<>
  <Sections label="Установленное ПО" value={section} onChange={setSection} items={['Лаунчеры','Программы','Игры','Античиты','Восстановление']}/>
  {section==='Программы'&&inventory(components)}
  {section==='Лаунчеры'&&<>
    {!pc.desktopAppsReady&&<div className="client-readiness" role="status" data-open={!!pc.launcherOpenReady}><Info size={16}/>{launcherStatus(pc)}</div>}
   {launchers.length?inventory(launchers,true):<p>Служба ещё не передала список лаунчеров.</p>}
-   <LocalLaunchControls pc={pc} games={games} fresh={fresh} busy={m.busy} open={kind=>void desktopApp(kind)}/>
+   {gameStatus}
+   <LocalLaunchControls pc={pc} games={games} fresh={fresh} busy={m.busy||!!gameStatus} open={kind=>void desktopApp(kind)}/>
    <details className="software-fold">
     <summary><ClipboardCheck size={17}/>Сверка версий<ChevronDown size={16}/></summary>
     <div className="client-review">

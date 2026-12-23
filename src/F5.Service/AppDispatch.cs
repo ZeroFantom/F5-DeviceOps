@@ -4,19 +4,44 @@ using F5.Network;
 // The installed Agent acknowledges one delivered job on its own authenticated heartbeat.
 // Never start interactive applications from session zero or forward a launcher login to F5.
 internal static class AppDispatch {
-    sealed class Request(string id,CancellationToken cancel,bool openOnly){
+    // State is private to a single delivered GTA 6 job. A late heartbeat cannot
+    // rewind a stage, invent a cache hit after preparation or reset counters.
+    sealed class GameUpdates {
+        GameStage? stage;
+        int seconds;
+        long? read,written;
+        long lastAt;
+        internal string? Accept(GameProgressReport report,long now){
+            if(!report.Valid())return null;
+            var value=report.Value;
+            if(stage==GameStage.Launching||stage==GameStage.Cached&&value.Stage!=GameStage.Launching||
+               stage==GameStage.Preparing&&(value.Stage is GameStage.Checking or GameStage.Cached||report.Cached))return null;
+            if(value.Stage==stage&&(value.Stage!=GameStage.Preparing||now-lastAt<3000||
+                value.Seconds<=seconds||value.ReadBytes<read||value.WrittenBytes<written))return null;
+            bool reused=report.Cached||stage==GameStage.Cached;
+            stage=value.Stage;
+            lastAt=now;
+            seconds=value.Seconds;
+            read=value.ReadBytes??read;
+            written=value.WrittenBytes??written;
+            return value.Format()+(reused?" · кэш шейдеров уже подготовлен":"");
+        }
+    }
+    sealed class Request(string id,CancellationToken cancel,bool openOnly,Action<string>? gameProgress){
         internal bool CanUseShell=>openOnly;
         internal readonly TaskCompletionSource<string> Completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        bool delivered;
+        readonly GameUpdates? updates=gameProgress==null?null:new();
+        bool delivered,closed;
+        internal void Close(){lock(this)closed=true;}
 
         // Serialize the first handoff and a withdrawal. After delivery only the authenticated
         // Agent can tell whether it opened an application before seeing the cancellation.
         internal void Withdraw(){
             lock(this)if(!delivered)Completion.TrySetCanceled(cancel);
         }
-        internal string? Offer(AppReceipt? receipt,bool supported){
+        internal string? Offer(AppReceipt? receipt,bool supported,GameProgressReport? report){
             lock(this){
-                if(Completion.Task.IsCompleted)return null;
+                if(closed||Completion.Task.IsCompleted)return null;
                 if(!delivered&&cancel.IsCancellationRequested){Completion.TrySetCanceled(cancel);return null;}
                 if(delivered&&receipt?.Id==id){
                     if(receipt.Code=="cancelled-before-start"&&cancel.IsCancellationRequested){
@@ -28,6 +53,8 @@ internal static class AppDispatch {
                         return null;
                     }
                 }
+                if(delivered&&receipt==null&&!cancel.IsCancellationRequested&&report!=null&&report.Id==id&&
+                   updates?.Accept(report,Environment.TickCount64) is {} text)gameProgress!(text);
                 // A delivered job can finish just as the desktop becomes busy.
                 if(!supported)return null;
                 delivered=true;
@@ -42,27 +69,63 @@ internal static class AppDispatch {
     internal static bool Ready=>WorkerLaunch.Available&&Status=="ready";
     internal static bool CanOpen=>Status is "ready" or "shell";
 
-    internal static string? Observe(bool supported,AppReceipt? receipt,string? status=null){
+    internal static string? Observe(bool supported,AppReceipt? receipt,string? status=null,GameProgressReport? report=null){
         var state=supported?"ready":DesktopApps.KnownStatus(status) is {} key&&key!="ready"?key:"unavailable";
         Volatile.Write(ref observed,new(state,Environment.TickCount64));
         var request=Volatile.Read(ref pending);
-        return request?.Offer(receipt,supported||state=="shell"&&request.CanUseShell);
+        return request?.Offer(receipt,supported||state=="shell"&&request.CanUseShell,report);
     }
 
-    static async Task<string> RequestOpen(string id,TimeSpan timeout,CancellationToken cancel=default,bool openOnly=false){
+    static async Task<string> RequestOpen(string id,TimeSpan timeout,CancellationToken cancel=default,bool openOnly=false,Action<string>? gameProgress=null){
         cancel.ThrowIfCancellationRequested();
-        var request=new Request(id,cancel,openOnly);
+        var request=new Request(id,cancel,openOnly,gameProgress);
         if(Interlocked.CompareExchange(ref pending,request,null)!=null)throw new InvalidOperationException("Уже выполняется запуск.");
         using var stop=cancel.Register(request.Withdraw);
         try{return await request.Completion.Task.WaitAsync(timeout);}
         catch(TimeoutException){throw new TimeoutException("Нет ответа Agent. Проверьте состояние окна на ПК перед повтором.");}
-        finally{Interlocked.CompareExchange(ref pending,null,request);}
+        finally{request.Close();Interlocked.CompareExchange(ref pending,null,request);}
     }
 
     static bool Confirmed(InstalledComponent before,InstalledComponent after)=>
         before.Key==after.Key&&LauncherLocation.Candidate(before)&&LauncherLocation.Candidate(after)&&
         before.InstallDrive==after.InstallDrive&&string.Equals(before.InstallPath,after.InstallPath,StringComparison.OrdinalIgnoreCase)&&
         LauncherWorkflow.Increased(before.Key,before.Version!,after.Version!);
+
+    static async Task GameProgressSelfTest(){
+        var id=Guid.NewGuid().ToString("N");
+        var other=Guid.NewGuid().ToString("N");
+        var warm=new GameProgressReport(id,new(GameStage.Preparing,133,15_200_000_000,2000));
+        var next=warm with{Value=warm.Value with{Seconds=136,ReadBytes=16_000_000_000}};
+        var launching=new GameProgressReport(id,new(GameStage.Launching));
+        var cached=new GameProgressReport(id,new(GameStage.Cached));
+        var updates=new GameUpdates();
+        if(updates.Accept(new(id,new(GameStage.Checking)),0)!="VODKA · Проверка файлов"||
+           updates.Accept(warm,1)!="VODKA · Подготовка шейдеров · 02:13 · прочитано 15,2 ГБ"||
+           updates.Accept(next,3000)!=null||updates.Accept(next,3001)==null||updates.Accept(next,6100)!=null||
+           updates.Accept(warm,6100)!=null||updates.Accept(next with{Value=new(GameStage.Preparing,140,0)},6100)!=null||
+           updates.Accept(next with{Value=new(GameStage.Preparing,140,null,0)},6100)!=null||
+           updates.Accept(cached,6200)!=null||updates.Accept(launching with{Cached=true},6300)!=null||
+           updates.Accept(launching,6400)!="VODKA · Запуск GTA 6"||updates.Accept(warm,12000)!=null)
+            throw new Exception("Warm-up throttle or stage order");
+        var hit=new GameUpdates();
+        var skipped=new GameUpdates();
+        if(hit.Accept(cached,0)==null||hit.Accept(warm,1)!=null||
+           hit.Accept(launching,2)!="VODKA · Запуск GTA 6 · кэш шейдеров уже подготовлен"||
+           skipped.Accept(launching with{Cached=true},0)!="VODKA · Запуск GTA 6 · кэш шейдеров уже подготовлен")
+            throw new Exception("Warm cache reporting");
+        List<string> messages=[];
+        using var stop=new CancellationTokenSource();
+        var pendingGame=RequestOpen(id,TimeSpan.FromSeconds(3),stop.Token,gameProgress:messages.Add);
+        if(Observe(true,null,report:warm)!=id||Observe(true,null,report:warm with{Id=other})!=id||
+           Observe(true,null,report:warm with{Value=new(GameStage.Preparing,-1)})!=id||messages.Count!=0||
+           Observe(true,null,report:warm)!=id||messages.Count!=1||pendingGame.IsCompleted)
+            throw new Exception("Undelivered, invalid or foreign warm-up progress");
+        stop.Cancel();
+        if(Observe(true,null,report:launching)!=id||messages.Count!=1||
+           Observe(false,new(id,"declined"))!=null||await pendingGame!="declined"||
+           Observe(true,null,report:launching)!=null||messages.Count!=1)
+            throw new Exception("Cancelled or completed warm-up progress");
+    }
 
     // "opened" covers both Process.Start and a handoff to Explorer. Neither can
     // confirm that the launcher loaded its profile or even reached its main view.
@@ -90,9 +153,9 @@ internal static class AppDispatch {
         var product=DesktopApps.Product(job.Kind);
         var before=upgrade?LauncherInventory.Collect().Single(x=>x.Key==product!.Key):null;
         var game=job.Kind==DesktopApps.Gta6;
-        progress(network+(game?"VODKA · проверка файлов и подготовка шейдеров при необходимости, до 60 минут":
+        progress(network+(game?"VODKA · Ожидание проверки файлов":
             upgrade?"Проверка обновления. Если нужен вход, выполните его в официальном окне на ПК.":"Ожидание запуска в сеансе Windows."));
-        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(game?62:upgrade?16:2),cancel,DesktopApps.OpenOnly(job.Kind));
+        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(game?62:upgrade?16:2),cancel,DesktopApps.OpenOnly(job.Kind),game?progress:null);
         if(upgrade){
             progress("Повторная инвентаризация лаунчеров");
             var after=LauncherInventory.Collect().Single(x=>x.Key==product!.Key);
@@ -110,6 +173,7 @@ internal static class AppDispatch {
     }
 
     internal static async Task SelfTest(){
+        await GameProgressSelfTest();
         if(ReceiptText("app-open-tlauncher","opened")?.Contains(".tlauncher\\starter")!=true||
            ReceiptText("app-open-steam","opened")?.Contains("Готовность программы не проверена")!=true||
            ReceiptText("app-open-steam","failed")!=DesktopApps.Explain("failed")||
