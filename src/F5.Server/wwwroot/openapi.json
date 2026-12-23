@@ -23960,6 +23960,392 @@
         }
       }
     },
+    "/api/v1/agent/{id}/guest-club": {
+      "get": {
+        "summary": "Чат клуба и игроки",
+        "description": "Активные игроки этого клуба, их открытая статистика и сообщения за последние 30 минут. Своя карточка доступна только владельцу.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Станция не авторизована"
+          },
+          "403": {
+            "description": "Нет разрешения или сессии"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          },
+          "200": {
+            "description": "Чат клуба и игроки",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestClubView"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Написать в чат клуба",
+        "description": "Ник и идентификатор определяет сервер.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "Станция не авторизована"
+          },
+          "403": {
+            "description": "Нет разрешения или сессии"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          },
+          "400": {
+            "description": "Неверное действие или содержимое"
+          },
+          "409": {
+            "description": "Привязка недоступна или срок истёк"
+          },
+          "429": {
+            "description": "Слишком много запросов"
+          },
+          "204": {
+            "description": "Сообщение принято"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/guest-faceit": {
+      "post": {
+        "summary": "Управлять привязкой FACEIT",
+        "description": "При confirm нужен одноразовый confirmation текущей сессии. Показ статистики другим гостям включается отдельным действием publish.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "start",
+                      "confirm",
+                      "cancel",
+                      "publish",
+                      "hide",
+                      "unlink"
+                    ]
+                  },
+                  "confirmation": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "401": {
+            "description": "Станция не авторизована"
+          },
+          "403": {
+            "description": "Нет разрешения или сессии"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          },
+          "400": {
+            "description": "Неверное действие или содержимое"
+          },
+          "409": {
+            "description": "Привязка недоступна или срок истёк"
+          },
+          "429": {
+            "description": "Слишком много запросов"
+          },
+          "200": {
+            "description": "Управлять привязкой FACEIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestFaceit"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/faceit/callback": {
+      "get": {
+        "summary": "Ответ FACEIT Connect",
+        "description": "Однократный возврат OAuth. Завершение привязки требует подтверждения владельца в F5.",
+        "security": [],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "iss",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Вход подтверждён"
+          },
+          "400": {
+            "description": "Проверка не пройдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/guest-network": {
+      "post": {
+        "summary": "Запросить подключение в гостевом профиле или узнать результат",
+        "description": "Только текущая станция, активная учётная запись и разрешённые сетевые инструменты. Передайте либо цель запуска, либо идентификатор своего задания для проверки статуса.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "oneOf": [
+                  {
+                    "required": [
+                      "target"
+                    ],
+                    "properties": {
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "discord",
+                          "youtube",
+                          "warp"
+                        ]
+                      },
+                      "jobId": {
+                        "type": "null"
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "jobId"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
+                      },
+                      "target": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Состояние задания",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "jobId",
+                    "state",
+                    "message"
+                  ],
+                  "properties": {
+                    "jobId": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверная цель или формат"
+          },
+          "401": {
+            "description": "Станция не авторизована"
+          },
+          "403": {
+            "description": "Нет разрешения или сессии"
+          },
+          "404": {
+            "description": "Нет такого запроса в текущей сессии"
+          },
+          "409": {
+            "description": "ПК или профиль недоступен"
+          },
+          "429": {
+            "description": "Повторный запуск"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
     "/api/v1/agent/{id}/guest-pool/submit": {
       "post": {
         "summary": "Поставить вопрос в очередь",
@@ -25902,6 +26288,172 @@
       }
     },
     "schemas": {
+      "GuestCs2": {
+        "type": "object",
+        "properties": {
+          "nick": {
+            "type": "string"
+          },
+          "level": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "elo": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "winRate": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "updated": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GuestFaceit": {
+        "type": "object",
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GuestCs2"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "confirmation": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "candidate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "qr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "contentEncoding": "base64",
+            "description": "Одноразовый PNG для входа с телефона. Не сохранять."
+          },
+          "issue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ClubPlayer": {
+        "type": "object",
+        "properties": {
+          "profileId": {
+            "type": "string"
+          },
+          "nick": {
+            "type": "string"
+          },
+          "station": {
+            "type": "string"
+          },
+          "faceit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GuestCs2"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "friendship": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ClubChatMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "profileId": {
+            "type": "string"
+          },
+          "nick": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "friendship": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "GuestClubView": {
+        "type": "object",
+        "properties": {
+          "club": {
+            "type": "string"
+          },
+          "selfId": {
+            "type": "string"
+          },
+          "players": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubPlayer"
+            }
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClubChatMessage"
+            }
+          },
+          "account": {
+            "$ref": "#/components/schemas/GuestFaceit"
+          }
+        }
+      },
       "ApiError": {
         "type": "object",
         "properties": {
@@ -30132,6 +30684,68 @@
       "ServiceHeartbeatRequest": {
         "type": "object",
         "properties": {
+          "altCatalog": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "altChecks": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "properties": {
+                "profile": {
+                  "type": "string",
+                  "enum": [
+                    "ALT",
+                    "ALT2",
+                    "ALT3",
+                    "ALT4",
+                    "ALT5",
+                    "ALT6",
+                    "ALT7",
+                    "ALT8",
+                    "ALT9",
+                    "ALT10",
+                    "ALT11",
+                    "ALT12",
+                    "ALT13",
+                    "ALT14"
+                  ]
+                },
+                "target": {
+                  "type": "string",
+                  "enum": [
+                    "discord",
+                    "youtube",
+                    "warp"
+                  ]
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "external": {
+                  "type": "boolean"
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "profile",
+                "target",
+                "ok",
+                "external",
+                "at"
+              ]
+            }
+          },
           "updater": {
             "type": [
               "object",
@@ -30603,6 +31217,89 @@
       "StationPollResponse": {
         "type": "object",
         "properties": {
+          "altHints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "catalog": {
+                "type": "string"
+              },
+              "discord": {
+                "type": "array",
+                "maxItems": 3,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "ALT",
+                    "ALT2",
+                    "ALT3",
+                    "ALT4",
+                    "ALT5",
+                    "ALT6",
+                    "ALT7",
+                    "ALT8",
+                    "ALT9",
+                    "ALT10",
+                    "ALT11",
+                    "ALT12",
+                    "ALT13",
+                    "ALT14"
+                  ]
+                }
+              },
+              "youtube": {
+                "type": "array",
+                "maxItems": 3,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "ALT",
+                    "ALT2",
+                    "ALT3",
+                    "ALT4",
+                    "ALT5",
+                    "ALT6",
+                    "ALT7",
+                    "ALT8",
+                    "ALT9",
+                    "ALT10",
+                    "ALT11",
+                    "ALT12",
+                    "ALT13",
+                    "ALT14"
+                  ]
+                }
+              },
+              "warp": {
+                "type": "array",
+                "maxItems": 3,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "ALT",
+                    "ALT2",
+                    "ALT3",
+                    "ALT4",
+                    "ALT5",
+                    "ALT6",
+                    "ALT7",
+                    "ALT8",
+                    "ALT9",
+                    "ALT10",
+                    "ALT11",
+                    "ALT12",
+                    "ALT13",
+                    "ALT14"
+                  ]
+                }
+              }
+            }
+          },
           "job": {
             "anyOf": [
               {

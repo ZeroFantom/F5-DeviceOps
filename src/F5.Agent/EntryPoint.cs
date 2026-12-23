@@ -39,6 +39,7 @@ internal static class EntryPoint {
                 stage="Neon vector icons";NeonUi.SelfTest();
                 Console.WriteLine("PASS: Neon vector icons");
                 stage="Agent button themes";AgentButtonTheme.SelfTest();
+                stage="guest club";GuestClubPage.SelfTest();
                 return 0;
             }catch(Exception e){Console.Error.WriteLine($"FAIL: {stage}: {e}");return 1;}
         }

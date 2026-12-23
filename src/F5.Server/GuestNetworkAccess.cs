@@ -1,0 +1,48 @@
+using F5.Shared;
+
+// A guest may request one of three fixed checks on their own station only.
+// Session generations are kept here, never in the durable job or its audit fields.
+sealed class GuestNetworkAccess {
+    sealed record Grant(string Session,string JobId,DateTimeOffset Issued);
+    readonly object gate=new();
+    readonly Dictionary<string,Grant> grants=new();
+    // Keep the permit and the poll atomic with respect to a new request.
+    // Always acquire the grant lock before the store lock, just like Request.
+    internal IResult Dispatch(string id,string? session,bool enabled,Func<string?,IResult> poll){
+        lock(gate)return poll(Permit(id,session,enabled));
+    }
+    internal string? Permit(string id,string? session,bool enabled){
+        lock(gate){
+            if(!grants.TryGetValue(id,out var g))return null;
+            if(!enabled||g.Session!=session||DateTimeOffset.UtcNow-g.Issued>TimeSpan.FromMinutes(6)){
+                grants.Remove(id);
+                return null;
+            }
+            return g.JobId;
+        }
+    }
+    internal IResult Request(Store store,string id,string session,GuestConnectionRequest request){
+        if(!string.IsNullOrEmpty(request.JobId)){
+            if(request.Target!=null||!Guid.TryParseExact(request.JobId,"N",out _))return Results.BadRequest();
+            if(Permit(id,session,true)!=request.JobId||store.ClubOf(id) is not {} club||
+                store.JobStatus(id,request.JobId,club) is not {} j||!GuestConnection.Valid(j))return Results.NotFound();
+            var text=j.State switch{
+                "queued"=>"Запрос передан службе…",
+                "delivered"=>"Проверяем подключение…",
+                "completed" when j.Actor=="warp"=>"WARP подключён. Проверьте соединение в игре.",
+                "completed"=>j.Actor=="discord"?"Discord доступен.":"YouTube доступен.",
+                _=>"Подключение не подтверждено. Обратитесь к администратору."
+            };
+            return Results.Ok(new GuestConnectionStatus(j.Id,j.State,text));
+        }
+        if(GuestConnection.Command(request.Target) is not {} kind)return Results.BadRequest();
+        lock(gate){
+            if(grants.TryGetValue(id,out var last)&&DateTimeOffset.UtcNow-last.Issued<TimeSpan.FromSeconds(10))
+                return Results.StatusCode(429);
+            var j=store.Queue(id,kind,origin:GuestConnection.Origin,actor:request.Target);
+            if(j is not {Id.Length:32})return Results.Conflict(new{error=j?.State??"unavailable"});
+            grants[id]=new(session,j.Id,j.Created);
+            return Results.Ok(new GuestConnectionStatus(j.Id,"queued","Запрос передан службе…"));
+        }
+    }
+}

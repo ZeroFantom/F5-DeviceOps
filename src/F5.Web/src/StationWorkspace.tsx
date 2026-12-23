@@ -55,7 +55,7 @@ function runtimeLabel(runtime:AiView['runtime']){
 interface AiView {state:{profile:Profile;automatic:boolean;autoDownload:boolean};recommendation:{profile:Profile|null;reason:string;samples:number};runtime:{at:string;state:string;probeIssue?:string;setupStage?:string;profile?:string;last?:{durationMs:number;completionTokens:number|null}}|null;history?:{at:string;durationMs:number;completionTokens:number|null}[]}
 const features=[
  ['desktopWidget','desktop-widget','Виджет на рабочем столе','Круглая кнопка чата. Если её скрыть, чат останется в Агенте.','enabled',MessageCircle],
- ['networkTools','network','Сетевая диагностика','Проверка соединения и доступности сервисов.','enabled',Network],
+ ['networkTools','network','Сетевая диагностика','Разрешить гостю запуск Zapret для Discord и YouTube и подключение WARP из своего профиля.','enabled',Network],
  ['uiAutomation','ui-automation','Гостевые сценарии','Действия в окнах с согласия гостя.','enabled',AppWindow],
  ['displayChanges','display-changes','Настройки экрана','Изменение поддерживаемых параметров дисплея.','uiAutomation',Monitor],
  ['peripheralChanges','peripheral-changes','Периферия','Настройка мыши и других устройств.','uiAutomation',Mouse],

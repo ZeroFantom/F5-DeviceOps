@@ -108,6 +108,23 @@ sealed partial class NetworkTrafficStore {
                 if(Poll()!=null||store.ActiveNetworkJob(id,job.Id,"zapret")||!store.Complete(id,job.Id,new("completed","Fixture"),true))
                     throw new Exception("Blocked redelivery or missing prior result");
             }
+            traffic.latest[id]=report;
+            foreach(string goal in new[]{"discord","youtube","warp"}){
+                var access=new GuestNetworkAccess();
+                if((access.Request(store,id,"login",new(goal)) as IValueHttpResult)?.Value is not GuestConnectionStatus queued||
+                    access.Permit(id,"login",true)!=queued.JobId)throw new Exception("Guest connection request");
+                if(store.Poll(id,null,true,ready,guestPermit:queued.JobId) is not {} guest||!GuestConnection.Valid(guest)||
+                    guest.Actor!=goal||store.ActiveNetworkJob(id,guest.Id,"zapret")||store.ActiveNetworkJob(id,guest.Id,"warp"))
+                    throw new Exception("Guest network operation or installer access");
+                if(!store.Complete(id,guest.Id,new("completed","fixture"),true)||
+                   (access.Request(store,id,"login",new(JobId:guest.Id)) as IValueHttpResult)?.Value is not GuestConnectionStatus {State:"completed"})
+                    throw new Exception("Guest network result");
+            }
+            var invalidated=new GuestNetworkAccess();
+            invalidated.Request(store,id,"first",new("discord"));
+            if(invalidated.Permit(id,"second",true)!=null||Poll()!=null||store.Views().Single().Jobs.Last().State!="declined")
+                throw new Exception("Guest network request survived logout");
+            Console.WriteLine("PASS: guest profile network goals, session revocation, progress and package denial");
             Console.WriteLine("PASS: Zapret RU code, fresh IP, missing lookup, role isolation, pre-dispatch recheck and independent stop");
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();root.Delete(true);}
     }

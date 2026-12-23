@@ -172,7 +172,49 @@ internal static class NetworkSetup {
         if(p.ExitCode!=0)throw new IOException(name+" · установка или профиль не подтверждены. Код MSI "+p.ExitCode);
         if(spec!=null)Bind(spec);
     }
-    internal static Task<string> Run(Job job,CentralClient central,Action<string> progress,Func<bool> zapretAllowed,CancellationToken cancel){
+    // A read-only probe never grants permission to connect using an unapproved client.
+    internal static async Task<bool> ObserveWarp(CancellationToken ct){
+        if(!File.Exists(WarpFallback.Exe))return false;
+        LauncherWorkflow.RequireOrdinaryFile(WarpFallback.Exe);
+        using var locked=File.OpenRead(WarpFallback.Exe);
+        if(locked.Length is <=0 or >CentralAssets.MaxPackage)return false;
+        string? digest=null;
+        if(!WarpFallback.Ready()){
+            if(LocalWarpPolicy)return false;
+            digest=Convert.ToHexString(await SHA256.HashDataAsync(locked,ct));
+            if(!await CloudflareInstaller.IsCompatibleCli(digest,ct))return false;
+        }
+        return WarpConnectionPolicy.State(await WarpFallback.QueryOrDisconnect(false,digest,ct))=="connected";
+    }
+    // No installation, repair, local BAT, service restart or fallback CLI approval for a guest.
+    static async Task<string> Guest(Job job,Action<string> progress,Func<bool> allowed,CancellationToken cancel,AltPlan plan){
+        if(!GuestConnection.Valid(job))throw new InvalidOperationException("Недопустимая цель подключения.");
+        ApexNetwork.RequireRegion(allowed);
+        cancel.ThrowIfCancellationRequested();
+        bool warp=job.Actor=="warp";
+        if(warp&&!WarpFallback.Ready())throw new InvalidOperationException("Сначала администратор должен подготовить WARP.");
+        var kind=(job.Actor=="youtube"||warp&&!WebsitePolicyAgent.AllowsMedia(DesktopApps.Discord))?DesktopApps.Youtube:DesktopApps.Discord;
+        if(!WebsitePolicyAgent.AllowsMedia(kind))throw new InvalidOperationException("Сайт ограничен правилами клуба.");
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(TimeSpan.FromMinutes(4));
+        string result;
+        if(ApexNetwork.Ready()){
+            result=ApexNetwork.Run(false,cancel,allowed);
+            if(!warp&&!await MediaNetwork.Reachable(kind,limit.Token))throw new InvalidOperationException("Доступность сервиса не подтверждена.");
+        }else{
+            if(Present(false)||ExplicitLocalPolicy(false)||File.Exists(Package(false)))
+                throw new InvalidOperationException("Сначала администратор должен проверить профиль Zapret.");
+            result=await MediaNetwork.Prepare(kind,progress,allowed,limit.Token,allowed,cancel,plan);
+        }
+        if(!warp)return result;
+        ApexNetwork.RequireRegion(allowed);
+        var profile=MediaNetwork.ActiveName;
+        var connected=await WarpFallback.ConnectPrepared(limit.Token);
+        plan.Connected(profile);
+        return result+" "+connected;
+    }
+    internal static Task<string> Run(Job job,CentralClient central,Action<string> progress,Func<bool> zapretAllowed,CancellationToken cancel,AltPlan plan){
+        if(job.Origin==GuestConnection.Origin)return Guest(job,progress,zapretAllowed,cancel,plan);
         bool media=false;string? verifiedCli=null;
         async Task Stage(bool warp,Action<string> log){
             var prepared=await Prepare(job,central,warp,log,zapretAllowed,cancel);
@@ -181,10 +223,16 @@ internal static class NetworkSetup {
         async Task<string> Start(bool restart){
             if(!media)return ApexNetwork.Run(restart,cancel,zapretAllowed);
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            return await MediaNetwork.PrepareProfile(restart,progress,timeout.Token,zapretAllowed,cancel);
+            return await MediaNetwork.PrepareProfile(restart,progress,timeout.Token,zapretAllowed,cancel,plan);
         }
         async Task<string> Connect(){
             cancel.ThrowIfCancellationRequested();
+            var profile=media?MediaNetwork.ActiveName:null;
+            var result=await ConnectApproved();
+            plan.Connected(profile);
+            return result;
+        }
+        async Task<string> ConnectApproved(){
             if(verifiedCli==null)return await WarpFallback.ConnectPrepared(CancellationToken.None);
             // Hold the exact verified file against writes/replacement for the entire CLI exchange.
             LauncherWorkflow.RequireOrdinaryFile(WarpFallback.Exe);

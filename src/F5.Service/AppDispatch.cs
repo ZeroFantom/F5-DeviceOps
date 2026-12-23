@@ -64,7 +64,7 @@ internal static class AppDispatch {
         before.InstallDrive==after.InstallDrive&&string.Equals(before.InstallPath,after.InstallPath,StringComparison.OrdinalIgnoreCase)&&
         LauncherWorkflow.Increased(before.Key,before.Version!,after.Version!);
 
-    internal static async Task<string> Run(Job job,Action<string> progress,Func<Task<string>> refresh,CancellationToken cancel,Func<bool> zapretAllowed){
+    internal static async Task<string> Run(Job job,Action<string> progress,Func<Task<string>> refresh,CancellationToken cancel,Func<bool> zapretAllowed,AltPlan plan){
         cancel.ThrowIfCancellationRequested();
         bool Available()=>DesktopApps.OpenOnly(job.Kind)?CanOpen:Ready;
         if(!DesktopApps.Allowed(job)||!Available())throw new InvalidOperationException("Нет подтверждённого запроса или интерактивного Agent.");
@@ -72,7 +72,7 @@ internal static class AppDispatch {
         string network="";
         if(DesktopApps.Media(job.Kind)){
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            network=await MediaNetwork.Prepare(job.Kind,progress,()=>Ready,timeout.Token,zapretAllowed,cancel)+" ";
+            network=await MediaNetwork.Prepare(job.Kind,progress,()=>Ready,timeout.Token,zapretAllowed,cancel,plan)+" ";
         }
         if(!Available())throw new InvalidOperationException("Сеанс обслуживания прерван.");
         var upgrade=DesktopApps.Upgrade(job.Kind);

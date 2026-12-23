@@ -8,6 +8,18 @@ internal sealed partial class GuestExperience {
     internal Action? RevealGuest {get;set;}
     internal Action? GuestViewChanged {get;set;}
     internal Action? GuestPolicyApplied {get;set;}
+    GuestClubPage? clubPage;
+    void OpenClub(bool faceit=false){
+        if(!LanAvailable)return;
+        CloseTools();
+        var epoch=accountEpoch;
+        clubPage=new GuestClubPage(send,()=>epoch==accountEpoch&&LanAvailable,ReturnToGuest,faceit);
+        GuestHost.Children.Add(clubPage);UpdateGuestHost();
+    }
+    void CloseClub(){
+        if(clubPage==null)return;
+        GuestHost.Children.Remove(clubPage);clubPage.Dispose();clubPage=null;
+    }
     Control? assistantPage;
     Control? VisibleAssistant=>AdminChatOpen?AdminChatHost.Child:assistantPage;
     bool IsAssistantVisible=>VisibleAssistant?.IsEffectivelyVisible==true;
@@ -20,7 +32,7 @@ internal sealed partial class GuestExperience {
 
     // Pages under a tool are hidden and untabbable. Keep lobby choices when returning from a profile.
     void UpdateGuestHost(){
-        Control? page=assistantPage??(Control?)gameHub??accountPage??lanWindow;
+        Control? page=(Control?)clubPage??assistantPage??(Control?)gameHub??accountPage??lanWindow;
         foreach(var child in GuestHost.Children)child.IsVisible=child.IsEnabled=ReferenceEquals(child,page);
         GuestHost.IsVisible=page!=null;
         GuestViewChanged?.Invoke();
@@ -31,7 +43,7 @@ internal sealed partial class GuestExperience {
         CleanupAssistantPage();
         assistantPage=null;GuestHost.Children.Remove(page);
     }
-    void CloseTools(){CloseAssistant();CloseGameHub();}
+    void CloseTools(){CloseClub();CloseAssistant();CloseGameHub();}
     void ReturnToGuest(){
         CloseTools();
         if(lanWindow==null&&accountPage==null&&GuestEntryAvailable)ShowAccount(Destination.Profile);
@@ -45,7 +57,7 @@ internal sealed partial class GuestExperience {
         RevealGuest?.Invoke();
         if(!GuestSignedIn){ShowAccount(Destination.Assistant);return;}
         if(assistantPage!=null)return;
-        CloseGameHub();
+        CloseClub();CloseGameHub();
         assistantPage=BuildAssistantPage(ReturnToGuest);
         GuestHost.Children.Add(assistantPage);UpdateGuestHost();
     }

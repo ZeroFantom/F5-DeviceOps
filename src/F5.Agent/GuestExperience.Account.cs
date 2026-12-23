@@ -100,7 +100,13 @@ internal sealed partial class GuestExperience {
     Control BuildProfile(){
         var heading=Portal.Text(AccountLabel(),25,strong:true);
         var account=new StackPanel{Spacing=3,Children={Portal.Text("Мой профиль",13,Portal.Muted),heading}};
-        var rooms=Portal.Button("Игровые комнаты",primary:true);
+        var rooms=Portal.Button("Игровые комнаты");
+        var chat=Portal.Button("Чат клуба",primary:true);
+        var faceit=Portal.Button("Мой FACEIT");
+        chat.Click+=(_,_)=>OpenClub();faceit.Click+=(_,_)=>OpenClub(true);
+        var social=new Grid{ColumnDefinitions=new("*,*"),ColumnSpacing=9,Children={chat,faceit}};
+        Grid.SetColumn(faceit,1);
+        var header=NeonUi.Panel(account,NeonUi.Gradient("#332945","#202631"),14);
         var hub=Portal.Button("Game Hub");
         var assistant=Portal.Button("ИИ-помощник");
         var logout=Portal.Button("Выйти из профиля",quiet:true);
@@ -114,12 +120,24 @@ internal sealed partial class GuestExperience {
             if(GuestEntryAvailable)ShowAccount(Destination.Profile);
             try{await logoutTask;}finally{accountBusy=false;refreshAccount?.Invoke();}
         };
-        var actions=new StackPanel{Spacing=9,Children={rooms,hub,assistant}};
-        var page=Portal.Center(new(){Spacing=19,Children={account,actions,logout}},compact=>{
+        var network=Portal.Button("Zapret и WARP");
+        var actions=new StackPanel{Spacing=9,Children={social,rooms,hub,assistant,network}};
+        var main=new StackPanel{Spacing=16,Children={header,actions,logout}};
+        var connections=GuestConnections(()=>{main.IsVisible=true;refreshAccount?.Invoke();},out var refreshNetwork);
+        network.Click+=(_,_)=>{
+            if(!LanAvailable||!networkTools)return;
+            main.IsVisible=false;connections.IsVisible=true;refreshNetwork();
+        };
+        var page=Portal.Center(new(){Spacing=0,Children={main,connections}},compact=>{
+            main.Spacing=compact?8:16;
             actions.Spacing=compact?5:9;
-            rooms.MinHeight=hub.MinHeight=assistant.MinHeight=compact?36:44;
+            chat.MinHeight=faceit.MinHeight=rooms.MinHeight=hub.MinHeight=assistant.MinHeight=network.MinHeight=compact?36:44;
         });
         refreshAccount=()=>{
+            network.IsVisible=networkTools;
+            if(!networkTools)main.IsVisible=true;
+            connections.IsVisible=!main.IsVisible;
+            refreshNetwork();
             actions.IsEnabled=LanAvailable;
             logout.IsEnabled=!accountBusy;
         };
