@@ -230,6 +230,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const privacy=kind==='browser-overrides';
  const group=representative(kind);
  const serviceCommand=kind.startsWith('app-')||kind==='preparation-recheck'||/^(fix-|update-|restart-|browser-|network-stop-)/.test(kind);
+ const desktopApp=kind.startsWith('app-')&&kind!=='app-stop-media';
  const clubLauncher=kind.startsWith('update-launcher-');
  const needsWorker=vendorUpdates.has(kind)||clubLauncher;
  const launcherSelection=kind.replace(/^(update-launcher-|app-refresh-)/,'');
@@ -282,9 +283,13 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   const unsupported=linuxIssue(p,kind);
   if(unsupported)return unsupported;
   if(serviceCommand&&!p.serviceOnline)return 'Служба не в сети';
-  if((!serviceCommand||kind.startsWith('app-'))&&!p.online)return 'Агент не в сети';
+  if((!serviceCommand||desktopApp)&&!p.online)return 'Агент не в сети';
   if(kind.startsWith('restart-'))return restartIssue(p,kind==='restart-firmware',restartMode);
-  if(kind.startsWith('app-')&&!appReady(p,kind))return launcherStatus(p);
+  if(kind.startsWith('app-')&&!appReady(p,kind)){
+   if(kind==='app-stop-media'&&p.appsStatus!=='paused')return 'Обновите службу Windows';
+   if(kind.startsWith('app-refresh-')&&p.launcherOpenReady)return 'Обновление лаунчера временно недоступно';
+   return launcherStatus(p);
+  }
   if((kind==='fix-faceit-ac'||kind.startsWith('network-stop-'))&&p.serviceVersion!==document.documentElement.dataset.release)return 'Обновите службу Windows';
   if((networkFix.has(kind)||kind==='app-youtube'||kind==='app-discord')&&!p.zapretAllowed)return 'Zapret доступен только в России. Проверьте страну внешнего IP в разделе «Трафик».';
   if(networkFix.has(kind))return networkIssue(p);
@@ -467,7 +472,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   <ProcessesPanel key={targets[0].id} {...props} pcId={targets[0].id} pcName={targets[0].name} online={targets[0].online}/>:
  <section className="batch-preflight" aria-label="Предварительная проверка команды">
  <strong>Предварительная проверка</strong>
- <p className="command-channel">{kind.startsWith('app-')?'Агент и служба':serviceCommand?'Служба Windows':linuxOnly?'Агент Linux':'Агент'} · {fresh?'канал доступен на '+availableTargets.length+' из '+targets.length+' ПК':'нет свежего состояния'}</p>
+ <p className="command-channel">{desktopApp?'Агент и служба':serviceCommand?'Служба Windows':linuxOnly?'Агент Linux':'Агент'} · {fresh?'канал доступен на '+availableTargets.length+' из '+targets.length+' ПК':'нет свежего состояния'}</p>
  {targets.length>0&&<DataTable listOnly columns={['ПК','Канал и разрешение','Задание']}>{targets.map(p=>{
   const job=commandState(p),current=currentJob(p);
   return <tr key={p.id}><td>{p.name}</td>
@@ -638,8 +643,7 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  const warning=!pc.online?'Агент не в сети':active(pc)?'ПК выполняет задание':
   !pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed?'Обновите Agent для удалённого управления.':
   conflict?'Закройте OpenRGB и SignalRGB перед управлением через MSI Center и G HUB.':
-  pc.appsStatus==='locked'?'Для работы с окнами разблокируйте рабочий стол на ПК.':
-  !openChoice&&pc.snapshot?.elevated?'MSI Center требует обычного сеанса Windows. Для мыши доступен SDK G HUB.':null;
+  pc.appsStatus==='locked'?'Для работы с окнами разблокируйте рабочий стол на ПК.':null;
  const msiLabel=pcLight==='rgb-pc'?'ПК · MSI Center · Mystic Light':names.get(pcLight);
  const hub=present.includes('ghub'),msi=present.includes('msi');
  const sdk=live&&watch?.sdks?.find(s=>s.key==='ghub');

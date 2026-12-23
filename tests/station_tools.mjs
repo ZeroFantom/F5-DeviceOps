@@ -93,9 +93,25 @@ try{
  assert.equal((await station(d)).appsStatus,'locked');
  await serviceState({appsStatus:'not-a-status'});
  assert.equal((await station(d)).appsStatus??null,null);
- await serviceState({launcherOpenReady:true,appsStatus:'shell'});
+ await serviceState({appsStatus:'paused'});
+ assert.equal((await start('app-stop-media',{confirmNetwork:true}))[0].status,'not-ready');
+ await serviceState({appsStatus:'stale'});
+ const [stop]=await start('app-stop-media',{confirmNetwork:true});
+ assert.equal(stop.status,'queued');
+ assert.equal((await serviceState({appsStatus:'stale'})).job.id,stop.jobId);
+ await call('service/'+d.id+'/jobs/'+stop.jobId+'/result','POST',d.serviceToken,{state:'completed',summary:'Fixture only'});
+ const shell={launcherOpenReady:true,appsStatus:'shell'};
+ await serviceState(shell);
  assert.equal((await station(d)).appsStatus,'shell');
  assert.equal((await station(d)).launcherOpenReady,true);
+ for(const kind of ['app-youtube','app-discord'])assert.equal((await start(kind,{confirmNetwork:true}))[0].status,'region-blocked');
+ for(const kind of ['app-stop-media','app-open-steam','app-site-epic']){
+   const [accepted]=await start(kind,{confirmNetwork:true});
+   assert.equal(accepted.status,'queued',kind);
+   const {job}=await serviceState(shell);
+   assert.equal(job.id,accepted.jobId);assert.equal(job.kind,kind);
+   await call('service/'+d.id+'/jobs/'+job.id+'/result','POST',d.serviceToken,{state:'completed',summary:'Fixture only'});
+ }
  assert.equal((await start('app-refresh-steam',{confirmInstallation:true}))[0].status,'not-ready');
  assert.equal((await start('app-site-steam'))[0].status,'queued');
  assert.equal((await serviceState({})).job,null);

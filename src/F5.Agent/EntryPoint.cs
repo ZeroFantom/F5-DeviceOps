@@ -55,7 +55,8 @@ internal static class EntryPoint {
                 GuestSteamLan.SelfTest();GuestScenarioClient.SelfTest();Setup.GuestScenarioTrust.SelfTest();GuestScenarioRecorder.SelfTest();F5.Shared.GuestPresetExchange.SelfTest();return GuestProfile.SelfTest();
             }catch(Exception e){Console.Error.WriteLine(e);return 1;}
         }
-        if(args is ["--migration-self-test"]){LocalWindow.RequestLifetimeSelfTest();F5.Shared.DirectorySwap.SelfTest();F5.Shared.UpdaterTransitionKit.SelfTest();F5.Shared.ConnectionRetry.SelfTest();Setup.SetupForm.MigrationMetadataSelfTest();ManagedEnrollment.SelfTest();F5.Shared.LocalTransport.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.EventJournal.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.DurableJobJournal.SelfTestAsync().GetAwaiter().GetResult();return 0;}
+        if(args is ["--standard-client-check"])return StandardAgent.VerifyChild();
+        if(args is ["--migration-self-test"]){StandardAgent.SelfTest();LocalWindow.RequestLifetimeSelfTest();F5.Shared.DirectorySwap.SelfTest();F5.Shared.UpdaterTransitionKit.SelfTest();F5.Shared.ConnectionRetry.SelfTest();Setup.SetupForm.MigrationMetadataSelfTest();ManagedEnrollment.SelfTest();F5.Shared.LocalTransport.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.EventJournal.SelfTestAsync().GetAwaiter().GetResult();F5.Shared.DurableJobJournal.SelfTestAsync().GetAwaiter().GetResult();return 0;}
         if(args is ["--rgb-sdk-self-test"]){StartupInspection.SelfTest();GHubPreferences.SelfTest();GHubSettings.SelfTest();F5.Shared.RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();return 0;}
         if(args is ["--scenario-self-test"]){StartupInspection.SelfTest();GHubPreferences.SelfTest();GHubSettings.SelfTest();Automation.Program.AppSelfTest();Cs2GsiCollector.SelfTest();DotaGsiCollector.SelfTest();FrameCollector.SelfTest();SteamGameVerification.SelfTest();LauncherGameVerification.SelfTest();RgbLocal.SelfTest();F5.Shared.BrowserModes.SelfTest();F5.Shared.RgbSdkProvisioning.SelfTest();Lighting.SdkContractSelfTest();OpenRgbSdk.SelfTest();RgbRecovery.SelfTest();return Automation.Program.RunMode(["--self-test"]);}
         if(args is ["--guest-scenario-recorder"])return GuestWindowExplorer.RecorderDesktop()?RunWindow(GuestScenarioRecorder.CreateWindow):3;
@@ -72,6 +73,7 @@ internal static class EntryPoint {
         }
         if(args is ["--managed-install",_] or ["--managed-install-stdin"] or ["--managed-updater-replace",_,_,_,_] or ["--managed-updater-handoff"])return Setup.Program.RunMode(args);
         if(args.Any(x=>x is not ("--tray" or "--managed")))return 2;
+        if(StandardAgent.Relaunched(args))return 0;
         Tray=args.Contains("--tray");Managed=args.Contains("--managed");
         using var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\F5DeviceOpsAgent.Reveal");
         using var mutex=new Mutex(true,"F5DeviceOpsAgent",out var first);

@@ -388,7 +388,7 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
                     if payload['kind'] in ('rgb-pc','rgb-msi-board','rgb-openrgb-pc'): assert payload['color']=='#38d6ff'
                     if payload['kind'] in ('update-rgb-sdk','fix-faceit-ac'): assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
@@ -403,6 +403,7 @@ with tempfile.TemporaryDirectory() as temp:
                         fixtures['admin/agents/'+pcid+'/software']['sample']['scanJobId']=job
                     if len(commands)>1:
                         station['jobs']=[dict(id=job,kind=payload['kind'],state='completed',created=now)]
+                        if payload['kind']=='app-discord': fixtures['admin/agents'][0]['jobs']=station['jobs']
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':job}])
                 permissions={'config':'enabled','desktop-widget':'desktopWidget','network':'networkTools','ui-automation':'uiAutomation','display-changes':'displayChanges','peripheral-changes':'peripheralChanges','window-exploration':'windowExploration'}
                 if method=='POST' and path.startswith('admin/guest-support/') and path.split('/')[-1] in permissions:
@@ -1045,9 +1046,37 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.command-selection strong')).to_have_text('Обслужить Battle.net')
             picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
             assert picker.locator('.command-card').count()==5
+            # The installed Agent can use the interactive Explorer even after an elevated setup.
+            shell_pc={**station,'snapshot':{**station['snapshot'],'elevated':True},'zapretAllowed':True,
+                      'desktopAppsReady':False,'launcherOpenReady':True,'appsStatus':'shell'}
+            fixtures['admin/agents']=[shell_pc]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            page.locator('.compact-station-picker summary').click()
+            first_pc.uncheck()
+            run_app=page.get_by_role('button',name='Выполнить · 1 ПК')
             for action in ('Открыть YouTube','Запустить Discord','Остановить профиль F5'):
                 picker.get_by_role('button',name=action,exact=True).click()
                 assert picker.get_by_role('button',name=action,exact=True).get_attribute('aria-pressed')=='true'
+                expect(first_pc).to_be_enabled()
+                first_pc.check()
+                expect(run_app).to_be_enabled()
+                first_pc.uncheck()
+            picker.get_by_role('button',name='Запустить Discord',exact=True).click()
+            fixtures['admin/agents']=[{**shell_pc,'launcherOpenReady':False,'appsStatus':'locked'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(first_pc).to_be_disabled()
+            fixtures['admin/agents']=[{**shell_pc,'online':False,'launcherOpenReady':False,'appsStatus':'stale'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            picker.get_by_role('button',name='Остановить профиль F5',exact=True).click()
+            expect(first_pc).to_be_enabled()
+            picker.get_by_role('button',name='Запустить Discord',exact=True).click()
+            expect(first_pc).to_be_disabled()
+            fixtures['admin/agents']=[shell_pc]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            first_pc.check()
+            page.locator('.compact-station-picker summary').click()
+            fixtures['admin/agents']=[station]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             picker.get_by_role('button',name='Отключение Zapret и WARP',exact=True).click()
             page.get_by_role('combobox',name='Что отключить',exact=True).click()
             page.get_by_role('option',name='Отключить WARP и остановить Zapret',exact=True).click()
@@ -1182,6 +1211,14 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
             assert commands[-1]['kind']=='browser-overrides'
+            fixtures['admin/agents']=[{**shell_pc,'jobs':station['jobs']}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            picker.get_by_role('searchbox').fill('Discord')
+            picker.get_by_role('button',name='Запустить Discord',exact=True).click()
+            with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                run_app.click()
+            assert commands[-1]['kind']=='app-discord' and commands[-1]['confirmNetwork'] and commands[-1]['color'] is None
+            page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
             # The policy editor snapshots selected stations. LAB-04 is outside the mapped zone.
             policy_pc={**station,'policyBrowsers':['edge','yandex','firefox','chrome'],'policyRgbReady':True,
                        'remoteCommands':True,'stationToolsReady':True,'desktopAppsReady':True,

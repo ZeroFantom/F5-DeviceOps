@@ -66,13 +66,13 @@ internal static class AppDispatch {
 
     internal static async Task<string> Run(Job job,Action<string> progress,Func<Task<string>> refresh,CancellationToken cancel,Func<bool> zapretAllowed,AltPlan plan){
         cancel.ThrowIfCancellationRequested();
-        bool Available()=>DesktopApps.OpenOnly(job.Kind)?CanOpen:Ready;
+        bool Available()=>job.Kind==DesktopApps.Stop||(DesktopApps.OpenOnly(job.Kind)?CanOpen:Ready);
         if(!DesktopApps.Allowed(job)||!Available())throw new InvalidOperationException("Нет подтверждённого запроса или интерактивного Agent.");
         if(job.Kind==DesktopApps.Stop)return MediaNetwork.Stop();
         string network="";
         if(DesktopApps.Media(job.Kind)){
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            network=await MediaNetwork.Prepare(job.Kind,progress,()=>Ready,timeout.Token,zapretAllowed,cancel,plan)+" ";
+            network=await MediaNetwork.Prepare(job.Kind,progress,Available,timeout.Token,zapretAllowed,cancel,plan)+" ";
         }
         if(!Available())throw new InvalidOperationException("Сеанс обслуживания прерван.");
         var upgrade=DesktopApps.Upgrade(job.Kind);
@@ -126,9 +126,16 @@ internal static class AppDispatch {
             }catch(OperationCanceledException e) when(mode!="completed"&&e.CancellationToken==cancel.Token){}
             if(Observe(true,null)!=null)throw new Exception("Cancelled app request leaked");
         }
-        var open=RequestOpen(id,TimeSpan.FromSeconds(3),openOnly:true);
-        if(Observe(false,null,"locked")!=null||CanOpen||Observe(false,null,"shell")!=id||!CanOpen||Ready||
-           Observe(false,new(id,"opened"),"shell")!=null||await open!="opened")throw new Exception("Explorer launcher handoff");
+        if(DesktopApps.OpenOnly(DesktopApps.Stop)||DesktopApps.OpenOnly("app-open-../x")||DesktopApps.OpenOnly(null))throw new Exception("Shell command boundaries");
+        foreach(var kind in DesktopApps.Kinds){
+            var installer=kind.StartsWith("app-refresh-",StringComparison.Ordinal);
+            if(kind==DesktopApps.Stop)continue;
+            if(DesktopApps.OpenOnly(kind)==installer)throw new Exception("Wrong shell access for "+kind);
+            if(installer)continue;
+            var open=RequestOpen(id,TimeSpan.FromSeconds(3),openOnly:DesktopApps.OpenOnly(kind));
+            if(Observe(false,null,"locked")!=null||CanOpen||Observe(false,null,"shell")!=id||!CanOpen||Ready||
+               Observe(false,new(id,"opened"),"shell")!=null||await open!="opened")throw new Exception("Explorer handoff: "+kind);
+        }
         var update=RequestOpen(id,TimeSpan.FromSeconds(3));
         if(Observe(false,null,"shell")!=null||Observe(false,null,"ready")!=null||CanOpen||Observe(true,null)!=id||
            Observe(true,new(id,"updated"))!=null||await update!="updated")throw new Exception("Installer cannot use shell-only handoff");

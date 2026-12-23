@@ -126,7 +126,9 @@ internal static partial class Program {
         if(!DesktopApps.Allowed(job)||!guard()||!DesktopApps.OpenOnly(job.Kind)&&!GuestUiAutomation.GuestDesktop())return "declined";
         if(job.Kind==DesktopApps.Youtube){
             var confirmed=false;
-            try{confirmed=GuestBrowserPilot.VerifyYouTube(guard);}catch{ /* Opening the fixed URL does not depend on WebDriver. */ }
+            if(GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning()){
+                try{confirmed=GuestBrowserPilot.VerifyYouTube(guard);}catch{ /* The fixed URL can still open without WebDriver. */ }
+            }
             return BrowseSite("https://www.youtube.com/",guard,confirmed?"youtube":"browser");
         }
         if(job.Kind==DesktopApps.Discord){

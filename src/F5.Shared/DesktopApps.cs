@@ -8,7 +8,8 @@ public static class DesktopApps {
     public static bool Upgrade(string? id)=>Product(id)!=null&&id!.StartsWith("app-refresh-",StringComparison.Ordinal);
     public static LauncherWorkflow.Product? Product(string? id)=>id==null?null:LauncherWorkflow.Products.FirstOrDefault(p=>
         id=="app-open-"+p.Key||id=="app-site-"+p.Key||id=="app-refresh-"+p.Key);
-    public static bool OpenOnly(string? id)=>Product(id)!=null&&!Upgrade(id);
+    // Shell handoff opens a fixed site or a verified client. Stop is handled entirely by the service.
+    public static bool OpenOnly(string? id)=>Media(id)||Product(id)!=null&&!Upgrade(id);
     public static string? KnownStatus(string? value)=>value is "ready" or "shell" or "locked" or "busy" or "game" or "stale" or "paused" or "unavailable"?value:null;
     public static bool Valid(string? id)=>Network(id)||Product(id)!=null;
     public static IEnumerable<string> Kinds=>LauncherWorkflow.Products.SelectMany(p=>new[]{"app-open-"+p.Key,"app-site-"+p.Key,"app-refresh-"+p.Key})

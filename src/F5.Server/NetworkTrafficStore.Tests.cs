@@ -13,7 +13,7 @@ sealed partial class NetworkTrafficStore {
             store.ConfigureClub("LAB");
             var id=store.CreateBatch([new("PC-01","PC-01","LAB")])[0].Id;
             var ready=new ServiceHeartbeat(ReleaseVersion.Current,FixesReady:true,ApexNetworkReady:true,
-                WarpFallbackReady:true,CombinedNetworkReady:true,DesktopAppsReady:true);
+                WarpFallbackReady:true,CombinedNetworkReady:true,DesktopAppsReady:false,LauncherOpenReady:true,AppsStatus:"shell");
             var now=DateTimeOffset.UtcNow;
             const string address="203.0.113.1",other="203.0.113.2";
             var report=new Entry(now,"192.168.1.1",new([],1,2,[],"estimated",address));

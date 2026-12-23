@@ -7,8 +7,8 @@ namespace F5.AgentInternal;
 
 internal sealed partial class LocalWindow {
     bool CanOpenClient()=>desktopAvailable&&!exiting&&active==null&&!localBusy&&!guest.ActionRunning&&!GuestResources.GameRunning();
-    // A publisher website or signed launcher can be handed to the logged-in
-    // Explorer shell. Upgrades and media commands still require an ordinary Agent.
+    // The shell can open fixed sites and verified applications, including Discord.
+    // The updater needs the ordinary interactive Agent.
     string DesktopAppStatus(){
         if(!desktopAvailable||!Automation.Program.DesktopReady())return "locked";
         if(exiting||active!=null||localBusy||guest.ActionRunning||automationOpen||InteractionOpen)return "busy";
