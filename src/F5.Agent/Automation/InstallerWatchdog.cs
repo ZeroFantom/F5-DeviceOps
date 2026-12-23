@@ -86,9 +86,9 @@ internal static partial class Program
                 if (child.ExitCode == 0 && !message.Finished && message.Text == UiaSupport.Code)
                     throw new UiaSupport.UnsupportedOperation();
                 if(child.ExitCode==0&&!message.Finished&&message.Text is NvidiaAppWorker.ErrorCode or NvidiaAppWorker.CppCode or NvidiaAppWorker.DecisionCode
-                    or NvidiaAppWorker.FailedCode or NvidiaAppWorker.RebootCode or NvidiaAppWorker.IoCode)
+                    or NvidiaAppWorker.FailedCode or NvidiaAppWorker.RebootCode or NvidiaAppWorker.IoCode or NvidiaAppWorker.MissingCode)
                     throw new InstallerWorkerFailure(NvidiaAppWorker.Detail(message.Text),vendor:true);
-                if(child.ExitCode==0&&!message.Finished&&message.Text is GameReadyWizard.Failed or GameReadyWizard.Package or GameReadyWizard.Cpp)
+                if(child.ExitCode==0&&!message.Finished&&message.Text is GameReadyWizard.Failed or GameReadyWizard.Package or GameReadyWizard.Cpp or GameReadyWizard.Reboot)
                     throw new InstallerWorkerFailure(GameReadyWizard.Detail(message.Text),vendor:true);
                 if(nativeResult!=null){
                     if(child.ExitCode!=0||!message.Finished||!InstallerProtocol.GHubResult(message.Text))return false;
@@ -176,7 +176,11 @@ internal static partial class Program
                 if(r.Kind=="update-steam"&&scenario==null)return 4;
                 Progress(scenario==null?"FlaUI: встроенный сценарий":fromCentral?"FlaUI: центральный сценарий SHA-256":"FlaUI: локально утверждённый сценарий SHA-256");
                 // Pulse is issued from the actual executor loop, not an independent heartbeat thread.
-                bool BuiltIn()=>RunInstaller(file,r.Kind,Progress,Pulse,BeforeStep);
+                bool BuiltIn(){
+                    var launcher=NvidiaAppPayload.Known(r.Kind,r.Sha256)?
+                        NvidiaAppPayload.Prepare(file,r.Sha256,Progress,Pulse,BeforeStep):file;
+                    return RunInstaller(launcher,r.Kind,Progress,Pulse,BeforeStep);
+                }
                 var outcome=scenario!=null?Replay(file,scenario,Progress,Pulse,BeforeStep):
                     r.Kind=="update-nvidia-app"?RunNvidiaApp(BuiltIn):BuiltIn();
                 Send(new("result",Finished:outcome));
@@ -212,6 +216,7 @@ internal static partial class Program
     internal static async Task InstallerWatchdogSelfTest()
     {
         NvidiaAppWorker.SelfTest();
+        NvidiaAppPayload.SelfTest();
         GameReadyWizard.SelfTest();
         GHubInstaller.SelfTest();
         if(IsActionProgress(InstallerProgress(1,1,[]))||IsActionProgress(ConsentMessage)||

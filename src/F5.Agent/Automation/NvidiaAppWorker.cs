@@ -14,10 +14,11 @@ internal static partial class Program
     {
         const string Kind="update-nvidia-app";
         internal const string ErrorCode="nv-package-error", CppCode="nv-package-cpp", DecisionCode="nv-decision",
-            FailedCode="nv-app-failed", RebootCode="nv-app-reboot", IoCode="nv-app-io";
+            FailedCode="nv-app-failed", RebootCode="nv-app-reboot", IoCode="nv-app-io", MissingCode="nv-app-missing";
         internal sealed class Review(string reason):Exception { internal string Reason=>reason; }
         internal static string Detail(string reason)=>reason switch{
-            CppCode=>"NVIDIA App · Package сообщил об ошибке 0xe06d7363. Установка не подтверждена. Проверьте окно ошибки, журнал установки и версию на ПК.",
+            CppCode=>"NVIDIA App · ошибка Package 0xe06d7363. Если мастер NVIDIA открыт, завершите его до закрытия Package. Затем проверьте версию на ПК.",
+            MissingCode=>"NVIDIA App · ошибка 0x80070002. Проверьте журнал NVIDIA на отсутствие файлов. После выхода из обоих окон повторно распакуйте проверенный пакет.",
             ErrorCode=>"NVIDIA App · ошибка пакета. Проверьте установщик и версию на ПК. Автоматического повтора не было.",
             DecisionCode=>"NVIDIA App · истекло время ожидания решения о лицензии и передаче данных. Проверьте окно и версию на ПК.",
             FailedCode=>"NVIDIA App · установщик сообщил о сбое. Проверьте окно и журнал NVIDIA на ПК.",
@@ -32,10 +33,11 @@ internal static partial class Program
         const string ConfirmedFinish="nv-app-finish-confirmed";
         internal static bool Completed(HashSet<string> done)=>done.Contains(ConfirmedFinish)&&done.Contains("Готово");
         static string Caption(string label)=>label.Replace("&","").Trim().ToUpperInvariant();
-        enum Screen { Other, Failure, Reboot, Consent, Finish, Review }
+        enum Screen { Other, Failure, Reboot, Consent, Finish, Review, Missing }
         // Even a restart prompt can display InstallerFinished. Never treat a caption alone as proof.
         static Screen ClassifyScreen(string[] labels,string[] buttons,bool uncertain,bool eligible){
             var text=labels.Concat(buttons).Select(Caption).ToArray();
+            if(text.Any(s=>Regex.IsMatch(s,@"(?<![A-Z0-9])0X80070002(?![A-Z0-9])",RegexOptions.CultureInvariant)))return Screen.Missing;
             if(text.Any(s=>s is "СБОЙ" or "FAILED" or "NVIDIA INSTALLER FAILED" or "NVIDIA INSTALLER CANNOT CONTINUE"
                 or "НЕ УДАЛОСЬ УСТАНОВИТЬ ПРОГРАММНОЕ ОБЕСПЕЧЕНИЕ NVIDIA" or "ПРОДОЛЖИТЬ УСТАНОВКУ NVIDIA НЕВОЗМОЖНО"||
                 s.StartsWith("ВОЗНИКЛА ПРОБЛЕМА ПРИ ОБНОВЛЕНИИ NVIDIA APP",StringComparison.Ordinal)||
@@ -66,6 +68,7 @@ internal static partial class Program
                 }else uncertain=true;
             }
             var screen=ClassifyScreen(labels.ToArray(),buttons.ToArray(),uncertain,eligible);
+            if(screen==Screen.Missing)throw new Review(MissingCode);
             if(screen==Screen.Failure)throw new Review(FailedCode);
             if(screen==Screen.Reboot)throw new Review(RebootCode);
             return screen;
@@ -80,7 +83,7 @@ internal static partial class Program
                 _=>null
             };
         }
-        static void DetectError(UIA3Automation automation,MsaaInstallerWorker.Target dialog){
+        static string PackageCode(UIA3Automation automation,MsaaInstallerWorker.Target dialog){
             // Read only static text in an error box of the verified package. No OK or dismissal.
             var code=ErrorCode;
             try{
@@ -88,8 +91,16 @@ internal static partial class Program
                     .And(cf.ByControlType(ControlType.Text)));
                 if(texts.Take(24).Any(x=>Classify(x.Properties.Name.ValueOrDefault??"")==CppCode))code=CppCode;
             }catch(Exception e) when(e is not OutOfMemoryException){}
-            throw new Review(code);
+            return code;
         }
+        // A failing self-extractor can still own the files of a running setup.
+        // Observe its signed child without sending input to either window.
+        string? packageFailure;
+        long firstFailure;
+        int? childPid;
+        internal string? PackageFailure=>packageFailure;
+        static bool WaitForChild(string reason,bool signedChild,bool seenChild,long elapsed)=>
+            reason==CppCode&&(signedChild||!seenChild&&elapsed<15000);
         internal static bool MaySwitch(int completed,bool attempted,bool ambiguous)=>completed==0&&!attempted&&!ambiguous;
         readonly MsaaInstallerWorker fallback=new();
         bool useMsaa,attempted;
@@ -102,8 +113,35 @@ internal static partial class Program
             void Status(string text){if(lastStatus!=text){progress(text);lastStatus=text;}}
             bool Trusted(int pid)=>pid==packagePid||verifiedSetup(pid);
             var visible=MsaaInstallerWorker.Visible(living);
-            foreach(var dialog in visible)
-                if(PackageError(dialog.Title)&&Trusted(dialog.Pid))DetectError(automation,dialog);
+            foreach(var dialog in visible){
+                if(!PackageError(dialog.Title)||!Trusted(dialog.Pid))continue;
+                if(dialog.Pid!=packagePid)throw new Review(PackageCode(automation,dialog));
+                if(packageFailure==null){
+                    packageFailure=PackageCode(automation,dialog);
+                    firstFailure=Environment.TickCount64;
+                }
+                break;
+            }
+            if(packageFailure!=null){
+                var children=visible.Where(w=>w.Pid!=packagePid&&NativeAppTitle(Kind,w.Title)).ToArray();
+                if(children is [var child]&&verifiedSetup(child.Pid)){
+                    if(childPid!=null&&childPid!=child.Pid)throw new Review(packageFailure);
+                    childPid=child.Pid;
+                }
+                bool alive=childPid is int id&&living.Contains(id)&&verifiedSetup(id);
+                if(!WaitForChild(packageFailure,alive,childPid!=null,Environment.TickCount64-firstFailure))
+                    throw new Review(packageFailure);
+                const string warning="NVIDIA App · ошибка Package 0xe06d7363. Не закрывайте Package до завершения мастера NVIDIA. ";
+                if(!alive){Status(warning+"Проверяем запуск мастера.");return;}
+                var state=Screen.Other;
+                if(children is [var wizard]&&wizard.Pid==childPid&&MsaaInstallerWorker.Valid(wizard)){
+                    try{state=Inspect(automation.FromHandle(wizard.Window),wizard.Pid,false);}
+                    catch(Exception e) when(UiaSupport.Unsupported(e)){}
+                }
+                AwaitingDecision=state==Screen.Consent;
+                Status(warning+(AwaitingDecision?"В мастере ожидается решение о лицензии и передаче данных.":"Проверьте окно мастера на ПК."));
+                return;
+            }
             if(visible.Count!=1){
                 waitingSince=null;
                 Status(visible.Count==0?"NVIDIA App · ожидаем окно установщика":"NVIDIA App · открыто несколько окон, требуется проверка на ПК");
@@ -203,6 +241,12 @@ internal static partial class Program
                MaySwitch(1,false,false)||MaySwitch(0,true,false)||MaySwitch(0,false,true)||!MaySwitch(0,false,false))
                 throw new InvalidOperationException("NVIDIA package dialog contract");
             string[] success=["Установка NVIDIA завершена"],close=["ЗАКРЫТЬ"];
+            if(!WaitForChild(CppCode,false,false,1200)||WaitForChild(CppCode,false,false,15000)||
+               !WaitForChild(CppCode,true,true,20000)||WaitForChild(CppCode,false,true,1000)||
+               WaitForChild(ErrorCode,true,true,0)||
+               ClassifyScreen([..success,"Код ошибки: 0x80070002"],close,false,true)!=Screen.Missing||
+               ClassifyScreen(["0x800700020"],close,false,true)==Screen.Missing)
+                throw new InvalidOperationException("NVIDIA child setup and extraction ownership");
             if(ClassifyScreen(success,close,false,true)!=Screen.Finish||
                ClassifyScreen(["Install Complete"],["C&LOSE"],false,true)!=Screen.Finish||
                ClassifyScreen([],close,false,true)!=Screen.Review||

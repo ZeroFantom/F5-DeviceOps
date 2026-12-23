@@ -263,6 +263,7 @@ internal static partial class Program {
                 if(!root.HasExited)return false;
                 if(ghub?.Detected==true)return ghub.CanVerify(root.ExitCode);
                 if(app!=null){
+                    if(app.PackageFailure is {} failure)throw new NvidiaAppWorker.Review(failure);
                     if(root.ExitCode==3010)throw new NvidiaAppWorker.Review(NvidiaAppWorker.RebootCode);
                     return root.ExitCode==0&&NvidiaAppWorker.Completed(done);
                 }
@@ -366,6 +367,7 @@ internal static partial class Program {
             Thread.Sleep(800);
         }
         if(app?.AwaitingDecision==true)throw new NvidiaAppWorker.Review(NvidiaAppWorker.DecisionCode);
+        if(app?.PackageFailure is {} packageError)throw new NvidiaAppWorker.Review(packageError);
         return false;
     }
     record Step(string Id,string[] Titles,string[] Names,string? Requires=null);

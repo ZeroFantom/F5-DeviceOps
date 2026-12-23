@@ -43,7 +43,8 @@ export function appReady(pc:DesktopTarget,kind:string){
 export function appHelp(kind:string){
  if(localLaunch(kind))return 'Нужен установленный клиент VODKA.'+(kind==='app-open-gta6'?' Файлы игры должны быть на том же диске.':'')+' '+localLaunchHelp;
  if(kind==='app-stop-media')return 'Завершить только профиль Zapret, запущенный F5 на этом ПК.';
- if(kind==='app-youtube'||kind==='app-discord')return 'Zapret · проверка сохранённого ALT и подбор по доступности сайта. '+(kind==='app-youtube'?'Проверка через Selenium при наличии ChromeDriver, затем открытие в браузере ПК.':'Запуск подписанного Discord или переход к загрузке, если клиент отсутствует.');
+ if(kind==='app-youtube')return 'Zapret · проверить главную страницу YouTube и открыть её в браузере ПК. Если доступен ChromeDriver, страницу дополнительно проверит Selenium. Видео не запускается.';
+ if(kind==='app-discord')return 'Zapret · проверить API и сервер обновлений Discord. Запустить подписанный клиент или открыть страницу загрузки, если клиента нет. Скачивание не проверяется.';
  if(kind.startsWith('app-open-'))return 'Один ПК · запуск установленного клиента после проверки расположения и издателя.';
  if(kind.startsWith('app-site-'))return 'Открыть страницу издателя в браузере выбранного ПК.';
  if(kind==='app-refresh-tlauncher')return 'Откроется сайт TLauncher. Установку и версию нужно проверить на ПК.';

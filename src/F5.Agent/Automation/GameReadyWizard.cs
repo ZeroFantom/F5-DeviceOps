@@ -11,10 +11,11 @@ internal static partial class Program {
     // version verification belong to VendorUpdates. Never infer success from Close.
     static class GameReadyWizard {
         const string Kind="update-nvidia-driver";
-        internal const string Failed="nv-driver-failure", Package="nv-driver-package", Cpp="nv-driver-cpp";
+        internal const string Failed="nv-driver-failure", Package="nv-driver-package", Cpp="nv-driver-cpp", Reboot="nv-driver-reboot";
         internal const string Only="Только графический драйвер", Next="Далее", Later="Перезагрузить позже", Close="Закрыть";
         internal sealed class Review(string code):Exception { internal string Code=>code; }
         internal static string Detail(string code)=>code switch{
+            Reboot=>"Game Ready · для продолжения установки NVIDIA требуется перезагрузка. Она выполняется только по отдельной подтверждённой команде. После неё повторите проверку NVIDIA.",
             Failed=>"Game Ready · установщик сообщил об ошибке. Проверьте список компонентов и совместимость драйвера на ПК.",
             Cpp=>"Game Ready · ошибка пакета 0xe06d7363. Проверьте установщик и версию на ПК.",
             Package=>"Game Ready · ошибка пакета NVIDIA. Проверьте окно установки и версию на ПК.",
@@ -35,6 +36,12 @@ internal static partial class Program {
             int[] Find(ControlType type,params string[] labels)=>Enumerable.Range(0,items.Length)
                 .Where(n=>items[n].Type==type&&items[n].Enabled&&labels.Contains(Caption(items[n].Name))).ToArray();
             Plan Wait(string text)=>new(null,"Game Ready · "+text);
+            // SetupNeedRebootCheck blocks installation. Distinguish it from the
+            // optional Restart later action on a successful final page.
+            if(Has("ТРЕБУЕТСЯ ПЕРЕЗАГРУЗИТЬ СИСТЕМУ. ПЕРЕЗАГРУЗИТЕ СИСТЕМУ И ПОВТОРИТЕ ПОПЫТКУ.",
+                   "A SYSTEM RESTART IS REQUIRED. RESTART THE SYSTEM AND TRY AGAIN.",
+                   "ПЕРЕЗАГРУЗИТЕ СИСТЕМУ И ПОВТОРИТЕ ПОПЫТКУ.","RESTART THE SYSTEM AND TRY AGAIN."))
+                throw new Review(Reboot);
             if(Has("NVIDIA INSTALLER FAILED","НЕ УДАЛОСЬ УСТАНОВИТЬ ПРОГРАММНОЕ ОБЕСПЕЧЕНИЕ NVIDIA",
                 "NVIDIA INSTALLER CANNOT CONTINUE","ПРОДОЛЖИТЬ УСТАНОВКУ NVIDIA НЕВОЗМОЖНО","СБОЙ","FAILED"))
                 throw new Review(Failed);
@@ -237,6 +244,11 @@ internal static partial class Program {
                Completed([Next])||!Completed([Next,Later]))throw new InvalidOperationException("Game Ready dialog contract");
             foreach(var text in new[]{"NVIDIA Installer failed","Продолжить установку NVIDIA невозможно","Сбой"}){
                 try{Decide([Text(text),..success],[Next]);throw new InvalidOperationException("False success");}catch(Review){}
+            }
+            foreach(var text in new[]{"Требуется перезагрузить систему. Перезагрузите систему и повторите попытку.",
+                "A system restart is required. Restart the system and try again.","Restart the system and try again."}){
+                try{Decide([Text("Сбой"),Text(text),Button("Restart now"),..success],[Next]);throw new InvalidOperationException("Restart request accepted");}
+                catch(Review review) when(review.Code==Reboot&&Detail(review.Code).Contains("отдельной подтверждённой команде")){}
             }
         }
     }

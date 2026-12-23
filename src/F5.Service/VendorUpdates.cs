@@ -17,6 +17,7 @@ static partial class VendorUpdates {
     record Adapter(string? Name,string PNPDeviceID,string? Service,int? ErrorCode,string? Provider,string? DriverVersion,bool? Signed);
     record Gpu(string Name,string PNPDeviceID,Version? Current);
     record Driver(string Model,string HardwareId,Version? Current,Version Latest,Uri Url);
+    sealed class DriverRestartRequired():Exception("Windows требует перезагрузки для видеокарты (код 14). Перезагрузка выполняется только по отдельной подтверждённой команде. После неё повторите проверку NVIDIA.");
     static VendorUpdates(){Http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) F5DeviceOps/"+ReleaseVersion.Current);}
     static void CheckUri(Uri u,string[] hosts) {
         if(!u.IsAbsoluteUri||u.Scheme!="https"||!u.IsDefaultPort||u.UserInfo.Length!=0||u.Fragment.Length!=0||!hosts.Contains(u.IdnHost,StringComparer.OrdinalIgnoreCase))throw new InvalidDataException("Недопустимый адрес производителя: "+u.Host);
@@ -35,13 +36,13 @@ static partial class VendorUpdates {
         var system=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0");
         var si=new ProcessStartInfo(Path.Combine(system,"powershell.exe")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=System.Text.Encoding.UTF8};
         si.Environment["PSModulePath"]=Path.Combine(system,"Modules");
-        // Code 28 can leave the GPU outside the Display class. Require a PCI
+        // Code 14 or 28 can leave the GPU outside the Display class. Require a PCI
         // display-controller class ID in that case. Never use an unrelated driver.
         const string query="""
             $ErrorActionPreference='Stop'
             $ProgressPreference='SilentlyContinue'
             [Console]::OutputEncoding=[Text.Encoding]::UTF8
-            $filter="Present=TRUE AND (PNPClass='Display' OR (ConfigManagerErrorCode=28 AND PNPDeviceID LIKE 'PCI\\VEN_10DE&DEV_%'))"
+            $filter="Present=TRUE AND (PNPClass='Display' OR ((ConfigManagerErrorCode=14 OR ConfigManagerErrorCode=28) AND PNPDeviceID LIKE 'PCI\\VEN_10DE&DEV_%'))"
             $adapters=@(Get-CimInstance Win32_PnPEntity -Filter $filter -Property Name,PNPDeviceID,Service,ConfigManagerErrorCode,PNPClass,CompatibleID |
                 Where-Object {$_.PNPDeviceID -like 'PCI\*' -and ($_.PNPClass -eq 'Display' -or $_.CompatibleID -like 'PCI\*CC_03*')})
             $drivers=@(Get-CimInstance Win32_PnPSignedDriver -Filter "DeviceClass='DISPLAY'" -Property DeviceID,DriverProviderName,DriverVersion,IsSigned)
@@ -81,6 +82,7 @@ static partial class VendorUpdates {
         return new(name,id,current);
     }
     static Version? Installed(Adapter a){
+        if(a.ErrorCode==14)throw new DriverRestartRequired();
         // A positive absence signal is distinct from incomplete or conflicting CIM data.
         if(a.ErrorCode==28&&string.IsNullOrWhiteSpace(a.Service)&&string.IsNullOrWhiteSpace(a.Provider)&&
            string.IsNullOrWhiteSpace(a.DriverVersion)&&a.Signed==null)return null;
@@ -125,6 +127,12 @@ static partial class VendorUpdates {
         if(!gpu.PNPDeviceID.Equals(driver.HardwareId,StringComparison.OrdinalIgnoreCase)||Normalize(gpu.Name)!=Normalize(driver.Model))
             throw new IOException("Состав или модель видеокарты изменились. Установка не подтверждена.");
         return gpu.Current!=null&&gpu.Current>=driver.Latest;
+    }
+    static Driver? AfterDownload(Driver driver,Gpu gpu){
+        if(Confirmed(driver,gpu))return null;
+        if(driver.Current!=null&&gpu.Current==null)throw new IOException("Драйвер NVIDIA исчез во время загрузки. Повторите проверку.");
+        // Windows may have bound an older driver while the package was downloading.
+        return driver with{Current=gpu.Current};
     }
     static string Display(Version v)=>$"{v.Major}.{v.Minor:D2}";
     static Version? ParseAppVersion(string? value){
@@ -183,6 +191,7 @@ static partial class VendorUpdates {
             if(attempt>0)await Task.Delay(retry);
             Gpu gpu;
             try{gpu=await detect();}
+            catch(DriverRestartRequired e){return e.Message;}
             catch(Exception error) when(error is not OutOfMemoryException){
                 if(error is IOException or InvalidOperationException or InvalidDataException)continue;
                 break;
@@ -240,9 +249,8 @@ static partial class VendorUpdates {
             cancel.ThrowIfCancellationRequested();
             // Downloads can take longer than the interactive Worker lease. Start it only once the package is ready.
             if(driver!=null){
-                var gpu=await Detect();
-                if(Confirmed(driver,gpu))return "Драйвер уже обновлён во время загрузки.";
-                if(driver.Current!=null&&gpu.Current==null)throw new IOException("Драйвер NVIDIA исчез во время загрузки. Повторите проверку.");
+                driver=AfterDownload(driver,await Detect());
+                if(driver==null)return "Драйвер уже обновлён во время загрузки.";
             }else if(AppVersion(logi)>=expected)return "Приложение уже обновлено во время загрузки.";
             using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
             progress("Проверка Authenticode и запуск подписанного установщика");
@@ -300,6 +308,14 @@ static partial class VendorUpdates {
         var update=target with{Current=target.Latest,Latest=new Version(621,47)};
         var installed=Identify([nv with{DriverVersion="32.0.16.2147"}]);
         string Observe(Func<Task<Gpu>> read)=>DriverAfterInterruption(update,read,TimeSpan.Zero).GetAwaiter().GetResult();
+        var initial=update with{Current=null};
+        if(AfterDownload(initial,Identify([nv]))!=update||AfterDownload(initial,Identify([basic]))!=initial||
+           AfterDownload(initial,installed)!=null||!Observe(()=>Task.FromResult(Identify([nv with{ErrorCode=14}]))).Contains("код 14"))
+            throw new InvalidOperationException("Game Ready binding changed during download");
+        try{AfterDownload(update,Identify([basic]));throw new InvalidOperationException("Disappeared GPU driver accepted");}
+        catch(IOException){}
+        try{Identify([absent with{ErrorCode=14}]);throw new InvalidOperationException("Pending restart accepted");}
+        catch(DriverRestartRequired){}
         int reads=0;
         var recovered=Observe(()=>++reads==1?Task.FromException<Gpu>(new IOException()):Task.FromResult(installed));
         if(reads!=2||!recovered.Contains("драйвер NVIDIA 621.47")||
