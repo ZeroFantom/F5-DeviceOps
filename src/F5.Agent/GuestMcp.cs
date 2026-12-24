@@ -27,7 +27,7 @@ internal sealed partial class GuestMcp {
         "open_page"=>ValidUrl(a.Value),
         "browser_search" or "browser_wiki_search"=>GuestWebSession.ValidQuery(a.Value),
         "browser_wiki_sections" or "browser_wiki_section"=>GuestBrowserCommands.Valid(a.Name,a.Value),
-        "rgb_pc" or "rgb_mouse"=>MaintenanceJobs.Valid(a.Name=="rgb_pc"?"rgb-pc":"rgb-mouse",a.Value),
+        "rgb_pc" or "rgb_mouse" or "rgb_board" or "rgb_memory" or "rgb_keyboard"=>OpenRgbCommand.ValidColor(a.Value),
         "warp_connect" or "fixnet_launch" or "zapret_start" or "apex_network_fix" or "apex_warp"=>network&&a.Value==null,
         _=>false
     };
@@ -40,7 +40,10 @@ internal sealed partial class GuestMcp {
         [McpCommand("browser_wiki_search","Найти в Википедии через отдельный Chrome (пилот Selenium)",Argument="query",ArgumentKind=McpArgumentKind.Text)] WikiSearch,
         [McpCommand("browser_wiki_sections","Показать оглавление публичной статьи Википедии",Argument="url",ArgumentKind=McpArgumentKind.HttpsUrl,Risk=McpRisk.ReadOnly)] WikiSections,
         [McpCommand("browser_wiki_section","Перейти по ссылке раздела Википедии (URL | точное название)",Argument="target",ArgumentKind=McpArgumentKind.Text)] WikiSection,
-        [McpCommand("rgb_pc","Цвет подсветки ПК",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] PcRgb,
+        [McpCommand("rgb_pc","Цвет платы и памяти",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] PcRgb,
+        [McpCommand("rgb_board","Цвет платы",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] BoardRgb,
+        [McpCommand("rgb_memory","Цвет памяти",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] MemoryRgb,
+        [McpCommand("rgb_keyboard","Цвет клавиатуры до выхода из профиля",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] KeyboardRgb,
         [McpCommand("rgb_mouse","Цвет мыши",Argument="color",ArgumentKind=McpArgumentKind.RgbColor)] MouseRgb,
         [McpCommand("warp_connect","Запустить утверждённый Zapret и подключить WARP",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Warp,
         [McpCommand("fixnet_launch","Запустить Fixnet",NetworkRequired=true,Risk=McpRisk.NetworkChange)] Fixnet,
@@ -116,8 +119,14 @@ internal sealed partial class GuestMcp {
         p.ValueKind==JsonValueKind.Object&&!p.EnumerateObject().Any();
     static JsonElement InitializeRequest()=>Request("initialize",new{protocolVersion=Protocol,capabilities=new{},clientInfo=new{name="F5 Guest",version=ReleaseVersion.Current}});
     static JsonElement Request(string method,object? args=null)=>JsonSerializer.SerializeToElement(new{jsonrpc="2.0",id=1,method,@params=args});
+    object keyboardOwner=new();
+    internal async Task ReleaseKeyboard(){
+        var old=Interlocked.Exchange(ref keyboardOwner,new object());
+        try{await UcalLighting.ReleaseGuest(old);}
+        catch(InvalidOperationException){/* USB shutdown already requested. */}
+    }
     internal async Task<GuestActionResult> Invoke(GuestAction approved,bool network,Func<bool> allowed,CancellationToken ct){
-        var session=new GuestMcp(zapret); // Each confirmation has its own lifecycle.
+        var session=new GuestMcp(zapret){keyboardOwner=this.keyboardOwner}; // Each confirmation has its own lifecycle.
         ct.ThrowIfCancellationRequested();
         if(!(await session.Dispatch(InitializeRequest(),null,network,allowed,ct)).TryGetProperty("result",out _)||
             !(await session.Dispatch(Request("notifications/initialized"),null,network,allowed,ct)).TryGetProperty("result",out _))

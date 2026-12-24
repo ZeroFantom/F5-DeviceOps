@@ -62,11 +62,13 @@ internal static class OpenRgbPackage {
             !File.Exists(Path.Combine(dir,"PawnIOLib.dll"))||!File.Exists(Path.Combine(dir,"platforms","qwindows.dll")))
             throw new InvalidDataException("Incomplete OpenRGB package.");
     }
+    internal static bool Available()=>OpenRgbMachine.Installed()&&
+        File.Exists(Path.Combine(OpenRgbMachine.Folder,"platforms","qwindows.dll"))&&
+        File.Exists(Path.Combine(OpenRgbMachine.Folder,"PawnIOLib.dll"));
     static async Task Stage(string temp,CancellationToken ct){
         if(Directory.Exists(OpenRgbMachine.Folder)){
             SafeDirectory(OpenRgbMachine.Folder);
-            if(OpenRgbMachine.Installed()&&File.Exists(Path.Combine(OpenRgbMachine.Folder,"platforms","qwindows.dll"))&&
-                File.Exists(Path.Combine(OpenRgbMachine.Folder,"PawnIOLib.dll")))return;
+            if(Available())return;
         }
         var dir=Directory.CreateDirectory(Path.Combine(temp,"pkg")).FullName;
         Extract(await Download(Rgb,ct),dir);
@@ -76,7 +78,7 @@ internal static class OpenRgbPackage {
         try{Directory.Move(dir,OpenRgbMachine.Folder);}
         catch{if(Directory.Exists(old))Directory.Move(old,OpenRgbMachine.Folder);throw;}
     }
-    static bool DriverActive(){
+    internal static bool DriverActive(){
         var devices=ServiceController.GetDevices();
         try{return devices.Any(d=>string.Equals(d.ServiceName,"PawnIO",StringComparison.OrdinalIgnoreCase)&&d.Status==ServiceControllerStatus.Running);}
         finally{foreach(var d in devices)d.Dispose();}

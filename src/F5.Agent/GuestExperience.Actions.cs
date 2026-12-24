@@ -23,7 +23,7 @@ internal sealed partial class GuestExperience {
     bool CanExecute(GuestAction a)=>AssistantNavigation.IsWorker(a.Name)
         ? a.RemoteId==null&&NavigationAvailable&&AssistantActive&&(a.Name!=AssistantNavigation.Web||GuestBrowserPilot.Ready)
         : AdminChatOpen ? a.RemoteId==null&&a.Name==GuestWindowExplorer.ActionName&&NavigationAvailable&&AssistantActive
-        : GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||networkTools)&&(!GuestBrowserCommands.Pilot(a.Name)||CanPlan()&&GuestBrowserPilot.Ready)&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(a.Name)||peripheralChanges)&&(a.Name!=GuestWindowExplorer.ActionName&&!GuestScenarioClient.IsPlayback(a.Name)||windowExploration&&CanPlan());
+        : GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||networkTools)&&(!GuestBrowserCommands.Pilot(a.Name)||CanPlan()&&GuestBrowserPilot.Ready)&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges)&&(!(GuestPlanner.IsPeripheral(a.Name)||a.Name=="rgb_keyboard")||peripheralChanges)&&(a.Name!=GuestWindowExplorer.ActionName&&!GuestScenarioClient.IsPlayback(a.Name)||windowExploration&&CanPlan());
     void Offer(GuestAction action){
         if(mcp.RegionBlocks(action.Name)){
             if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.RegionDenied;

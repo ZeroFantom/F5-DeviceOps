@@ -49,7 +49,10 @@ internal static partial class OpenRgbSdk {
             }
             if(!writes.SequenceEqual(selected.Take(expected).Select(d=>d.Identity)))throw new Exception("OpenRGB unexpected write");
         }
-        await Check("both","",3);await Check("dram","",2);
+        await Check("both","",3);await Check("dram","",2);await Check("board","",1);
+        var unsupported=board with{CanSelectDirect=false};
+        if(Complete(Group([board,unsupported],"board"),"board"))
+            throw new Exception("OpenRGB partial motherboard group");
         await Check("both","direct",0);await Check("both","mode",0);await Check("both","removed",0);
         await Check("both","write",2);await Check("both","cancel",1);await Check("both","changed",3);
         Console.WriteLine("PASS: OpenRGB DRAM and board preflight, scoped writes, complete readback and partial failures");
@@ -157,11 +160,81 @@ internal static partial class PcLighting {
         if(success.Summary!="ok")throw new Exception("Unexpected RGB rollback");
         Console.WriteLine("PASS: limited RGB process handle, access denial, token checks and original failure on rollback");
     }
+    static async Task RoutingSelfTest(){
+        if(!OpenRgbMachine.IsMsiMaintenance(@"C:\MSI\MSI Center\Updates\worker.exe")||
+            !OpenRgbMachine.IsMsiMaintenance("MSISetup.exe")||!OpenRgbMachine.IsMsiMaintenance("unins000.exe")||
+            !OpenRgbMachine.IsMsiMaintenance("firmware_update.exe")||OpenRgbMachine.IsMsiMaintenance("LEDKeeper2.exe")||
+            OpenRgbMachine.IsMsiMaintenance("DCv2.exe"))throw new Exception("MSI updater handoff guard");
+        if(!ShouldPrepare("dram","ready",true)||!ShouldPrepare("both","driver",true)||ShouldPrepare("board","ready",true)||
+            !ShouldPrepare("board","failed",false)||ShouldPrepare("dram","reboot",true))
+            throw new Exception("OpenRGB on-demand package preparation");
+        var calls=new List<string>();
+        const string color="#114477";
+        Task<string> Record(string kind){
+            calls.Add(kind);
+            return Task.FromResult(kind);
+        }
+        foreach(var (native,open,code) in new[]{
+            (MaintenanceJobs.MsiBoard,OpenRgbMachine.Board,"board"),
+            (MaintenanceJobs.MsiRam,OpenRgbMachine.Ram,"memory"),
+            (MaintenanceJobs.MsiBoth,OpenRgbMachine.Both,"board-memory")
+        }){
+            foreach(var kind in new[]{native,open}){
+                calls.Clear();
+                if(await Auto(kind,color,null,()=>{},Record)!=native||!calls.SequenceEqual([native]))
+                    throw new Exception("MSI priority");
+                foreach(var fault in new[]{"missing","elevated","absent","board-only","board-incomplete","unknown"}){
+                    calls.Clear();
+                    var result=await Auto(kind,color,null,()=>{},async k=>{
+                        await Record(k);
+                        return k==native?LightingSetup.ConfirmColor(k,color,fault):k;
+                    });
+                    if(!result.StartsWith(open)||!calls.SequenceEqual([native,open]))throw new Exception("Wrong fallback zone");
+                }
+            }
+            if(!LightingSetup.ConfirmColor(native,color,code).StartsWith("MSI Center · "))throw new Exception("MSI summary");
+        }
+        if(Primary("rgb-pc",null)!=MaintenanceJobs.MsiBoth||Primary(OpenRgbMachine.Command,"case")!=OpenRgbMachine.Command||
+            Primary(OpenRgbMachine.Command,"board")!=MaintenanceJobs.MsiBoard)
+            throw new Exception("Legacy PC colour scope");
+        calls.Clear();
+        foreach(var (kind,hex) in new[]{("rgb-mouse",color),(MaintenanceJobs.MsiRam,"#xyz")})
+            try{await Auto(kind,hex,null,()=>{},Record);throw new Exception("Invalid colour job");}
+            catch(InvalidDataException){}
+        if(calls.Count!=0)throw new Exception("Controller touched before validation");
+        foreach(bool revoked in new[]{false,true}){
+            calls.Clear();
+            try{
+                await Auto(MaintenanceJobs.MsiBoard,color,null,()=>{
+                    if(revoked&&calls.Count>0)throw new OperationCanceledException();
+                },async k=>{
+                    await Record(k);
+                    if(revoked)throw new IOException();
+                    throw new OperationCanceledException();
+                });
+                throw new Exception("Cancellation ignored");
+            }catch(OperationCanceledException){}
+            if(calls.Count!=1)throw new Exception("Replay on revoked session");
+        }
+        try{
+            await Auto("rgb-pc",color,null,()=>{},k=>throw new IOException(k));
+            throw new Exception("Missing RGB failure");
+        }catch(InvalidOperationException e)when(e.Message.Contains(MaintenanceJobs.MsiBoth)&&e.Message.Contains(OpenRgbMachine.Both)){}
+        const string run=@"C:\Program Files\SignalRGB\SignalRgb.exe";
+        if(RunImage(run+" --tray")!=run||RunImage("\""+run+"\" --tray")!=run||RunImage(run+".invalid")!=null||
+            RunImage("\""+run)!=null||RunImage("\""+run+"\"bad")!=null||
+            !StorePackage("KingstonTechnologyCompany.FURYCTRL_2.0.66.0_neutral__5myjd26we8sq4",FuryName,FuryPublisher)||
+            StorePackage("KingstonTechnologyCompany.FURYCTRL_2.0.66.0_neutral__other",FuryName,FuryPublisher)||
+            PauseStartup("MSIAfterburner",true)||PauseStartup("lghub",false)||PauseStartup("msiexec",true))
+            throw new Exception("Startup handling out of scope");
+        Console.WriteLine("PASS: MSI-first zone routing, selected fallback, cancellation, dual failure and startup scope");
+    }
     internal static async Task SwitchSelfTest(){
         if(Alternative(MaintenanceJobs.MsiBoard)!=OpenRgbMachine.Board||Alternative(MaintenanceJobs.MsiRam)!=OpenRgbMachine.Ram||
            Alternative(MaintenanceJobs.MsiBoth)!=OpenRgbMachine.Both||Alternative("rgb-pc")!=OpenRgbMachine.Both||
            Alternative(OpenRgbMachine.Both)!=null||Alternative("rgb-setup-msi")!=null||Alternative("rgb-mouse")!=null)
             throw new Exception("MSI handoff changed target");
+        await RoutingSelfTest();
         await CloseSelfTest();
         var actions=new List<string>();
         Task Record(string action){actions.Add(action);return Task.CompletedTask;}
@@ -170,7 +243,7 @@ internal static partial class PcLighting {
                 actions.Add("check");if(blocked)throw new InvalidOperationException();
             },()=>Record("server"));
         await Run(true);
-        if(!actions.Contains("DCv2")||actions.Contains("lghub")||!actions.TakeLast(3).SequenceEqual(["pause","check","server"]))
+        if(!actions.Contains("DCv2")||actions.Contains("lghub")||!actions.TakeLast(4).SequenceEqual(["pause","check","server","check"]))
             throw new Exception("OpenRGB before MSI stop");
         if(!actions.Contains("FURYCTRL")||FuryApps.Any(app=>!actions.Contains(app)||!PauseStartup(app,true)))
             throw new Exception("OpenRGB must exclude FURY CTRL");
@@ -179,13 +252,20 @@ internal static partial class PcLighting {
         actions.Clear();await Run(false,true);
         if(!actions.TakeLast(3).SequenceEqual(["OpenRGB","check","resume"])||actions.Contains("DCv2"))
             throw new Exception("MSI resumed before OpenRGB stopped");
-        if(FuryApps.Any(app=>actions.Contains(app)||PauseStartup(app,false))||
+        if(FuryApps.Any(app=>!actions.Contains(app)||!PauseStartup(app,false))||
            !actions.Contains("SignalRgb")||!PauseStartup("SignalRGB",false)||!PauseStartup("OpenRGB",false))
-            throw new Exception("MSI must leave DRAM to FURY CTRL and exclude global controllers");
+            throw new Exception("MSI must exclude FURY CTRL and global controllers");
         actions.Clear();
         try{await Run(true,blocked:true);throw new Exception("Unexpected handoff");}
         catch(InvalidOperationException){}
         if(actions.Contains("server"))throw new Exception("OpenRGB started with a conflict");
-        Console.WriteLine("PASS: ordered MSI and OpenRGB handoff, tray reuse and failed stop");
+        actions.Clear();
+        try{
+            await Handoff(true,false,Record,_=>Record("pause"),()=>{
+                if(actions.Contains("server"))throw new InvalidOperationException("MSI restarted");
+            },()=>Record("server"));
+            throw new Exception("MSI restart during OpenRGB startup was not detected");
+        }catch(InvalidOperationException e)when(e.Message=="MSI restarted"){}
+        Console.WriteLine("PASS: ordered MSI and OpenRGB handoff, tray reuse, failed stop and MSI restart");
     }
 }

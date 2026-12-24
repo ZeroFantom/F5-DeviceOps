@@ -103,7 +103,7 @@ internal static class LocalAgentBridge {
             return (!console||client.SessionId>0&&client.SessionId==WTSGetActiveConsoleSessionId())&&string.Equals(client.MainModule?.FileName,expected,StringComparison.OrdinalIgnoreCase);
         }catch(Exception e) when(e is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException){return false;}
     }
-    internal static async Task Run(Uri server,string id,string serviceToken,HttpClient http,LocalWake wake,CancellationToken stop,ILogger log,Action<string> record){
+    internal static async Task Run(Uri server,string id,string serviceToken,HttpClient http,LocalWake wake,CancellationToken stop,ILogger log,Action<string> record,bool lab){
         var acl=new PipeSecurity();acl.SetAccessRuleProtection(true,false);
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-2"),PipeAccessRights.FullControl,AccessControlType.Deny));
         foreach(var sid in new[]{"S-1-5-18","S-1-5-32-544"})acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid),PipeAccessRights.FullControl,AccessControlType.Allow));
@@ -124,9 +124,13 @@ internal static class LocalAgentBridge {
                     File.Exists(Path.Combine(Operations.Root,"migration.json"))){
                     await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;
                 }
-                timeout.CancelAfter(TimeSpan.FromSeconds(28));
+                bool prepare=request.Path=="prepare";
+                timeout.CancelAfter(prepare?TimeSpan.FromSeconds(290):TimeSpan.FromSeconds(82));
                 bool done=false;
-                try{done=await MsiLightingServices.Switch(request.Path=="openrgb",ct);}
+                try{
+                    done=prepare?await StationProvisioning.PrepareFallback(server,lab,record,log,ct):
+                        await MsiLightingServices.Switch(request.Path=="openrgb",ct);
+                }
                 catch(Exception e){log.LogWarning("MSI lighting controller switch: {Type}",e.GetType().Name);}
                 await LocalTransport.Write(pipe,new LocalAgentReply(done?200:409,null),ct);continue;
             }

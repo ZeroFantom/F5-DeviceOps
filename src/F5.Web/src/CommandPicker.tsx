@@ -36,6 +36,9 @@ export function commandDescription(key:string){
  if(key==='fix-faceit-ac')return 'Один ПК · «Не удалось найти указанный файл» после обновления. Закройте CS2 и античит.';
  if(key==='preparation-recheck')return 'Только чтение · SSH, BIOS и Wake-on-LAN одной станции';
  if(key==='rgb-setup-ghub')return 'Игровая подсветка включена, постоянный профиль «Нет»';
+ if(key==='rgb-msi-board')return 'Материнская плата и синхронизированные вентиляторы';
+ if(key==='rgb-msi-dram')return 'Только модули оперативной памяти';
+ if(key==='rgb-keyboard-persist')return 'Redragon UCAL PRO и PRO-MAX по USB';
  if(key.startsWith('rgb-'))return 'Выбрать цвет и применить к выбранным ПК';
  if(key==='restart-firmware')return 'Один ПК · настройки UEFI откроются на месте';
  if(key==='restart-pc')return 'Загрузка Windows или вход в BIOS / UEFI';

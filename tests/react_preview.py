@@ -45,10 +45,11 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.41','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.42','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station['policyRgbReady']=True
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.41','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.42','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -395,11 +396,14 @@ with tempfile.TemporaryDirectory() as temp:
                     assert sorted((b['key'],b['state']) for b in body['browsers'])==[
                         ('chrome','forced'),('edge','forced'),('firefox','forced'),('yandex','forced')],body
                     assert body['pcColor'].lower()=='#38d6ff' and body['mouseColor'].lower()=='#ff405f',body
+                    assert body['dramColor']=='#AAFF00' and body['keyboardColor']=='#654321',body
                     policy_requests.append(body)
                     plan_id='f'*32
                     fixtures[path]=[{'id':pcid,'planId':plan_id,'created':now,'steps':[
                         {'kind':'browser-all-force','state':'waiting'},
                         {'kind':'rgb-pc','color':body['pcColor'],'state':'waiting'},
+                        {'kind':'rgb-msi-dram','color':body['dramColor'],'state':'waiting'},
+                        {'kind':'rgb-keyboard-persist','color':body['keyboardColor'],'state':'waiting'},
                         {'kind':'rgb-mouse','color':body['mouseColor'],'state':'waiting'}]}]
                     return route.fulfill(json=[{'id':pcid,'status':'accepted','planId':plan_id}])
                 if path == 'admin/desktop/rollout' and method=='POST' and route.request.post_data_json.get('agentIds')==[pcid]:
@@ -474,6 +478,8 @@ with tempfile.TemporaryDirectory() as temp:
                         return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
                     if payload['kind'] in ('rgb-keyboard','rgb-keyboard-persist','rgb-keyboard-restore'):
                         color={} if payload['kind']=='rgb-keyboard-restore' else {'color':'#123ABC'}
+                        if payload['kind']=='rgb-keyboard-persist' and payload.get('color')=='#38d6ff':
+                            color={'color':'#38d6ff'}
                         assert payload=={'agentIds':[pcid],'kind':payload['kind'],**color},payload
                         commands.append(payload)
                         if state.pop('reject_keyboard_color',False):
@@ -489,7 +495,7 @@ with tempfile.TemporaryDirectory() as temp:
                         fixtures['admin/agents'][0]['jobs']=[dict(id=job,kind=payload['kind'],state='completed',
                             created=now,result='Тестовый результат проверки Redragon 2.0')]
                         return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':job}])
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-open-vodka','app-open-gta6','app-open-gta6-plus','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','rgb-openrgb-dram','rgb-openrgb-both','update-rgb-sdk','update-software-scan','update-nvidia-driver','update-nvidia-app','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-open-vodka','app-open-gta6','app-open-gta6-plus','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-msi-board','rgb-msi-dram','rgb-mouse','update-rgb-sdk','update-software-scan','update-nvidia-driver','update-nvidia-app','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
                     if payload['kind']=='update-nvidia-driver':
                         assert payload['confirmInstallation'] is True and payload['confirmNvidiaBundle'] is True
                     else:
@@ -501,8 +507,10 @@ with tempfile.TemporaryDirectory() as temp:
                         assert 'confirmNvidiaAppTerms' not in payload
                     if payload['kind'] in ('app-open-vodka','app-open-gta6','app-open-gta6-plus'):
                         assert set(payload)=={'agentIds','kind','confirmInstallation'} and payload['confirmInstallation'] is False
-                    if payload['kind'] in ('rgb-pc','rgb-msi-board','rgb-openrgb-pc','rgb-openrgb-dram','rgb-openrgb-both'):
+                    if payload['kind'] in ('rgb-msi-board','rgb-msi-dram','rgb-mouse'):
                         assert payload['color']=='#38d6ff'
+                    if payload['kind']=='rgb-mouse':
+                        assert payload['confirmGHubBeforeMouse'] and payload['confirmInstallation']
                     if payload['kind'] in ('update-rgb-sdk','fix-faceit-ac'): assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
                     if payload['kind']=='browser-overrides':
@@ -844,7 +852,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('tab',name='Устройства',exact=True).click()
             page.get_by_role('tab',name='Подсветка',exact=True).click()
             lighting=page.locator('.station-light')
-            lighting.get_by_role('button',name='Мышь · G HUB',exact=True).wait_for()
+            lighting.get_by_role('button',name='Изменить цвет мыши',exact=True).wait_for()
             expect(lighting.locator('.sdk-status')).to_be_hidden()
             for width in (360,768,1440):
                 page.set_viewport_size({'width':width,'height':850})
@@ -857,8 +865,11 @@ with tempfile.TemporaryDirectory() as temp:
             expect(hub).to_contain_text('Постоянный профиль Нет')
             expect(hub).to_contain_text('Применено')
             page.get_by_text('Нужен Visual C++ 2013 x64.',exact=False).wait_for()
-            page.get_by_text('Память остаётся под управлением FURY CTRL.',exact=False).wait_for()
-            assert page.get_by_role('button',name='ПК · MSI Center · Mystic Light',exact=True).is_enabled()
+            expect(lighting.get_by_role('combobox')).to_have_count(0)
+            expect(lighting.locator('.light-zone strong')).to_have_text(['Плата','Память','Мышь','Клавиатура'])
+            def zone(name):
+                return lighting.get_by_role('button',name='Изменить цвет '+name,exact=True)
+            expect(zone('памяти')).to_be_enabled()  # FURY CTRL is handled on the station.
             page.get_by_text('Ожидает загрузки',exact=True).wait_for()
             page.get_by_role('button',name='G HUB · настройки по умолчанию',exact=True).click()
             page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
@@ -879,67 +890,47 @@ with tempfile.TemporaryDirectory() as temp:
             assert commands.pop()['kind']=='update-rgb-sdk'
             page.get_by_text('Нет сигнала Worker',exact=True).wait_for()
             assert page.get_by_role('button',name='Обновить G HUB',exact=True).is_disabled()
-            assert page.get_by_role('button',name='Мышь · G HUB',exact=True).is_enabled()
+            assert page.get_by_role('button',name='Изменить цвет мыши',exact=True).is_enabled()
             # MSI Store installations may be absent from inventory with no process visible.
             msi_process=next(x for x in station['snapshot']['rgb']['processes'] if x['key']=='msi')
             msi_process['state']='not-observed'
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(page.get_by_text('MSI Center не обнаружен.',exact=False)).to_be_visible(timeout=10000)
             page.get_by_role('button',name='Цвет #38D6FF',exact=True).click()
-            page.get_by_role('button',name='ПК · MSI Center · Mystic Light',exact=True).click()
-            page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
-            assert commands.pop()['kind']=='rgb-pc'
-            page.get_by_role('combobox',name=re.compile('Подсветка MSI Center')).click()
-            page.get_by_role('option',name='Материнская плата · MB').click()
-            page.get_by_role('button',name='MSI Center · Материнская плата · MB',exact=True).click()
-            expect(page.get_by_role('button',name='MSI Center · Материнская плата · MB',exact=True)).to_be_enabled()
-            assert commands.pop()['kind']=='rgb-msi-board'
-            station['snapshot']['rgb']['pcLighting']={'mode':'msi','package':'ready'}
-            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            expect(lighting.get_by_text('OpenRGB и PawnIO готовы')).to_be_visible(timeout=10000)
-            lighting.get_by_role('combobox',name=re.compile('Контроллер и зона')).click()
-            page.get_by_role('option',name='OpenRGB · весь ПК').click()
-            lighting.get_by_role('button',name='OpenRGB · весь ПК',exact=True).click()
-            expect(lighting.get_by_role('button',name='OpenRGB · весь ПК',exact=True)).to_be_enabled()
-            assert commands.pop()['kind']=='rgb-openrgb-pc'
-            zone=lighting.get_by_role('combobox',name=re.compile('Контроллер и зона'))
+            # Every zone uses its own job even when OpenRGB was used on a prior boot.
             saved_light_jobs=station['jobs']
             saved_light_version=station['snapshot']['agentVersion']
-            station['jobs']=[dict(id='7'*32,kind='rgb-msi-board',state='failed',created=now,
-                                  result='MSI Center запущен с правами администратора.')]
+            station['snapshot']['rgb']['pcLighting']={'mode':'openrgb','package':'ready'}
+            station['desiredRgb']={'pc':'#ff0033','dram':'#ffff33','mouse':'#ccccff','keyboard':'#0033ff'}
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            expect(lighting).to_contain_text('выберите OpenRGB в списке')
-            for caption,kind,scope in [('OpenRGB · память','rgb-openrgb-dram','Только оперативная память в режиме Direct'),
-                                       ('OpenRGB · плата и память','rgb-openrgb-both','Обе зоны должны поддерживать режим Direct')]:
-                zone.click()
-                page.get_by_role('option',name=caption,exact=True).click()
-                expect(lighting).to_contain_text(scope)
+            expect(lighting.get_by_text('OpenRGB и PawnIO готовы')).to_be_visible(timeout=10000)
+            expect(lighting.get_by_text('Автозапуск · OpenRGB')).to_be_visible()
+            expect(lighting.get_by_text('Клавиатура · #0033FF')).to_be_visible()
+            expect(lighting.get_by_role('button',name='Сбросить цвета на сервере')).to_be_visible()
+            expect(lighting).to_contain_text('нажмите «Вернуть эффект»')
+            for device,kind in [('платы','rgb-msi-board'),('памяти','rgb-msi-dram'),
+                                ('мыши','rgb-mouse'),('клавиатуры','rgb-keyboard-persist')]:
                 with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
-                    review_action(lighting.get_by_role('button',name=caption,exact=True).click,scope,'LAB-01')
+                    review_action(zone(device).click,'Изменить цвет '+device,'#38D6FF','LAB-01','FURY CTRL')
                 assert commands.pop()['kind']==kind
-            station['snapshot']['agentVersion']='1.1.37'
             station['jobs']=saved_light_jobs
+            station.pop('desiredRgb')
+            station['snapshot']['agentVersion']='1.1.37'
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            expect(lighting.get_by_role('button',name='OpenRGB · плата и память',exact=True)).to_be_disabled()
-            zone.click()
-            expect(page.get_by_role('option',name=re.compile('^OpenRGB · память'))).to_have_attribute('aria-disabled','true')
-            expect(page.get_by_role('option',name='OpenRGB · плата',exact=True)).not_to_have_attribute('aria-disabled','true')
-            page.keyboard.press('Escape')
+            expect(zone('клавиатуры')).to_be_disabled()
+            expect(zone('платы')).to_be_enabled()
             station['snapshot']['agentVersion']=saved_light_version
             station['snapshot']['rgb']['pcLighting']['package']='driver'
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            expect(lighting).to_contain_text('Для управления памятью нужен работающий PawnIO.')
-            expect(lighting.get_by_role('button',name='OpenRGB · плата и память',exact=True)).to_be_disabled()
-            station['snapshot']['rgb']['pcLighting']={'mode':'openrgb','package':'ready'}
-            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            expect(lighting.get_by_text('Автозапуск · OpenRGB')).to_be_visible(timeout=10000)
-            expect(lighting.get_by_role('button',name='Мышь · G HUB')).to_be_enabled()
+            expect(lighting).to_contain_text('PawnIO недоступен')
+            expect(zone('памяти')).to_be_enabled() # MSI can run regardless of the fallback driver.
+            station['snapshot']['rgb']['pcLighting']={'mode':'msi','package':'ready'}
             msi_process['state']='observed'
             station['snapshot']['rgb']['at']=(datetime.now(timezone.utc)-timedelta(minutes=20)).isoformat()
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(hub).to_contain_text('Нет свежей проверки',timeout=10000)
             expect(hub).not_to_contain_text('Игровая подсветка Да')
-            expect(lighting.get_by_role('button',name='Мышь · G HUB')).to_be_enabled()
+            expect(lighting.get_by_role('button',name='Изменить цвет мыши')).to_be_enabled()
             expect(lighting.get_by_role('button',name='Цвет #38D6FF')).to_be_enabled()
             station['snapshot']['rgb']['at']=now
             page.get_by_role('tab',name='Сеть',exact=True).click()
@@ -1222,7 +1213,7 @@ with tempfile.TemporaryDirectory() as temp:
             nav.get_by_role('link',name='Действия на ПК',exact=True).click()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Все команды',exact=True).click()
-            assert picker.locator('.command-card').count()==39
+            assert picker.locator('.command-card').count()==41
             for action in ('Проверить Chrome и Selenium','Проверить загрузку Steam','Проверить загрузку Discord','Проверить загрузку YouTube'):
                 expect(picker.get_by_role('button',name=action,exact=True)).to_have_count(1)
             def command_bounds():
@@ -1234,7 +1225,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.41'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.42'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1611,14 +1602,19 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Fixture terminal result',exact=True).wait_for()
             station['jobs']=[]
             station['remoteCommands']=True
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.2','maintenanceAllowed':False,'devices':[]}
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.37',
+                                 'maintenanceAllowed':False,'devices':[],'rgb':{'setupAvailable':True}}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             page.get_by_role('button',name='Подсветка',exact=True).click()
-            page.get_by_role('button',name='Подсветка ПК',exact=True).click()
+            for device in ('платы','памяти','мыши','клавиатуры'):
+                expect(picker.get_by_role('button',name='Подсветка '+device,exact=True)).to_be_visible()
+            expect(picker.get_by_role('button',name='Подсветка ПК',exact=True)).to_have_count(0)
+            page.get_by_role('button',name='Подсветка памяти',exact=True).click()
             page.get_by_role('button',name='Цвет #38D6FF',exact=True).click()
             assert page.get_by_role('textbox',name='HEX цвета').input_value()=='#38D6FF'
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
-            assert len(commands)==2 and commands[-1]['color']=='#38d6ff'
+            assert len(commands)==2 and commands[-1]['kind']=='rgb-msi-dram' and commands[-1]['color']=='#38d6ff'
             search=page.get_by_role('searchbox',name='Поиск команды')
             search.fill('bios ssh')
             search.press('Enter')
@@ -1813,7 +1809,7 @@ with tempfile.TemporaryDirectory() as temp:
             # The policy editor snapshots selected stations. LAB-04 is outside the mapped zone.
             policy_pc={**station,'policyBrowsers':['edge','yandex','firefox','chrome'],'policyRgbReady':True,
                        'remoteCommands':True,'stationToolsReady':True,'desktopAppsReady':True,
-                       'snapshot':{**station['snapshot'],'agentVersion':page.locator('html').get_attribute('data-release')}}
+                       'snapshot':{**station['snapshot'],'rgb':{'setupAvailable':True},'agentVersion':page.locator('html').get_attribute('data-release')}}
             fixtures['admin/agents']=[policy_pc,{**policy_pc,'id':'d'*32,'name':'LAB-04'},lighting,cli]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             fleet_tabs.get_by_role('tab',name='Политики',exact=True).click()
@@ -1831,13 +1827,30 @@ with tempfile.TemporaryDirectory() as temp:
             policy.get_by_role('button',name='Все браузеры · Инкогнито',exact=True).click()
             expect(policy.get_by_role('switch',name='Изменить цвет платы')).to_have_count(0)
             policy.get_by_role('button',name='Подсветка',exact=True).click()
-            for device,label,color in [('Плата','платы','#38D6FF'),('Мышь','мыши','#FF405F')]:
+            link=policy.get_by_role('button',name='Один цвет',exact=True)
+            link.click()
+            policy.get_by_role('button',name='Память · #FF666E',exact=True).click()
+            expect(policy.locator('.policy-hex input:not([type=color])')).to_have_count(4)
+            assert all(i.input_value()=='#FF666E' for i in policy.locator('.policy-hex input:not([type=color])').all())
+            policy.get_by_role('switch',name='Изменить цвет мыши',exact=True).click()
+            link.click()
+            for device,label,color in [('Плата','платы','#38D6FF'),('Память','памяти','#AAFF00'),
+                                       ('Мышь','мыши','#FF405F'),('Клавиатура','клавиатуры','#654321')]:
                 toggle=policy.get_by_role('switch',name='Изменить цвет '+label,exact=True)
                 toggle.click()
                 expect(toggle).to_have_attribute('aria-checked','true')
                 field=policy.get_by_role('textbox',name='HEX · '+device,exact=True)
                 field.fill(color)
                 field.press('Tab')
+            # Linux keeps board and mouse only. Unsupported zones are visible before submission.
+            linux_row=policy.get_by_role('button',name='LAB-GUI',exact=True)
+            linux_row.click()
+            policy.get_by_role('button',name='Проверить назначение',exact=True).click()
+            mixed=page.get_by_role('dialog',name='Проверка назначения',exact=True)
+            expect(mixed.locator('.policy-summary b')).to_have_text(['1 ПК','2 ПК','1 ПК','2 ПК','1 ПК'])
+            expect(mixed).to_contain_text('FURY CTRL')
+            mixed.get_by_role('button',name='Назад',exact=True).click()
+            linux_row.click()
             policy.get_by_role('button',name='Рабочий стол',exact=True).click()
             # Preview a grid, then remove it so the source itself can receive wallpaper alone.
             template=policy.get_by_role('combobox',name='Эталон рабочего стола',exact=True)
@@ -2399,12 +2412,14 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('tab',name='Журнал событий').click()
             page.get_by_text('Fixture event',exact=True).wait_for()
             fixtures['admin/agents/'+pcid+'/events']=[
+                dict(id='keyboard',at=now,source='agent',code='rgb-restore-keyboard-failed',jobId='keyboard-job',received=now),
                 dict(id='mouse',at=now,source='agent',code='rgb-mouse-failed',jobId='rgb-job',received=now),
                 dict(id='step',at=now,source='worker',code='worker-step-2',jobId='install-job',received=now)]
             page.get_by_role('combobox',name='Источник',exact=True).click()
             page.get_by_role('listbox').get_by_role('option',name=re.compile('^LAB-01')).click()
             expect(page.get_by_text('G HUB · не удалось изменить цвет мыши',exact=True)).to_be_visible()
             expect(page.get_by_text('rgb-job',exact=True)).to_be_visible()
+            expect(page.get_by_text('Redragon · не удалось восстановить цвет клавиатуры',exact=True)).to_be_visible()
             expect(page.get_by_text('Шаг автоматизации №2',exact=True)).to_be_visible()
             assert page.get_by_role('heading',name='Централизованная диагностика').count()==0
             events=fixtures['admin/diagnostics/stations']
@@ -2717,7 +2732,7 @@ with tempfile.TemporaryDirectory() as temp:
             for kind in ('rgb-keyboard-persist','rgb-keyboard','rgb-keyboard-restore'):
                 if kind=='rgb-keyboard':
                     persist.uncheck()
-                    expect(keyboard).to_contain_text('Временный режим')
+                    expect(keyboard).to_contain_text('При следующем входе F5 вернёт ранее сохранённый цвет, если он задан.')
                 if kind=='rgb-keyboard-restore':
                     persist.check()
                 label='Вернуть эффект' if kind=='rgb-keyboard-restore' else 'Применить'

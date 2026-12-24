@@ -37,9 +37,10 @@ async function create() {
   peers.push(pc);
   return pc;
 }
-const version = '1.1.41';
+const version = '1.1.42';
 const modes = ['edge','chrome','firefox','yandex'].map(key=>({key,state:'normal',clubState:'normal'}));
-const snapshot = {machine:'TEST',os:'Windows fixture',devices:[],agentVersion:version,maintenanceAllowed:false};
+const snapshot = {machine:'TEST',os:'Windows fixture',devices:[],agentVersion:version,maintenanceAllowed:false,
+  rgb:{at:new Date().toISOString(),setupAvailable:true,processes:['msi','ghub','signalrgb','fury-ctrl','openrgb'].map(key=>({key,state:'not-observed'}))}};
 const agent = (p,extra={}) => call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot,remoteCommands:true,pinProtection:true,...extra});
 const service = (p,extra={}) => call('service/'+p.id+'/heartbeat','POST',p.serviceToken,{version,browserModes:modes,...extra});
 const result = (p,channel,job,state='completed',status=200) =>
@@ -73,7 +74,7 @@ async function deliver(p,channel,kind,color=null) {
   const current = (await plan(p)).steps.filter(s=>s.state==='delivered');
   assert.equal(current.length,1);
   assert.equal(current[0].jobId,job.id);
-  assert.equal(current[0].kind,kind);
+  assert.equal(current[0].kind,kind==='rgb-msi-board'?'rgb-pc':kind);
   assert.equal(current[0].color,job.color);
   return job;
 }
@@ -184,7 +185,7 @@ try {
   await result(b,'service',edge,'completed',404);
   await result(a,'service',edge);
   await result(a,'service',edge);
-  const pc=await deliver(a,'agent','rgb-pc','#FF1234');
+  const pc=await deliver(a,'agent','rgb-msi-board','#FF1234');
   assert.equal(pc.actor,ownerFixture.id);
   assert.equal((await view(a)).desiredRgb,null);
   await result(a,'service',pc,'completed',404);
@@ -206,7 +207,7 @@ try {
   console.log('PASS: one job at a time, channel isolation, retries, failed step and confirmed RGB targets');
 
   // B polls in the opposite order. Cancelling a plan leaves the job already on the station intact.
-  const firstRgb=await deliver(b,'agent','rgb-pc','#FF1234');
+  const firstRgb=await deliver(b,'agent','rgb-msi-board','#FF1234');
   await result(b,'agent',firstRgb,'declined');
   const active=await deliver(b,'service','browser-edge-force');
   await cancel(b,bId,401,true,b.token);
@@ -229,7 +230,7 @@ try {
   assert.deepEqual(race.flat().map(r=>r.status).sort(),['accepted','busy']);
   assert.notEqual((await plan(a)).planId,aId);
   await cancel(a,aId,409);
-  const rejected=await deliver(a,'agent','rgb-pc','#123456');
+  const rejected=await deliver(a,'agent','rgb-msi-board','#123456');
   assert.equal(rejected.actor,'server-key');
   await result(a,'agent',rejected,'failed');
   await result(a,'agent',rejected,'completed',404);
@@ -239,6 +240,11 @@ try {
   await service(unknown,{browserModes:modes.map(m=>m.key==='firefox'?{...m,state:'unknown'}:m)});
   status(await rollout(unknown,forceAll),unknown,'not-ready');
   status(await rollout(unknown,{browsers,pcColor}),unknown,'not-ready');
+  for(const incompatible of [{...snapshot,agentVersion:'1.1.25'},{...snapshot,rgb:null}]){
+    await agent(unknown,{snapshot:incompatible});
+    status(await rollout(unknown,{pcColor}),unknown,'not-ready');
+    status(await rollout(unknown,{dramColor:pcColor}),unknown,'not-ready');
+  }
   await agent(unknown,{snapshot:{...snapshot,agentVersion:'0.2.0'}});
   status(await rollout(unknown,{pcColor}),unknown,'not-ready');
   await agent(unknown,{remoteCommands:false});
@@ -349,16 +355,18 @@ try {
 
   const rgbPeers=[await create(),await create(),await create()];
   const expectedLights=new Map();
-  const pollLights=p=>agent(p,{snapshot:{...snapshot,rgb:{at:new Date().toISOString(),setupAvailable:true,
+  const pollLights=p=>agent(p,{snapshot:{...snapshot,rgb:{at:new Date().toISOString(),setupAvailable:true,pcLighting:{mode:'openrgb',package:'failed'},
     processes:['msi','ghub','signalrgb','fury-ctrl','openrgb'].map(key=>({key,state:'not-observed'}))}}});
   for(const p of rgbPeers){await pollLights(p);expectedLights.set(p.id,{pc:null,mouse:null});}
-  for(const size of [1,2,3])for(const mask of [1,2,3]){
+  for(const size of [1,2,3])for(const mask of [1,2,3,4,8,15]){
     const chosen=rgbPeers.slice(0,size);
-    const pcColor=mask&1?'#BB00'+size+mask:undefined,mouseColor=mask&2?'#FF00'+size+mask:undefined;
-    const receipts=await submit({confirm:true,agentIds:chosen.map(p=>p.id),pcColor,mouseColor});
+    const suffix=String(size)+mask.toString(16).toUpperCase();
+    const pcColor=mask&1?'#BB00'+suffix:undefined,mouseColor=mask&2?'#FF00'+suffix:undefined;
+    const dramColor=mask&4?'#22DD'+suffix:undefined,keyboardColor=mask&8?'#22CC'+suffix:undefined;
+    const receipts=await submit({confirm:true,agentIds:chosen.map(p=>p.id),pcColor,mouseColor,dramColor,keyboardColor});
     for(const p of chosen){
       status(receipts,p,'accepted');
-      for(const [kind,color,key] of [['rgb-msi-board',pcColor,'pc'],['rgb-mouse',mouseColor,'mouse']]){
+      for(const [kind,color,key] of [['rgb-msi-board',pcColor,'pc'],['rgb-msi-dram',dramColor,'dram'],['rgb-mouse',mouseColor,'mouse'],['rgb-keyboard-persist',keyboardColor,'keyboard']]){
         if(!color)continue;
         const {job}=await pollLights(p);
         assert.equal(job.kind,kind);assert.equal(job.color,color);
@@ -369,10 +377,29 @@ try {
     for(const p of rgbPeers){
       const state=await pollLights(p);assert.equal(state.job,null);
       const target=expectedLights.get(p.id);
-      assert.deepEqual(state.desiredRgb,target.pc||target.mouse?target:null);
+      assert.deepEqual(state.desiredRgb,Object.values(target).some(Boolean)?target:null);
     }
   }
-  console.log('PASS: individual, group and club colours for board, mouse and both, including replacement');
+  console.log('PASS: individual, group and club colours for board, memory, mouse and keyboard, including replacement');
+
+  const ids=rgbPeers.map(p=>p.id),color='#F01234',jobs='admin/jobs/batch';
+  for(const field of ['dramColor','keyboardColor']){
+    await submit({confirm:true,agentIds:ids,[field]:'invalid'},400);
+    await submit({confirm:true,agentIds:ids,installUcal:true,confirmInstallation:true,[field]:color},400);
+  }
+  for(const body of [{kind:'rgb-keyboard',color},{kind:'rgb-keyboard-restore'}])
+    await call(jobs,'POST',key,{agentIds:ids,...body},400);
+  const batchResults=await call(jobs,'POST',key,{agentIds:ids,kind:'rgb-keyboard-persist',color});
+  assert.equal(batchResults.length,ids.length);
+  for(const [i,p] of rgbPeers.entries()){
+    const {job}=await pollLights(p);
+    assert.equal(job.kind,'rgb-keyboard-persist');
+    assert.equal(job.color,color);
+    await result(p,'agent',job,i?'completed':'failed');
+    if(i)expectedLights.get(p.id).keyboard=color;
+    assert.deepEqual((await pollLights(p)).desiredRgb,expectedLights.get(p.id));
+  }
+  console.log('PASS: bulk keyboard persistence, failed station retains its preference and single-station command limits');
 
   if (process.argv.includes('--offline')) {
     await delay(Math.max(0,offlineSince+46_000-Date.now()));

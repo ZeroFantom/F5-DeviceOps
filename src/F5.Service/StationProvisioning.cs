@@ -10,7 +10,27 @@ internal static class StationProvisioning {
         !File.Exists(Path.Combine(root,"migration.json"))&&
         !File.Exists(Path.Combine(root,ManagedInstallChannel.PendingFile));
 
+    // An on-demand fallback can arrive while the service is still preparing
+    // the machine at logon. Only one installer transaction may own the staging tree.
+    static readonly SemaphoreSlim installers=new(1,1);
     internal static async Task Lighting(Action<string> record,ILogger log,CancellationToken ct){
+        await installers.WaitAsync(ct);
+        try{await StartLighting(record,log,ct);}
+        finally{installers.Release();}
+    }
+
+    internal static async Task<bool> PrepareFallback(Uri server,bool lab,Action<string> record,ILogger log,CancellationToken ct){
+        await installers.WaitAsync(ct);
+        try{
+            if(!Ready(Operations.Root,server,lab))return false;
+            if(!OpenRgbPackage.Available()||OpenRgbMachine.Status()!="ready"||!OpenRgbPackage.DriverActive())
+                await OpenRgbPackage.Prepare(record,log,ct);
+            ct.ThrowIfCancellationRequested();
+            return Ready(Operations.Root,server,lab)&&OpenRgbPackage.Available();
+        }finally{installers.Release();}
+    }
+
+    static async Task StartLighting(Action<string> record,ILogger log,CancellationToken ct){
         // Install prerequisites sequentially. Both installers may need Windows Installer.
         try{
             var result=await RgbSdkProvisioning.PrepareMachine(ct,
@@ -28,6 +48,11 @@ internal static class StationProvisioning {
     }
 
     internal static void SelfTest(){
+        var prepare=new LocalAgentRequest("","","RGB","prepare",null);
+        if(!OpenRgbMachine.IsSwitch(prepare)||LocalTransport.Valid(prepare)||
+           OpenRgbMachine.IsSwitch(prepare with{Body="file"})||OpenRgbMachine.IsSwitch(prepare with{GuestToken="guest"})||
+           OpenRgbMachine.IsSwitch(prepare with{HubSupported=true})||OpenRgbMachine.IsSwitch(prepare with{Path="install"}))
+            throw new InvalidOperationException("RGB preparation command scope");
         var root=Directory.CreateTempSubdirectory("f5-preparation-");
         try{
             Directory.CreateDirectory(Path.Combine(root.FullName,"updater"));

@@ -9,6 +9,7 @@ internal static class GuestCapabilityInventory {
         internal bool CanOffer(string name){
             if(!SessionReady||!RegionReady&&GuestMcp.RequiresRegion(name))return false;
             if(F5.Shared.GuestBrowserCommands.Pilot(name))return UiReady&&BrowserPilot;
+            if(name=="rgb_keyboard")return PeripheralChanges;
             if(GuestMcp.IsCatalogTool(name))return !GuestMcp.Network(name)||NetworkTools;
             return GuestPlanner.IsPlanned(name)&&UiReady&&
                 (name!=GuestPlanner.DisplayPreview||DisplayChanges)&&
@@ -29,6 +30,7 @@ internal static class GuestCapabilityInventory {
         var noUi=all with{UiReady=false};
         if(!all.CanOffer("warp_connect")||!all.CanOffer(GuestPlanner.DisplayPreview)||
             !all.CanOffer(GuestPlanner.RgbBrightness)||!restricted.CanOffer("open_browser")||
+            !all.CanOffer("rgb_keyboard")||restricted.CanOffer("rgb_keyboard")||
             restricted.CanOffer("warp_connect")||restricted.CanOffer(GuestPlanner.DisplayPreview)||
             restricted.CanOffer(GuestPlanner.PointerCheck)||!all.CanOffer(GuestPlanner.AudioCheck)||
             unavailable.CanOffer("open_browser")||noUi.CanOffer(GuestPlanner.AudioCheck)||
@@ -42,6 +44,7 @@ internal static class GuestCapabilityInventory {
             limited.Contains(GuestPlanner.PointerSet)||limited.Contains(GuestPlanner.DisplayPreview)||
             limited.Contains("browser_wiki_search")||limited.Contains("warp_connect")||
             !limited.Contains(GuestPlanner.AudioCheck)||!limited.Contains("open_browser")||
+            limited.Contains("rgb_keyboard")||!full.Contains("rgb_keyboard")||!full.Contains("rgb_board")||!full.Contains("rgb_memory")||
             !full.Contains("browser_wiki_search")||!full.Contains("warp_connect")||
             GuestPlanner.AllowedSystem(all with{RegionReady=false}).Contains("warp_connect")||
             GuestPlanner.AllowedSystem(unavailable).Contains("open_browser")||
@@ -54,8 +57,8 @@ internal static class GuestCapabilityInventory {
         var root=doc.RootElement;
         var entries=root.GetProperty("capabilities").EnumerateArray().ToArray();
         if(root.GetProperty("authorization").GetBoolean()||root.GetProperty("complete").GetBoolean()||
-            entries.Length!=27||entries.Select(x=>x.GetProperty("name").GetString()).Distinct(StringComparer.Ordinal).Count()!=27||
-            entries.Count(x=>x.GetProperty("mcpTool").GetBoolean())!=14||
+            entries.Length!=30||entries.Select(x=>x.GetProperty("name").GetString()).Distinct(StringComparer.Ordinal).Count()!=30||
+            entries.Count(x=>x.GetProperty("mcpTool").GetBoolean())!=17||
             entries.Count(x=>x.GetProperty("transport").GetString()=="host-proposal")!=13||
             entries.Any(x=>x.GetProperty("confirmation").GetString()!="host-policy"))
             throw new InvalidOperationException("Guest capability inventory scope");

@@ -84,11 +84,11 @@ react=(p/'src/F5.Web/src/StationsPanel.tsx').read_text(encoding='utf-8-sig')
 html=(p/'src/F5.Server/wwwroot/index.html').read_text(encoding='utf-8-sig')
 entries=react.split('const commands=[',1)[1].split('] as const;',1)[0]
 main_ids=re.findall(r"\['[^']+','([^']+)'\]",entries)
-# Windows OpenRGB commands share the PC colour picker in the primary panel.
-lighting=react.split('const lightingOptions=[',1)[1].split('];',1)[0]
-rgb_windows=re.findall(r"value:'(rgb-openrgb-[^']+)'",lighting)
-assert set(rgb_windows)=={'rgb-openrgb-pc','rgb-openrgb-board','rgb-openrgb-dram','rgb-openrgb-both'}
-main_ids.extend(rgb_windows)
+# Controller choice belongs to the Windows agent. Linux retains its own PC colour command.
+rgb_windows={'rgb-msi-board','rgb-msi-dram','rgb-mouse','rgb-keyboard-persist'}
+assert {kind for kind in main_ids if kind.startswith('rgb-')}==rgb_windows|{'rgb-pc','rgb-setup-ghub'}
+assert "commandCards.filter(([,key])=>key!=='rgb-pc')" in react
+assert 'Контроллер и зона' not in react
 legacy_ids=re.findall(r'<option value="([^"]+)">',html.split('id="operation">',1)[1].split('</select>',1)[0])
 scopes={f'browser-{scope}-{mode}' for scope in ('all','edge','yandex','firefox','chrome') for mode in ('force','normal')}
 assert len(main_ids)==len(set(main_ids)) and len(legacy_ids)==len(set(legacy_ids))
@@ -119,7 +119,7 @@ assert 'rgb-setup-ghub' in main_ids and "kind==='rgb-setup-ghub'" in react
 diagnostics={'chrome-check','chrome-check-steam','chrome-check-discord','chrome-check-youtube'}
 assert {name for name in main_ids if name.startswith('chrome-check')}==diagnostics
 assert all('"'+name+'"' in (p/'src/F5.Shared/BrowserAutomation.cs').read_text() for name in diagnostics)
-expected_fallback=(set(main_ids)-diagnostics-{'rgb-setup-ghub','preparation-recheck','browser-overrides','process-close','fix-faceit-ac'})|scopes|{'fix-browser-privacy'}
+expected_fallback=(set(main_ids)-diagnostics-{'rgb-pc','rgb-setup-ghub','preparation-recheck','browser-overrides','process-close','fix-faceit-ac'})|scopes|{'fix-browser-privacy'}
 assert set(legacy_ids)==expected_fallback, f'Batch catalog mismatch: {set(legacy_ids)^expected_fallback}'
 assert 'update-steam' not in legacy_ids and {'device-test','inventory'} <= set(legacy_ids)
 

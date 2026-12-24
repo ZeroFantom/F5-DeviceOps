@@ -24,7 +24,12 @@ internal static class LightingSetup {
             await p.WaitForExitAsync(timeout.Token);
             var id=output.Trim();
             return p.ExitCode==0&&ValidAppId(id)?id:null;
-        }catch{try{if(!p.HasExited)p.Kill();}catch{}throw;}
+        }catch(Exception e){
+            try{if(!p.HasExited)p.Kill();}catch{}
+            if(e is OperationCanceledException&&!ct.IsCancellationRequested&&timeout.IsCancellationRequested)
+                throw new TimeoutException("Время поиска MSI Center истекло.");
+            throw;
+        }
     }
     internal static bool ValidAppId(string id)=>Regex.IsMatch(id,@"\A9426MICRO-STARINTERNATION\.MSICenter_kzh8wxbdkxb8p![A-Za-z0-9.\-]{1,64}\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
 
@@ -69,7 +74,6 @@ internal static class LightingSetup {
     }
 
     const string ElevatedMsi="MSI Center запущен с правами администратора. Для управления подсветкой нужен обычный сеанс Windows без повышения прав.";
-    internal sealed class MsiWindowUnavailable():InvalidOperationException(ElevatedMsi);
     static async Task<string> MsiSession(Func<bool> allowed,CancellationToken ct,string? color=null,string? targetKind=null){
         if(!allowed())return "blocked";
         bool opened=false;
@@ -106,31 +110,40 @@ internal static class LightingSetup {
         }
     }
 
-    internal static async Task<string> BoardColor(string color,Func<bool> permitted,string reason,string? targetKind=null){
-        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(120));
+    internal static async Task<string> BoardColor(string color,Func<bool> permitted,string targetKind,CancellationToken token){
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(120));
         var ct=limit.Token;
         // The verified device click updates Windows' last-input clock itself.
         // Retain the live session and permission checks.
         bool Allowed()=>!ct.IsCancellationRequested&&permitted()&&Automation.Program.DesktopReady();
-        if(!Allowed())throw new InvalidOperationException(reason+" Нужен доступный сеанс Windows.");
+        if(!Allowed())throw new OperationCanceledException("Нужен доступный сеанс Windows.");
         RgbLocal.CheckControllers("msi");
-        var result=await MsiSession(Allowed,ct,color,targetKind);
-        if(result=="board")return $"MSI Center · MB · {color}. Поля проверены.";
-        if(result=="memory")return $"MSI Center · DRAM · {color}. Поля проверены.";
-        if(targetKind==MaintenanceJobs.MsiBoth&&result is "board-only" or "board-absent")result="board-incomplete";
-        if(result=="board-memory")return $"MSI Center · MB и DRAM · {color}. Поля проверены после применения.";
-        if(result=="board-only")return $"MSI Center · MB · {color}. Память исключена настройками или зарезервирована для FURY CTRL.";
-        if(result=="board-absent")return $"MSI Center · MB · {color}. Вкладка DRAM отсутствует.";
-        if(result=="board-incomplete")throw new InvalidOperationException($"MSI Center · MB · {color} применён. Память DRAM не подтверждена.");
+        string result;
+        try{
+            result=await MsiSession(Allowed,ct,color,targetKind);
+            ct.ThrowIfCancellationRequested();
+        }catch(OperationCanceledException)when(!token.IsCancellationRequested&&limit.IsCancellationRequested&&permitted()&&Interactive()){
+            throw new TimeoutException("Время ожидания MSI Center истекло.");
+        }
+        if(!Allowed())throw new OperationCanceledException("Сеанс управления подсветкой завершён.");
+        return ConfirmColor(targetKind,color,result);
+    }
+    internal static string ConfirmColor(string targetKind,string color,string result){
+        if(targetKind==MaintenanceJobs.MsiBoard&&result=="board")return $"MSI Center · MB · {color}. Поля проверены.";
+        if(targetKind==MaintenanceJobs.MsiRam&&result=="memory")return $"MSI Center · DRAM · {color}. Поля проверены.";
+        if(targetKind==MaintenanceJobs.MsiBoth&&result=="board-memory")return $"MSI Center · MB и DRAM · {color}. Поля проверены после применения.";
+        if(result is "board-incomplete" or "board-only" or "board-absent")
+            throw new InvalidOperationException($"MSI Center · MB · {color} применён. Память DRAM не подтверждена.");
         string? navigation=result switch{
-            "elevated"=>throw new MsiWindowUnavailable(),
+            "elevated"=>throw new InvalidOperationException(ElevatedMsi),
             "empty-tree" or "navigation"=>"В окне MSI Center не найдены элементы навигации.",
             "features" or "module"=>"Не удалось открыть «Функции → Mystic Light». Проверьте установку модуля.",
             "tabs"=>"В Mystic Light после выбора профиля не появились кнопки устройств.",
             _=>null
         };
         if(navigation!=null)throw new InvalidOperationException(navigation);
-        throw new InvalidOperationException(reason+(result switch{
+        throw new InvalidOperationException("MSI Center."+(result switch{
             "missing" or "hidden"=>" После запроса запуска MSI Center главное окно не появилось. Проверьте установку приложения в текущем профиле Windows.",
             "windows"=>" Обнаружено несколько активных окон MSI Center. Закройте лишнее окно или диалог.",
             "board-locked"=>" Плата исключена настройками.",
@@ -154,6 +167,7 @@ internal static class LightingSetup {
             if(!MaintenanceJobs.LightingSetup(kind)||!Allowed()||!Interactive())
                 return new("declined","Нужен доступный рабочий стол Windows.");
             var key=kind=="rgb-setup-ghub"?"ghub":"msi";
+            if(key=="ghub")await PcLighting.PreparePeripheral(Allowed,ct);
             RgbLocal.CheckControllers(key);
             if(key=="ghub"){
                 var result=await GHubSettings.ApplyAsync(Allowed,ct,true);

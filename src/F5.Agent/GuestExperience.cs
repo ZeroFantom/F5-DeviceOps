@@ -82,12 +82,14 @@ internal sealed partial class GuestExperience {
         var nextPolicy=AiResourceProfiles.Valid(state.AiProfile)?state.AiProfile:null;
         if(resourcePolicy!=nextPolicy||autoDownload!=state.AiAutoDownload){extraCancel?.Cancel();nextExtraCheck=DateTimeOffset.MinValue;}
         resourcePolicy=nextPolicy;autoDownload=state.Enabled&&state.AiAutoDownload;
+        var keyboardEnabled=peripheralChanges;
         policyAt=DateTimeOffset.UtcNow;ApplyPool(state);stationTariff=state.Tariff;if(tariffNote!=null)tariffNote.Text=TariffText();networkTools=state.Enabled&&state.NetworkTools;uiAutomation=state.Enabled&&state.UiAutomation;displayChanges=uiAutomation&&state.DisplayChanges;peripheralChanges=uiAutomation&&state.PeripheralChanges;windowExploration=uiAutomation&&state.WindowExploration;
         if(!windowExploration&&explorationRunning){explorationConsent?.TrySetResult(false);active?.Cancel();}
+        if(keyboardEnabled&&!peripheralChanges)_=mcp.ReleaseKeyboard();
         if(!peripheralChanges&&peripheralRunning)active?.Cancel();
         if(!displayChanges&&displayRunning){displayConsent?.TrySetResult(false);active?.Cancel();}
         if(!uiAutomation&&(uiTargetPid!=0||audioActionRunning))active?.Cancel();
-        if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges||GuestPlanner.IsPeripheral(a.Name)&&!peripheralChanges||(AssistantNavigation.IsWorker(a.Name)||a.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(a.Name))&&!windowExploration))ClearAction();
+        if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges||(GuestPlanner.IsPeripheral(a.Name)||a.Name=="rgb_keyboard")&&!peripheralChanges||(AssistantNavigation.IsWorker(a.Name)||a.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(a.Name))&&!windowExploration))ClearAction();
         if(!state.Enabled){CloseAdminChat();CloseGuestPages();lastUiResult=null;lastUiResultAt=default;guestTimer.Stop();CloseLanSurfaces();if(guestAccount!=null)_=LeaveGuestAccount();}
         if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){manualPaused=false;attempted=false;preparationFailures=0;retryPreparation=default;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         GuestPolicyApplied?.Invoke();

@@ -25,10 +25,18 @@ internal sealed partial class GuestMcp {
             throw new Exception("Invalid MCP metadata accepted");
         }
         RejectMetadata<DuplicateMetadata>();RejectMetadata<MissingMetadata>();RejectMetadata<InvalidArgumentMetadata>();
-        Assert(Catalog.Length==14&&Catalog.Count(x=>x.NetworkRequired)==5);
+        Assert(Catalog.Length==17&&Catalog.Count(x=>x.NetworkRequired)==5);
         Assert(Catalog.Count(x=>x.Risk==McpRisk.NetworkChange)==5);
         Assert(Catalog.Single(x=>x.Name=="open_page").ArgumentKind==McpArgumentKind.HttpsUrl);
-        Assert(Catalog.Single(x=>x.Name=="rgb_pc").ArgumentKind==McpArgumentKind.RgbColor);
+        foreach(var (phrase,name) in new[]{("платы","rgb_board"),("памяти","rgb_memory"),("мыши","rgb_mouse"),
+            ("клавиатуры","rgb_keyboard"),("платы и памяти","rgb_pc"),("ПК","rgb_pc")}){
+            Assert(Catalog.Single(x=>x.Name==name).ArgumentKind==McpArgumentKind.RgbColor);
+            Assert(Interpret($"Измени подсветку {phrase} на #Aa1133").Action is {Value:"#AA1133"} rgbAction&&rgbAction.Name==name);
+            Assert(!Allowed(new(name,"#bad",""),false)&&!Allowed(new(name,null,""),false));
+        }
+        Assert(Interpret("Измени подсветку мыши и клавиатуры на синий").Action==null);
+        Assert(Interpret("Измени подсветку платы на #111111 и #222222").Action==null);
+        Assert(!Allowed(new("rgb-keyboard-persist","#001122",""),true));
         foreach(var query in new[]{"пароль от Steam","555-23-23","user@example.org","мой логин","код подтверждения"}){
             foreach(var prefix in new[]{"Найди в интернете ","Поищи в Википедии ","Найди гайд по "}){
                 var intent=Interpret(prefix+query);
@@ -147,6 +155,7 @@ internal sealed partial class GuestMcp {
         var fixtures=new (string Name,string? Arg,string? Value,bool Network)[]{
             ("open_browser",null,null,false),("apex_launch",null,null,false),
             ("open_page","url","https://example.com/",false),("browser_search","query","CS2 settings",false),("browser_wiki_search","query","Chess",false),("browser_wiki_sections","url","https://ru.wikipedia.org/wiki/Chess",false),("browser_wiki_section","target","https://ru.wikipedia.org/wiki/Chess | History",false),("rgb_pc","color","#FF0000",false),("rgb_mouse","color","#00FF00",false),
+            ("rgb_board","color","#CAD444",false),("rgb_memory","color","#A47819",false),("rgb_keyboard","color","#232323",false),
             ("warp_connect",null,null,true),("fixnet_launch",null,null,true),("zapret_start",null,null,true),
             ("apex_network_fix",null,null,true),("apex_warp",null,null,true)
         };
@@ -179,6 +188,6 @@ internal sealed partial class GuestMcp {
         }
         var fresh=new GuestMcp();
         Assert((await fresh.Dispatch(call,rgb,false,()=>true,ct,true)).GetProperty("error").GetProperty("code").GetInt32()==-32002);
-        Console.WriteLine("PASS: private MCP lifecycle, all fourteen tool schemas, role gate, exact consent and denied restart");
+        Console.WriteLine($"PASS: private MCP lifecycle, all {Catalog.Length} tool schemas, role gate, exact consent and denied restart");
     }
 }

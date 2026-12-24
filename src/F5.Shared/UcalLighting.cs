@@ -33,7 +33,25 @@ public static class UcalLighting {
             if(pause(sent<3?100:250))break;
         }
     }
+    // A guest may replace frames temporarily, never the administrator's stream,
+    // station rule or model binding. A later administrator command replaces this
+    // session entirely, so a stale guest logout cannot undo it.
+    sealed class GuestFrame(object owner,byte[] frame){
+        internal readonly object Owner=owner;
+        internal readonly byte[] Data=frame;
+        internal readonly TaskCompletionSource Accepted=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        int writes;
+        internal void Sent(){if(writes<3&&++writes==3)Accepted.TrySetResult();}
+    }
     sealed class Session {
+        internal volatile GuestFrame? Guest;
+        internal bool GuestOnly;
+        internal bool Write(byte[] data,Func<byte[],bool> send){
+            var guest=Guest;
+            if(!send(guest?.Data??data))return false;
+            guest?.Sent();return true;
+        }
+        internal bool OwnedBy(object owner)=>ReferenceEquals(Guest?.Owner,owner);
         internal readonly CancellationTokenSource Stop=new();
         internal readonly TaskCompletionSource<string> Started=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Task Pump=Task.CompletedTask;
@@ -46,7 +64,8 @@ public static class UcalLighting {
                     // that supplied the model, not a cached inventory observation.
                     if(!Matches(model,expected))throw new InvalidOperationException("Подключена другая модель клавиатуры. Сохранённый цвет не применён.");
                     if(!permitted())throw new InvalidOperationException("Нет разрешения на изменение подсветки клавиатуры.");
-                    SendFrames(()=>HidD_SetFeature(handle,data,(uint)data.Length),
+                    bool Send(byte[] frame)=>HidD_SetFeature(handle,frame,(uint)frame.Length);
+                    SendFrames(()=>Write(data,Send),
                         ()=>Started.TrySetResult(model),token.WaitHandle.WaitOne,token);
                 },token);
                 if(name==null)throw new InvalidOperationException("Подключите одну Redragon Ucal Pro или Pro Max по USB. Код модели не подтверждён.");
@@ -78,11 +97,46 @@ public static class UcalLighting {
             if(!permitted())throw new InvalidOperationException("Нет разрешения на изменение подсветки клавиатуры.");
             await StopCurrent();
             ct.ThrowIfCancellationRequested();
-            var next=current=new Session();
-            next.Pump=Task.Run(()=>next.Run(expected,permitted,frame));
-            try{return await next.Started.Task.WaitAsync(TimeSpan.FromSeconds(4),ct);}
-            catch(TimeoutException){next.Stop.Cancel();throw new InvalidOperationException("Нет ответа от контроллера Redragon по USB.");}
-            catch{next.Stop.Cancel();throw;}
+            return await Start(new Session(),expected,permitted,frame,ct);
+        }finally{Gate.Release();}
+    }
+    static async Task<string> Start(Session next,string? expected,Func<bool> permitted,byte[] frame,CancellationToken ct){
+        current=next;
+        next.Pump=Task.Run(()=>next.Run(expected,permitted,frame));
+        try{return await next.Started.Task.WaitAsync(TimeSpan.FromSeconds(4),ct);}
+        catch(TimeoutException){next.Stop.Cancel();throw new InvalidOperationException("Нет ответа от контроллера Redragon по USB.");}
+        catch{next.Stop.Cancel();throw;}
+    }
+    public static async Task ApplyGuest(object owner,string color,Func<bool> permitted,CancellationToken ct){
+        ArgumentNullException.ThrowIfNull(owner);
+        var guest=new GuestFrame(owner,Frame(color));
+        await Gate.WaitAsync(ct);
+        try{
+            if(!permitted())throw new InvalidOperationException("Нет разрешения на изменение подсветки клавиатуры.");
+            if(current==null||current.Pump.IsCompleted){
+                await StopCurrent();
+                ct.ThrowIfCancellationRequested();
+                await Start(new Session{Guest=guest,GuestOnly=true},null,permitted,guest.Data,ct);
+                return;
+            }
+            var stream=current;
+            stream.Guest=guest;
+            try{
+                var done=await Task.WhenAny(guest.Accepted.Task,stream.Pump).WaitAsync(TimeSpan.FromSeconds(4),ct);
+                if(done!=guest.Accepted.Task)throw new InvalidOperationException("Передача цвета Redragon прервана.");
+            }catch{
+                if(stream.GuestOnly)await StopCurrent();
+                else stream.Guest=null;
+                throw;
+            }
+        }finally{Gate.Release();}
+    }
+    public static async Task ReleaseGuest(object owner){
+        await Gate.WaitAsync();
+        try{
+            if(current==null||!current.OwnedBy(owner))return;
+            if(current.GuestOnly)await StopCurrent();
+            else current.Guest=null;
         }finally{Gate.Release();}
     }
     public static async Task<string> Restore(CancellationToken ct){
@@ -103,6 +157,17 @@ public static class UcalLighting {
             f.Skip(296).Any(n=>n!=0))throw new InvalidOperationException("UCAL direct lighting frame");
         if(!Frame("#AC38FF").AsSpan(8+35*3,3).SequenceEqual(new byte[]{0xac,0x38,0xff}))
             throw new InvalidOperationException("UCAL slot 35 must receive the selected RGB");
+        var owner=new object();
+        var layer=new GuestFrame(owner,Frame("#AA33FF"));
+        var stream=new Session{Guest=layer};
+        using(stream.Stop){
+            if(stream.OwnedBy(new object())||!stream.OwnedBy(owner)||stream.GuestOnly||
+                !stream.Write(f,b=>b==layer.Data)||!stream.Write(f,b=>b==layer.Data)||layer.Accepted.Task.IsCompleted||
+                !stream.Write(f,b=>b==layer.Data)||!layer.Accepted.Task.IsCompletedSuccessfully)
+                throw new Exception("UCAL guest frame isolation");
+            stream.Guest=null;
+            if(!stream.Write(f,b=>b==f)||stream.OwnedBy(owner))throw new Exception("UCAL guest fallback");
+        }
         int writes=0,starts=0;
         List<int> pauses=[];
         SendFrames(()=>++writes>0,()=>{if(writes!=3)throw new Exception("UCAL startup timing");starts++;},

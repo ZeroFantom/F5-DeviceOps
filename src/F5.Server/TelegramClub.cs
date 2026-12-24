@@ -55,7 +55,11 @@ sealed class TelegramClub
         var args=(text??"").Trim().Split(' ',StringSplitOptions.RemoveEmptyEntries);
         if(args.Length<3||args[1].Length>80||args[1].Any(char.IsControl))return null;
         if(command=="/rgb"&&args.Length==4){
-            var kind=args[2].ToLowerInvariant() switch{"pc"=>"rgb-pc","mouse"=>"rgb-mouse",_=>""};
+            var kind=args[2].ToLowerInvariant() switch{
+                "pc" or "board"=>MaintenanceJobs.MsiBoard,
+                "ram" or "dram"=>MaintenanceJobs.MsiRam,
+                "mouse"=>"rgb-mouse","keyboard"=>"rgb-keyboard-persist",_=>""
+            };
             if(MaintenanceJobs.Valid(kind,args[3]))return (args[1],kind,args[3]);
         }
         if(command=="/network"&&args.Length==4&&args[3]=="confirm"){
@@ -66,6 +70,10 @@ sealed class TelegramClub
     }
     internal static void MenuSelfTest(){
         if(RemoteAction("/rgb","/rgb PC01 mouse #aa1234")?.Kind!="rgb-mouse"||
+            RemoteAction("/rgb","/rgb PC01 keyboard #123456")?.Kind!="rgb-keyboard-persist"||
+            RemoteAction("/rgb","/rgb PC01 board #123456")?.Kind!=MaintenanceJobs.MsiBoard||
+            RemoteAction("/rgb","/rgb PC01 ram #123456")?.Kind!=MaintenanceJobs.MsiRam||
+            RemoteAction("/rgb","/rgb PC01 keyboard bad")!=null||
             RemoteAction("/rgb","/rgb PC01 pc bad")!=null||RemoteAction("/network","/network PC01 warp")!=null||
             RemoteAction("/network","/network PC01 warp confirm")?.Kind!="fix-apex-warp"||
             RemoteAction("/network","/network PC01 other confirm")!=null)throw new InvalidOperationException("Telegram station commands");
@@ -93,7 +101,7 @@ sealed class TelegramClub
     }
     public record EmployeeUpdate(Employee[] Employees);
     public record LocalBinding(long TelegramId,bool Confirm);
-    static readonly string[] AllPermissions=["software","hardware","events","network-traffic","network-limit","process-view","process-close","job-notifications","guest-tickets","wake-pc","device-test","inventory","agent-fullscreen","restart-pc","restart-firmware","rgb-pc","rgb-mouse","rgb-openrgb-pc","rgb-msi-board","rgb-msi-dram","rgb-msi-both","rgb-setup-ghub","browser-normal","browser-private","browser-no-private","fix-browser-privacy","fix-apex-diagnose","fix-windows-diagnose","fix-boot-diagnose","fix-storage-health","fix-windows-chkdsk-read","fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair","fix-apex-network","fix-apex-network-restart","fix-apex-warp","fix-network-stage-zapret","update-software-scan","update-nvidia-check","update-nvidia-driver","update-nvidia-app","update-ghub","update-steam","launcher-review-steam","launcher-review-epic","launcher-review-riot","launcher-review-battlenet","launcher-review-tlauncher","software-review-msi","software-review-warp","software-review-fixnet"];
+    static readonly string[] AllPermissions=["software","hardware","events","network-traffic","network-limit","process-view","process-close","job-notifications","guest-tickets","wake-pc","device-test","inventory","agent-fullscreen","restart-pc","restart-firmware","rgb-pc","rgb-mouse","rgb-keyboard-persist","rgb-openrgb-pc","rgb-msi-board","rgb-msi-dram","rgb-msi-both","rgb-setup-ghub","browser-normal","browser-private","browser-no-private","fix-browser-privacy","fix-apex-diagnose","fix-windows-diagnose","fix-boot-diagnose","fix-storage-health","fix-windows-chkdsk-read","fix-windows-sfc-verify","fix-windows-dism-check","fix-windows-dism-scan","fix-windows-dism-restore","fix-windows-sfc-repair","fix-apex-network","fix-apex-network-restart","fix-apex-warp","fix-network-stage-zapret","update-software-scan","update-nvidia-check","update-nvidia-driver","update-nvidia-app","update-ghub","update-steam","launcher-review-steam","launcher-review-epic","launcher-review-riot","launcher-review-battlenet","launcher-review-tlauncher","software-review-msi","software-review-warp","software-review-fixnet"];
     static Employee Administrator(long id,string name="")=>new(id,name,"admin",AllPermissions);
     static Employee[] Employees(Saved s)=>(s.Employees??s.UserIds.Select(id=>Administrator(id)).ToArray()).Select(e=>Administrator(e.UserId,e.Name)).ToArray();
     static bool Allowed(Employee e,string permission)=>e.Role=="admin"&&AllPermissions.Contains(permission,StringComparer.Ordinal);
@@ -632,20 +640,18 @@ sealed class TelegramClub
                                            accounts.FindTelegram(viewer)?.Id==card.Account&&Employees(club).Any(e=>e.UserId==viewer&&(kind=="pair"?Allowed(e,"rgb-msi-board")&&Allowed(e,"rgb-mouse"):Allowed(e,kind)))&&
                                            store.Views().Any(x=>x.Id==card.Station&&x.Club.Equals(club.Club,StringComparison.OrdinalIgnoreCase))&&
                                            releases?.Target(card.Station)?.State!="applying"){
-                                            if(kind is "pair" or "rgb-msi-board" or "rgb-mouse" or "rgb-openrgb-pc"){
+                                            if(kind is "pair" or "rgb-msi-board" or "rgb-msi-dram" or "rgb-mouse" or "rgb-keyboard-persist"){
                                                 var targets=scope switch{"g"=>card.Group,"a"=>card.All,"p"=>[card.Station],_=>Array.Empty<string>()};
                                                 var live=store.Views().Where(x=>x.Club.Equals(club.Club,StringComparison.OrdinalIgnoreCase)).Select(x=>x.Id).ToHashSet();
                                                 if(targets.Length>0&&targets.All(live.Contains)){
                                                     var ready=targets.Where(id=>releases?.Target(id)?.State!="applying").ToArray();
                                                     int accepted=0;
                                                     foreach(var ids in ready.Chunk(100)){
-                                                        if(kind==OpenRgbMachine.Command){
-                                                            var batch=new BatchJob(ids,kind,hex);
-                                                            accepted+=store.Batch(batch,"telegram",card.Account).Count(item=>
-                                                                JsonSerializer.SerializeToElement(item).GetProperty("status").GetString()=="queued");
-                                                            continue;
-                                                        }
-                                                        var policy=new StationPolicyRequest(true,ids,PcColor:kind=="rgb-mouse"?null:hex,MouseColor:kind=="rgb-msi-board"?null:hex);
+                                                        var policy=new StationPolicyRequest(true,ids,
+                                                            PcColor:kind is "pair" or MaintenanceJobs.MsiBoard?hex:null,
+                                                            DramColor:kind==MaintenanceJobs.MsiRam?hex:null,
+                                                            MouseColor:kind is "pair" or "rgb-mouse"?hex:null,
+                                                            KeyboardColor:kind=="rgb-keyboard-persist"?hex:null);
                                                         if(policy.Steps() is {} steps)accepted+=store.AssignPolicies(ids,steps,card.Account,telegram:true).Count(x=>x.Status=="accepted");
                                                     }
                                                     response=JsonSerializer.Serialize(new{status=$"Принято {accepted} из {targets.Length} ПК"});
@@ -721,7 +727,7 @@ sealed class TelegramClub
                         var age=DateTimeOffset.UtcNow.ToUnixTimeSeconds()-date.GetInt64();
                         if(age is <0 or >60||message.TryGetProperty("forward_origin",out _))reply="F5 · Отправьте свежую команду напрямую.";
                         else if(RemoteAction(command,text.GetString()) is not {} action)
-                            reply=command=="/rgb"?"F5 · /rgb PC01 pc #3366FF или /rgb PC01 mouse #3366FF":"F5 · /network PC01 warp confirm. Варианты: zapret, restart, warp. Команда может установить ПО и изменить подключение.";
+                            reply=command=="/rgb"?"F5 · /rgb PC01 board #3366FF. Зоны — board, ram, mouse, keyboard.":"F5 · /network PC01 warp confirm. Варианты: zapret, restart, warp. Команда может установить ПО и изменить подключение.";
                         else if(PowerStation(store.Views(),club.Club,action.Station) is not {} target)reply="F5 · Не найдено однозначное имя ПК клуба.";
                         else{
                             await writes.WaitAsync(ct);
