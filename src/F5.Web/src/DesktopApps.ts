@@ -54,7 +54,7 @@ export function appHelp(kind:string){
  if(localLaunch(kind))return 'Откроется клиент VODKA для настройки игры. '+localLaunchHelp;
  if(kind==='app-stop-media')return 'Завершить только профиль Zapret, запущенный F5 на этом ПК.';
  if(kind==='app-youtube')return 'Zapret · проверить главную страницу YouTube и открыть её в браузере ПК. Если доступен ChromeDriver, страницу дополнительно проверит Selenium. Видео не запускается.';
- if(kind==='app-discord')return 'Zapret · проверить API и сервер обновлений Discord. Запустить подписанный клиент или открыть страницу загрузки, если клиента нет. Скачивание не проверяется.';
+ if(kind==='app-discord')return 'Zapret · проверить API и сервер обновлений Discord. Встроенный профиль F5 включает Discord Voice. Откроется подписанный клиент или страница загрузки. Голос проверьте в канале Discord.';
  if(kind.startsWith('app-open-'))return 'Один ПК · запуск установленного клиента после проверки расположения и издателя.';
  if(kind.startsWith('app-site-'))return 'Открыть страницу издателя в браузере выбранного ПК.';
  if(kind==='app-refresh-tlauncher')return 'Откроется сайт TLauncher. Установку и версию нужно проверить на ПК.';

@@ -1486,7 +1486,10 @@ with tempfile.TemporaryDirectory() as temp:
                 first_pc.check()
                 expect(run_app).to_be_enabled()
                 first_pc.uncheck()
-            picker.get_by_role('button',name='Запустить Discord',exact=True).click()
+            discord_command=picker.get_by_role('button',name='Запустить Discord',exact=True)
+            expect(discord_command).to_contain_text('Discord Voice')
+            expect(discord_command).to_contain_text('Голос проверьте в канале Discord')
+            discord_command.click()
             fixtures['admin/agents']=[{**shell_pc,'launcherOpenReady':False,'appsStatus':'locked'}]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(first_pc).to_be_disabled()

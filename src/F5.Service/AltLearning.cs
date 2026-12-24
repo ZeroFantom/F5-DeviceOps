@@ -102,8 +102,8 @@ internal sealed class AltLearning {
                 bool warp=Tunnel();
                 var key=(p.Pid,p.Started,warp);
                 if(last==key&&Environment.TickCount64-tested<600_000)return;
-                var managed=MediaNetwork.OwnedName(p.Pid);
-                var name=managed??Recognize(p.Pid);
+                var managed=MediaNetwork.OwnedProfile(p.Pid);
+                var name=managed?.Name??Recognize(p.Pid);
                 if(name==null){last=key;tested=Environment.TickCount64;return;}
                 bool Same()=>!stop.IsCancellationRequested&&available()&&(warp||allowed())&&Single()==p&&Tunnel()==warp;
                 if(!Same())return;
@@ -114,7 +114,7 @@ internal sealed class AltLearning {
                     if(connected)Record(name,"warp",true,managed==null);
                 }else{
                     foreach(var kind in new[]{DesktopApps.Discord,DesktopApps.Youtube}){
-                        if(!Same()||!WebsitePolicyAgent.AllowsMedia(kind))continue;
+                        if(managed?.Covers(kind)==false||!Same()||!WebsitePolicyAgent.AllowsMedia(kind))continue;
                         var ok=await MediaNetwork.Reachable(kind,stop);
                         if(!Same()||!WebsitePolicyAgent.AllowsMedia(kind))return;
                         Record(name,AltPlan.Target(kind),ok,managed==null);
@@ -138,6 +138,7 @@ internal sealed class AltLearning {
 }
 
 internal sealed class AltPlan(AltLearning learning,AltHints? hints,bool warp){
+    internal bool ForWarp=>warp;
     internal static string Target(string kind)=>kind==DesktopApps.Discord?"discord":"youtube";
     internal string[] Preferred(string kind){
         if(hints==null)return [];
