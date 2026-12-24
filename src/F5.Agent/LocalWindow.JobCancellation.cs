@@ -67,12 +67,17 @@ internal sealed partial class LocalWindow {
         try{
             if(control.Requested){
                 // If this is a retry of an already committed RGB job the journal wins.
-                if(job.Kind is "rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board||MaintenanceJobs.MsiColor(job.Kind)||MaintenanceJobs.SignalRgb(job.Kind))
+                if(job.Kind is "rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board||MaintenanceJobs.MsiColor(job.Kind)||MaintenanceJobs.SignalRgb(job.Kind)||KeyboardLighting.Command(job.Kind))
                     return await Maintenance.Run(job,()=>false,()=>control.Requested);
                 return AgentJobControl.Cancelled();
             }
             if(job.Kind=="inventory")return await RemoteInventory(control.Token);
             if(!RemoteJob(job))return new("declined","Рабочий стол Windows недоступен или станция занята.");
+            if(KeyboardLighting.Command(job.Kind)){
+                bool Allowed()=>ReadPermission(()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&
+                    !InteractionOpen&&!automationOpen,control.Token);
+                return await Task.Run(()=>Maintenance.Run(job,Allowed,()=>control.Requested,ct:control.Token));
+            }
             if(BrowserAutomation.Command(job.Kind)){
                 if(job.Origin!="admin-api"||job.Color!=null||AgentElevated())return new("declined","Для проверки требуется обычный агент Windows и команда администратора.");
                 bool Allowed()=>ReadPermission(()=>RemoteJob(job)&&DateTimeOffset.UtcNow<job.Created.AddMinutes(2),control.Token);

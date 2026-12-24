@@ -23,13 +23,37 @@ internal sealed class StationArt : Control {
     static readonly Geometry Slot=Geometry.Parse("M150 83 L213 97 213 108 150 94 Z");
 
     IBrush? accent;
-    bool board,ram,mouse;
-    internal void Preview(IBrush? color,bool board,bool ram,bool mouse){
-        accent=color;this.board=board;this.ram=ram;this.mouse=mouse;InvalidateVisual();
+    bool board,ram,mouse,keyboard;
+    internal void Preview(IBrush? color,bool board,bool ram,bool mouse,bool keyboard=false){
+        accent=color;this.board=board;this.ram=ram;this.mouse=mouse;this.keyboard=keyboard;InvalidateVisual();
+    }
+
+    static void KeyboardPreview(DrawingContext c,IBrush tone){
+        c.DrawRectangle(Grate,Edge,new Rect(12,23,276,118),10,10);
+        var glow=new Pen(tone,1.6);
+        var cap=Brush.Parse("#34334B");
+        void Key(double x,int row,double units=1){
+            var key=new Rect(23+x*16,32+row*16+(row>0?5:0),units*16-2.5,13.5);
+            c.DrawRectangle(cap,glow,key,2,2);
+            c.DrawLine(glow,new Point(key.Center.X-2,key.Center.Y),new Point(key.Center.X+2,key.Center.Y));
+        }
+        Key(0,0);
+        for(int i=0;i<12;i++)Key(1.5+i+.35*(i/4),0);
+        Key(14,0);
+        c.DrawEllipse(cap,glow,new Point(270,39),7,7);
+        for(int i=0;i<13;i++)Key(i,1);
+        Key(13,1,2);
+        Key(0,2,1.5);for(int i=0;i<12;i++)Key(1.5+i,2);Key(13.5,2,1.5);
+        Key(0,3,1.75);for(int i=0;i<11;i++)Key(1.75+i,3);Key(12.75,3,2.25);
+        Key(0,4,2.25);for(int i=0;i<10;i++)Key(2.25+i,4);Key(12.25,4,1.75);Key(14,4);
+        for(int row=1;row<=3;row++)Key(15,row);
+        for(int i=0;i<3;i++)Key(i*1.25,5,1.25);
+        Key(3.75,5,6.25);for(int i=10;i<16;i++)Key(i,5);
     }
 
     public override void Render(DrawingContext c){
         base.Render(c);
+        if(keyboard){KeyboardPreview(c,accent??Edge.Brush!);return;}
         void Line(IBrush brush,double x,double y,double x2,double y2,double thickness=1)=>
             c.DrawLine(new Pen(brush,thickness),new(x,y),new(x2,y2));
         void Ring(double x,double y,double w,double h,IBrush tone){

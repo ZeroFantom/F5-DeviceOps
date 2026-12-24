@@ -9,7 +9,33 @@ internal static partial class Program {
     // fail and delete files while the child is still reading the manifests.
     // All other packages retain the vendor launcher and the usual UI flow.
     static class NvidiaAppPayload {
-        const string Archive="AE929F36C07A3D3EBF73CDF6DE275326300A255F32AC07CE23259D8981443E31";
+        const string Archive=InstallerProtocol.NvidiaApp1109603;
+        const string Client="B3C7054AA6532B8066429CC74C9E00B06FD5306B94C157403FB1B18CD9E07D6D";
+        static string ClientPath=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"NVIDIA Corporation\NVIDIA App\CEF\NVIDIA App.exe");
+        internal static bool Prepared(string kind,string digest,string file)=>Known(kind,digest)&&
+            Path.GetFileName(file)=="setup.exe"&&Path.GetFileName(Path.GetDirectoryName(file))=="nvapp";
+        internal static bool MatchesClient(){
+            try{
+                Check(ClientPath,Client);
+                return FileVersionInfo.GetVersionInfo(ClientPath).ProductVersion=="11.0.9.603";
+            }catch(Exception e) when(e is InvalidDataException or IOException or UnauthorizedAccessException){return false;}
+        }
+        internal static bool VerifiedChange(bool alreadyInstalled,Action pulse){
+            if(alreadyInstalled||!MatchesClient())return false;
+            VerifyLauncherFile(ClientPath,["NVIDIA Corporation"],Client,pulse);
+            return true;
+        }
+        internal static bool TermsMatch(int pid,DateTime start,string file){
+            using var p=Process.GetProcessById(pid);
+            if(p.StartTime.ToUniversalTime()!=start||!string.Equals(p.MainModule?.FileName,file,StringComparison.OrdinalIgnoreCase))return false;
+            var dir=Path.GetDirectoryName(file)!;
+            Check(file,Setup);
+            Check(Path.Combine(dir,"setup.cfg"),Config);
+            Check(Path.Combine(dir,@"NvApp\FunctionalConsent_ru-RU.txt"),"C6AD20FFCD667BA15262A648CD3B0543952E078C653A7060866F46AB530E53F8");
+            Check(Path.Combine(dir,@"NvApp\EULA\EULA_ru-RU.html"),"38A4B5A7E6FCE913977DF8F59D9CF02408F55200B573B3D36E1B94E4DD110EE8");
+            Check(Path.Combine(dir,@"NvApp\PrivacyPolicy\PrivacyPolicy_ru-RU.htm"),"D2A41AA8A9A7474C0E6EA15649865F1DD0E9035B2CC4588ABAC7392E8D4BE64A");
+            return !p.HasExited;
+        }
         const string Setup="8A70957D2BFE73D39E43CFAAC68955EA139F3CF1B2079A5EFDE694CC40C05577";
         const string Config="034439917A0B19D52DEB98DD12FC5277D58D72A295F2ABA6F1512C4586491054";
         const string FrameView="1797EB985F723966FE6BFD4BA739F460DFAB45327F58A333A470DE644C33FAD1";

@@ -24,6 +24,12 @@ internal static partial class DesktopContentTransfer {
         try{Resolve(null,[],false);throw new Exception("Undetermined match counted as absent");}catch(DesktopReadError){}
         if(ResolvePath("Game.lnk",reference,local,"play.exe","Game",_=>true,()=>[local],()=>(null,true))!=reference)
             throw new Exception("Manual EXE override ignored");
+        const string other=@"D:\Program Files\HoYoPlay\launcher.exe",correct=@"C:\Program Files (x86)\ICCup\Launcher\Launcher.exe";
+        string? Iccup(string[] files)=>ResolvePath("ICCup.lnk",null,null,"Launcher.exe","Launcher",
+            _=>true,()=>files,()=>(null,true),RequireParent("launcher.exe",[]));
+        if(Iccup([other])!=null||Iccup([other,correct])!=correct||!RequireParent("play.exe",
+            [new("A.lnk","shortcut",Exe:"Play.exe",Parent:"GameA"),new("B.lnk","shortcut",Exe:"play.exe",Parent:"GameB")]))
+            throw new Exception("Shared launcher executable accepted for an unrelated product");
         var mixed=grid with{Icons=[..grid.Icons,new("Installed.url",450,345)]};
         var missing=new HashSet<string>(LinkNames){"GAME.LNK"};
         if(!InstalledGrid(mixed,missing).Icons.SequenceEqual([mixed.Icons[1]]))throw new Exception("Absent program changed grid offsets");
@@ -32,6 +38,27 @@ internal static partial class DesktopContentTransfer {
         var temp=Directory.CreateTempSubdirectory("f5-shortcut-test-");
         try{
             var root=temp.FullName;
+            var alias=Path.Combine(root,"EA Desktop");
+            var launcher=Path.Combine(alias,"EALauncher.exe");
+            FileAttributes Redirect(string path)=>path==launcher?throw new Exception("Followed a redirected target"):
+                path==alias?FileAttributes.Directory|FileAttributes.ReparsePoint:FileAttributes.Directory;
+            if(!PreserveRedirected(launcher,launcher.ToUpperInvariant(),Redirect)||
+               PreserveRedirected(launcher,null,Redirect)||PreserveRedirected(launcher,local,Redirect)||
+               PreserveRedirected(launcher,launcher,File.GetAttributes)||
+               InspectLocation(launcher,File.GetAttributes)!=Location.Missing||
+               InspectLocation(launcher,_=>throw new UnauthorizedAccessException())!=Location.Unknown)
+                throw new Exception("Matching redirected target, missing and inaccessible targets must remain distinct");
+            var library=Directory.CreateDirectory(Path.Combine(root,"library")).FullName;
+            var protectedRoot=Directory.CreateDirectory(Path.Combine(library,"Windows Defender Advanced Threat Protection"));
+            Directory.CreateDirectory(Path.Combine(protectedRoot.FullName,"Configuration"));
+            var wanted=new HashSet<string>(LinkNames){"launcher.exe"};
+            if(!InstalledFiles([library],wanted,()=>{},1).Complete)
+                throw new Exception("A protected system tree counted as an app directory");
+            Directory.CreateDirectory(Path.Combine(library,"game"));
+            if(InstalledFiles([library],wanted,()=>{},1).Complete||!InstalledFiles([library],wanted,()=>{},2).Complete)
+                throw new Exception("Desktop search did not report an interrupted scan");
+            try{InstalledFiles([library],wanted,()=>throw new OperationCanceledException());throw new Exception("Scan cancellation ignored");}
+            catch(OperationCanceledException){}
             var personal=Directory.CreateDirectory(Path.Combine(root,"personal")).FullName;
             var common=Directory.CreateDirectory(Path.Combine(root,"common")).FullName;
             string[] roots=[personal,common];

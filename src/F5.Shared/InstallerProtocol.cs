@@ -2,13 +2,15 @@ using System.Text.Json;
 namespace F5.Shared;
 public record InstallerRequest(string Id,string Kind,string Sha256,DateTimeOffset Expires,string? ProfileSha256=null,string? BeforeVersion=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ConfirmNvidiaBundle=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? NvidiaTarget=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? NvidiaTarget=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ConfirmNvidiaAppTerms=false);
 public record WorkerDemand(string Id,string Kind,DateTimeOffset Expires){
     public bool Matches(string jobId,DateTimeOffset now)=>Guid.TryParseExact(jobId,"N",out _)&&Id==jobId&&
         Kind!=null&&MaintenanceJobs.NeedsAutomation(Kind)&&Expires>now&&Expires<=now.AddMinutes(50);
 }
 public record InstallerReply(bool Finished,string Detail);
 public static class InstallerProtocol {
+    public const string NvidiaApp1109603="AE929F36C07A3D3EBF73CDF6DE275326300A255F32AC07CE23259D8981443E31";
     public const string GameReady62147="8B85D8D1B3012B98B153FA7709E807656C44FDCCF7EA470F68B02399CD8D7CD5";
     // A native G HUB check is bound to the installed, signed executable instead of a downloaded installer.
     public static bool GHubClient(InstallerRequest r)=>r.Kind=="update-ghub"&&r.BeforeVersion!=null;
@@ -20,6 +22,8 @@ public static class InstallerProtocol {
         if(r==null||!Guid.TryParseExact(r.Id,"N",out _)||r.Kind==null||!CentralAssets.KindValid(r.Kind)||
             r.Sha256 is not {Length:64}||!r.Sha256.All(Uri.IsHexDigit))return false;
         if(r.ConfirmNvidiaBundle&&r.Kind!="update-nvidia-driver")return false;
+        if(r.ConfirmNvidiaAppTerms)return r is {Kind:"update-nvidia-app",ConfirmNvidiaBundle:false,
+            NvidiaTarget:null,ProfileSha256:null,BeforeVersion:null};
         if(r.NvidiaTarget is {} target)
             return NvidiaClient(r)&&r.ConfirmNvidiaBundle&&r.ProfileSha256==null&&r.BeforeVersion==null&&
                 target.Length==6&&target[3]=='.'&&char.IsAsciiDigit(target[0])&&char.IsAsciiDigit(target[1])&&

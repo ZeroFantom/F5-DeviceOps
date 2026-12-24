@@ -26,7 +26,7 @@ if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync()
 if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);return;}
 if(args is ["--peripheral-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out,peripheral:true);return;}
 if(args.Length>0&&args[0] is "--guest-scenario-public-key" or "--guest-scenario-sign" or "--guest-scenario-verify" or "--guest-graph-sign" or "--guest-graph-verify"){Environment.ExitCode=GuestScenarioTool.Run(args);return;}
-if(args is ["--software-status-self-test"]){NetworkPackages.SelfTest();GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();LauncherMaintenance.SelfTest();LauncherWorkflow.SelfTest();Store.LauncherWorkflowSelfTest();Store.MouseUpdateSelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();Store.TargetGameUpdateSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();ClubStorage.GameBackupSelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
+if(args is ["--software-status-self-test"]){NetworkPackages.SelfTest();GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();LauncherMaintenance.SelfTest();LauncherWorkflow.SelfTest();Store.LauncherWorkflowSelfTest();Store.NvidiaAppTermsSelfTest();Store.MouseUpdateSelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();Store.TargetGameUpdateSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();ClubStorage.GameBackupSelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
 if(args is ["--updater-release-self-test"]){UpdaterSelfRelease.SelfTest();return;}
 if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();await ClubStorage.LocalStorageSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();LanLabels.SelfTest();LanVendor.SelfTest();SshDeployment.SelfTest();StationSshTrust.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();await BootstrapLocalTest.Run();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();AdminAiContext.SelfTest();AdminAiTools.SelfTest();AdminAiStation.SelfTest();AdminAiPerformance.SelfTest();AdminAiModel.SelfTest();AdminAiPolicy.SelfTest();LocalAiMemory.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();GuestInferencePool.SelfTest();DeviceUseTests.Run();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();DesktopLayouts.DispatchSelfTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();await DownloadPolicies.SelfTest();NetworkTrafficStore.SelfTest();AltHistory.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();StationCompatibility.SelfTest();ClubCompatibilityMonitor.SelfTest();ClubCompatibilityPolicy.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestGamingTransfers.SelfTest();PeripheralAssets.SelfTest();PeripheralPresenceStore.SelfTest();AudioStatusStore.SelfTest();PowerControl.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();await FaceitLinks.SelfTest();return;}
 if(args is ["--telegram-self-test"]){TelegramWidgets.SelfTest();TelegramClub.MenuSelfTest();InitializationTelegram.SelfTest();StaffInvitations.SelfTest();HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
@@ -861,6 +861,12 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(MaintenanceJobs.SignalRgb(req.Kind))return Results.BadRequest(new {error="Используйте отдельную подтверждаемую операцию SignalRGB."});
     if (!MaintenanceJobs.Valid(req.Kind, req.Color) || req.AgentIds is null || req.AgentIds.Length is < 1 or > 100 || req.AgentIds.Any(id => !Guid.TryParseExact(id,"N",out _))) return Results.BadRequest(new { error="Некорректная команда или список ПК (1–100)." });
     if(req.Kind==BrowserModes.OverrideCommand?!BrowserModes.ValidChanges(req.BrowserChanges):req.BrowserChanges!=null)return Results.BadRequest(new {error="Некорректные режимы браузеров"});
+    if(req.ConfirmNvidiaAppTerms){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(!MaintenanceJobs.ConfirmedNvidiaAppTerms(req))
+            return Results.BadRequest(new {error="Подтвердите установку и условия NVIDIA App для одного ПК без дополнительных параметров."});
+        if(releases.Target(req.AgentIds[0])?.State=="applying")return Results.Conflict(new{error="На ПК применяется выпуск F5."});
+    }
     if(req.ConfirmNvidiaBundle){
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
         if(req.Kind!="update-nvidia-driver"||!req.ConfirmInstallation)
@@ -875,6 +881,16 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     }
     var descriptor=MaintenanceCommandCatalog.Find(req.Kind)!;
     if(req.AgentIds.Length>descriptor.MaxTargets)return Results.BadRequest(new{error="Превышено допустимое число ПК для команды."});
+    if(MaintenanceJobs.KeyboardLight(req.Kind)){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(!MaintenanceJobs.KeyboardLightRequest(req))return Results.BadRequest(new{error="Выберите одну станцию и укажите только параметры подсветки клавиатуры."});
+        if(releases.Target(req.AgentIds[0])?.State=="applying")return Results.Conflict(new{error="На ПК применяется выпуск F5."});
+    }
+    if(MaintenanceJobs.KeyboardSupport(req.Kind)){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(!MaintenanceJobs.ConfirmedKeyboardSupport(req))return Results.BadRequest(new{error="Подтвердите проверку клавиатуры на одном ПК. Дополнительные параметры не допускаются."});
+        if(releases.Target(req.AgentIds[0])?.State=="applying")return Results.Conflict(new{error="На ПК применяется выпуск F5."});
+    }
     if(MaintenanceJobs.UsbReconnect(req.Kind)){
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
         if(!MaintenanceJobs.ConfirmedUsbReconnect(req))return Results.BadRequest(new{error="Подтвердите переподключение USB на одном ПК. Дополнительные параметры не допускаются."});
@@ -931,7 +947,7 @@ agent.AddEndpointFilter(async (context,next)=>{
 var stationTransfers=new StationTransfers(store,signals);stationTransfers.Map(agent,Bearer);
 RegisterOperational("station-transfer-cleanup", ct => stationTransfers.Cleanup(ct));
 var desktopLayouts=new DesktopLayouts(store,signals,database);desktopLayouts.Map(admin,agent,Bearer);
-static bool LocalKind(string? kind)=>kind!=null&&kind!=MaintenanceJobs.PreparationRecheck&&!MaintenanceJobs.GameNetwork(kind)&&!MaintenanceJobs.UsbReconnect(kind)&&
+static bool LocalKind(string? kind)=>kind!=null&&kind!=MaintenanceJobs.PreparationRecheck&&!MaintenanceJobs.GameNetwork(kind)&&!MaintenanceJobs.UsbReconnect(kind)&&!MaintenanceJobs.KeyboardSupport(kind)&&
     !MaintenanceJobs.Servicing(kind)&&!MaintenanceJobs.PackageStage(kind)&&!MaintenanceJobs.NetworkFix(kind)&&!MaintenanceJobs.NetworkStop(kind)&&
     kind!="restart-firmware"&&MaintenanceJobs.Privileged(kind)&&MaintenanceJobs.Valid(kind,null);
 agent.MapPost("/admin-pin/local-operation",(HttpContext ctx,string id,LocalApproval req)=>{

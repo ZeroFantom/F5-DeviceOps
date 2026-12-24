@@ -10,9 +10,10 @@ public record AdminPinGrant(string Session, DateTimeOffset ExpiresAt);
 public record Job(string Id, string Kind, DateTimeOffset Created, string State = "queued", string? Result = null, DateTimeOffset? Updated = null, string? Color = null, string? Progress = null, DiagnosticFinding[]? Findings = null, string? Origin = null, string? Actor = null, string? RestartConsent = null, string? RestartReason = null, string? GameMaintenanceWindowId = null, DateTimeOffset? GameDeliveredAt = null, GameRecoveryReview? GameReview = null,DateTimeOffset? GameUpdatePermitAt=null,string? OperatorNote=null,string? CancelledBy=null,BrowserChange[]? BrowserChanges=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool CancelRequested=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ConfirmNvidiaBundle=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] MouseContinuation? MouseAfterGHub=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] MouseContinuation? MouseAfterGHub=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ConfirmNvidiaAppTerms=false);
 public record MouseContinuation(string JobId,string Color){
-    public static bool Authorized(Job job)=>job is {Kind:"update-ghub",Origin:"admin-api",Color:null,ConfirmNvidiaBundle:false,
+    public static bool Authorized(Job job)=>job is {Kind:"update-ghub",Origin:"admin-api",Color:null,ConfirmNvidiaBundle:false,ConfirmNvidiaAppTerms:false,
         MouseAfterGHub:{} next}&&next.JobId!=job.Id&&Guid.TryParseExact(next.JobId,"N",out _)&&MaintenanceJobs.Valid("rgb-mouse",next.Color);
 }
 public record RgbTargets(string? Pc=null,string? Mouse=null,
@@ -65,7 +66,8 @@ public static class DeviceTests
 
 public record BatchJob(string[] AgentIds, string Kind, string? Color = null, bool ConfirmRestart = false, bool ConfirmInstallation = false, bool ConfirmNetwork = false, bool ConfirmServicing = false, bool UrgentRestart=false,string? RestartReason=null,bool SilentRestart=false,BrowserChange[]? BrowserChanges=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ConfirmNvidiaBundle=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ConfirmGHubBeforeMouse=false){
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ConfirmGHubBeforeMouse=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ConfirmNvidiaAppTerms=false){
     // For USB, reject even unrecognized arguments such as a caller-supplied device path.
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string,System.Text.Json.JsonElement>? Extra {get;init;}
@@ -76,10 +78,29 @@ public static class MaintenanceJobs {
     public static bool SupportsRestart(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 || n.Minor==7 && n.Build>=6);
     public static bool SupportsSteamUpdate(string? v) => ReleaseVersion.StableV1(v)||Version.TryParse(v,out var n) && n.Major==0 && (n.Minor==9 || n.Minor==8 && n.Build>=3);
     public static bool NeedsAutomation(string kind) => CentralAssets.KindValid(kind);
+    public static bool ConfirmedNvidiaAppTerms(BatchJob request)=>request is {
+        Kind:"update-nvidia-app",AgentIds:[var id],ConfirmInstallation:true,ConfirmNvidiaAppTerms:true,
+        ConfirmNvidiaBundle:false,ConfirmGHubBeforeMouse:false,ConfirmRestart:false,ConfirmNetwork:false,
+        ConfirmServicing:false,UrgentRestart:false,SilentRestart:false,RestartReason:null,BrowserChanges:null,
+        Color:null,Extra:null or {Count:0}}&&Guid.TryParseExact(id,"N",out _);
+    public static bool AuthorizedNvidiaAppTerms(Job job)=>job is {Kind:"update-nvidia-app",Origin:"admin-api",
+        State:"queued" or "delivered",ConfirmNvidiaAppTerms:true,ConfirmNvidiaBundle:false,MouseAfterGHub:null,
+        Color:null,BrowserChanges:null,RestartConsent:null,RestartReason:null,GameMaintenanceWindowId:null,
+        GameDeliveredAt:null,GameReview:null,GameUpdatePermitAt:null}&&Guid.TryParseExact(job.Id,"N",out _);
     public static bool Restart(string? kind)=>kind is "restart-pc" or "restart-firmware";
+    public static bool KeyboardSupport(string? kind)=>kind is "update-keyboard-check" or "update-keyboard-cache";
+    public static bool KeyboardLight(string? kind)=>kind is "rgb-keyboard" or "rgb-keyboard-restore";
+    public static bool KeyboardLightRequest(BatchJob request)=>KeyboardLight(request.Kind)&&Valid(request.Kind,request.Color)&&request is {
+        AgentIds.Length:1,ConfirmServicing:false,ConfirmInstallation:false,ConfirmNetwork:false,ConfirmRestart:false,
+        ConfirmNvidiaBundle:false,ConfirmNvidiaAppTerms:false,ConfirmGHubBeforeMouse:false,BrowserChanges:null,RestartReason:null,
+        SilentRestart:false,UrgentRestart:false,Extra:null or {Count:0}};
+    public static bool ConfirmedKeyboardSupport(BatchJob request)=>KeyboardSupport(request.Kind)&&request is {
+        AgentIds.Length:1,ConfirmServicing:true,ConfirmInstallation:false,ConfirmNetwork:false,ConfirmRestart:false,
+        ConfirmNvidiaBundle:false,ConfirmNvidiaAppTerms:false,ConfirmGHubBeforeMouse:false,Color:null,BrowserChanges:null,RestartReason:null,
+        SilentRestart:false,UrgentRestart:false,Extra:null or {Count:0}};
     public static bool UsbReconnect(string? kind)=>kind is "usb-reconnect-headset" or "usb-reconnect-mouse" or "usb-reconnect-keyboard";
     public static bool ConfirmedUsbReconnect(BatchJob request)=>UsbReconnect(request.Kind)&&request is {
-        AgentIds.Length:1,ConfirmServicing:true,ConfirmNvidiaBundle:false,ConfirmGHubBeforeMouse:false,Color:null,BrowserChanges:null,RestartReason:null,
+        AgentIds.Length:1,ConfirmServicing:true,ConfirmNvidiaBundle:false,ConfirmNvidiaAppTerms:false,ConfirmGHubBeforeMouse:false,Color:null,BrowserChanges:null,RestartReason:null,
         SilentRestart:false,UrgentRestart:false,Extra:null or {Count:0}};
     public static bool ZapretNetworkFix(string? kind)=>kind is "fix-apex-network" or "fix-apex-network-restart";
     public static bool WarpFix(string? kind)=>kind=="fix-apex-warp";
@@ -107,7 +128,7 @@ public static class MaintenanceJobs {
 public static class ReleaseVersion {
     public static string Current => typeof(ReleaseVersion).Assembly.GetName().Version!.ToString(3);
     // Only the explicitly reviewed stable release is added; future versions require review.
-    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3" or "1.1.4" or "1.1.5" or "1.1.6" or "1.1.7" or "1.1.8" or "1.1.9" or "1.1.10" or "1.1.11" or "1.1.12" or "1.1.13" or "1.1.14" or "1.1.15" or "1.1.16" or "1.1.17" or "1.1.18" or "1.1.19" or "1.1.20" or "1.1.21" or "1.1.22" or "1.1.23" or "1.1.24" or "1.1.25" or "1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36";
+    public static bool StableV1(string? v)=>v is "1.0.0" or "1.1.0" or "1.1.1" or "1.1.2" or "1.1.3" or "1.1.4" or "1.1.5" or "1.1.6" or "1.1.7" or "1.1.8" or "1.1.9" or "1.1.10" or "1.1.11" or "1.1.12" or "1.1.13" or "1.1.14" or "1.1.15" or "1.1.16" or "1.1.17" or "1.1.18" or "1.1.19" or "1.1.20" or "1.1.21" or "1.1.22" or "1.1.23" or "1.1.24" or "1.1.25" or "1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36" or "1.1.37";
     public static bool ServiceCompatible(string? v)=>StableV1(v)||v=="0.4.3"||(Version.TryParse(v,out var n)&&n.Major==0&&(n.Minor==5||n.Minor==6||n.Minor==7||n.Minor==8||n.Minor==9));
     // Package protocol 1 is independent of the runtime API capability whitelist.
     // Canonical 1.x.y releases use the same signed manifest contract; a new major

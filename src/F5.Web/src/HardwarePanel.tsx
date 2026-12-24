@@ -15,8 +15,9 @@ import {SelectField} from './WorkspaceUi';
 import {stationFromHash} from './StationWorkspace';
 import {useEffect,useState} from 'react';
 import {writeAdmin,ApiError,messageOf} from './api';
-import {PeripheralAssetsPanel} from './PeripheralAssetsPanel';
-import {PeripheralPresencePanel} from './PeripheralPresencePanel';
+import {PeripheralAssetsPanel,type Asset} from './PeripheralAssetsPanel';
+import {PeripheralPresencePanel,type Presence,type Observation} from './PeripheralPresencePanel';
+import {KeyboardTasks,type KeyboardStation} from './KeyboardTasks';
 import {PeripheralOverview,type PeripheralLinks} from './PeripheralLinks';
 import {linuxMode} from './LinuxStation';
 import {AudioStatusPanel} from './AudioStatusPanel';
@@ -277,13 +278,23 @@ function SshCandidatePanel(props:PageProps&{stationId:string}){
   {error&&<p role="alert">{error}</p>}
  </div>;
 }
+// Both panels must read the same station, passport revisions and Windows observation.
+function PeripheralRecords({observation,...props}:PageProps&{stationId:string;stations:Station[];observation:Observation}){
+ const id=encodeURIComponent(props.stationId);
+ const list=useResource<Asset[]>(id?'/peripheral-assets?stationId='+id:null,props,30000);
+ return <>
+  <PeripheralPresencePanel stationId={props.stationId} observation={observation} assets={list.error||list.loading?null:list.data}/>
+  <PeripheralAssetsPanel {...props} list={list} observation={observation}/>
+ </>;
+}
 type InitialHardware='Комплектующие'|'Диски'|'Подготовка';
 function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:string;initial?:InitialHardware}){
  const [section,setSection]=useState<string>(initial||'Показатели');
  const monitoring=['Показатели','Диагностика','Комплектующие','Диски','Периферия','Подготовка','События'];
- const fleet=useResource<(Station&{peripheralLinks?:PeripheralLinks|null})[]>('/agents',props,15000),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const fleet=useResource<(KeyboardStation&{peripheralLinks?:PeripheralLinks|null})[]>('/agents',props,15000),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const stations=fleet.data||[];
  const station=stations.find(x=>x.id===id);
+ const observation=useResource<Presence>(section==='Периферия'&&id?'/agents/'+encodeURIComponent(id)+'/peripheral-presence':null,props,30000);
  const detail=useResource<Hardware>(id?'/agents/'+encodeURIComponent(id)+'/hardware':null,props,15000),d=detail.data,s=d?.latest?.sample,h=d?.health;
  const [preparationNotice,setPreparationNotice]=useState('');
  useEffect(()=>{setPreparationNotice('');},[id]);
@@ -302,6 +313,7 @@ function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:st
  {section==='Периферия'&&station&&!linuxMode(station)&&<div className="panel hw-panel">
   <PeripheralOverview report={!fleet.error&&station.serviceOnline?station.peripheralLinks:null}/>
  </div>}
+ {section==='Периферия'&&station&&<KeyboardTasks key={id} {...props} station={station} observation={observation} stale={!!fleet.error} refresh={fleet.refresh}/>}
  {detail.loading&&!d?<p role="status">Загрузка мониторинга…</p>:d&&(section!=='Подготовка'||!d.latest||Date.now()-Date.parse(d.latest.at)>180000)&&<small>{d.latest?((Date.now()-Date.parse(d.latest.at)>180000?'Устаревшие данные · ':'Последнее измерение · ')+date(d.latest.at)):'Нет телеметрии службы.'}</small>}
  {d&&<>{section==='Показатели'&&<Metrics items={[{label:'Состояние',value:number(h?.score,'%'),detail:'Полнота '+number(h?.coverage,'%')},{label:'CPU',value:number(s?.cpuLoad,'%'),detail:number(s?.cpuTemperature,' °C')},{label:'RAM',value:number(ram,'%'),detail:bytes(s?.ramTotal)},{label:'GPU',value:number(maximum(s?.gpus.map(g=>g.load)||[]),'%'),detail:number(maximum(s?.gpus.map(g=>g.temperature)||[]),' °C')}]}/>}
  {section==='Показатели'&&<> <ChartDeck key={id}><Trend title="Загрузка CPU / RAM / GPU" points={d.history} max={100} series={[{label:'CPU',read:p=>p.cpuLoad},{label:'RAM',read:p=>p.ramLoad},{label:'GPU',read:p=>p.gpuLoad}]}/><Trend title="Температуры, °C" points={d.history} series={[{label:'CPU',read:p=>p.cpuTemperature},{label:'GPU',read:p=>p.gpuTemperature}]}/>
@@ -312,8 +324,7 @@ function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:st
  {section==='Подготовка'&&<PreparationOverview key={id} {...props} id={id} sample={s} canRecheck={!!canRecheck} onRecheck={()=>void recheckPreparation()} notice={preparationNotice}/>}
  {section==='Периферия'&&<> <AudioStatusPanel {...props} stationId={id}/>
  <Peripherals hardware={d}/>
- <PeripheralPresencePanel {...props} stationId={id}/>
- <PeripheralAssetsPanel {...props} stationId={id} stations={stations}/></>}
+ <PeripheralRecords key={id} {...props} stationId={id} stations={stations} observation={observation}/></>}
  {section==='События'&&<> <section className="panel incident-results">
   <div className="section-heading"><h3>Перезагрузки и завершение Windows</h3>
    <a className="incident-pc" href={'#incidents?pc='+encodeURIComponent(id)}>Все инциденты ПК</a></div>

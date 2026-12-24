@@ -68,8 +68,10 @@ static class InteractiveInstall {
             var driver=new InstallerRequest(Guid.NewGuid().ToString("N"),"update-nvidia-driver",InstallerProtocol.GameReady62147,now.AddMinutes(2));
             InstallerProtocol.Write(request,driver);
             if(File.ReadAllText(request).Contains(nameof(InstallerRequest.ConfirmNvidiaBundle))||
-                InstallerProtocol.Read<InstallerRequest>(request).ConfirmNvidiaBundle)
+                File.ReadAllText(request).Contains(nameof(InstallerRequest.ConfirmNvidiaAppTerms))||
+                InstallerProtocol.Read<InstallerRequest>(request) is not {ConfirmNvidiaBundle:false,ConfirmNvidiaAppTerms:false})
                 throw new Exception("Legacy installer request unexpectedly confirmed a bundle");
+            NvidiaAppTermsSelfTest(request,driver);
             var bundle=driver with{ConfirmNvidiaBundle=true};
             InstallerProtocol.Write(request,bundle);
             if(InstallerProtocol.Read<InstallerRequest>(request)!=bundle||!InstallerProtocol.Valid(bundle)||
@@ -113,13 +115,27 @@ static class InteractiveInstall {
         }finally{Directory.Delete(dir,true);}
         Console.WriteLine("PASS: FlaUI worker marker, freshness and queue ownership");
     }
-    internal static async Task<string> Run(string kind,string id,string sha,Action<string> progress,string? profileSha256=null,string? beforeVersion=null,CancellationToken cancel=default,bool confirmNvidiaBundle=false,string? nvidiaTarget=null){
+    internal static void NvidiaAppTermsSelfTest(string path,InstallerRequest driver){
+        var app=driver with{Kind="update-nvidia-app",Sha256=new string('A',64),ConfirmNvidiaAppTerms=true};
+        InstallerProtocol.Write(path,app);
+        using var stream=File.OpenRead(path);
+        if(!InstallerProtocol.Valid(app)||InstallerProtocol.Read<InstallerRequest>(path)!=app||
+            System.Text.Json.JsonSerializer.Deserialize<InstallerRequest>(stream)!=app||
+            app==app with{ConfirmNvidiaAppTerms=false}||!InstallerProtocol.Valid(app with{ConfirmNvidiaAppTerms=false}))
+            throw new InvalidOperationException("NVIDIA App request flag lost in claim");
+        foreach(var invalid in new[]{app with{Kind="update-nvidia-driver"},app with{Kind="update-ghub"},app with{Kind="update-steam"},
+            app with{ConfirmNvidiaBundle=true},app with{BeforeVersion="1.0.0.0"},app with{NvidiaTarget="621.47"},
+            app with{ProfileSha256=app.Sha256},app with{Sha256="bad"}})
+            if(InstallerProtocol.Valid(invalid))throw new InvalidOperationException("Invalid NVIDIA App request accepted");
+        Console.WriteLine("PASS: separate NVIDIA App terms, installer claim and cancellation identity");
+    }
+    internal static async Task<string> Run(string kind,string id,string sha,Action<string> progress,string? profileSha256=null,string? beforeVersion=null,CancellationToken cancel=default,bool confirmNvidiaBundle=false,string? nvidiaTarget=null,bool confirmNvidiaAppTerms=false){
         cancel.ThrowIfCancellationRequested();
         RequireReady();
         if(File.Exists(Path.Combine(Queue,id+".demand.json"))&&!WorkerLaunch.Available)
             throw new InvalidOperationException("Agent больше не подтверждает доступ к рабочему столу. Установщик не запущен.");
         var deadline=DateTimeOffset.UtcNow.AddMinutes(2);
-        var message=new InstallerRequest(id,kind,sha,deadline,profileSha256,beforeVersion,confirmNvidiaBundle,nvidiaTarget);
+        var message=new InstallerRequest(id,kind,sha,deadline,profileSha256,beforeVersion,confirmNvidiaBundle,nvidiaTarget,confirmNvidiaAppTerms);
         if(!InstallerProtocol.Valid(message))throw new InvalidDataException("Проверьте тип пакета и SHA-256 перед установкой.");
         var capability=InstallerProtocol.NvidiaClient(message)?NvidiaMarker:InstallerProtocol.GHubClient(message)?GHubMarker:null;
         if(capability!=null&&!NativeWorker(Queue,DateTimeOffset.UtcNow,capability)){

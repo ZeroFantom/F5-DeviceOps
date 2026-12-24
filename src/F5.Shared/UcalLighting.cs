@@ -1,0 +1,90 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace F5.Shared;
+
+/// <summary>Session-only direct RGB. Uses a freshly identified USB collection, never the keyboard input interface.</summary>
+public static class UcalLighting {
+    static volatile string? lastError;
+    public static string? LastError=>lastError;
+    [DllImport("hid.dll",ExactSpelling=true)][return:MarshalAs(UnmanagedType.U1)]
+    static extern bool HidD_SetFeature(SafeFileHandle handle,byte[] data,uint length);
+
+    // Sinowealth 010C direct mode. 16 x 6 slots are addressable by the UCAL.
+    // No save/apply report. Stopping the stream releases control to the firmware.
+    internal static byte[] Frame(string color){
+        if(color is not {Length:7}||color[0]!='#'||!color.Skip(1).All(Uri.IsHexDigit))
+            throw new InvalidOperationException("Выберите цвет в формате #RRGGBB.");
+        var rgb=Convert.FromHexString(color.AsSpan(1));
+        var data=new byte[520];
+        new byte[]{6,8,0,0,1,0,0x7a,1}.CopyTo(data,0);
+        for(int i=0;i<96;i++)rgb.CopyTo(data,8+3*i);
+        return data;
+    }
+    sealed class Session {
+        internal readonly CancellationTokenSource Stop=new();
+        internal readonly TaskCompletionSource<string> Started=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal Task Pump=Task.CompletedTask;
+        internal void Run(string color,byte[] data){
+            try{
+                var token=Stop.Token;
+                token.ThrowIfCancellationRequested();
+                var name=PeripheralNames.WithVerifiedUcal((handle,model)=>{
+                    int sent=0;
+                    while(!token.IsCancellationRequested){
+                        if(!HidD_SetFeature(handle,data,(uint)data.Length))
+                            throw new InvalidOperationException("Клавиатура перестала принимать цвет. Проверьте USB и другие контроллеры подсветки.");
+                        if(++sent==3)Started.TrySetResult($"{model} · передаём {color} до возврата эффекта или выхода из агента.");
+                        if(token.WaitHandle.WaitOne(100))break;
+                    }
+                });
+                if(name==null)throw new InvalidOperationException("Подключите одну Redragon Ucal Pro или Pro Max по USB. Код модели не подтверждён.");
+            }catch(Exception error){
+                var failure=error is InvalidOperationException?error:new InvalidOperationException("Не удалось включить подсветку Redragon. Проверьте подключение по USB.");
+                if(!Started.TrySetException(failure)&&!Stop.IsCancellationRequested)lastError=failure.Message;
+            }
+        }
+    }
+    static readonly SemaphoreSlim Gate=new(1,1);
+    static Session? current;
+    static async Task StopCurrent(){
+        if(current==null)return;
+        current.Stop.Cancel();
+        try{await current.Pump.WaitAsync(TimeSpan.FromSeconds(2));}
+        catch(TimeoutException){throw new InvalidOperationException("Клавиатура не отвечает. Вторая передача цвета не запущена.");}
+        current.Stop.Dispose();
+        current=null;
+        lastError=null;
+    }
+    public static async Task<string> Apply(string color,CancellationToken ct){
+        var frame=Frame(color);
+        await Gate.WaitAsync(ct);
+        try{
+            await StopCurrent();
+            ct.ThrowIfCancellationRequested();
+            var next=current=new Session();
+            next.Pump=Task.Run(()=>next.Run(color,frame));
+            try{return await next.Started.Task.WaitAsync(TimeSpan.FromSeconds(4),ct);}
+            catch(TimeoutException){next.Stop.Cancel();throw new InvalidOperationException("Нет ответа от контроллера Redragon по USB.");}
+            catch{next.Stop.Cancel();throw;}
+        }finally{Gate.Release();}
+    }
+    public static async Task<string> Restore(CancellationToken ct){
+        await Gate.WaitAsync(ct);
+        try{
+            if(current==null)return "F5 не управляет подсветкой этой клавиатуры.";
+            await StopCurrent();
+            return "Передача цвета остановлена. Подсветкой снова управляет клавиатура.";
+        }finally{Gate.Release();}
+    }
+    internal static void SelfTest(){
+        var f=Frame("#13e0A6");
+        if(f.Length!=520||!f.AsSpan(0,8).SequenceEqual(new byte[]{6,8,0,0,1,0,122,1})||
+            Enumerable.Range(0,96).Any(i=>!f.AsSpan(8+3*i,3).SequenceEqual(new byte[]{19,224,166}))||
+            f.Skip(296).Any(n=>n!=0))throw new InvalidOperationException("UCAL direct lighting frame");
+        foreach(string bad in new[]{"","ffffff","#AB00QQ","#1234567"}){
+            try{Frame(bad);}catch(InvalidOperationException){continue;}
+            throw new InvalidOperationException("UCAL accepted invalid color");
+        }
+    }
+}

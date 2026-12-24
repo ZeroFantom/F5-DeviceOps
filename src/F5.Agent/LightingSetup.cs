@@ -82,7 +82,7 @@ internal static class LightingSetup {
         var (pid,hwnd,_)=window;
         if(hwnd==IntPtr.Zero||!allowed())return "missing";
         using var app=Process.GetProcessById(pid);
-        if(!GuestAppPilot.Trusted(app,"msi",true))return "missing";
+        if(!GuestAppPilot.TrustedMsiLighting(app))return "missing";
         bool hidden=!IsWindowVisible(hwnd),minimized=IsIconic(hwnd);
         var previous=GetForegroundWindow();
         var cursor=FlaUI.Core.Input.Mouse.Position;

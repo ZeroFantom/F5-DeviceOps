@@ -39,7 +39,7 @@ public record LocalAgentRequest(string Id,string Token,string Method,string Path
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record HubClientOffer(string Id,string Sha256){
     public bool Matches(Job? job)=>Guid.TryParseExact(Id,"N",out _)&&CentralAssets.HashValid(Sha256)&&
-        job is {Kind:"update-ghub",State:"delivered",Origin:"admin-api",Color:null,CancelRequested:false,ConfirmNvidiaBundle:false}&&
+        job is {Kind:"update-ghub",State:"delivered",Origin:"admin-api",Color:null,CancelRequested:false,ConfirmNvidiaBundle:false,ConfirmNvidiaAppTerms:false}&&
         job.Id==Id&&(job.MouseAfterGHub==null||MouseContinuation.Authorized(job));
     public static bool Result(string? code)=>InstallerProtocol.GHubResult(code)||code is "hub-session" or "hub-busy";
 }

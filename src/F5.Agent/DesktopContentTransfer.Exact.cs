@@ -1,4 +1,5 @@
 using F5.Shared;
+using System.IO.Enumeration;
 using System.Text;
 
 namespace F5.AgentInternal;
@@ -16,17 +17,24 @@ internal static partial class DesktopContentTransfer {
                 LinkNames.Equals(Path.GetFileName(Path.GetDirectoryName(i.OriginalTarget)),e.Parent)));
     }
 
+    // ICCup and HoYoPlay both use Launcher.exe. Never substitute one product for
+    // another merely because an unrelated launcher survived on this station.
+    static bool RequireParent(string exe,IEnumerable<DesktopContentEntry> entries)=>
+        LinkNames.Equals(exe,"Launcher.exe")||entries.Where(x=>LinkNames.Equals(x.Exe,exe))
+            .Select(x=>x.Parent).Distinct(LinkNames).Skip(1).Any();
+    static bool SameParent(string? path,string? parent)=>LinkNames.Equals(Path.GetFileName(Path.GetDirectoryName(path)),parent);
+
     // Preserve a working installation on another drive when it matches the source executable.
     // A selected override always wins. Never choose among equally plausible matches.
     static string? ResolvePath(string key,string? preferred,string? current,string exe,string parent,
-        Func<string,bool> usable,Func<IEnumerable<string>> candidates,Func<(string? Path,bool Absent)> lookup){
+        Func<string,bool> usable,Func<IEnumerable<string>> candidates,Func<(string? Path,bool Absent)> lookup,bool requireParent=false){
         bool Match(string path)=>LinkNames.Equals(Path.GetFileName(path),exe)&&
-            DesktopAppearance.ValidTarget(key,path)&&usable(path);
+            (!requireParent||SameParent(path,parent))&&DesktopAppearance.ValidTarget(key,path)&&usable(path);
         static DesktopReadError Ambiguous()=>new("Не удалось однозначно определить путь к программе. Проверьте установку или укажите цель вручную.");
         if(preferred!=null&&Match(preferred))return preferred;
-        if(current!=null&&Match(current)&&LinkNames.Equals(Path.GetFileName(Path.GetDirectoryName(current)),parent))return current;
+        if(current!=null&&Match(current)&&SameParent(current,parent))return current;
         var all=candidates().Where(Match).Distinct(LinkNames).ToArray();
-        var sameParent=all.Where(p=>LinkNames.Equals(Path.GetFileName(Path.GetDirectoryName(p)),parent)).ToArray();
+        var sameParent=all.Where(p=>SameParent(p,parent)).ToArray();
         if(sameParent.Length!=0)return sameParent.Length==1?sameParent[0]:throw Ambiguous();
         if(all.Length!=0)return all.Length==1?all[0]:throw Ambiguous();
         var (found,absent)=lookup();
@@ -42,32 +50,68 @@ internal static partial class DesktopContentTransfer {
         return source with{Icons=icons};
     }
 
+    // Epic and EA commonly keep a stable .lnk pointing through a version-directory
+    // link. Stop at that link. Never dereference it, copy it to another station or
+    // count its destination as verified. A genuinely missing file is different.
+    enum Location { File, Missing, Redirected, Unknown }
+    static Location InspectLocation(string path,Func<string,FileAttributes> attributes){
+        if(!DesktopShortcutRepair.Local(path))return Location.Unknown;
+        try{
+            var chain=new Stack<string>();
+            for(string? q=path;q!=null;q=Path.GetDirectoryName(q))chain.Push(q);
+            while(chain.TryPop(out var part)){
+                var flags=attributes(part);
+                if((flags&FileAttributes.ReparsePoint)!=0)return Location.Redirected;
+                if((flags&FileAttributes.Offline)!=0)return Location.Unknown;
+                if(((flags&FileAttributes.Directory)!=0)!=(chain.Count>0))return Location.Missing;
+            }
+            return Location.File;
+        }catch(Exception e)when(e is FileNotFoundException or DirectoryNotFoundException){return Location.Missing;}
+        catch(Exception e)when(e is IOException or UnauthorizedAccessException){return Location.Unknown;}
+    }
+    static bool PreserveRedirected(string? target,string? current,Func<string,FileAttributes> attributes)=>
+        target!=null&&LinkNames.Equals(target,current)&&InspectLocation(target,attributes)==Location.Redirected;
+
     // Only scan once per task, and only when neither the reference location, matching
     // drive, active shortcut nor program registrations provide a usable installation.
     // Do not classify a timed-out or inaccessible installation tree as an absent app.
-    static Dictionary<string,List<string>> InstalledFiles(IEnumerable<string> roots,HashSet<string> wanted,Action check){
+    sealed record SearchResult(Dictionary<string,List<string>> Found,bool Complete);
+    static SearchResult InstalledFiles(IEnumerable<string> roots,HashSet<string> wanted,Action check,int maxFolders=200000){
         var found=new Dictionary<string,List<string>>(LinkNames);
-        var stack=new Stack<string>(roots.Distinct(LinkNames));
-        var limit=DateTime.UtcNow.AddSeconds(30);
-        int visited=0;
-        var protectedNames=new HashSet<string>(["WindowsApps","WpSystem","ModifiableWindowsApps"],LinkNames);
+        var stack=new Stack<string>(roots.Distinct(LinkNames).Where(DesktopShortcutRepair.NoLinks));
+        var timer=System.Diagnostics.Stopwatch.StartNew();
+        int visited=0;bool complete=true;
+        // Do not inspect MSIX or Defender policy trees for replacement launchers.
+        var protectedNames=new HashSet<string>(["WindowsApps","WpSystem","ModifiableWindowsApps",
+            "Windows Defender Advanced Threat Protection"],LinkNames);
         var options=new EnumerationOptions{IgnoreInaccessible=false,
             AttributesToSkip=FileAttributes.ReparsePoint|FileAttributes.Offline|FileAttributes.System};
+        // Filter in the enumerator. A game library can contain millions of assets.
+        // Avoid allocating FileSystemInfo for every asset or rechecking the same
+        // drive and ancestors for every directory. Recheck every target before use.
+        var excluded=protectedNames.GetAlternateLookup<ReadOnlySpan<char>>();
+        var names=wanted.GetAlternateLookup<ReadOnlySpan<char>>();
+        bool Include(ref FileSystemEntry row)=>row.IsDirectory
+            ?!excluded.Contains(row.FileName)
+            :row.FileName.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)&&
+                names.Contains(row.FileName);
         while(stack.TryPop(out var directory)){
-            if(++visited>100000||DateTime.UtcNow>=limit||!DesktopShortcutRepair.NoLinks(directory))
-                throw new DesktopReadError("Поиск установленных программ не завершён. Ярлыки не изменены.");
-            if(visited%64==0)check();
-            foreach(var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos("*",options)){
-                if((entry.Attributes&FileAttributes.Directory)!=0){
-                    if(!protectedNames.Contains(entry.Name))stack.Push(entry.FullName);
-                    continue;
+            if(++visited>maxFolders||timer.ElapsedMilliseconds>=15000){complete=false;break;}
+            if(visited%256==1)check();
+            try{
+                if((File.GetAttributes(directory)&FileAttributes.ReparsePoint)!=0){complete=false;continue;}
+                var entries=new FileSystemEnumerable<(string Path,bool Folder)>(directory,
+                    (ref FileSystemEntry row)=>(row.ToFullPath(),row.IsDirectory),options){ShouldIncludePredicate=Include};
+                foreach(var (entry,subfolder) in entries){
+                    if(subfolder){stack.Push(entry);continue;}
+                    if(!UsableTarget("program.lnk",entry))continue;
+                    var name=Path.GetFileName(entry);
+                    if(!found.TryGetValue(name,out var paths))found.Add(name,paths=[]);
+                    paths.Add(entry);
                 }
-                if(!wanted.Contains(entry.Name)||!UsableTarget("program.lnk",entry.FullName))continue;
-                if(!found.TryGetValue(entry.Name,out var paths))found.Add(entry.Name,paths=[]);
-                paths.Add(entry.FullName);
-            }
+            }catch(Exception e)when(e is IOException or UnauthorizedAccessException){complete=false;}
         }
-        return found;
+        return new(found,complete);
     }
     static IEnumerable<string> ProgramRoots(){
         foreach(var drive in DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed&&d.IsReady))
@@ -85,7 +129,7 @@ internal static partial class DesktopContentTransfer {
         try{return Environment.ExpandEnvironmentVariables((string?)((dynamic)item).TargetPath??"").Trim().Trim('"');}
         finally{Release(item);}
     }
-    static void PrepareFile(object shell,string folder,DesktopIcon icon,string? existing,string? current,string? target,string stage){
+    static void PrepareFile(object shell,string folder,DesktopIcon icon,string? existing,string? current,string? target,string stage,bool requireParent=false){
         if(existing!=null)File.Copy(existing,stage,false);
         if(existing!=null&&!icon.Customized&&(target==null||LinkNames.Equals(current,target)))return; // rename only
         var iconPath=icon.IconPng==null?null:DesktopImages.Save(icon.IconPng,folder,true);
@@ -99,7 +143,8 @@ internal static partial class DesktopContentTransfer {
                 dynamic link=item;
                 if(target!=null&&!LinkNames.Equals(current,target)){
                     if(!string.IsNullOrWhiteSpace((string?)link.Arguments)&&
-                       !LinkNames.Equals(Path.GetFileName(current),Path.GetFileName(target)))
+                       (!LinkNames.Equals(Path.GetFileName(current),Path.GetFileName(target))||
+                        requireParent&&!SameParent(current,Path.GetFileName(Path.GetDirectoryName(target)))))
                         throw new DesktopReadError("Нельзя безопасно перенести аргументы на другую программу.");
                     link.TargetPath=target;
                     link.WorkingDirectory=Path.GetDirectoryName(target);
@@ -145,13 +190,13 @@ internal static partial class DesktopContentTransfer {
         var aliases=(job.Renames??[]).ToLookup(a=>a.To,a=>a.From,LinkNames);
         var tx=new Transaction(folder,job.Id,roots);
         var programs=new Lazy<DesktopProgram[]>(DesktopPrograms.Collect);
-        var catalog=new Lazy<Dictionary<string,List<string>>>(()=>InstalledFiles(ProgramRoots(),
+        var catalog=new Lazy<SearchResult>(()=>InstalledFiles(ProgramRoots(),
             grid.Icons.Select(i=>Path.GetFileName(i.Target??i.OriginalTarget)??metadata.GetValueOrDefault(i.Key)?.Exe)
                 .OfType<string>().ToHashSet(LinkNames),Check));
         var targets=new Dictionary<string,string>(LinkNames);
         var kept=new Dictionary<string,string>(LinkNames);
         var originalDigests=files.ToDictionary(p=>p.Key,p=>Fingerprint(p.Value),LinkNames);
-        int created=0,repaired=0,renamed=0,removed=0,notInstalled=0;
+        int created=0,repaired=0,renamed=0,removed=0,notInstalled=0,redirected=0,incomplete=0;
         bool placed=false,folderCommit=false;
         var shell=Shell();
         try{
@@ -166,6 +211,7 @@ internal static partial class DesktopContentTransfer {
                     if(old.Length==1)existing=files[old[0]];
                 }
                 var target=icon.Target??icon.OriginalTarget;
+                bool requireParent=false;
                 string? current=null;
                 if(existing!=null)try{current=ReadTarget(shell,existing);}
                 catch(System.Runtime.InteropServices.COMException)when(target==null&&!metadata.ContainsKey(key)&&!icon.Customized){
@@ -177,29 +223,51 @@ internal static partial class DesktopContentTransfer {
                     var info=metadata.GetValueOrDefault(key);
                     // An opaque reference cannot authorize replacing a station-specific command.
                     if(target==null&&info==null&&current!=null&&UsableTarget(key,current))target=current;
-                    if(target!=null||info!=null){
+                    if(PreserveRedirected(target,current,File.GetAttributes)){
+                        target=null;
+                        redirected++;
+                    }else if(target!=null||info!=null){
                         var exe=target==null?info!.Exe!:Path.GetFileName(target);
                         var parent=target==null?info!.Parent!:Path.GetFileName(Path.GetDirectoryName(target))!;
+                        requireParent=RequireParent(exe,metadata.Values);
                         IEnumerable<string> Candidates(){
                             if(current!=null)yield return current;
                             if(target!=null)foreach(var d in DriveInfo.GetDrives())
                                 if(d.DriveType==DriveType.Fixed&&d.IsReady)yield return Path.Combine(d.RootDirectory.FullName,target[3..]);
                             foreach(var program in programs.Value)yield return program.Target;
                         }
+                        bool partial=false;
                         target=ResolvePath(key,target,current,exe,parent,p=>UsableTarget(key,p),Candidates,()=>{
                             var found=DesktopShortcutRepair.Resolve(exe,parent,([],true),out var absent);
+                            if(requireParent&&found!=null&&!SameParent(found,parent)){found=null;absent=true;}
                             if(found==null&&absent){
-                                var paths=catalog.Value.GetValueOrDefault(exe);
+                                var search=catalog.Value;
+                                var paths=search.Found.GetValueOrDefault(exe);
+                                if(requireParent&&paths!=null){
+                                    paths=paths.Where(p=>SameParent(p,parent)).ToList();
+                                    if(paths.Count==0)paths=null;
+                                }
+                                if(!search.Complete){
+                                    // A partial match cannot safely authorize retargeting. Only
+                                    // quarantine a demonstrably dead link with no local match.
+                                    if(paths!=null||existing!=null&&(current==null||
+                                       !LinkNames.Equals(Path.GetFileName(current),exe)||
+                                       InspectLocation(current,File.GetAttributes)!=Location.Missing))
+                                        throw new DesktopReadError("Не удалось проверить местную цель ярлыка. Укажите путь к программе в эталоне.");
+                                    partial=true;
+                                    return (null,true);
+                                }
+                                if(paths!=null&&requireParent)return (paths.Count==1?paths[0]:null,false);
                                 if(paths!=null)found=DesktopShortcutRepair.Resolve(exe,parent,(paths.ToArray(),true),out absent);
                             }
                             return (found,absent);
-                        });
+                        },requireParent);
                         if(target==null){
                             if(current!=null&&LinkNames.Equals(Path.GetFileName(current),exe)&&
                                DesktopShortcutRepair.Local(current)&&DesktopShortcutRepair.NoLinks(current)&&File.Exists(current))
                                 throw new DesktopReadError("У ярлыка есть местная цель вне доступных папок. Уточните путь к программе.");
                             unavailable.Add(key);
-                            notInstalled++;
+                            if(partial)incomplete++;else notInstalled++;
                             continue;
                         }
                     }
@@ -214,7 +282,7 @@ internal static partial class DesktopContentTransfer {
                     continue;
                 }
                 var stage=tx.Stage(key);
-                PrepareFile(shell,folder,icon,existing,current,target,stage);
+                PrepareFile(shell,folder,icon,existing,current,target,stage,requireParent);
                 if(target!=null&&!LinkNames.Equals(ReadTarget(shell,stage),target))
                     throw new DesktopReadError("Не удалось подтвердить путь в подготовленном ярлыке.");
                 var destination=file??Under(existing==null?roots[0]:Path.GetDirectoryName(existing)!,key);
@@ -246,7 +314,9 @@ internal static partial class DesktopContentTransfer {
             var result=DesktopShell.Apply(grid,folder,job.Id,exact:true,folders:job.Archive?.Folders);
             placed=true;
             Verify();
-            return $"По эталону · {names.Count} из {job.Grid!.Icons.Length}. Нет программы · {notInstalled}. Нет местного ярлыка · {unavailable.Count-notInstalled}. "+
+            return $"По эталону · {names.Count} из {job.Grid!.Icons.Length}. Нет программы · {notInstalled}. Нет местного ярлыка · {unavailable.Count-notInstalled-incomplete}. "+
+                (redirected>0?$"Сохранены совпадающие цели с перенаправлением без проверки · {redirected}. ":"")+
+                (incomplete>0?$"Цель отсутствует, поиск замены неполный · {incomplete}. ":"")+
                 $"Создано · {created}. Переименовано · {renamed}. Убрано в резерв · {removed-renamed}. "+
                 $"Проверено целей · {targets.Count}. Исправлено путей · {repaired}. Сохранено без проверки цели · {names.Count-targets.Count}. "+result;
         }catch(Exception e)when(tx.Modified||placed||folderCommit){

@@ -58,7 +58,7 @@ try{
   const jobs='admin/agents/'+pc.id+'/jobs/';
   const cancel=(id,status=200,token=key,query='?active=true')=>call(jobs+id+'/cancel'+query,'POST',token,undefined,status);
   const pollAgent=()=>call(a+'/heartbeat','POST',pc.token,{snapshot});
-  const pollService=(extra={})=>call(s+'/heartbeat','POST',pc.serviceToken,{version:'1.1.36',...extra});
+  const pollService=(extra={})=>call(s+'/heartbeat','POST',pc.serviceToken,{version:'1.1.37',...extra});
   const finish=(channel,id,body,status=200)=>call(channel+'/jobs/'+id+'/result','POST',channel===a?pc.token:pc.serviceToken,body,status);
   const lookup=async id=>(await call('admin/agents')).find(row=>row.id===pc.id).jobs.find(row=>row.id===id);
   const stopped={state:'cancelled',summary:'Fixture stopped before changes'};
@@ -279,8 +279,24 @@ try{
  assert.equal(op.job.id,oj.id);assert.equal(op.job.kind,'rgb-openrgb-device');assert.equal(op.job.color,target+':#112233');
  await call(a+'/jobs/'+oj.id+'/result','POST',pc.token,{state:'completed',summary:'Fixture OpenRGB only'});
  await call('admin/jobs/batch','POST',key,{...batch('rgb-openrgb-device'),color:target+':#112233'},400);
- const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.36',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
+ const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.37',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
  await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat);
+ for(const [kind,options] of [['rgb-keyboard',{color:'#12A0F4'}],['rgb-keyboard-restore',{}]]){
+   const request=batch(kind,options);
+   await call('admin/jobs/batch','POST',key,{...request,confirmServicing:true},400);
+   await call('admin/jobs/batch','POST',key,{...request,agentIds:[pc.id,pc.id]},400);
+   await call('admin/jobs/batch','POST',key,{...request,color:kind==='rgb-keyboard'?'#12QQ00':'#123456'},400);
+   await call('admin/jobs/batch','POST',pc.token,request,401);
+   const [entry]=await call('admin/jobs/batch','POST',key,request);
+   assert.equal(entry.status,'queued');
+   const {job}=await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat);
+   assert.equal(job.id,entry.jobId);
+   assert.equal(job.origin,'admin-api');
+   assert.equal(job.kind,kind);
+   assert.equal(job.color,options.color??null);
+   await call(a+'/jobs/'+entry.jobId+'/result','POST',pc.token,{state:'completed',summary:'Fixture keyboard only'});
+ }
+ console.log('PASS: temporary keyboard colour, restore, actor isolation and input validation');
  for(const [kind,color,state] of [['rgb-pc','#123456','completed'],['rgb-mouse','#654321','completed'],['rgb-mouse','#010203','failed'],['rgb-pc','#FFFFFF','failed']]){
   const [entry]=await call('admin/jobs/batch','POST',key,batch(kind,{color}));assert.equal(entry.status,'queued');
   assert.equal((await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat)).job.id,entry.jobId);
@@ -320,6 +336,60 @@ try{
  console.log('PASS: SignalRGB and selected OpenRGB command, unique target and PIN gate');
  await call('admin/jobs/batch','POST',key,batch('fix-apex-network'),400);
  const enqueue=async(kind,extra={})=>(await call('admin/jobs/batch','POST',key,batch(kind,extra)))[0];
+ {
+  // Synthetic heartbeats only. No installer runs, and a retry must not inherit an earlier decision.
+  const app='update-nvidia-app', approved={confirmInstallation:true,confirmNvidiaAppTerms:true};
+  const request=batch(app,approved), current=rgbHeartbeat.snapshot.agentVersion;
+  const appService=(version=current)=>call(s+'/heartbeat','POST',pc.serviceToken,{version,automationStatus:'ready',automationReady:true});
+  const appAgent=(agentVersion=current)=>call(a+'/heartbeat','POST',pc.token,{
+    ...peripheralBeat,snapshot:{...peripheralBeat.snapshot,agentVersion}
+  });
+  const saved=async id=>(await call('admin/agents')).find(x=>x.id===pc.id).jobs.find(j=>j.id===id);
+  for(const token of [pc.token,pc.serviceToken])await call('admin/jobs/batch','POST',token,request,401);
+  const foreign=await fetch(base+'/api/v1/admin/jobs/batch',{method:'POST',headers:{
+    Authorization:'Bearer '+key,'Content-Type':'application/json',Origin:'https://other.invalid'
+  },body:JSON.stringify(request)});
+  assert.equal(foreign.status,401);
+  for(const extra of [
+    {confirmInstallation:false},{confirmInstallation:undefined},{agentIds:[pc.id,pc.id]},
+    {kind:'update-nvidia-driver'},{kind:'update-nvidia-check'},{kind:'update-ghub'},
+    {confirmNvidiaBundle:true},{confirmGHubBeforeMouse:true},{confirmRestart:true},{confirmNetwork:true},
+    {confirmServicing:true},{urgentRestart:true},{silentRestart:true},{restartReason:'fixture'},
+    {color:'#112233'},{browserChanges:[{key:'chrome',state:'forced'}]},{unrecognized:true}
+  ])await call('admin/jobs/batch','POST',key,{...request,...extra},400);
+  await appAgent('1.1.36');await appService();
+  assert.equal((await enqueue(app,approved)).status,'old-agent');
+  await appAgent();await appService('1.1.36');
+  assert.equal((await enqueue(app,approved)).status,'old-service');
+  await appService();
+  const stale=await enqueue(app,approved);
+  assert.equal(stale.status,'queued');
+  await appAgent('1.1.36');
+  assert.equal((await appService()).job,null);
+  assert.equal((await saved(stale.jobId)).state,'declined');
+  await appAgent();
+  for(const [kind,options] of [[app,approved],[app,{confirmInstallation:true}],
+      [app,{confirmInstallation:true,confirmNvidiaAppTerms:false}],
+      ['update-nvidia-driver',{confirmInstallation:true,confirmNvidiaBundle:true}]]){
+    const entry=await enqueue(kind,options);
+    assert.equal(entry.status,'queued');
+    assert.equal((await appAgent()).job,null);
+    const {job}=await appService();
+    assert.equal(job.id,entry.jobId);
+    assert.equal(job.kind,kind);
+    assert.equal(job.confirmNvidiaBundle??false,!!options.confirmNvidiaBundle);
+    if(options.confirmNvidiaAppTerms){
+      assert.equal(job.confirmNvidiaAppTerms,true);
+      assert.equal(job.origin,'admin-api');
+      assert.equal(job.actor,'server-key');
+    }else assert(!Object.hasOwn(job,'confirmNvidiaAppTerms'));
+    await call(s+'/jobs/'+job.id+'/result','POST',pc.serviceToken,{state:'failed',summary:'Fixture only. No installer.'});
+    const completed=await saved(job.id);
+    assert.equal(completed.state,'failed');
+    assert.equal(completed.confirmNvidiaAppTerms,job.confirmNvidiaAppTerms);
+  }
+  console.log('PASS: separate NVIDIA App terms, admin origin, current clients and no consent reuse');
+ }
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9'});
  assert.equal((await enqueue('fix-apex-network',{confirmNetwork:true})).status,'old-service');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true});
@@ -347,7 +417,7 @@ try{
  assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,warpFallbackReady:true});
  assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
- const combined={version:'1.1.36',fixesReady:true,warpFallbackReady:true,combinedNetworkReady:true,apexNetworkReady:true};
+ const combined={version:'1.1.37',fixesReady:true,warpFallbackReady:true,combinedNetworkReady:true,apexNetworkReady:true};
  await call(s+'/heartbeat','POST',pc.serviceToken,combined);
  const warp=await enqueue('fix-apex-warp',{confirmNetwork:true});
  assert.equal(warp.status,'region-blocked');assert.equal(warp.jobId,null);
@@ -367,7 +437,7 @@ try{
   const poll=version=>call(s+'/heartbeat','POST',pc.serviceToken,{version});
   const state=async id=>(await call('admin/agents')).find(x=>x.id===pc.id).jobs.find(j=>j.id===id).state;
   await call('admin/jobs/batch','POST',key,batch('usb-reconnect-any',approved),400);
-  for(const kind of ['usb-reconnect-headset','usb-reconnect-mouse','usb-reconnect-keyboard']){
+  for(const kind of ['usb-reconnect-headset','usb-reconnect-mouse','usb-reconnect-keyboard','update-keyboard-check','update-keyboard-cache']){
    const request=batch(kind,approved);
    for(const token of [pc.token,pc.serviceToken])await call('admin/jobs/batch','POST',token,request,401);
    const foreign=await fetch(base+'/api/v1/admin/jobs/batch',{method:'POST',headers:{
@@ -383,17 +453,17 @@ try{
     await call('admin/jobs/batch','POST',key,{...request,...extra},400);
    await poll('1.1.33');
    assert.equal((await enqueue(kind,approved)).status,'old-service');
-   await poll('1.1.36');
+   await poll('1.1.37');
    const stale=await enqueue(kind,approved);
    assert.equal(stale.status,'queued');
    assert.equal((await poll('1.1.33')).job,null);
    assert.equal(await state(stale.jobId),'declined');
-   await poll('1.1.36');
+   await poll('1.1.37');
    const job=await enqueue(kind,approved);
    assert.equal(job.status,'queued');
    assert.equal((await enqueue(kind,approved)).status,'busy');
    assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
-   const {job:usb}=await poll('1.1.36');
+   const {job:usb}=await poll('1.1.37');
    assert.equal(usb.id,job.jobId);
    assert.equal(usb.kind,kind);
    assert.equal(usb.origin,'admin-api');
@@ -401,7 +471,7 @@ try{
    assert.equal(usb.color,null);
    assert.equal((await poll('1.1.33')).job,null);
    assert.equal(await state(job.jobId),'delivered');
-   assert.equal((await poll('1.1.36')).job.id,job.jobId);
+   assert.equal((await poll('1.1.37')).job.id,job.jobId);
    const result={state:'completed',summary:'Fixture USB only'};
    await call(a+'/jobs/'+job.jobId+'/result','POST',pc.token,result,404);
    await call(s+'/jobs/'+job.jobId+'/result','POST',pc.serviceToken,result);

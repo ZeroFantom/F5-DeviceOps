@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.36",
-    "description": "REST API 1.1.36: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.37",
+    "description": "REST API 1.1.37: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -546,12 +546,37 @@
                     "confirmRestart": {"type": "boolean"},
                     "confirmInstallation": {"type": "boolean"},
                     "confirmNvidiaBundle": {"const": false},
+                    "confirmNvidiaAppTerms": {"const": false},
                     "confirmGHubBeforeMouse": {"const": false},
                     "confirmNetwork": {"type": "boolean"}
                   },
                   "additionalProperties": false
                 },
                 "allOf": [
+                  {
+                    "if": {"properties": {"kind": {"enum": ["rgb-keyboard", "rgb-keyboard-restore"]}}},
+                    "then": {
+                      "description": "Временный цвет проводной Redragon Ucal Pro или Pro Max и возврат управления клавиатуре. Только администратор и один актуальный агент Windows.",
+                      "properties": {"agentIds": {"maxItems": 1}},
+                      "if": {"properties": {"kind": {"const": "rgb-keyboard"}}},
+                      "then": {"required": ["color"], "properties": {"color": {"type": "string", "pattern": "^#[A-Fa-f0-9]{6}$"}}},
+                      "else": {"properties": {"color": {"type": "null"}}}
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {"kind": {"enum": ["update-keyboard-check", "update-keyboard-cache"]}}
+                    },
+                    "then": {
+                      "description": "Проверка модели и утилиты либо подготовка пакета для подключённой клавиатуры без установки. Один ПК Windows с актуальной службой. Срок доставки 2 минуты.",
+                      "required": ["confirmServicing"],
+                      "properties": {
+                        "agentIds": {"maxItems": 1},
+                        "confirmServicing": {"const": true},
+                        "color": {"type": "null"}
+                      }
+                    }
+                  },
                   {
                     "if": {
                       "required": ["confirmGHubBeforeMouse"],
@@ -564,6 +589,32 @@
                         "confirmInstallation": {"const": true},
                         "color": {"type": "string"}
                       }
+                    }
+                  },
+                  {
+                    "if": {
+                      "required": ["confirmNvidiaAppTerms"],
+                      "properties": {"confirmNvidiaAppTerms": {"const": true}}
+                    },
+                    "then": {
+                      "required": ["kind", "agentIds", "confirmInstallation", "confirmNvidiaAppTerms"],
+                      "properties": {
+                        "kind": {"const": "update-nvidia-app"},
+                        "agentIds": {"minItems": 1, "maxItems": 1},
+                        "confirmInstallation": {"const": true},
+                        "confirmNvidiaAppTerms": {"const": true},
+                        "confirmNvidiaBundle": {"const": false},
+                        "confirmGHubBeforeMouse": {"const": false},
+                        "confirmNetwork": {"const": false},
+                        "confirmServicing": {"const": false},
+                        "confirmRestart": {"const": false},
+                        "silentRestart": {"const": false},
+                        "urgentRestart": {"const": false},
+                        "restartReason": {"type": "null"},
+                        "color": {"type": "null"},
+                        "browserChanges": {"type": "null"}
+                      },
+                      "additionalProperties": false
                     }
                   },
                   {
@@ -613,7 +664,12 @@
                   "confirmNvidiaBundle": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Только для update-nvidia-driver с confirmInstallation=true. Администратор подтверждает установку Game Ready 621.47 вместе с NVIDIA App, принимает лицензионные условия NVIDIA и соглашается на передачу данных NVIDIA для выбранных ПК. Обновлённый Worker применяет подтверждение только для проверенного пакета с известной контрольной суммой. Для других пакетов и отдельных установок NVIDIA App решение принимают на ПК. Повторная команда требует нового подтверждения."
+                    "description": "Только для update-nvidia-driver с confirmInstallation=true. Администратор подтверждает установку Game Ready 621.47 вместе с NVIDIA App, принимает лицензионные условия NVIDIA и соглашается на передачу данных NVIDIA для выбранных ПК. Обновлённый Worker применяет подтверждение только для проверенного пакета с известной контрольной суммой. Для отдельной установки NVIDIA App используется confirmNvidiaAppTerms. Повторная команда требует нового подтверждения."
+                  },
+                  "confirmNvidiaAppTerms": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Только для отдельной установки update-nvidia-app с confirmInstallation=true на одном ПК Windows с актуальными Agent и Service. Администратор из веб-панели подтверждает лицензионные условия и передачу данных NVIDIA для этой установки. Worker применяет подтверждение только для NVIDIA App 11.0.9.603 с проверенной контрольной суммой SHA-256. Для другого пакета или без подтверждения решение принимают на ПК. Каждая повторная команда требует нового подтверждения."
                   },
                   "confirmRestart": {
                     "type": "boolean",
@@ -646,7 +702,7 @@
                     "maxLength": 200
                   },
                   "browserChanges": {
-                    "type": "array",
+                    "type": ["array", "null"],
                     "minItems": 1,
                     "maxItems": 4,
                     "items": {
@@ -30549,6 +30605,28 @@
             "type": "boolean",
             "default": false,
             "description": "Администратор подтвердил условия и передачу данных NVIDIA для комплекта Game Ready 621.47 с NVIDIA App в этом задании. Поле отсутствует без явного подтверждения. Результат установки проверяется отдельно."
+          },
+          "confirmNvidiaAppTerms": {
+            "type": "boolean",
+            "default": false,
+            "description": "Администратор подтвердил условия и передачу данных для отдельной установки NVIDIA App в этом задании. Поле отсутствует без явного подтверждения. Результат установки проверяется отдельно."
+          }
+        },
+        "if": {
+          "required": ["confirmNvidiaAppTerms"],
+          "properties": {"confirmNvidiaAppTerms": {"const": true}}
+        },
+        "then": {
+          "required": ["origin"],
+          "not": {"required": ["mouseAfterGHub"]},
+          "properties": {
+            "kind": {"const": "update-nvidia-app"},
+            "origin": {"const": "admin-api"},
+            "confirmNvidiaBundle": {"const": false},
+            "browserChanges": {"type": "null"},
+            "color": {"type": "null"},
+            "restartConsent": {"type": "null"},
+            "restartReason": {"type": "null"}
           }
         },
         "required": [

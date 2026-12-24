@@ -202,12 +202,13 @@ internal static partial class GHubSettings
         return (next,matches.FirstOrDefault(m=>m.Step==next).Target);
     }
 
-    static async Task<bool> VerifiedClient(FileStream file,string sha256,CancellationToken ct)
+    static async Task<bool> VerifiedClient(FileStream file,string sha256,CancellationToken ct,bool unsplit)
     {
         LauncherWorkflow.RequireOrdinaryFile(App);
         return file.Length is >0 and <=CentralAssets.MaxPackage&&
             Same(Convert.ToHexString(await SHA256.HashDataAsync(file,ct).ConfigureAwait(false)),sha256)&&
-            await Signed(ct).ConfigureAwait(false);
+            // Do not spawn a PowerShell verifier with an unsplit administrator token.
+            (unsplit?GuestAppPilot.Signed(App,"ghub"):await Signed(ct).ConfigureAwait(false));
     }
 
     [DllImport("kernel32.dll")]
@@ -219,7 +220,12 @@ internal static partial class GHubSettings
         !string.IsNullOrEmpty(caller)&&caller==owner&&ordinary&&session>0&&session==expected;
     static bool OrdinaryClient(Process client,int session){
         try{
-            if(!ProcessMatches(client,session)||!Automation.FreeWindowPolicy.Allowed(client))return false;
+            if(!ProcessMatches(client,session))return false;
+            // On an unsplit desktop Windows can report TokenElevation even for
+            // StandardAgent's SAFER NormalUser token. Only the same filtered
+            // client can match it. Never reinterpret access or inspection errors.
+            if(!Automation.FreeWindowPolicy.Allowed(client,out var elevated))
+                return elevated&&GuestUiAutomation.GuestDesktop()&&UnsplitConsole.Matches(client);
             using var handle=OpenProcess(0x1000,false,client.Id); // PROCESS_QUERY_LIMITED_INFORMATION
             if(handle.IsInvalid||!OpenProcessToken(handle,8,out var token))return false; // TOKEN_QUERY
             using(token){
@@ -237,8 +243,10 @@ internal static partial class GHubSettings
         finally{foreach(var client in clients)client.Dispose();}
     }
 
-    // Only a normal interactive Agent can use the desktop path. The privileged
-    // installer Worker retains its own existing path and cannot start a child directly.
+    internal static bool UpdateDesktop()=>GuestUiAutomation.GuestDesktop()||UnsplitConsole.Agent();
+
+    // Only the fixed authenticated update offer uses desktop=true. A desktop with
+    // unsplit tokens can target an existing verified window, never launch one.
     internal static async Task<string> StartUpdateAsync(string sha256,CancellationToken ct,Action beforeStep,Action<string> progress,bool desktop=false)
     {
         if(!OperatingSystem.IsWindows())return "unsupported";
@@ -253,13 +261,15 @@ internal static partial class GHubSettings
             if(!Automation.Program.DesktopReady())return "locked";
             if(GuestResources.GameRunning())return "game";
             using var self=Process.GetCurrentProcess();
-            if(desktop&&(!GuestUiAutomation.GuestDesktop()||!OrdinarySession(self.SessionId)))return "hub-session";
+            bool unsplit=desktop&&!GuestUiAutomation.GuestDesktop();
+            if(desktop&&(unsplit?!UnsplitConsole.Agent():!OrdinarySession(self.SessionId)))return "hub-session";
             LauncherWorkflow.RequireOrdinaryFile(App);
             using var file=File.OpenRead(App);
-            if(!await VerifiedClient(file,sha256,token).ConfigureAwait(false))return "unverified";
+            if(!await VerifiedClient(file,sha256,token,unsplit).ConfigureAwait(false))return "unverified";
             bool Allowed()=>!token.IsCancellationRequested&&LightingSetup.Interactive();
             bool Check(){beforeStep();return Allowed();}
             Task<bool> ActivateClient(){
+                if(unsplit)return Task.FromResult(false);
                 if(desktop){
                     if(!Check()||!GuestUiAutomation.GuestDesktop()||!OrdinarySession(self.SessionId))return Task.FromResult(false);
                     beforeStep();
@@ -279,8 +289,9 @@ internal static partial class GHubSettings
             using var app=Process.GetProcessById(window.Pid);
             var hwnd=window.Handle;
             var pid=app.Id;
-            if(desktop&&!OrdinaryClient(app,self.SessionId))return "hub-session";
-            bool SameClient()=>ProcessMatches(app,self.SessionId)&&(!desktop||OrdinaryClient(app,self.SessionId))&&LocateWindow(self.SessionId)==window;
+            bool ClientAllowed()=>!desktop||(unsplit?UnsplitConsole.Matches(app):OrdinaryClient(app,self.SessionId));
+            if(!ClientAllowed())return "hub-session";
+            bool SameClient()=>ProcessMatches(app,self.SessionId)&&ClientAllowed()&&LocateWindow(self.SessionId)==window;
             bool Ready()=>!token.IsCancellationRequested&&Automation.Program.DesktopReady()&&SameClient();
             // This fixed update flow is bound to the exact Logitech client, signed and
             // digest-checked above. Free recordings still require a non-elevated target.
@@ -289,6 +300,7 @@ internal static partial class GHubSettings
             const int Restore=9,MinimizeNoActivate=7,Hide=0;
             bool hidden=!IsWindowVisible(hwnd),minimized=IsIconic(hwnd);
             beforeStep();
+            if(unsplit&&!Ready())return "changed";
             if((hidden||minimized)&&!ShowWindowAsync(hwnd,Restore))return "hidden";
             try{
                 for(int i=0;i<20&&(!IsWindowVisible(hwnd)||IsIconic(hwnd));i++)
@@ -321,7 +333,7 @@ internal static partial class GHubSettings
                     // a restarted process, even if its window looks identical.
                     if(sent!=null)LauncherWorkflow.RequireOrdinaryFile(App);
                     using var installFile=sent!=null?File.OpenRead(App):null;
-                    if(installFile!=null&&!await VerifiedClient(installFile,sha256,token).ConfigureAwait(false))return "download";
+                    if(installFile!=null&&!await VerifiedClient(installFile,sha256,token,unsplit).ConfigureAwait(false))return "download";
                     var fresh=UpdateTarget(automation.FromHandle(hwnd),pid,settings,updates,sent!=null,checkedOnce);
                     if(fresh.Step!=step||fresh.Target==null||!Ready()||!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))
                         return sent??(Automation.Program.DesktopReady()?"changed":"locked");
@@ -375,6 +387,7 @@ internal static partial class GHubSettings
     static void UpdateSelfTest()
     {
         VendorWindow.SelfTest();
+        UnsplitConsole.SelfTest();
         if(!ClientIdentity("user","user",true,1,1)||ClientIdentity("user","other",true,1,1)||
            ClientIdentity("user","user",false,1,1)||ClientIdentity(null,null,true,1,1)||
            ClientIdentity("user","user",true,0,0)||ClientIdentity("user","user",true,1,2))

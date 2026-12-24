@@ -9,6 +9,7 @@ static class Inventory {
     static Guid? Container(PnpDevice d)=>Guid.TryParse(d.Container,out var id)&&id!=Guid.Empty&&
         id!=new Guid("00000000-0000-0000-ffff-ffffffffffff")?id:null;
     static bool Fault(PnpDevice d)=>d.Problem is >0||d.Status.ToUpperInvariant() is "ERROR" or "DEGRADED";
+    static Guid? KeyboardContainer(PnpDevice d)=>d.Class.Equals("Keyboard",StringComparison.OrdinalIgnoreCase)&&!Fault(d)?Container(d):null;
     static IEnumerable<PnpDevice> Visible(IEnumerable<PnpDevice> source,Func<string,bool> activeAudio){
         var present=source.Where(d=>d.Problem is not (24 or 45)&&!PeripheralNames.AuxiliaryHid(d.Class,d.InstanceId)&&
             (d.Class.Equals("AudioEndpoint",StringComparison.OrdinalIgnoreCase)?activeAudio(d.InstanceId):
@@ -17,13 +18,23 @@ static class Inventory {
         // the Windows device container, never by a product name or VID/PID.
         var represented=present.Where(d=>!d.Class.Equals("HIDClass",StringComparison.OrdinalIgnoreCase)||Fault(d))
             .Select(Container).OfType<Guid>().ToHashSet();
+        // Match Service's representative independently of enumeration order. Keep
+        // an interface reporting a fault visible with its own name and status.
+        var keyboards=present.Where(d=>KeyboardContainer(d)!=null)
+            .GroupBy(d=>KeyboardContainer(d)!.Value)
+            .ToDictionary(g=>g.Key,g=>g.OrderBy(d=>d.Problem!=0).ThenBy(d=>d.InstanceId,StringComparer.OrdinalIgnoreCase).First());
         foreach(var d in present){
+            if(KeyboardContainer(d) is Guid device){
+                if(!keyboards.TryGetValue(device,out var primary)||!ReferenceEquals(primary,d))continue;
+                keyboards.Remove(device);
+            }
             if(d.Class.Equals("HIDClass",StringComparison.OrdinalIgnoreCase)&&!Fault(d)&&
                 Container(d) is Guid id&&!represented.Add(id))continue;
             yield return d;
         }
     }
     internal static void SelfTest(){
+        KeyboardContainerSelfTest();
         const string a="11111111-2222-3333-4444-555555555555",b="11111111-2222-3333-4444-666666666666";
         var key=new PnpDevice("Keyboard","Gaming Keyboard","OK",@"USB\VID_258A&PID_010C&MI_00\A",0,a);
         var hid=key with{Class="HIDClass",InstanceId=@"USB\VID_258A&PID_010C&MI_01\A"};
@@ -36,6 +47,24 @@ static class Inventory {
             id=>id==speakers.InstanceId).ToArray();
         if(!actual.SequenceEqual([key,custom,fault,speakers]))throw new Exception("Peripheral inventory visibility");
         Console.WriteLine("PASS: present peripherals, HID containers, active audio and hardware faults");
+    }
+    static void KeyboardContainerSelfTest(){
+        const string a="11111111-2222-3333-4444-555555555555",b="11111111-2222-3333-4444-666666666666";
+        var primary=new PnpDevice("Keyboard","Gaming Keyboard","OK",@"USB\VID_258A&PID_010C&MI_00\A",0,a);
+        var alias=primary with{Class="keyboard",InstanceId=@"USB\VID_258A&PID_010C&MI_02\A",Name="Secondary"};
+        var other=primary with{Container=b,InstanceId=@"USB\VID_258A&PID_010C&MI_00\B"};
+        var mouse=alias with{Class="Mouse",InstanceId=@"USB\VID_258A&PID_010C&MI_03\A"};
+        var auxiliary=primary with{InstanceId=@"USB\VID_258A&PID_010C&MI_01\A"};
+        var fault=alias with{Status="Error",Problem=43};
+        static PnpDevice[] View(params PnpDevice[] rows)=>Visible(rows,_=>false).ToArray();
+        if(!View(alias,auxiliary,primary,other,mouse).SequenceEqual([primary,other,mouse])||
+           !View(primary,alias).SequenceEqual([primary])||
+           !View(primary with{Problem=null},alias).SequenceEqual([alias])||
+           !View(primary,fault).SequenceEqual([primary,fault])||
+           !View(primary with{Problem=45},alias).SequenceEqual([alias]))throw new Exception("Keyboard container selection");
+        foreach(var unknown in new[]{null,"invalid",Guid.Empty.ToString(),"00000000-0000-0000-ffff-ffffffffffff"})
+            if(View(primary with{Container=unknown},alias with{Container=unknown}).Length!=2)
+                throw new Exception("Unconfirmed keyboard group");
     }
     public static async Task<Snapshot> Read(CancellationToken token=default){
         token.ThrowIfCancellationRequested();

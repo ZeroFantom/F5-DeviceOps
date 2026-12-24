@@ -1,22 +1,57 @@
-import {Usb} from 'lucide-react';
+import {BadgeCheck,Usb} from 'lucide-react';
 import {DataTable} from './DataTable';
-import {useResource,date} from './TelemetryUi';
-import type {PageProps} from './TelemetryUi';
+import {date,type useResource} from './TelemetryUi';
+import type {Asset} from './PeripheralAssetsPanel';
 interface Device {instance:string;kind:string;name:string;errorCode:number|null}
-interface Presence {at:string|null;state:string;devices:Device[];changes:{at:string;kind:string;device:Device}[]}
+export interface Presence {at:string|null;state:string;devices:Device[];changes:{at:string;kind:string;device:Device}[]}
+export type Observation=ReturnType<typeof useResource<Presence>>;
+export const ucalKeyboard=(device:Device)=>device.kind==='keyboard'&&
+ (device.name==='Redragon Ucal Pro · K673RGB-PRO'||device.name==='Redragon Ucal Pro · K673RGB-PRO-MAX');
+export function recentObservation(r:Observation){
+ const age=Date.now()-Date.parse(r.data?.at||'');
+ return !r.loading&&!r.error&&r.data?.state==='observed'&&age>=-5000&&age<=120000;
+}
+export function matchesPassport(stationId:string,d:Device,asset:Asset){
+ const kind=asset.kind==='headset'?'audio-endpoint':asset.kind;
+ return !!stationId&&asset.stationId===stationId&&kind===d.kind&&/^[a-f0-9]{64}$/.test(d.instance)&&asset.instance===d.instance;
+}
 const kinds:Record<string,string>={monitor:'Монитор',mouse:'Мышь',keyboard:'Клавиатура','audio-endpoint':'Аудиоустройство'};
 const changes:Record<string,string>={'newly-observed':'Обнаружено','no-longer-observed':'Больше не видно','present-after-gap':'Появилось после перерыва','absent-after-gap':'Отсутствует после перерыва','metadata-changed':'Изменились сведения'};
-export function PeripheralPresencePanel(props:PageProps&{stationId:string}){
- const r=useResource<Presence>(props.stationId?'/agents/'+encodeURIComponent(props.stationId)+'/peripheral-presence':null,props,30000),p=r.data;
+const genericKeyboard=(name:string)=>/^(?:(?:usb |hid[- ]|gaming |standard |generic )*keyboard(?: device)?|(?:игровая |стандартная )?клавиатура(?: hid)?)$/i.test(name.split('·')[0].trim());
+function DeviceName({device:d,assets,stationId}:{device:Device;assets:Asset[]|null;stationId:string}){
+ const matches=assets?.filter(a=>matchesPassport(stationId,d,a));
+ const linked=matches?.length===1?matches[0]:null;
+ const kind=kinds[d.kind]||d.kind;
+ if(ucalKeyboard(d))return <>
+  <strong>{kind} · {d.name}</strong>
+  <small className="hw-model-confirmed"><BadgeCheck size={14} aria-hidden/>Модель определена по коду HID</small>
+  {linked&&<small>Паспорт · {linked.tag}{linked.model.trim()&&linked.model!==d.name?' · '+linked.model:''}</small>}
+ </>;
+ if(linked?.model.trim()&&(d.kind!=='keyboard'||!genericKeyboard(linked.model)))return <>
+  <strong>{kind} · {linked.model}</strong>
+  <small className="hw-model-confirmed"><BadgeCheck size={14} aria-hidden/>Модель по паспорту · {linked.tag}</small>
+  <small>Windows · {d.name}</small>
+ </>;
+ if(d.kind==='keyboard'&&genericKeyboard(d.name))return <>
+  <strong>{kind} · модель не определена</strong>
+  <small>Windows · {d.name}</small>
+  <small className="hw-model-hint">{!assets?'Нет актуальных данных паспорта.':linked||matches!.length>1?
+   'Проверьте модель и привязку в паспортах периферии.':'Сверьте наклейку и привяжите этот экземпляр в паспорте ниже.'}</small>
+ </>;
+ if(d.kind==='keyboard')return <><strong>{kind} · {d.name}</strong><small>Название устройства из Windows</small></>;
+ return <>{kind} · {d.name}</>;
+}
+export function PeripheralPresencePanel({observation:r,stationId,assets}:{observation:Observation;stationId:string;assets:Asset[]|null}){
+ const p=r.data;
  return <section className="panel hw-panel hw-presence">
   <header className="hw-heading"><h3><Usb size={18} aria-hidden/>Наблюдения Windows</h3>
    {p?.at&&<small>{p.state==='stale'?'Данные устарели · ':''}{date(p.at)}</small>}
   </header>
   {r.error&&<p role="alert">{r.error}</p>}
   {r.loading?<small>Загрузка…</small>:!p||p.state==='unknown'?<small>Ожидаем отчёт службы</small>:<>
-   {r.error||p.state!=='observed'?<small>Ожидаем свежий список устройств</small>:p.devices.length?<DataTable listOnly columns={['Устройство','Экземпляр','Статус PnP']}>
+   {!recentObservation(r)?<small>Ожидаем свежий список устройств</small>:p.devices.length?<DataTable listOnly columns={['Устройство','Экземпляр','Статус PnP']}>
     {p.devices.map(d=><tr key={d.instance}>
-     <td>{kinds[d.kind]||d.kind} · {d.name}</td><td><code>{d.instance.slice(0,12)}</code></td>
+     <td><DeviceName device={d} assets={assets} stationId={stationId}/></td><td><code>{d.instance.slice(0,12)}</code></td>
      <td><span className="monitor-status" data-tone={d.errorCode==null?undefined:d.errorCode===0?'ok':'urgent'}>
       {d.errorCode==null?'Неизвестно':d.errorCode===0?'В норме':'Ошибка '+d.errorCode}
      </span></td>
