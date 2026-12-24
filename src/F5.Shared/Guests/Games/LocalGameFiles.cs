@@ -4,13 +4,17 @@ using System.Runtime.InteropServices;
 namespace F5.Shared;
 
 // File-layout evidence only. Discovery never grants permission to run these files.
+/// <summary>Обнаруживает локальные файлы GTA 6 и VODKA по известной структуре каталогов без запуска программ.</summary>
 public static class LocalGameFiles {
+    /// <summary>Пути к лаунчеру, ядру и обнаруженному исполняемому файлу игры.</summary>
     public sealed record Installation(string Launcher,string Engine,string? Game);
     [StructLayout(LayoutKind.Sequential)]
     struct FileStandardInfo { public long Allocated,Length; public uint Links; public byte DeletePending,Directory; }
     [DllImport("kernel32.dll",ExactSpelling=true)]
     static extern bool GetFileInformationByHandleEx(SafeFileHandle file,int kind,out FileStandardInfo info,uint size);
+    /// <summary>Определяет ошибки доступа, при которых следует пропустить проверяемый путь.</summary>
     static bool Inaccessible(Exception e)=>e is IOException or UnauthorizedAccessException or System.Security.SecurityException;
+    /// <summary>Проверяет тип объекта и исключает ссылки. На Windows дополнительно проверяет число ссылок и состояние удаления файла.</summary>
     static bool Ordinary(string path,bool directory){
         try{
             var attrs=File.GetAttributes(path);
@@ -23,6 +27,7 @@ public static class LocalGameFiles {
                 info is {Links:1,Length:>0,Directory:0,DeletePending:0};
         }catch(Exception e) when(Inaccessible(e)){return false;}
     }
+    /// <summary>Ищет пару файлов лаунчера и ядра в отдельной или встроенной установке.</summary>
     static Installation? Probe(string root,bool standalone=false){
         if(!Ordinary(root,true))return null;
         var dir=root;
@@ -40,7 +45,9 @@ public static class LocalGameFiles {
     }
     // A deployed club layout has one sibling game next to a standalone client.
     // Bind only the exact relative name, never search elsewhere for a matching EXE.
+    /// <summary>Имя соседнего каталога игры для отдельной установки лаунчера в клубе.</summary>
     public const string SiblingGame="GTA.6.Recomp-InsaneRamZes";
+    /// <summary>Обходит известные каталоги и не более одного уровня вложенных изданий игры.</summary>
     static IEnumerable<Installation> Scan(string folder){
         if(!Ordinary(folder,true))yield break;
         if(Probe(Path.Combine(folder,"Vodka"),true) is {} standalone){
@@ -62,6 +69,7 @@ public static class LocalGameFiles {
                 if(DesktopContentRules.Segment(Path.GetFileName(path))&&Probe(path) is {} item)yield return item;
         }
     }
+    /// <summary>Возвращает установки на фиксированных дисках C и D в Windows, исключая дубликаты по пути лаунчера.</summary>
     public static Installation[] Find(){
         if(!OperatingSystem.IsWindows())return [];
         var found=new List<Installation>();
@@ -74,6 +82,7 @@ public static class LocalGameFiles {
         }
         return found.DistinctBy(x=>x.Launcher,StringComparer.OrdinalIgnoreCase).ToArray();
     }
+    /// <summary>Проверяет распознавание установок на временной структуре каталогов.</summary>
     public static void SelfTest(){
         var temp=Directory.CreateTempSubdirectory("F5-local-games-");
         try{

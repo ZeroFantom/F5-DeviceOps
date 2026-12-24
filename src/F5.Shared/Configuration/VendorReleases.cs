@@ -9,8 +9,10 @@ public static class VendorReleases {
     public const string GHubNotes="https://marketplace.logi.com/releasenotes/ghub/en";
     public const string GHubInstaller="https://download01.logi.com/web/ftp/pub/techsupport/gaming/lghub_installer.exe";
     public const string NvidiaPage="https://www.nvidia.com/en-us/software/nvidia-app/";
+    /// <summary>Версия программы и адрес установщика, полученные из каталога издателя.</summary>
     public record Release(Version Version,Uri Installer);
     static readonly TimeSpan Limit=TimeSpan.FromSeconds(2);
+    /// <summary>Извлекает сведения о выпуске Logitech из страницы поддержки.</summary>
     public static Release? Logitech(string html){
         var plain=WebUtility.HtmlDecode(Regex.Replace(html,@"<[^>]+>"," ",RegexOptions.None,Limit));
         var versions=new HashSet<Version>();
@@ -27,6 +29,7 @@ public static class VendorReleases {
         // Windows/macOS build numbers are adjacent in release notes. The lower one is a minimum.
         return versions.Count==1?new(versions.Single(),new(GHubInstaller)):null;
     }
+    /// <summary>Извлекает сведения о выпуске NVIDIA из ответа издателя.</summary>
     public static Release? Nvidia(string html){
         var items=new HashSet<Release>();
         foreach(Match match in Regex.Matches(WebUtility.HtmlDecode(html),

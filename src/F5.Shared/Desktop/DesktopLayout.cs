@@ -1,47 +1,69 @@
 using System.Text.Json.Serialization;
 namespace F5.Shared;
 
+/// <summary>Позиция объекта в сетке с исходной целью ярлыка, значком и изменениями редактора.</summary>
 public record DesktopIcon(string Key,int X,int Y,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]string? OriginalTarget=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]byte[]? OriginalIconPng=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]string? Target=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]byte[]? IconPng=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]bool? UseTargetIcon=null){
+    /// <summary>Показывает, переопределены ли цель ярлыка или источник значка.</summary>
     [JsonIgnore]public bool Customized=>Target!=null||IconPng!=null||UseTargetIcon==true;
 }
+/// <summary>Размеры рабочего стола, шаг размещения, объекты сетки и доступные программы.</summary>
 public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]DesktopProgram[]? Programs=null);
+/// <summary>Снимок эталонной станции с сеткой, описаниями ярлыков, фонами и ссылкой на архив папок.</summary>
 public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null,DesktopRename[]? Renames=null,bool HasDesktop=false,bool HasLock=false,bool? IncompleteGrid=null,DesktopFolderArchive? Archive=null){
+    /// <summary>Разрешает синхронизацию при наличии подтверждённо полной непустой сетки и описаний ярлыков.</summary>
     [JsonIgnore]public bool CanSync=>IncompleteGrid==false&&Content!=null&&Grid.Icons.Length>0;
 }
+/// <summary>Задание рабочего стола со сроком действия и данными для выбранной операции.</summary>
 public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null,DesktopRename[]? Renames=null,DesktopBackground? Background=null,string? CaptureBackgrounds=null,bool IncludeFolders=false,DesktopFolderArchive? Archive=null);
+/// <summary>Соответствие предыдущего и нового имени ярлыка.</summary>
 public record DesktopRename(string From,string To);
+/// <summary>Правка позиции, имени, цели и оформления одного значка в эталоне.</summary>
 public record DesktopEditIcon(string Key,int X,int Y,string? NewKey=null,string? Target=null,byte[]? IconPng=null,bool? UseTargetIcon=null);
+/// <summary>Пакет правок для конкретной версии эталона с идентификатором исходной станции и временем снимка.</summary>
 public record DesktopEditRequest(string SourceId,DateTimeOffset CapturedAt,DesktopEditIcon[] Icons,DesktopIcon[]? Folders=null);
+/// <summary>Итог задания на станции с возможными данными снятого эталона.</summary>
 public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null,byte[]? Preview=null,DesktopBackdrops? Backdrops=null,bool? IncompleteGrid=null,DesktopFolderArchive? Archive=null);
+/// <summary>Параметры снятия эталона или обновления его метаданных на исходной станции.</summary>
 public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false,bool RefreshMetadata=false,DateTimeOffset? CapturedAt=null,string? CaptureBackgrounds=null,bool IncludeFolders=false);
+/// <summary>Выбранные станции и режим применения эталона с возможностью исключить отдельные значки.</summary>
 public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false,string[]? ExcludeIcons=null,DateTimeOffset? CapturedAt=null,bool ApplySource=false,bool Exact=false);
+/// <summary>Запрос на восстановление ярлыков с выбором режима карантина для отсутствующих целей.</summary>
 public record DesktopRepairRequest(string[] AgentIds,bool Confirm,bool QuarantineMissing=true){
+    /// <summary>Выбирает вид задания восстановления в зависимости от разрешения на карантин.</summary>
     public string TaskKind()=>QuarantineMissing?"repair":"repair-only";
 }
+/// <summary>Состояние задания, его сроки и краткий итог для отображения в веб-панели.</summary>
 public record DesktopTaskView(string Id,string AgentId,string Kind,string State,string? Summary,DateTimeOffset ExpiresAt,DateTimeOffset CreatedAt);
+/// <summary>Представление доступных эталонов и истории заданий рабочего стола.</summary>
 public record DesktopDashboard(DesktopLayoutProfile[] Profiles,DesktopTaskView[] Tasks);
+/// <summary>Проверяет и редактирует эталон, рассчитывает размещение и сверяет результат на целевой станции.</summary>
 public static class DesktopLayout {
+    /// <summary>Проверяет длину ключа объекта и отсутствие управляющих символов.</summary>
     public static bool ValidKey(string? k)=>k is {Length:>0 and <=240}&&!k.Any(char.IsControl);
+    /// <summary>Проверяет размеры и шаг сетки, границы координат и уникальность имён без учёта регистра.</summary>
     public static bool Valid(DesktopGrid? g)=>g!=null&&g.Width is >=100 and <=32768&&g.Height is >=100 and <=32768&&g.StepX is >=16 and <=1024&&g.StepY is >=16 and <=1024&&g.Icons is {Length:<=500}&&g.Icons.All(i=>i!=null&&ValidKey(i.Key)&&i.X>=0&&i.Y>=0&&i.X<g.Width&&i.Y<g.Height)&&g.Icons.Select(i=>i.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count()==g.Icons.Length;
     static readonly StringComparer Names=StringComparer.OrdinalIgnoreCase;
     static bool ValidPrograms(DesktopProgram[]? programs)=>programs==null||programs.Length<=500&&
         programs.All(DesktopAppearance.ValidProgram)&&programs.Select(p=>p.Target).Distinct(Names).Count()==programs.Length;
+    /// <summary>Проверяет формат ярлыков, программ, целей и ограничение на общий объём значков.</summary>
     public static bool ShortcutsOnly(DesktopGrid? grid)=>Valid(grid)&&ValidPrograms(grid!.Programs)&&grid.Icons.All(i=>Shortcut(i.Key)&&
         (i.OriginalTarget==null||DesktopAppearance.ValidTarget(i.Key,i.OriginalTarget))&&
         (i.Target==null||DesktopAppearance.ValidTarget(i.Key,i.Target))&&
         (i.OriginalIconPng==null||DesktopAppearance.ValidIcon(i.OriginalIconPng))&&
         (i.IconPng==null||i.UseTargetIcon!=true&&DesktopAppearance.ValidIcon(i.IconPng)))&&
         grid.Icons.Sum(i=>(long)(i.IconPng?.Length??0)+(i.OriginalIconPng?.Length??0))<=2*1024*1024;
+    /// <summary>Распознаёт допустимое имя ярлыка .lnk или .url без компонентов пути.</summary>
     public static bool Shortcut(string? key)=>DesktopContentRules.Segment(key)&&!string.IsNullOrWhiteSpace(Path.GetFileNameWithoutExtension(key))&&
         (key!.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)||key.EndsWith(".url",StringComparison.OrdinalIgnoreCase));
     // Profiles created by earlier versions may carry screenshots, document
     // bytes and nested folders. Do not retain them, even as disabled entries.
+    /// <summary>Удаляет устаревшие снимки и неподдерживаемые записи из старого эталона. Возвращает null для пустого профиля без фонов.</summary>
     public static DesktopLayoutProfile? Migrate(DesktopLayoutProfile profile){
         if(!Valid(profile.Grid))throw new InvalidDataException("Invalid desktop profile");
         var entries=profile.Content?.Entries??[];
@@ -63,6 +85,7 @@ public static class DesktopLayout {
     }
     // Merge only the captured metadata. Positions, names and manual overrides belong to the editor.
     // A renamed shortcut may still have its original name on the source until rollout.
+    /// <summary>Обновляет исходные цели и значки совпавших ярлыков, сохраняя ручные правки и координаты.</summary>
     public static DesktopLayoutProfile Refresh(DesktopLayoutProfile saved,DesktopGrid fresh,DesktopContent content){
         if(!ShortcutsOnly(fresh)||!DesktopContentRules.Valid(content))throw new InvalidDataException();
         var aliases=(saved.Renames??[]).ToDictionary(a=>a.From,a=>a.To,Names);
@@ -82,6 +105,7 @@ public static class DesktopLayout {
         if(!ShortcutsOnly(grid)||!DesktopContentRules.Valid(updated))throw new InvalidDataException();
         return saved with{Grid=grid,Content=updated,ContentCount=entries.Count,CapturedAt=DateTimeOffset.UtcNow};
     }
+    /// <summary>Проверяет уникальность предыдущих имён, сохранение расширений и наличие целей переименования в сетке.</summary>
     public static bool ValidRenames(DesktopGrid grid,DesktopRename[]? renames){
         if(renames==null)return true;
         if(renames.Length>1000)return false;
@@ -90,6 +114,7 @@ public static class DesktopLayout {
         return renames.All(r=>r!=null&&Shortcut(r.From)&&Shortcut(r.To)&&Names.Equals(Path.GetExtension(r.From),Path.GetExtension(r.To))&&
             previous.Add(r.From)&&current.Contains(r.To)&&!current.Contains(r.From));
     }
+    /// <summary>Применяет полный набор правок эталона и отклоняет конфликты ключей или позиций.</summary>
     public static DesktopLayoutProfile Edit(DesktopLayoutProfile p,DesktopEditIcon[] changes){
         if(changes==null||changes.Length!=p.Grid.Icons.Length||changes.Any(x=>x==null||!ValidKey(x.Key))||
             changes.Select(x=>x.Key).Distinct(Names).Count()!=changes.Length)throw new InvalidDataException("Проверьте список значков.");
@@ -117,6 +142,7 @@ public static class DesktopLayout {
     }
     // Run once, when a new reference is captured. Never normalize editor input,
     // metadata refreshes or the destination's observed coordinates.
+    /// <summary>Выравнивает малые отклонения строк и столбцов при снятии эталона и возвращает число перемещённых объектов.</summary>
     public static DesktopLayoutProfile AlignCapture(DesktopLayoutProfile saved,out int adjusted){
         var grid=saved.Grid;
         var all=grid.Icons.Concat(saved.Archive?.Folders??[]).ToArray();
@@ -156,7 +182,9 @@ public static class DesktopLayout {
     // Explorer allows hand-placed groups with independent offsets inside a cell.
     // Preserve those offsets. Only snap to a free cell if a smaller display or an
     // unrelated item would otherwise cause a collision.
+    /// <summary>Префикс внутреннего ключа папки при совместном размещении с ярлыками.</summary>
     public const string FolderPrefix="@/";
+    /// <summary>Рассчитывает позиции совпавших объектов с учётом геометрии целевого экрана и занятых ячеек.</summary>
     public static DesktopIcon[] Plan(DesktopGrid source,DesktopGrid target,bool exact=false,DesktopIcon[]? folders=null){
         if(!Valid(source)||!Valid(target))throw new InvalidDataException("Invalid desktop grid");
         if(exact&&!ShortcutsOnly(source))throw new InvalidDataException();
@@ -218,14 +246,17 @@ public static class DesktopLayout {
         }
         return result.ToArray();
     }
+    /// <summary>Сравнивает размеры экранов и шаги размещения по обеим осям.</summary>
     public static bool SameGeometry(DesktopGrid a,DesktopGrid b)=>
         (a.Width,a.Height,a.StepX,a.StepY)==(b.Width,b.Height,b.StepX,b.StepY);
+    /// <summary>Сверяет координаты ожидаемых значков и в точном режиме дополнительно проверяет количество ярлыков.</summary>
     public static bool Verified(DesktopGrid expected,DesktopGrid actual,bool exact){
         if(!Valid(expected)||!Valid(actual)||!SameGeometry(expected,actual)||expected.Icons.Length==0)return false;
         var observed=actual.Icons.ToDictionary(i=>i.Key,Names);
         if(exact&&actual.Icons.Count(i=>Shortcut(i.Key))!=expected.Icons.Count(i=>Shortcut(i.Key)))return false;
         return expected.Icons.All(i=>observed.TryGetValue(i.Key,out var after)&&i.X==after.X&&i.Y==after.Y);
     }
+    /// <summary>Проверяет перенос сетки, редактирование, миграцию и обработку конфликтующих координат.</summary>
     public static void SelfTest(){
         var s=new DesktopGrid(1920,1040,80,80,[new("A",0,0),new("B",1760,880),new("C",80,0),new("Missing",160,0)]);
         var t=new DesktopGrid(1280,680,100,100,[new("A",0,0),new("B",0,100),new("C",0,200),new("Extra",0,0)]);

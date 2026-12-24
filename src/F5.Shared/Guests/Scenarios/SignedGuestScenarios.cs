@@ -8,14 +8,19 @@ using System.Text.RegularExpressions;
 namespace F5.Shared;
 
 // Guest navigation only. No package installers, filesystem paths, commands or arbitrary selectors.
+/// <summary>Определяет формат линейных гостевых сценариев и проверку их происхождения.</summary>
 public static class SignedGuestScenarios {
     public const int Schema=1, MaxBytes=16*1024;
+    /// <summary>Одно разрешённое действие в диалоге из каталога.</summary>
     public sealed record Step(string Kind,string Name);
+    /// <summary>Неподписанная последовательность шагов для проверки редактором.</summary>
     public sealed record Draft(int Schema,string Id,string Name,string Dialog,DateTimeOffset IssuedAt,DateTimeOffset ExpiresAt,Step[] Steps);
+    /// <summary>Пакет шагов с подписью издателя.</summary>
     public sealed record Envelope(Draft Scenario,string KeyId,string Signature);
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){PropertyNameCaseInsensitive=false,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,MaxDepth=12};
     static readonly Regex IdPattern=new(@"\A[a-z0-9][a-z0-9-]{2,47}\z",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     static bool NameValid(string? name)=>name is {Length:>=1 and <=80}&&name.Trim()==name&&!name.Any(c=>char.IsControl(c)||char.IsSurrogate(c)||char.GetUnicodeCategory(c)==UnicodeCategory.Format);
+    /// <summary>Проверяет структуру сценария, допустимые диалоги и параметры шагов.</summary>
     public static bool Valid(Draft? scenario){
         if(scenario==null||scenario.Schema!=Schema||scenario.Id==null||!IdPattern.IsMatch(scenario.Id)||!NameValid(scenario.Name)||GuestScenarioCatalog.Find(scenario.Dialog)==null||scenario.IssuedAt==default||scenario.ExpiresAt<=scenario.IssuedAt||scenario.ExpiresAt-scenario.IssuedAt>TimeSpan.FromDays(90)||scenario.Steps is not {Length:>=1 and <=GuestScenarioCatalog.MaxSteps})return false;
         var seen=new HashSet<string>(StringComparer.Ordinal);
@@ -38,12 +43,14 @@ public static class SignedGuestScenarios {
         return buffer.ToArray();
     }
     static Draft Copy(Draft s)=>s with{Steps=s.Steps.ToArray()};
+    /// <summary>Подписывает подготовленную последовательность действий.</summary>
     public static Envelope Sign(Draft scenario,RSA privateKey,DateTimeOffset now){
         if(!Valid(scenario)||!Fresh(scenario,now))throw new InvalidDataException("Invalid guest scenario or validity period");
         var copy=Copy(scenario);var id=ReleaseTrust.Fingerprint(privateKey.ToXmlString(false));
         return new(copy,id,Convert.ToBase64String(privateKey.SignData(Canonical(copy,id),HashAlgorithmName.SHA256,RSASignaturePadding.Pss)));
     }
     // Only the independently provisioned public key is trusted; keyId is never a trust anchor.
+    /// <summary>Проверяет доверие к подписи и допустимость сценария перед выполнением.</summary>
     public static bool Verify(Envelope? envelope,string trustedPublicKey,DateTimeOffset now){
         try{
             if(envelope==null||!Valid(envelope.Scenario)||!Fresh(envelope.Scenario,now)||envelope.KeyId is not {Length:64}||envelope.Signature is not {Length:>=512 and <=684})return false;
@@ -62,9 +69,13 @@ public static class SignedGuestScenarios {
         using var doc=JsonDocument.Parse(bytes,new JsonDocumentOptions{MaxDepth=12});Unique(doc.RootElement);
         return JsonSerializer.Deserialize<T>(bytes,Json)??throw new InvalidDataException("Empty scenario");
     }
+    /// <summary>Разбирает входные данные редактора как неподписанный сценарий.</summary>
     public static Draft ReadDraft(byte[] bytes){var draft=Read<Draft>(bytes);if(!Valid(draft))throw new InvalidDataException("Invalid guest scenario");return draft;}
+    /// <summary>Разбирает пакет сценария до проверки подписи.</summary>
     public static Envelope ReadEnvelope(byte[] bytes)=>Read<Envelope>(bytes);
+    /// <summary>Сериализует сценарий для передачи или сохранения.</summary>
     public static byte[] Write(Envelope envelope)=>JsonSerializer.SerializeToUtf8Bytes(envelope,Json);
+    /// <summary>Проверяет обработку подписанных сценариев, включая изменённые данные.</summary>
     public static void SelfTest(){
         var now=DateTimeOffset.UtcNow;
         using var rsa=RSA.Create(3072);using var other=RSA.Create(3072);var pub=rsa.ToXmlString(false);

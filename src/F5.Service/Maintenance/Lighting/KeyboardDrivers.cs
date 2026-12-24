@@ -7,8 +7,10 @@ using Microsoft.Win32;
 
 // WUA accepts an automation callback with DISPID 0. Poll the job on the worker
 // thread so no progress event or device data ever crosses the COM callback.
+/// <summary>Принимает уведомления Windows Update через стандартный интерфейс COM.</summary>
 [ComVisible(true),ClassInterface(ClassInterfaceType.AutoDispatch)]
 public sealed class KeyboardUpdateCallback {
+    /// <summary>Завершает COM-вызов без чтения данных устройства. Состояние опрашивает рабочий поток.</summary>
     [DispId(0)] public void Invoke(object job,object args){}
 }
 

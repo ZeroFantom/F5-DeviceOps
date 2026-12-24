@@ -1,6 +1,7 @@
 namespace F5.Shared;
 /// <summary>Read-only observation of local Updater files, not proof of an executing task.</summary>
 public sealed record UpdaterObservation(string? Version,string State,string? Target=null){
+    /// <summary>Проверяет корректность полученных сведений о состоянии обновляющего компонента.</summary>
     public static bool Valid(UpdaterObservation? v){
         if(v==null||v.Version!=null&&!ReleaseVersion.UpdateCompatible(v.Version)||v.Target!=null&&!ReleaseVersion.UpdateCompatible(v.Target))return false;
         bool newer=v.Version!=null&&v.Target!=null&&System.Version.Parse(v.Target)>System.Version.Parse(v.Version);
@@ -13,6 +14,7 @@ public sealed record UpdaterObservation(string? Version,string State,string? Tar
             _=>false
         };
     }
+    /// <summary>Проверяет допустимые и противоречивые сведения об установленной версии.</summary>
     public static void SelfTest(){
         if(!Valid(new("1.1.3","staged","1.1.4"))||!Valid(new("1.1.4","completed","1.1.4"))||
            !Valid(new("1.1.3","rolled-back","1.1.4"))||!Valid(new(null,"recovery-required"))||

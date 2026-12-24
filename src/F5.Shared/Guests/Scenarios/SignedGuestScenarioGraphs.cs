@@ -5,7 +5,9 @@ using System.Text.Json;
 namespace F5.Shared;
 
 // Signed v2 graph envelope. Separate domain and shape from v1, not accepted by its library.
+/// <summary>Сериализация и проверка подписанных графов гостевых сценариев.</summary>
 public static class SignedGuestScenarioGraphs {
+    /// <summary>Подписанный граф со сведениями, необходимыми для проверки его происхождения.</summary>
     public sealed record Envelope(GuestScenarioGraph.Draft Graph,DateTimeOffset IssuedAt,DateTimeOffset ExpiresAt,string KeyId,string Signature);
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static bool Fresh(DateTimeOffset issued,DateTimeOffset expires,DateTimeOffset now)=>issued!=default&&issued<=now.AddMinutes(2)&&expires>now&&expires>issued&&expires-issued<=TimeSpan.FromDays(90);
@@ -28,17 +30,21 @@ public static class SignedGuestScenarioGraphs {
         }
         return buffer.ToArray();
     }
+    /// <summary>Читает неподписанный граф для редактирования.</summary>
     public static GuestScenarioGraph.Draft ReadDraft(byte[] bytes){
         var graph=GuestScenarioGraph.Read<GuestScenarioGraph.Draft>(bytes);
         if(!GuestScenarioGraph.Validate(graph).Valid)throw new InvalidDataException("Invalid graph");
         return graph;
     }
+    /// <summary>Разбирает подписанный пакет до проверки доверия.</summary>
     public static Envelope ReadEnvelope(byte[] bytes)=>GuestScenarioGraph.Read<Envelope>(bytes);
+    /// <summary>Формирует представление пакета для хранения или передачи.</summary>
     public static byte[] Write(Envelope e){
         var bytes=JsonSerializer.SerializeToUtf8Bytes(e,Json);
         if(bytes.Length>GuestScenarioGraph.MaxBytes)throw new InvalidDataException("Signed graph exceeds size limit");
         return bytes;
     }
+    /// <summary>Подписывает проверенный граф ключом издателя сценариев.</summary>
     public static Envelope Sign(GuestScenarioGraph.Draft graph,RSA key,DateTimeOffset now,int days){
         if(days is <1 or >90||!GuestScenarioGraph.Validate(graph).Valid)throw new InvalidDataException("Invalid graph or validity period");
         var copy=graph with{Nodes=graph.Nodes.ToArray()};
@@ -47,6 +53,7 @@ public static class SignedGuestScenarioGraphs {
         var signed=envelope with{Signature=Convert.ToBase64String(key.SignData(Canonical(envelope),HashAlgorithmName.SHA256,RSASignaturePadding.Pss))};
         Write(signed);return signed;
     }
+    /// <summary>Проверяет подпись и ограничения сценария перед использованием графа.</summary>
     public static bool Verify(Envelope? e,string trustedKey,DateTimeOffset now){
         try{
             if(e==null||!GuestScenarioGraph.Validate(e.Graph).Valid||!Fresh(e.IssuedAt,e.ExpiresAt,now)||e.KeyId is not {Length:64}||e.Signature is not {Length:>=512 and <=684})return false;
@@ -56,6 +63,7 @@ public static class SignedGuestScenarioGraphs {
             return bytes.Length==rsa.KeySize/8&&rsa.VerifyData(Canonical(e),bytes,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);
         }catch(Exception ex) when(ex is CryptographicException or FormatException or ArgumentException or IOException or InvalidDataException or System.Xml.XmlException){return false;}
     }
+    /// <summary>Проверяет обработку подписанного пакета и отказ при нарушении целостности.</summary>
     public static void SelfTest(){
         var now=DateTimeOffset.UtcNow;
         using var rsa=RSA.Create(3072);using var wrong=RSA.Create(3072);var pub=rsa.ToXmlString(false);

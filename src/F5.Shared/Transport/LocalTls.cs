@@ -3,10 +3,13 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 namespace F5.Shared;
-/// <summary>Trust only the server certificate supplied by the administrator's F5 enrollment.</summary>
+/// <summary>Проверяет TLS-сертификат сервера с учётом отпечатка, полученного при регистрации станции.</summary>
 public static class LocalTls {
+    /// <summary>Проверяет формат необязательного отпечатка сертификата SHA-256.</summary>
     public static bool ValidPin(string? pin)=>pin==null||pin is {Length:64}&&pin.All(Uri.IsHexDigit);
+    /// <summary>Возвращает отпечаток сертификата SHA-256 в шестнадцатеричной записи.</summary>
     public static string Pin(X509Certificate2 cert)=>cert.GetCertHashString(HashAlgorithmName.SHA256);
+    /// <summary>Проверяет системное доверие либо совпадение заданного отпечатка, срока действия и имени узла.</summary>
     public static bool Verify(X509Certificate2? cert,SslPolicyErrors errors,string? pin){
         if(pin==null)return errors==SslPolicyErrors.None;
         if(!ValidPin(pin)||cert==null||(errors&~SslPolicyErrors.RemoteCertificateChainErrors)!=0)return false;
@@ -14,7 +17,7 @@ public static class LocalTls {
         if(now<cert.NotBefore.ToUniversalTime()||now>cert.NotAfter.ToUniversalTime())return false;
         return CryptographicOperations.FixedTimeEquals(Convert.FromHexString(pin),cert.GetCertHash(HashAlgorithmName.SHA256));
     }
-    /// <summary>Recognizes only the dedicated, self-issued F5 LAN certificate profile.</summary>
+    /// <summary>Распознаёт профиль автоматически выпущенного сертификата F5 для локальной сети.</summary>
     public static bool IsAutomaticLanCertificate(X509Certificate2 cert){
         if(!cert.SubjectName.RawData.AsSpan().SequenceEqual(cert.IssuerName.RawData)||
             !System.Text.RegularExpressions.Regex.IsMatch(cert.Subject,@"\ACN=F5 DeviceOps [0-9A-F]{24}\z"))return false;
@@ -26,9 +29,9 @@ public static class LocalTls {
     }
 
     /// <summary>
-    /// An exact, previously enrolled F5 LAN certificate identifies the server even after DHCP changes its private IP.
-    /// No new pin, public IP, DNS hostname, missing certificate or expired certificate is trusted by this exception.
-    /// Normal TLS and ordinary pinned certificates keep strict hostname validation.
+    /// Разрешает смену частного IP после обновления DHCP, если сервер предъявил уже зарегистрированный LAN-сертификат F5.
+    /// Исключение неприменимо к новому отпечатку, публичному адресу, DNS-имени, отсутствующему или просроченному сертификату.
+    /// В остальных случаях совпадение имени узла обязательно.
     /// </summary>
     public static bool VerifyForOrigin(X509Certificate2? cert,SslPolicyErrors errors,string? pin,Uri origin){
         if(Verify(cert,errors,pin))return true;
@@ -39,6 +42,7 @@ public static class LocalTls {
         // Exact SHA-256 certificate pin and lifetime checks still apply. TLS proves possession of its private key.
         return Verify(cert,errors&~SslPolicyErrors.RemoteCertificateNameMismatch,pin);
     }
+    /// <summary>Настраивает HTTP-клиент без перенаправлений и связывает проверку отпечатка с исходным адресом сервера.</summary>
     public static HttpClientHandler Handler(Uri origin,string? pin){
         if(!ValidPin(pin)||pin!=null&&origin.Scheme!="https")throw new InvalidDataException("Invalid F5 TLS trust");
         var handler=new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false,UseProxy=pin==null};
@@ -46,6 +50,7 @@ public static class LocalTls {
             request.RequestUri is {} u&&u.GetLeftPart(UriPartial.Authority).Equals(origin.GetLeftPart(UriPartial.Authority),StringComparison.OrdinalIgnoreCase)&&VerifyForOrigin(cert,errors,pin,origin);
         return handler;
     }
+    /// <summary>Проверяет правила доверия сертификатам на примерах совпадения и смены адреса сервера.</summary>
     public static void SelfTest(){
         using var a=RSA.Create(2048);using var b=RSA.Create(2048);
         using var ca=new CertificateRequest("CN=F5 test",a,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),DateTimeOffset.UtcNow.AddDays(1));

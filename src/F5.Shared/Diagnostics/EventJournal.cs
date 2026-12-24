@@ -1,10 +1,15 @@
 using System.Text.Json;
 using System.Net.Http;
 namespace F5.Shared;
+/// <summary>Событие станции с постоянным идентификатором для повторной доставки и необязательной привязкой к заданию.</summary>
 public record ClientEvent(string Id,DateTimeOffset At,string Code,string? JobId=null);
+/// <summary>Пакет событий станции, передаваемый серверу за один запрос.</summary>
 public record EventBatch(ClientEvent[] Events);
+/// <summary>Список разрешённых кодов событий локального журнала станции.</summary>
 public static class EventCodes {
+    /// <summary>Код события о неудачной попытке настройки подсветки мыши.</summary>
     public const string MouseLightingFailed="rgb-mouse-failed";
+    /// <summary>Проверяет, разрешено ли записывать и передавать указанный код события.</summary>
     public static bool Valid(string? code)=>code is "started" or "connected" or "disconnected" or "job-started" or "job-completed" or "job-failed" or "job-declined" or "job-cancelled" or "inventory-failed" or "inventory-completed" or "hardware-failed" or "ssh-repair-policy" or "ssh-repair-account" or "ssh-repair-conflict" or "ssh-repair-failed" or "ssh-repair-completed" or
         "ssh-repair-external" or "ssh-repair-stopped" or "ssh-repair-rollback" or "ssh-repair-rollback-failed" or "ssh-repair-unlisted" or "ssh-repair-capability" or "ssh-repair-restart" or "ssh-repair-download" or "ssh-repair-verification" or "ssh-repair-msi" or "ssh-repair-service" or "ssh-repair-config" or "ssh-repair-timeout" or "ssh-repair-evidence" or
         "chrome-driver-ready" or "chrome-driver-failed" or "rgb-sdk-failed" or "rgb-sdk-reboot" or

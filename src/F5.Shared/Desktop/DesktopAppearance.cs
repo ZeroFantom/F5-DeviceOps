@@ -2,14 +2,19 @@ using System.Buffers.Binary;
 using System.Text.RegularExpressions;
 
 namespace F5.Shared;
+/// <summary>Изображение JPEG и место его применения в настройках персонализации Windows.</summary>
 public sealed record DesktopBackground(string Target,byte[] Jpeg);
 // Only explicitly requested Windows personalization images, never a screen capture.
+/// <summary>Фон рабочего стола и экрана блокировки, запрошенный при сохранении эталона.</summary>
 public sealed record DesktopBackdrops(byte[]? Desktop,byte[]? Lock){
+    /// <summary>Предельный размер одного изображения при получении фона со станции, в байтах.</summary>
     public const int MaxBytes=1280*1024;
+    /// <summary>Проверяет, что получен хотя бы один допустимый JPEG и все переданные изображения были запрошены.</summary>
     public bool ValidFor(string? selection)=>selection is "desktop" or "lock" or "both" &&
         (Desktop!=null||Lock!=null)&&
         (Desktop==null||selection!="lock"&&Desktop.Length<=MaxBytes&&DesktopAppearance.ValidBackground(new("desktop",Desktop)))&&
         (Lock==null||selection!="desktop"&&Lock.Length<=MaxBytes&&DesktopAppearance.ValidBackground(new("lock",Lock)));
+    /// <summary>Возвращает полный набор выбранных изображений либо null, если хотя бы одного из них нет.</summary>
     public DesktopBackground[]? Select(string selection)=>selection switch{
         "desktop" when Desktop!=null=>[new("desktop",Desktop)],
         "lock" when Lock!=null=>[new("lock",Lock)],
@@ -17,8 +22,11 @@ public sealed record DesktopBackdrops(byte[]? Desktop,byte[]? Lock){
         _=>null
     };
 }
+/// <summary>Отображаемое имя программы и путь к исполняемому файлу для создания ярлыка.</summary>
 public sealed record DesktopProgram(string Name,string Target);
+/// <summary>Проверяет цели ярлыков, значки и изображения для переноса оформления между станциями.</summary>
 public static class DesktopAppearance {
+    /// <summary>Известные каталоги программ и игр, допустимые в начале пути к приложению.</summary>
     public static IReadOnlyList<string> ProgramRoots {get;}=Array.AsReadOnly(new[]{
         "Program Files","Program Files (x86)","Game","Games","Игры","Steam","SteamLibrary","Epic Games","Battle.net",
         "Riot Games","Electronic Arts","Ubisoft","GOG Galaxy","TLauncher","Launchers","Лаунчеры","Programs","Программы",
@@ -31,10 +39,12 @@ public static class DesktopAppearance {
     };
     static bool DisplaySafe(string s)=>s.Length>0&&s==s.Trim()&&!s.Any(c=>char.IsControl(c)||
         char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format);
+    /// <summary>Проверяет читаемость названия программы и допустимость пути для ярлыка Windows.</summary>
     public static bool ValidProgram(DesktopProgram? entry)=>entry is {Name.Length:<=120}&&DisplaySafe(entry.Name)&&
         ValidTarget("app.lnk",entry.Target);
     // Match canonical Windows paths on a Linux or Windows server alike. The Agent
     // also checks the physical drive, target and every parent before writing.
+    /// <summary>Для .url допускает запуск игры Steam, а для .lnk проверяет локальный путь к EXE без аргументов.</summary>
     public static bool ValidTarget(string key,string? path){
         if(path is not {Length:>0 and <=260})return false;
         if(key.EndsWith(".url",StringComparison.OrdinalIgnoreCase))
@@ -50,6 +60,7 @@ public static class DesktopAppearance {
                 !s.StartsWith('$')&&!s.StartsWith('.')&&!Regex.IsMatch(s,@"~[0-9]+(?:\.|$)"));
     }
 
+    /// <summary>Проверяет размер и структуру блоков PNG, ограничивая стороны значка 128 пикселями.</summary>
     public static bool ValidIcon(byte[]? bytes){
         if(bytes is not {Length:>=57 and <=65536})return false;
         var p=bytes.AsSpan();
@@ -71,6 +82,7 @@ public static class DesktopAppearance {
 
     // Bounded JPEGs from the editor or the station. Full decoding and re-encoding happen
     // on the target before the image is passed to the shell.
+    /// <summary>Проверяет назначение, объём и заголовки кадра JPEG до декодирования на целевой станции.</summary>
     public static bool ValidBackground(DesktopBackground? bg){
         if(bg is not {Target:"desktop" or "lock" or "both",Jpeg:{Length:>=32 and <=3145728}})return false;
         var p=bg.Jpeg.AsSpan();
@@ -92,6 +104,7 @@ public static class DesktopAppearance {
         }
         return false;
     }
+    /// <summary>Проверяет допустимые цели ярлыков и отбраковку небезопасных путей или изображений.</summary>
     public static void SelfTest(){
         if(!ValidTarget("A.lnk",@"D:\Games\Demo\demo.exe")||!ValidTarget("A.url","steam://rungameid/730")||
            !ValidProgram(new("Steam",@"D:\Steam\steam.exe"))||!ValidTarget("A.lnk",@"D:\Клуб\Игры\cs2.exe")||

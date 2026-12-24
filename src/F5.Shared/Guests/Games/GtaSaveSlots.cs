@@ -13,6 +13,7 @@ public sealed partial class GtaSaveSlots : IDisposable {
     Dictionary<string,byte[]>? initial;
     bool disposed;
 
+    /// <summary>Вычисляет каталог активного игрового профиля внутри каталога данных лаунчера.</summary>
     public static string SaveDirectory(string dataDirectory)=>
         Path.Combine(dataDirectory,"7952987A","saves",Profile,Configuration);
 
@@ -43,6 +44,7 @@ public sealed partial class GtaSaveSlots : IDisposable {
     [DllImport("libc")]
     static extern int statx(int dir,string path,int flags,uint mask,out Stat stat);
 
+    /// <summary>Проверяет всю цепочку каталогов на перенаправления и при необходимости создаёт недостающие уровни.</summary>
     static void CheckDirectory(string path,bool create=false){
         var chain=new Stack<string>();
         for(string? p=path;p!=null;p=Path.GetDirectoryName(p))chain.Push(p);
@@ -58,6 +60,7 @@ public sealed partial class GtaSaveSlots : IDisposable {
         }
     }
 
+    /// <summary>Открывает обычный файл после проверки типа и числа ссылок. Для блокировки сеанса запрашивает исключительный доступ.</summary>
     static FileStream OpenRegular(string path,bool exclusive=false){
         try{
             if((File.GetAttributes(path)&(FileAttributes.ReparsePoint|FileAttributes.Directory|FileAttributes.Device))!=0||
@@ -79,12 +82,14 @@ public sealed partial class GtaSaveSlots : IDisposable {
         throw new InvalidDataException();
     }
 
+    /// <summary>Считывает имена элементов каталога с ограничением на их число.</summary>
     static string[] Entries(string folder){
         var items=Directory.EnumerateFileSystemEntries(folder).Take(MaxEntries+1).ToArray();
         if(items.Length>MaxEntries)throw new InvalidDataException();
         return items;
     }
 
+    /// <summary>Собирает каталоги сюжетных слотов, отделяя их от настроек игрока и временных файлов.</summary>
     string[] CurrentSlots(){
         CheckDirectory(live);
         return Entries(live).Where(path=>{
@@ -98,6 +103,7 @@ public sealed partial class GtaSaveSlots : IDisposable {
 
     // Only the newest committed version may leave the station. A torn or suspicious
     // save fails closed instead of silently publishing an older copy to the account.
+    /// <summary>Читает последнюю завершённую версию каждого слота и проверяет целостность набора до передачи за пределы станции.</summary>
     Dictionary<string,byte[]> Capture(bool exact=false){
         var files=new Dictionary<string,byte[]>(StringComparer.Ordinal);
         int budget=MaxExpandedBytes;
@@ -130,9 +136,11 @@ public sealed partial class GtaSaveSlots : IDisposable {
         return files;
     }
 
+    /// <summary>Сравнивает наборы по относительным путям и содержимому всех файлов.</summary>
     static bool Same(Dictionary<string,byte[]> left,Dictionary<string,byte[]> right)=>
         left.Count==right.Count&&left.All(pair=>right.TryGetValue(pair.Key,out var b)&&pair.Value.AsSpan().SequenceEqual(b));
 
+    /// <summary>Проверяет полное совпадение текущих слотов со стартовым набором, чтобы сохранить неизвестный прогресс перед заменой.</summary>
     bool IsBaseline(){
         try{return Same(Capture(true),baseline);}
         catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException){
@@ -140,6 +148,7 @@ public sealed partial class GtaSaveSlots : IDisposable {
         }
     }
 
+    /// <summary>Перемещает подготовленные слоты на место старых и при ошибке пытается отменить перемещения в обратном порядке.</summary>
     void Exchange(string[] old,string previous,string staged,IEnumerable<string> names){
         var moves=new Stack<(string From,string To)>();
         void Move(string source,string parent){
@@ -159,6 +168,7 @@ public sealed partial class GtaSaveSlots : IDisposable {
         }
     }
 
+    /// <summary>Подготавливает файлы в отдельном каталоге и заменяет слоты с сохранением исходного прогресса при первом открытии.</summary>
     void Install(Dictionary<string,byte[]> replacement,bool preparing){
         CheckDirectory(work);
         CheckDirectory(live,true);
@@ -192,22 +202,28 @@ public sealed partial class GtaSaveSlots : IDisposable {
         Install(personal==null?baseline:Read(personal),true);
     }
 
+    /// <summary>Читает текущие данные слотов только для предварительно подготовленного сеанса.</summary>
     Dictionary<string,byte[]> Active(){
         if(initial==null)throw new InvalidOperationException();
         return Capture();
     }
 
+    /// <summary>Возвращает архив текущих слотов подготовленного сеанса без отправки на сервер.</summary>
     public byte[] Snapshot()=>Pack(Active());
+    /// <summary>Сравнивает содержимое слотов с началом текущего сеанса.</summary>
     public bool HasChanges()=>!Same(Active(),initial!);
+    /// <summary>Читает слоты один раз и возвращает архив только при наличии изменений.</summary>
     public byte[]? SnapshotIfChanged(){
         var current=Active();
         return Same(current,initial!)?null:Pack(current);
     }
 
+    /// <summary>Восстанавливает стартовый набор клуба после завершения подготовленного сеанса.</summary>
     public void Reset(){
         if(initial!=null)Install(baseline,false);
     }
 
+    /// <summary>Пытается вернуть клубные сохранения и освобождает блокировку даже при ошибке восстановления.</summary>
     public void Dispose(){
         if(disposed)return;
         try{Reset();}

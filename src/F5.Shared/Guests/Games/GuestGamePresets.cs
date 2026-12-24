@@ -1,10 +1,17 @@
 namespace F5.Shared;
+/// <summary>Параметры локального матча CS2 с картами, правилами раундов и настройками ботов.</summary>
 public sealed record Cs2Preset(string Mode,string[] Maps,int Rounds,int Money,int Armor,int Bots,bool Restart,bool Rotate);
+/// <summary>Настройки нового мира Minecraft Java для открытия в локальной сети.</summary>
 public sealed record MinecraftPreset(string World,string Mode,string WorldType,string Difficulty,bool Cheats);
+/// <summary>Параметры пользовательского лобби Dota 2 с настройками заполнения мест ботами.</summary>
 public sealed record DotaPreset(string Lobby,string Mode,bool FillBots,string BotDifficulty);
+/// <summary>Набор параметров одной игры. Для GTA 6 все секции остаются пустыми.</summary>
 public sealed record GuestGamePreset(Cs2Preset? Cs2=null,MinecraftPreset? Minecraft=null,DotaPreset? Dota=null);
+/// <summary>Именованный вариант готовых настроек с кратким описанием для гостя.</summary>
 public sealed record GuestQuickPreset(string Game,string Key,string Title,string Description,GuestGamePreset Preset);
+/// <summary>Справочник допустимых режимов и правил подготовки локальных матчей.</summary>
 public static class GuestGamePresets {
+    /// <summary>Возвращает готовые варианты матча для быстрого выбора по ключу игры.</summary>
     public static GuestQuickPreset[] Quick(string game)=>game switch{
         "gta6"=>[new(game,"free_roam","Свободная игра","Локальный сервер · UDP 27460",Default(game))],
         "cs2"=>[
@@ -21,15 +28,25 @@ public static class GuestGamePresets {
             new(game,"bots","Тренировка","All Pick · средние боты",new(Dota:new("Матч F5","all_pick",true,"medium")))],
         _=>[]};
 
+    /// <summary>Перечисляет карты CS2, разрешённые для ручного выбора и ротации.</summary>
     public static string[] Maps()=>["de_mirage","de_dust2","de_inferno","de_nuke","de_ancient","de_anubis","de_overpass","de_vertigo"];
+    /// <summary>Возвращает поддерживаемые режимы матча CS2.</summary>
     public static string[] CsModes()=>["competitive","casual","deathmatch","wingman"];
+    /// <summary>Перечисляет допустимые типы генерации мира Minecraft.</summary>
     public static string[] WorldTypes()=>["normal","flat","large_biomes","amplified"];
+    /// <summary>Возвращает доступные режимы игры Minecraft.</summary>
     public static string[] McModes()=>["survival","creative","adventure"];
+    /// <summary>Перечисляет поддерживаемые уровни сложности мира Minecraft.</summary>
     public static string[] Difficulties()=>["peaceful","easy","normal","hard"];
+    /// <summary>Возвращает доступные режимы лобби Dota 2.</summary>
     public static string[] DotaModes()=>["all_pick","captains_mode","turbo","random_draft"];
+    /// <summary>Перечисляет уровни сложности ботов Dota 2.</summary>
     public static string[] DotaDifficulties()=>["passive","easy","medium","hard","unfair"];
+    /// <summary>Формирует начальные настройки комнаты для поддерживаемой игры.</summary>
     public static GuestGamePreset Default(string game)=>game=="gta6"?new():game=="dota2"?new(Dota:new("Матч F5","all_pick",false,"medium")):game=="cs2"?new(new("competitive",["de_mirage","de_dust2"],24,800,0,0,true,true)):new(Minecraft:new("Мой мир","survival","normal","normal",false));
+    /// <summary>Проверяет длину названия, отсутствие пробелов по краям и допустимые символы.</summary>
     public static bool SafeName(string? name,int limit)=>name is {Length:>=1}&&name.Length<=limit&&name.Trim()==name&&name.All(c=>char.IsLetterOrDigit(c)||c is ' ' or '-' or '_');
+    /// <summary>Проверяет соответствие секции настроек выбранной игре, допустимые параметры и уникальность карт.</summary>
     public static bool Valid(string game,GuestGamePreset? preset){
         if(preset==null)return false;
         // Only the fixed, private LAN server is supported. There are no portable launch options.
@@ -39,16 +56,19 @@ public static class GuestGamePresets {
         if(game=="dota2"&&preset is {Dota:{} d,Cs2:null,Minecraft:null})return SafeName(d.Lobby,48)&&DotaModes().Contains(d.Mode)&&DotaDifficulties().Contains(d.BotDifficulty);
         return false;
     }
+    /// <summary>Формирует строки команд для настройки раундов и ботов после загрузки карты CS2.</summary>
     public static string[] Cs2Settings(Cs2Preset c){
         if(!Valid("cs2",new(c)))throw new ArgumentException("Недопустимый пресет.");
         var result=new List<string>{"mp_maxrounds "+c.Rounds,"mp_startmoney "+c.Money,"mp_free_armor "+c.Armor,"bot_quota "+c.Bots};
         if(c.Bots==0)result.Add("bot_kick");if(c.Restart)result.Add("mp_restartgame 1");return result.ToArray();
     }
+    /// <summary>Сопоставляет проверенному режиму CS2 пару числовых значений game_type и game_mode.</summary>
     public static string[] Cs2Mode(Cs2Preset c){
         if(!Valid("cs2",new(c)))throw new ArgumentException("Недопустимый пресет.");
         return c.Mode switch{"casual"=>["0","0"],"competitive"=>["0","1"],"wingman"=>["0","2"],_=>["1","2"]};
     }
     // A guide, not remote execution. Map/mode changes can reload the current match.
+    /// <summary>Готовит текст инструкции ведущему по применению настроек матча без исполнения команд.</summary>
     public static string Guide(string game,GuestGamePreset preset){
         if(!Valid(game,preset))throw new ArgumentException("Недопустимый пресет.");
         if(game=="gta6")return "F5 запустит локальный сервер Vice Link на этом ПК и опубликует комнату в клубе.\nЗатем откройте GTA 6 и подключитесь к серверу в игре. Для всех участников нужна одна версия Vice Link.";
@@ -62,6 +82,7 @@ public static class GuestGamePresets {
         var m=preset.Minecraft!;
         return $"Создайте новый мир: {m.World}\nРежим: {m.Mode}\nТип генерации: {m.WorldType}\nСложность: {m.Difficulty}\nКоманды: {(m.Cheats?"разрешены":"запрещены")}\nОткройте мир для LAN и укажите порт, который сообщает игра. Настройки применяются вручную в игре.";
     }
+    /// <summary>Проверяет готовые наборы настроек и отказ при недопустимых параметрах матчей.</summary>
     public static void SelfTest(){
         var c=Default("cs2");var m=Default("minecraft");
         if(!Valid("cs2",c)||!Valid("minecraft",m)||Valid("minecraft",c)||Valid("cs2",c with{Cs2=c.Cs2! with{Maps=["de_mirage;quit"]}})||!Guide("cs2",c).Contains("bot_kick")||!Guide("minecraft",m).Contains("survival"))throw new InvalidOperationException("Guest game preset contract failed");

@@ -3,9 +3,10 @@ using Microsoft.Win32.SafeHandles;
 
 namespace F5.Shared;
 
-/// <summary>Session-only direct RGB. Uses a freshly identified USB collection, never the keyboard input interface.</summary>
+/// <summary>Управляет подсветкой клавиатуры только в текущем сеансе через отдельно проверенный USB-интерфейс RGB.</summary>
 public static class UcalLighting {
     static volatile string? lastError;
+    /// <summary>Последняя ошибка передачи цвета клавиатуре в текущем сеансе.</summary>
     public static string? LastError=>lastError;
     [DllImport("hid.dll",ExactSpelling=true)][return:MarshalAs(UnmanagedType.U1)]
     static extern bool HidD_SetFeature(SafeFileHandle handle,byte[] data,uint length);
@@ -86,10 +87,12 @@ public static class UcalLighting {
         current=null;
         lastError=null;
     }
+    /// <summary>Запускает передачу цвета на совместимую клавиатуру и формирует сообщение с названием модели.</summary>
     public static async Task<string> Apply(string color,CancellationToken ct){
         var model=await ApplyVerified(color,null,()=>true,ct);
         return $"{model} · передаём {color} до возврата эффекта или выхода из агента.";
     }
+    /// <summary>Проверяет право управления и ожидаемую модель перед запуском нового потока цвета.</summary>
     public static async Task<string> ApplyVerified(string color,string? expected,Func<bool> permitted,CancellationToken ct){
         var frame=Frame(color);
         await Gate.WaitAsync(ct);
@@ -107,6 +110,7 @@ public static class UcalLighting {
         catch(TimeoutException){next.Stop.Cancel();throw new InvalidOperationException("Нет ответа от контроллера Redragon по USB.");}
         catch{next.Stop.Cancel();throw;}
     }
+    /// <summary>Временно применяет цвет гостя, сохраняя возможность вернуться к текущей клубной подсветке.</summary>
     public static async Task ApplyGuest(object owner,string color,Func<bool> permitted,CancellationToken ct){
         ArgumentNullException.ThrowIfNull(owner);
         var guest=new GuestFrame(owner,Frame(color));
@@ -131,6 +135,7 @@ public static class UcalLighting {
             }
         }finally{Gate.Release();}
     }
+    /// <summary>Снимает гостевой цвет только для указанного владельца и при необходимости останавливает передачу.</summary>
     public static async Task ReleaseGuest(object owner){
         await Gate.WaitAsync();
         try{
@@ -139,6 +144,7 @@ public static class UcalLighting {
             else current.Guest=null;
         }finally{Gate.Release();}
     }
+    /// <summary>Останавливает передачу RGB и возвращает управление встроенным эффектам клавиатуры.</summary>
     public static async Task<string> Restore(CancellationToken ct){
         await Gate.WaitAsync(ct);
         try{

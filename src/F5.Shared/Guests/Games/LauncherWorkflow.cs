@@ -2,8 +2,11 @@ using CommandId = F5.Shared.DeviceOpsDefaults.Commands;
 namespace F5.Shared;
 
 // Fixed product identities; no command or package ID is accepted from a remote request.
+/// <summary>Согласует утверждённые способы обслуживания игровых клиентов и проверку версии после обновления.</summary>
 public static class LauncherWorkflow {
+    /// <summary>Сведения о продукте для проверки издателя, исполняемого файла и названия окна установки.</summary>
     public sealed record Product(string Key,string Name,string? WingetId,string[] Publishers,string[] ClientFiles,string[] InstallerTitles);
+    /// <summary>Поддерживаемые игровые клиенты с фиксированными признаками распознавания.</summary>
     public static readonly Product[] Products=[
         new("steam","Steam","Valve.Steam",["Valve Corp.","Valve Corp","Valve Corporation"],["steam.exe"],["Steam Setup","Steam Installer","Установка Steam"]),
         new("epic","Epic Games Launcher","EpicGames.EpicGamesLauncher",["Epic Games, Inc.","Epic Games Inc."],["EpicGamesLauncher.exe"],["Epic Games Launcher Setup","Epic Games Launcher"]),
@@ -14,19 +17,27 @@ public static class LauncherWorkflow {
         new("ubisoft","Ubisoft Connect","Ubisoft.Connect",["Ubisoft Entertainment","Ubisoft Entertainment S.A.","UBISOFT ENTERTAINMENT INC."],["UbisoftConnect.exe"],["Ubisoft Connect Installer","Ubisoft Connect Setup"]),
         new("gog","GOG GALAXY","GOG.Galaxy",["GOG sp. z o.o.","GOG Sp. z o.o.","GOG  sp. z o.o","GOG sp. z o.o"],["GalaxyClient.exe"],["GOG GALAXY Setup","GOG GALAXY Installer"])
     ];
+    /// <summary>Ищет продукт по ключу утверждённого каталога или возвращает null.</summary>
     public static Product? Find(string? key)=>Products.SingleOrDefault(x=>x.Key==key);
+    /// <summary>Извлекает продукт из имени задания обновления лаунчера и проверяет его по каталогу.</summary>
     public static Product? FromKind(string? kind)=>kind?.StartsWith("update-launcher-",StringComparison.Ordinal)==true?Find(kind[16..]):null;
+    /// <summary>Максимальное число попыток штатного обновления через интерфейс клиента.</summary>
     public const int UiAttempts=3;
     // A profile is local, administrator-provisioned approval, not a payload from Web or an account login.
+    /// <summary>Локально утверждённая конфигурация клиента с параметрами установки и разрешёнными способами обновления.</summary>
     public sealed record Profile(string Key,string ClientPath,string PackageSha256,string? TargetVersion,string? WindowTitle,string? UpdateButton,bool AllowCli,bool AllowUi,bool AllowReinstall,string? TargetClientVersion=null,string PackageType="exe",long? PackageBytes=null);
     // Never use generic Update buttons or any authentication controls.
+    /// <summary>Распознаёт только однозначные подписи кнопки обновления клиента.</summary>
     public static bool ClientButton(string? text)=>text is "Restart and Update" or "Update client" or "Update launcher" or "Перезапустить и обновить" or "Обновить клиент" or "Обновить лаунчер";
+    /// <summary>Проверяет путь клиента, разрешения способов обновления, идентичность пакета и параметры интерфейса.</summary>
     public static bool Valid(Profile? p)=>p!=null&&Find(p.Key) is {} product&&LauncherLocation.ClientPath(p.ClientPath)&&product.ClientFiles.Contains(p.ClientPath.Split('\\').Last(),StringComparer.OrdinalIgnoreCase)&&CentralAssets.HashValid(p.PackageSha256)&&
         (!p.AllowCli||(product.WingetId!=null&&GameManifestIdentity.Token(p.TargetVersion,64)))&&
         (!p.AllowUi||p.WindowTitle is {Length:>0 and <=120}&&p.WindowTitle==product.Name&&ClientButton(p.UpdateButton))&&
         (p.PackageBytes is null or >0 and <=CentralAssets.MaxPackage)&&(p.AllowCli||p.AllowUi||p.AllowReinstall)&&p.PackageType is ("exe" or "msi")&&
         (p.TargetClientVersion==null||p.TargetClientVersion.Length is >0 and <=128&&!p.TargetClientVersion.Any(char.IsControl));
+    /// <summary>Исход отдельного этапа обновления, определяющий допустимость перехода к следующему способу.</summary>
     public enum Result { Unavailable, CleanNoChange, Updated, Current, Reinstalled, Uncertain }
+    /// <summary>Последовательно пробует CLI, интерфейс клиента и переустановку. При успехе или неопределённом результате останавливается.</summary>
     public static async Task<Result> Execute(Func<Task<Result>> cli,Func<int,Task<Result>> ui,Func<Task<Result>> reinstall,Action<string> progress){
         progress("CLI: проверка штатного метода");
         var result=await cli();
@@ -40,7 +51,9 @@ public static class LauncherWorkflow {
         progress("Переустановка: проверенный пакет, без удаления профилей и игр");
         return await reinstall();
     }
+    /// <summary>Формирует путь к локальному профилю только для известного ключа продукта.</summary>
     public static string ProfilePath(string root,string key)=>Path.Combine(root,"launcher-profiles",(Find(key)??throw new InvalidDataException("Unknown launcher")).Key+".json");
+    /// <summary>Проверяет локальный профиль и тип диска клиента, возвращает профиль вместе с отпечатком прочитанных данных.</summary>
     public static (Profile Profile,string Digest) ReadProfile(string root,string key){
         var path=ProfilePath(root,key);
         RequireOrdinaryFile(path);
@@ -54,14 +67,17 @@ public static class LauncherWorkflow {
             throw new InvalidDataException("Профиль лаунчера требует фиксированного тома C: или D:.");
         return (profile,Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(data)));
     }
+    /// <summary>Требует существования файла по полному пути без точек повторного анализа в цепочке каталогов.</summary>
     public static void RequireOrdinaryFile(string path){
         if(!File.Exists(path)||!string.Equals(Path.GetFullPath(path),path,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Файл не подтверждён.");
         for(string? p=path;p!=null;p=Path.GetDirectoryName(p))
             if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Ссылки в пути не допускаются.");
     }
+    /// <summary>Строит путь локального пакета из утверждённого отпечатка и типа установщика.</summary>
     public static string ApprovedPackage(string root,Profile p)=>Path.Combine(root,"launcher-profiles","packages",p.PackageSha256.ToUpperInvariant()+"."+p.PackageType);
     // Current Windows clients publish a win64 manifest. Do not compare the
     // bootstrap EXE's product version or a stale win32 manifest to the active build.
+    /// <summary>Читает десятизначный номер сборки Steam из манифеста установленного клиента, предпочитая вариант win64.</summary>
     public static string? SteamBuild(string client){
         var folder=Path.Combine(Path.GetDirectoryName(client)!,"package");
         var manifest=Path.Combine(folder,"steam_client_win64.installed");
@@ -74,6 +90,7 @@ public static class LauncherWorkflow {
             System.Text.RegularExpressions.RegexOptions.IgnoreCase,TimeSpan.FromSeconds(1));
         return m.Success?m.Groups[1].Value:null;
     }
+    /// <summary>Получает версию установленного клиента. Для оболочки TLauncher возвращает null.</summary>
     public static string? VersionOf(Profile profile){
         RequireOrdinaryFile(profile.ClientPath);
         if(profile.Key=="steam")return SteamBuild(profile.ClientPath);
@@ -82,9 +99,12 @@ public static class LauncherWorkflow {
         var version=System.Diagnostics.FileVersionInfo.GetVersionInfo(profile.ClientPath).ProductVersion?.Trim();
         return version is {Length:>0 and <=256}?version:null;
     }
+    /// <summary>Итог обслуживания с версией до запуска и доступной версией после него.</summary>
     public sealed record ExecutionResult(string State,string Before,string? After);
+    /// <summary>Определяет итоговые состояния, при которых обслуживание клиента завершилось успешно.</summary>
     public static bool TerminalSuccess(string state)=>state is "Updated" or "Current" or "Reinstalled";
     // Positive means after is newer; null means that ordering is not established.
+    /// <summary>Сравнивает итоговую версию с исходной по правилам продукта. Положительное число означает рост, null означает неизвестный порядок.</summary>
     public static int? CompareVersions(string key,string before,string after){
         if(key=="steam")return before.Length==10&&after.Length==10&&before.All(char.IsAsciiDigit)&&after.All(char.IsAsciiDigit)
             ?string.CompareOrdinal(after,before):null;
@@ -101,10 +121,14 @@ public static class LauncherWorkflow {
         }
         return Version.TryParse(before,out var a)&&Version.TryParse(after,out var b)?b.CompareTo(a):null;
     }
+    /// <summary>Подтверждает рост версии только при установленном порядке сравнения сборок.</summary>
     public static bool Increased(string key,string before,string after)=>CompareVersions(key,before,after)>0;
+    /// <summary>Проверяет точное совпадение с заданной целевой версией, если она указана в профиле.</summary>
     public static bool MatchesTarget(Profile profile,string version)=>profile.TargetClientVersion==null||
         string.Equals(profile.TargetClientVersion,version,StringComparison.Ordinal);
+    /// <summary>Требует одновременно роста версии и соблюдения целевой версии из профиля.</summary>
     public static bool ConfirmedIncrease(Profile profile,string before,string after)=>Increased(profile.Key,before,after)&&MatchesTarget(profile,after);
+    /// <summary>Проверяет допустимость профилей, сравнение версий и условия подтверждения результата.</summary>
     public static void SelfTest(){
         if(Products.Length!=8||Products.Select(x=>x.Key).Distinct().Count()!=8||FromKind("update-launcher-epic")?.Key!="epic"||
             FromKind("update-launcher-unknown")!=null||ClientButton("Update")||ClientButton("Sign in")||!ClientButton("Restart and Update")||

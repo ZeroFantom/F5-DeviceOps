@@ -42,6 +42,7 @@ public static partial class PeripheralNames {
     }
     // Group composite collections locally only. A missing or computer-wide
     // container must never merge unrelated physical keyboards.
+    /// <summary>Возвращает пригодный для локальной группировки идентификатор физического устройства Windows.</summary>
     public static Guid? ContainerId(string? instance){
         if(!OperatingSystem.IsWindows()||instance is not {Length:>0 and <=512}||instance.Any(char.IsControl))return null;
         try{
@@ -55,6 +56,7 @@ public static partial class PeripheralNames {
     }
     // Exclude only verified secondary HID collections. A receiver can still be
     // the mouse, and the primary interface of a composite keyboard still counts.
+    /// <summary>Распознаёт дополнительные HID-интерфейсы, которые не следует считать отдельной клавиатурой или мышью.</summary>
     public static bool AuxiliaryHid(string? kind,string? instance){
         var role=kind?.ToUpperInvariant();
         if(role is not ("MOUSE" or "KEYBOARD" or "HIDCLASS")||instance is not {Length:>0 and <=1024})return false;
@@ -71,6 +73,7 @@ public static partial class PeripheralNames {
     // This keyboard exposes a mouse collection even when the separate mouse is unplugged.
     // The Windows class label alone is insufficient. Match the resolved HID product AND
     // the hardware portion of this collection's own instance, never a sibling's VID/PID.
+    /// <summary>Определяет мышиный интерфейс клавиатуры по модели и аппаратным данным того же интерфейса.</summary>
     public static bool KeyboardMouse(string? kind,string? instance,string? product){
         if(!string.Equals(kind,"Mouse",StringComparison.OrdinalIgnoreCase)||
            !string.Equals(product?.Trim(),"Gaming Keyboard",StringComparison.OrdinalIgnoreCase)||
@@ -84,6 +87,7 @@ public static partial class PeripheralNames {
         if(label.Length is <2 or >100||label.Contains('\\')||label.Any(c=>char.IsControl(c)||char.IsSurrogate(c)||char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format)||Generic(label))return null;
         return label;
     }
+    /// <summary>Читает название модели HID из строки продукта уже открытого устройства.</summary>
     public static string? ReadHidModel(SafeFileHandle handle){
         var bytes=new byte[512];
         return HidD_GetProductString(handle,bytes,(uint)bytes.Length)?Label(bytes,bytes.Length):null;
@@ -184,6 +188,7 @@ public static partial class PeripheralNames {
     }
     // Public descriptor path for the local layout detector. The symbolic link
     // is opaque: ask Configuration Manager for its instance, never parse a serial.
+    /// <summary>Уточняет модель клавиатуры по локальному интерфейсу, кодам производителя и продукта.</summary>
     public static string? KeyboardModel(string interfacePath,ushort vendor,ushort product,string? reported){
         if(reported!=null&&PrivateLabel(reported))reported=null;
         if(!GenericKeyboard(reported)||!OperatingSystem.IsWindows()||vendor==0||product==0||
@@ -236,6 +241,7 @@ public static partial class PeripheralNames {
     }
     // A vendor can expose a virtual mouse and keyboard even with the USB cable removed.
     // Follow only the local device tree, stopping at a known physical bus or software root.
+    /// <summary>Проверяет цепочку устройств Windows, чтобы отличить программный HID от физической периферии.</summary>
     public static bool SoftwareHid(string instance){
         if(!OperatingSystem.IsWindows()||!instance.StartsWith(@"HID\",StringComparison.OrdinalIgnoreCase))return false;
         try{
@@ -252,6 +258,7 @@ public static partial class PeripheralNames {
         }catch(Exception e) when(e is DllNotFoundException or EntryPointNotFoundException or ArgumentException){}
         return false;
     }
+    /// <summary>Выбирает наиболее информативное название модели для отображения в описи периферии.</summary>
     public static string Resolve(string? kind,string? instance,string? name){
         var fallback=name??"";
         if(kind?.ToUpperInvariant() is not ("MOUSE" or "KEYBOARD" or "AUDIOENDPOINT" or "MEDIA" or "HIDCLASS")||
@@ -285,6 +292,7 @@ public static partial class PeripheralNames {
         }catch(Exception e) when(e is DllNotFoundException or EntryPointNotFoundException or ArgumentException or IOException or UnauthorizedAccessException){ }
         return Display(kind,fallback,product,id);
     }
+    /// <summary>Проверяет распознавание моделей и исключение служебных интерфейсов составных устройств.</summary>
     public static void SelfTest(){
         UcalSelfTest();
         const string compositeMouse=@"HID\VID_258A&PID_0049&MI_01&COL02\TEST";

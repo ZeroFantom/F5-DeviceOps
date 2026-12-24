@@ -6,12 +6,15 @@ namespace F5.Shared;
 // Service (session 0) and the tray must never interleave an identity request
 // and a direct RGB stream. The kernel object's lifetime is the reservation.
 // No mutex ownership, waits, ACL changes or shared model data are required.
+/// <summary>Согласует чтение модели UCAL и передачу цвета между службой станции и работающим в трее агентом.</summary>
 internal sealed class UcalControl(string name,Func<long> ticks) {
     internal static readonly UcalControl Shared=new(@"Global\F5.DeviceOps.Ucal.Control",()=>Environment.TickCount64);
     const int Recheck=60_000,DisplayLifetime=600_000;
     readonly Dictionary<Guid,(long At,string? Model)> labels=[];
     (Guid Container,string Model)? streaming;
+    /// <summary>Хранит сведения о модели до завершения активного потока подсветки.</summary>
     sealed class DisplayScope(UcalControl owner):IDisposable{
+        /// <summary>Снимает отметку о передаче цвета под блокировкой кэша моделей.</summary>
         public void Dispose(){lock(owner.labels)owner.streaming=null;}
     }
     internal IDisposable DisplayWhileConnected(Guid container,string model){

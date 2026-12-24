@@ -5,14 +5,22 @@ using System.Text.RegularExpressions;
 namespace F5.Shared;
 
 // Authoring/simulation only. Intentionally incompatible with the signed v1 execution envelope.
+/// <summary>Проверяет граф гостевого сценария и моделирует его на предоставленных наблюдениях без управления окнами.</summary>
 public static class GuestScenarioGraph {
     public const int Schema=2,MaxNodes=12,MaxActions=4,MaxPathTimeoutMs=60000,MaxBytes=16384;
+    /// <summary>Один шаг графа с условиями перехода к следующим шагам.</summary>
     public sealed record Node(string Id,string Kind,SignedGuestScenarios.Step? Element=null,int? TimeoutMs=null,string? Next=null,string? OnFailure=null,string? OnTimeout=null,string? WhenTrue=null,string? WhenFalse=null,string? Result=null);
+    /// <summary>Редактируемое определение графа перед проверкой и подписанием.</summary>
     public sealed record Draft(int Schema,string Id,string Name,string Dialog,string Entry,Node[] Nodes);
+    /// <summary>Наблюдаемое состояние интерфейса для проверки перехода.</summary>
     public sealed record Observation(string NodeId,string Outcome);
+    /// <summary>Входные данные для пробного прохода по графу.</summary>
     public sealed record SimulationRequest(Draft Graph,Observation[] Observations);
+    /// <summary>Запись о выборе перехода на конкретном шаге.</summary>
     public sealed record TraceStep(string NodeId,string Kind,string Outcome,string? Next);
+    /// <summary>Результат пробного прохода и последовательность посещённых узлов.</summary>
     public sealed record Simulation(string State,string? WaitingFor,TraceStep[] Trace,int ActionCount,int TimeoutBudgetMs);
+    /// <summary>Результат проверки структуры графа перед публикацией.</summary>
     public sealed record Validation(bool Valid,string? Error,int LongestActions,int LongestTimeoutMs);
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web){PropertyNameCaseInsensitive=false,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,MaxDepth=16};
     static readonly Regex IdPattern=new(@"\A[a-z0-9][a-z0-9-]{2,47}\z",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
@@ -21,6 +29,7 @@ public static class GuestScenarioGraph {
     static bool ElementValid(string dialog,SignedGuestScenarios.Step? e)=>e!=null&&e.Name!=null&&GuestScenarioCatalog.Canonical(dialog,e.Kind,e.Name)==e.Name;
     static string?[] Edges(Node n)=>n.Kind switch{"action"=>[n.Next,n.OnFailure,n.OnTimeout],"condition"=>[n.WhenTrue,n.WhenFalse],_=>[]};
     static Validation No(string error)=>new(false,error,0,0);
+    /// <summary>Проверяет идентификаторы, допустимость действий, связи и ограничения размера графа.</summary>
     public static Validation Validate(Draft? g){
         if(g==null||g.Schema!=Schema||!IdValid(g.Id)||!NameValid(g.Name)||GuestScenarioCatalog.Find(g.Dialog)==null||!IdValid(g.Entry)||g.Nodes is not {Length:>=2 and <=MaxNodes})return No("Некорректный заголовок графа или число узлов.");
         var byId=new Dictionary<string,Node>(StringComparer.Ordinal);
@@ -66,11 +75,13 @@ public static class GuestScenarioGraph {
         if(e.ValueKind==JsonValueKind.Object){var names=new HashSet<string>(StringComparer.Ordinal);foreach(var p in e.EnumerateObject()){if(!names.Add(p.Name))throw new InvalidDataException("Duplicate property");Unique(p.Value);}}
         else if(e.ValueKind==JsonValueKind.Array)foreach(var x in e.EnumerateArray())Unique(x);
     }
+    /// <summary>Прочитывает типизированное описание графа из переданных данных.</summary>
     public static T Read<T>(byte[] bytes){
         if(bytes.Length is <1 or >MaxBytes)throw new InvalidDataException("Invalid graph size");
         using var doc=JsonDocument.Parse(bytes,new JsonDocumentOptions{MaxDepth=16});Unique(doc.RootElement);
         return JsonSerializer.Deserialize<T>(bytes,Json)??throw new InvalidDataException("Empty graph");
     }
+    /// <summary>Проигрывает переходы по наблюдениям и возвращает журнал без исполнения действий в системе.</summary>
     public static Simulation Simulate(Draft graph,Observation[] observations){
         var validation=Validate(graph);if(!validation.Valid)throw new InvalidDataException(validation.Error);
         if(observations==null||observations.Length>MaxNodes)throw new InvalidDataException("Invalid observations");
@@ -93,6 +104,7 @@ public static class GuestScenarioGraph {
             trace.Add(new(id,n.Kind,outcome,next));id=next!;
         }
     }
+    /// <summary>Проверяет корректные переходы и отклонение ошибочных графов.</summary>
     public static void SelfTest(){
         var graph=new Draft(2,"sound-graph","Проверка","sound","check",[
             new("check","condition",new("tab","Запись"),WhenTrue:"recording",WhenFalse:"failed"),

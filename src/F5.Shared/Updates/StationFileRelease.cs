@@ -2,7 +2,9 @@ using System.Diagnostics;
 namespace F5.Shared;
 
 // A stopped SCM entry alone doesn't guarantee that the old executable and DLLs can be replaced.
+/// <summary>Контролирует освобождение исполняемых файлов перед обновлением установленной станции.</summary>
 public static class StationFileRelease {
+    /// <summary>Ожидает остановки компонентов и доступности файлов для замены в пределах заданного срока.</summary>
     public static Task WaitAsync(string serviceBin,string agent,string? updaterBin,Func<bool> stopped){
         var files=new List<string>();
         foreach(var (folder,name) in new[]{(serviceBin,"F5.Service"),(agent,"F5.Agent"),(updaterBin,"F5.Updater")}){
@@ -33,6 +35,7 @@ public static class StationFileRelease {
         }
     }
 
+    /// <summary>Проверяет ожидание освобождения файла и поведение при превышении тайм-аута.</summary>
     public static async Task SelfTestAsync(){
         var root=Directory.CreateTempSubdirectory("f5-station-lock-");
         try{

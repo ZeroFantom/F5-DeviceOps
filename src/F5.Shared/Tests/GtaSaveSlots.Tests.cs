@@ -9,6 +9,7 @@ public sealed partial class GtaSaveSlots {
     [DllImport("libc")]
     static extern int link(string existing,string name);
 
+    /// <summary>Проверяет структуру, перенос и ограничения игровых слотов на тестовых данных.</summary>
     public static void SelfTest(){
         const string slot="SARC0011~f3ad39e1a05a846c",other="SARC0015~f3ad35e1a05a7da0";
         const string prefix=slot+"/v3/";

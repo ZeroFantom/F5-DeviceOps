@@ -2,15 +2,18 @@ namespace F5.Shared;
 
 /// <summary>Коды процесса установки. Не передаём по мосту вывод PowerShell, адреса или токены.</summary>
 public static class InstallationStatus {
+    /// <summary>Коды завершения для сбоев подключения, настройки SSH, регистрации и обновления станции.</summary>
     public const int Heartbeat=20, ManagementAddress=21, SshSetup=22, UpdaterSetup=23,
         StationExists=24, SshEvidence=25, AgentSetup=26, SshAccount=27, SshConflict=28;
 
     // ManagedSsh.ps1 stage codes are private to the installer. Preserve its public exit codes.
+    /// <summary>Переводит внутренний код этапа настройки SSH в код диагностики установщика.</summary>
     internal static string SshIssue(int stage)=>stage switch {
         SshAccount=>"account",SshConflict=>"conflict",31=>"capability",32=>"restart",
         33=>"download",34=>"verification",35=>"msi",36=>"service",37=>"config",38=>"firewall",39=>"unlisted",43=>"rollback",44=>"rollback-failed",
         _=>"setup"
     };
+    /// <summary>Возвращает пояснение для известного сбоя SSH или <see langword="null"/> для неизвестного кода.</summary>
     public static string? SshIssueText(string? issue)=>issue switch {
         "account"=>Describe(SshAccount),"conflict"=>Describe(SshConflict),
         "capability"=>"Windows не установила OpenSSH Server. Проверьте источник компонентов Windows. В политике SSH доступен пакет GitHub.",
@@ -29,6 +32,7 @@ public static class InstallationStatus {
         "setup"=>Describe(SshSetup),_=>null
     };
 
+    /// <summary>Формирует понятную оператору подсказку по коду завершения установки.</summary>
     public static string Describe(int code)=>code switch {
         Heartbeat=>"Служба установлена, но свежий heartbeat не получен. Проверьте службу, HTTPS и время станции.",
         ManagementAddress=>"Не подтверждён локальный HTTPS-адрес для SSH. Проверьте DNS, подсеть и сертификат до установки.",

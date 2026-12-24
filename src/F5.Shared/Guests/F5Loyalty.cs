@@ -1,22 +1,30 @@
 using System.Globalization;
 namespace F5.Shared;
+/// <summary>Вычисляет уровень гостя и долю оплаты бонусами по правилам клуба.</summary>
 public static class F5Loyalty {
+    /// <summary>Уровень программы лояльности, процент и минимальное число часов.</summary>
     public sealed record Tier(string Name,int Percent,int Hours);
+    /// <summary>Возвращает ступени лояльности по возрастанию порога игрового времени.</summary>
     public static Tier[] Tiers()=>[new("Стандарт",2,0),new("Бронза",4,100),new("Серебро",6,200),new("Золото",8,300),new("Платина",10,400)];
     static int Index(string? status)=>Array.FindIndex(Tiers(),t=>t.Name.Equals(status,StringComparison.OrdinalIgnoreCase));
+    /// <summary>Находит уровень по отображаемому названию без учёта регистра.</summary>
     public static Tier? Find(string? status){var i=Index(status);return i<0?null:Tiers()[i];}
+    /// <summary>Рассчитывает статус за квартал и ограничивает понижение в конце периода одной ступенью.</summary>
     public static Tier? Quarter(string status,int hours,bool end){
         var old=Index(status);if(old<0||hours<0||hours>2232)return null;
         var tiers=Tiers();var earned=Array.FindLastIndex(tiers,t=>hours>=t.Hours);
         return tiers[end?Math.Max(old-1,earned):Math.Max(old,earned)];
     }
+    /// <summary>Возвращает первый день квартала, следующего за указанной датой.</summary>
     public static DateOnly NextQuarter(DateOnly date)=>new DateOnly(date.Year,((date.Month-1)/3)*3+1,1).AddMonths(3);
     static decimal Round(decimal x)=>decimal.Round(x,0,MidpointRounding.AwayFromZero);
     static GuestBonusResult No(string s)=>new(false,null,s);
     static string F(decimal n)=>n.ToString("0.##",CultureInfo.GetCultureInfo("ru-RU"));
     public const decimal MaxBonusShare=0.5m;
     // Quote a prospective payment. Do not reject or alter historical transactions.
+    /// <summary>Вычисляет предельную сумму списания бонусов для этой оплаты.</summary>
     public static decimal MaxBonusPayment(decimal total,decimal balance,bool registered)=>registered?Math.Min(balance,decimal.Floor(total*MaxBonusShare*100m)/100m):0m;
+    /// <summary>Проверяет данные запроса гостя и формирует расчёт с пояснением.</summary>
     public static GuestBonusResult Calculate(GuestBonusRequest q){
         if(q.Kind=="payment"){
             if(q.Amount is not {} total||total<=0||total>10000000||q.PaidBonuses is not {} balance||balance<0||balance>10000000||q.FullRegistration==null)return No("Укажите стоимость сессии, доступный баланс бонусов и тип регистрации.");
@@ -52,6 +60,7 @@ public static class F5Loyalty {
         }
         return No("Нет подтверждённого правила для этого начисления.");
     }
+    /// <summary>Проверяет границы кварталов, переходы между уровнями и расчёт бонусов.</summary>
     public static void SelfTest(){
         void Assert(bool b){if(!b)throw new InvalidOperationException("F5 loyalty contract failed");}
         Assert(Tiers().Select(t=>t.Percent).SequenceEqual(new[]{2,4,6,8,10}));

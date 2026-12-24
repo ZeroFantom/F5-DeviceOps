@@ -1,15 +1,25 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 namespace F5.Shared;
+/// <summary>Идея гостя с признаком подтверждения отправки в клуб.</summary>
 public sealed record GuestIdeaRequest(string Text,bool Confirmed);
+/// <summary>Идентификатор принятого предложения для дальнейшего обращения.</summary>
 public sealed record GuestIdeaReceipt(string Id);
+/// <summary>Параметры запроса о бонусах или стоимости сеанса. Состав полей зависит от вида расчёта.</summary>
 public sealed record GuestBonusRequest(string Status,string Kind,decimal? Amount=null,decimal? HourlyRate=null,int? Minutes=null,decimal? PaidRubles=null,decimal? PaidBonuses=null,bool? FullRegistration=null,int? QuarterHours=null,bool? QuarterEnd=null,string? Club=null,string? Zone=null,string? DayType=null);
+/// <summary>Условия фиксированного или процентного начисления с указанием источника правила.</summary>
 public sealed record GuestBonusRule(string Status,string Kind,string Basis,decimal Value,string Source);
+/// <summary>Результат предварительного расчёта с пояснением и признаком необходимости ручной проверки.</summary>
 public sealed record GuestBonusResult(bool Available,decimal? Bonuses,string Message,decimal? RefundRubles=null,decimal? RefundBonuses=null,bool NeedsReview=false);
+/// <summary>Разбирает вопросы о тарифах и оценивает бонусы без изменения баланса гостя.</summary>
 public static class GuestBonusCalculator {
+    /// <summary>Проверяет, поддерживается ли основание для начисления в таблице правил.</summary>
     public static bool Kind(string? x)=>x is "session" or "compensation" or "period" or "topup" or "birthday";
+    /// <summary>Проверяет длину текста и исключает управляющие символы и пробелы по краям.</summary>
     static bool Text(string? s,int max)=>s!=null&&s.Length>=1&&s.Length<=max&&s.Trim()==s&&!s.Any(char.IsControl);
+    /// <summary>Проверяет статус, источник правила и допустимый диапазон ставки для указанной базы начисления.</summary>
     public static bool Valid(GuestBonusRule r)=>r!=null&&Text(r.Status,50)&&Kind(r.Kind)&&Text(r.Source,250)&&r.Value>=0&&((r.Basis=="percent"&&r.Value<=100)||(r.Basis=="fixed"&&r.Value<=1000000));
+    /// <summary>Применяет единственное подходящее правило. При неоднозначности или нехватке данных возвращает причину отказа.</summary>
     public static GuestBonusResult Calculate(GuestBonusRequest q,GuestBonusRule[] rules){
         GuestBonusResult No(string why)=>new(false,null,why);
         if(q==null||!Text(q.Status,50)||!Kind(q.Kind))return No("Укажите статус гостя и причину начисления.");
@@ -25,8 +35,11 @@ public static class GuestBonusCalculator {
         var result=decimal.Round(amount.Value*r.Value/100m,2,MidpointRounding.AwayFromZero);
         return new(true,result,$"Расчёт: {amount.Value:0.##} × {r.Value:0.##}% = {result:0.##} бонусов. Источник: {r.Source}. Это оценка; фактическое округление и начисление проверяет администратор.");
     }
+    /// <summary>Выявляет вопросы о тарифах и программе лояльности по ключевым словам.</summary>
     public static bool IsQuestion(string q)=>q.Contains("бонус",StringComparison.OrdinalIgnoreCase)||q.Contains("кешб",StringComparison.OrdinalIgnoreCase)||q.Contains("кэшб",StringComparison.OrdinalIgnoreCase)||q.Contains("компенсац",StringComparison.OrdinalIgnoreCase)||q.Contains("возврат",StringComparison.OrdinalIgnoreCase)||q.Contains("лояльност",StringComparison.OrdinalIgnoreCase)||q.Contains("статус гостя",StringComparison.OrdinalIgnoreCase)||q.Contains("тариф",StringComparison.OrdinalIgnoreCase)||q.Equals("Сколько стоит час?",StringComparison.OrdinalIgnoreCase);
+    /// <summary>Примеры допустимого формата запросов о цене, возврате и бонусах.</summary>
     public const string Help="Бонусы: Золото; возврат; 150; 120; 100; 58 (рубли, бонусы, тариф за час, минуты). Бонусы: Золото; сессия; 500; 60 (фактически потраченные рубли, минуты; бонусы в сумму не включать). Бонусы: Золото; квартал; 280; конец. Бонусы: Золото; оплата; 550; 1000; полная (стоимость сессии, баланс бонусов, тип регистрации). Бонусы: Золото; день рождения. Бонусы: лояльность. Тарифы — цены этого ПК сейчас. Тарифы: 120 — стоимость 120 минут на этом ПК с текущего момента. Тарифы: Выхино; Premium; будни — сравнение другого зала. Не указывайте личные данные.";
+    /// <summary>Разбирает короткий запрос на русском языке и возвращает null при неподдерживаемом формате.</summary>
     public static GuestBonusRequest? Parse(string q){
         if(q.Length>240)return null;
         if(q.Equals("Тарифы",StringComparison.OrdinalIgnoreCase)||q.Equals("Мой тариф",StringComparison.OrdinalIgnoreCase)||q.Equals("Сколько стоит час?",StringComparison.OrdinalIgnoreCase))return new("","tariff",DayType:"now");
@@ -50,6 +63,7 @@ public static class GuestBonusCalculator {
         if(p.Length==4&&p[2].EndsWith("/час")&&p[3].EndsWith("мин")&&Num(p[2][..^4].Trim(),out var rate)&&int.TryParse(p[3][..^3].Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out var minutes))return new(p[0],kind,null,rate,minutes);
         return null;
     }
+    /// <summary>Проверяет расчёт по правилам и обработку некорректных запросов.</summary>
     public static void SelfTest(){
         var rules=new[]{new GuestBonusRule("TEST","session","percent",10,"Synthetic test only"),new GuestBonusRule("TEST","compensation","percent",100,"Synthetic test only"),new GuestBonusRule("TEST","birthday","fixed",50,"Synthetic test only")};
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest bonus contract failed");}

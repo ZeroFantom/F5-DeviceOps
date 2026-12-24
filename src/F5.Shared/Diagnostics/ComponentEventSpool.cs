@@ -2,7 +2,9 @@ using System.Text.Json;
 namespace F5.Shared;
 /// <summary>Неизменяемые события доверенных локальных Worker/Updater; отправляет только Service.</summary>
 public static class ComponentEventSpool {
+    /// <summary>Проверяет, может ли указанный компонент создавать события в локальной очереди.</summary>
     public static bool SourceValid(string? source)=>source is "worker" or "updater";
+    /// <summary>Сверяет код события со списком разрешённых событий конкретного компонента.</summary>
     public static bool CodeValid(string source,string? code){
         if(source=="worker")return code is "worker-started" or "worker-stopped" or "worker-job-started" or "worker-verified" or "worker-job-completed" or "worker-review" or "studio-started" or "studio-completed" or "studio-saved" or "events-dropped" || (code!=null&&code.StartsWith("worker-step-",StringComparison.Ordinal)&&int.TryParse(code.AsSpan(12),out var n)&&n is >=1 and <=40&&code=="worker-step-"+n);
         return source=="updater"&&(code is "updater-waiting" or "updater-downloading" or "updater-applying" or "updater-completed" or "updater-failed" or "updater-rolled-back" or "migration-started" or "migration-completed" or "migration-review" or "migration-restored" or "events-dropped" or "updater-agent-resume-failed" or "updater-self-package-staged" or "updater-self-package-not-staged" or "updater-self-handoff-armed" or "updater-self-completed" or "updater-self-rolled-back" or "updater-self-result-retained");

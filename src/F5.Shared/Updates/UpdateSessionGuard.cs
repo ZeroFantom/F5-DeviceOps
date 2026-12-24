@@ -4,12 +4,14 @@ using System.Runtime.InteropServices;
 namespace F5.Shared;
 
 // Local read-only WTS observation: no user names or session IDs are transmitted.
+/// <summary>Определяет состояние локального сеанса для безопасной замены компонентов.</summary>
 public static class UpdateSessionGuard {
     // Shared with the Agent idle check. Names are compared in memory only.
     static readonly HashSet<string> Games=new(StringComparer.OrdinalIgnoreCase) {
         "vodka","game_scarlett_master",
         "cs2","csgo","hl","cstrike","portal2","stardew valley","terraria","dota2","valorant-win64-shipping","league of legends","fortniteclient-win64-shipping","r5apex","overwatch","overwatch2","tslgame","gta5","gta5_enhanced","gta5_legacy","rdr2","rainbowsix","rainbowsix_dx11","rainbowsix_vulkan","rocketleague","rustclient","eldenring","deadbydaylight-win64-shipping","warframe.x64","cod","cod23","cod22","modernwarfare","bf2042","bf6","thefinals","discovery","marvel-win64-shipping","minecraft.windows","javaw","fivem","robloxplayerbeta","worldoftanks","worldofwarships","aces","warhammer3","helldivers2","destiny2","palworld-win64-shipping","pathofexile","pathofexilesteam","pathofexile2","fc25","fc26","efootball","dayz_x64","arma3_x64","escapeFromTarkov","huntgame","chivalry2-win64-shipping","remnant2-win64-shipping","tekkenpolaris-win64-shipping","streetfighter6"
     };
+    /// <summary>Сопоставляет имя процесса с каталогом игр для классификации активности.</summary>
     public static bool IsGame(string name)=>Games.Contains(name)||UsageCatalog.Game(name)!=null;
     [DllImport("kernel32.dll",ExactSpelling=true)]
     static extern uint WTSGetActiveConsoleSessionId();
@@ -116,8 +118,11 @@ public static class UpdateSessionGuard {
         finally{if(sessions!=IntPtr.Zero)WtsFree(sessions);}
     }
     // Existing repair, SSH and diagnostic callers keep the strict no-user policy.
+    /// <summary>Преобразует результат проверки сеанса в код завершения для вызывающего процесса.</summary>
     public static int SessionEvidenceExitCode()=>LocalSessions() switch{SessionEvidence.NoUserObserved=>0,SessionEvidence.Present=>4,_=>5};
+    /// <summary>Определяет допустимость обновления на основании наблюдаемых локальных сеансов.</summary>
     public static bool SelfUpdateAllowed()=>LocalSessions(true) is SessionEvidence.NoUserObserved or SessionEvidence.EligibleConsole;
+    /// <summary>Проверяет классификацию процессов и решения для различных состояний сеанса.</summary>
     public static void SelfTest(){
         var now=TimeSpan.FromHours(2).Ticks;
         var times=new SessionTimes{Session=1,State=0,Connected=1,Logon=1,Now=now,Input=now};

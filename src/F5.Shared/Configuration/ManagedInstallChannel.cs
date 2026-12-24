@@ -8,10 +8,12 @@ namespace F5.Shared;
 public sealed record ManagedInstallGrant(string Machine,string Server,string Id,string ServiceToken,
     string AgentUser,string AgentToken,string? ReleasePublicKey,string? TlsPin,SshProfile? Ssh=null);
 
+/// <summary>Канал передачи параметров регистрации дочернему установщику без секретов в аргументах запуска.</summary>
 public static class ManagedInstallChannel {
     const int MaxBytes=8192;
     public const string PendingFile="first-install.pending";
     // No grants or tokens on disk. A matching marker resumes an interrupted first install.
+    /// <summary>Проверяет, можно ли продолжить прерванную первичную установку для этого идентификатора.</summary>
     public static bool Pending(string root,string id){
         var file=Path.Combine(root,PendingFile);
         if(!File.Exists(file))return false;
@@ -22,6 +24,7 @@ public static class ManagedInstallChannel {
     }
     static bool Token(string? value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
 
+    /// <summary>Проверяет допустимость имени локальной учётной записи Windows.</summary>
     public static bool LocalAccountName(string? name)=>name is {Length:>0 and <=20}&&
         System.Text.RegularExpressions.Regex.IsMatch(name,@"\A[\p{L}\p{Nd}_-](?:[\p{L}\p{Nd}_. -]*[\p{L}\p{Nd}_-])?\z");
 
@@ -61,6 +64,7 @@ public static class ManagedInstallChannel {
         }finally{CryptographicOperations.ZeroMemory(data);}
     }
 
+    /// <summary>Проверяет передачу полномочий, отклонение повреждённых сообщений и повторный запуск установки.</summary>
     public static async Task SelfTestAsync(){
         var grant=new ManagedInstallGrant("PC-01","https://f5.test:5275/",Guid.NewGuid().ToString("N"),
             new string('A',64),"USER",new string('B',64),null,new string('C',64));

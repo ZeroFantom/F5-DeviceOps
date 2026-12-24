@@ -6,9 +6,13 @@ namespace F5.Shared;
 
 // Initial preparation evidence, not proof of end-to-end SSH or wake capability.
 // Only the initial installer invokes the probe. Telemetry reads the immutable result.
+/// <summary>Состояние локальных компонентов SSH, параметров сети и прошивки при подготовке или повторной проверке ПК.</summary>
 public record StationPreparationReport(int Schema,string StationId,DateTimeOffset At,string SshPolicy,string SshService,string? Board,string? Bios,string FirmwareProfile,string WakeOnLan,PreparationNic[]? WindowsWakeAdapters=null,string? WindowsWakeAction=null,SshHostObservation? SshHost=null,string? SshSetupIssue=null);
+/// <summary>Имя станции, открытые ключи узла и сервера управления и целевая учётная запись SSH.</summary>
 public record SshHostObservation(string Machine,string HostPublicKey,string ServerPublicKey,string AdminUser);
+/// <summary>Наблюдаемые параметры пробуждения сетевого адаптера Windows по Magic Packet и сетевому шаблону.</summary>
 public record PreparationNic(string Name,string Description,string MagicPacket,string WakePattern);
+/// <summary>Собирает локальные признаки готовности SSH и Wake-on-LAN, разделяя первичный отчёт и повторную проверку.</summary>
 public static class StationPreparation {
     const string Name="first-preparation.json",RecheckName="preparation-recheck.json",AttemptName="first-wake-attempt.marker";
     const int MaxReportBytes=65536,MaxOutputChars=65536;
@@ -201,6 +205,7 @@ $r|ConvertTo-Json -Compress -Depth 4
         }
         return null;
     }
+    /// <summary>Подбирает рекомендацию для ручной проверки Wake-on-LAN с учётом распознанной модели и состояния прошивки.</summary>
     public static string? ManualGuidance(StationPreparationReport? report){
         if(report==null||!Valid(report))return null;
         if(report.WakeOnLan=="manual-required"&&report.FirmwareProfile=="dell-optiplex-wol")
@@ -215,11 +220,13 @@ $r|ConvertTo-Json -Compress -Depth 4
     }
     static bool Text(string? s)=>s==null||s.Length<=256&&!s.Any(char.IsControl);
     // Local evidence is not a successful remote login. The server verifies the pinned host separately.
+    /// <summary>Сверяет запущенную службу, имя станции и параметры политики SSH до отдельной сетевой проверки.</summary>
     public static bool ConfirmsLocalSsh(StationPreparationReport? report,SshProfile policy,string machine)=>
         report is {SshPolicy:"configured",SshService:"running",SshHost:{} host}&&Valid(report)&&
         string.Equals(host.Machine,machine,StringComparison.OrdinalIgnoreCase)&&
         host.AdminUser==policy.AdminUser&&host.ServerPublicKey==policy.PublicKey;
 
+    /// <summary>Приводит имя ПК и ключи к каноническому виду, отклоняя некорректные данные и совпадение двух ключей.</summary>
     public static SshHostObservation? NormalizeHost(SshHostObservation? h){
         if(h==null||h.Machine==null||!System.Text.RegularExpressions.Regex.IsMatch(h.Machine,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,14}\z"))return null;
         try{
@@ -239,6 +246,7 @@ $r|ConvertTo-Json -Compress -Depth 4
         rows.All(n=>n!=null&&n.Name is {Length:>0 and <=128}&&n.Description is {Length:>0 and <=256}&&
             !string.IsNullOrWhiteSpace(n.Name)&&!string.IsNullOrWhiteSpace(n.Description)&&Text(n.Name)&&Text(n.Description)&&WakeSetting(n.MagicPacket)&&WakeSetting(n.WakePattern))&&
         rows.Select(n=>n.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()==rows.Length;
+    /// <summary>Проверяет структуру необязательного отчёта и согласованность сведений SSH, прошивки и адаптеров.</summary>
     public static bool Valid(StationPreparationReport? r)=>r==null||
         r.Schema==1&&Guid.TryParseExact(r.StationId,"N",out var id)&&r.StationId==id.ToString("N")&&r.At> DateTimeOffset.UnixEpoch&&
         r.SshPolicy is ("not-requested" or "configured" or "failed" or "unknown")&&r.SshService is ("unknown" or "not-detected" or "running" or "stopped" or "other")&&
@@ -260,6 +268,7 @@ $r|ConvertTo-Json -Compress -Depth 4
         return r;
     }
     static string? Clean(string? s)=>string.IsNullOrWhiteSpace(s)?null:new string(s.Where(c=>!char.IsControl(c)).Take(256).ToArray());
+    /// <summary>Загружает проверенный первичный или повторный отчёт только для запрошенной станции.</summary>
     public static StationPreparationReport? Read(string root,string stationId,bool recheck=false){
         try{
             var path=Path.Combine(root,recheck?RecheckName:Name);var info=new FileInfo(path);
@@ -282,6 +291,7 @@ $r|ConvertTo-Json -Compress -Depth 4
     }
     // A network change only needs the public host key and service state.
     // Avoid BIOS/driver work and never rewrite the administrator's preparation reports.
+    /// <summary>Собирает текущие признаки SSH при изменении сети, сохраняя существующие отчёты подготовки.</summary>
     public static async Task<StationPreparationReport> ObserveSsh(string stationId,CancellationToken ct){
         var o=await Probe(ct,sshOnly:true);
         return new(1,stationId,DateTimeOffset.UtcNow,"unknown",o.SshService,null,null,"unknown","unknown",SshHost:o.SshHost);
@@ -313,6 +323,7 @@ $r|ConvertTo-Json -Compress -Depth 4
             f.WriteByte(1);f.Flush(true);return true;
         }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
     }
+    /// <summary>Сохраняет первый отчёт установки с однократной попыткой настройки пробуждения в Windows.</summary>
     public static async Task<StationPreparationReport?> CaptureInitial(string root,string stationId,string sshPolicy,CancellationToken ct,string? sshSetupIssue=null){
         var path=Path.Combine(root,Name);
         if(File.Exists(path))return Read(root,stationId);
@@ -332,6 +343,7 @@ $r|ConvertTo-Json -Compress -Depth 4
         finally{if(File.Exists(temp))File.Delete(temp);}
     }
     // Only an explicit administrator service job invokes this method. Keep the installation report.
+    /// <summary>Обновляет отдельный отчёт проверки по запросу администратора без повторной установки или замены первого отчёта.</summary>
     public static async Task<StationPreparationReport> CaptureRecheck(string root,string stationId,CancellationToken ct){
         // No installation is attempted here. Its historical outcome belongs to the initial report only.
         var o=await Probe(ct);
@@ -345,6 +357,7 @@ $r|ConvertTo-Json -Compress -Depth 4
             File.Move(temp,path,true);return report;
         }finally{if(File.Exists(temp))File.Delete(temp);}
     }
+    /// <summary>Проверяет обработку данных подготовки станции и защиту первичных наблюдений от повторной записи.</summary>
     public static void SelfTest(){
         var shell=new ProcessStartInfo(Path.Combine("WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false};
         shell.Environment["PSModulePath"]="foreign-modules";

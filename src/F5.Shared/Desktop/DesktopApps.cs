@@ -2,23 +2,38 @@ using CommandId = F5.Shared.DeviceOpsDefaults.Commands;
 namespace F5.Shared;
 
 // The station receives only a closed command and a job ID. No URL, path, input or credentials.
+/// <summary>Каталог разрешённых действий с клиентами игр, медиасервисами и лаунчером VODKA.</summary>
 public static class DesktopApps {
+    /// <summary>Команды открытия Discord и YouTube и остановки обслуживающего их сетевого профиля.</summary>
     public const string Discord=CommandId.AppDiscord, Youtube=CommandId.AppYoutube, Stop=CommandId.AppStopMedia;
+    /// <summary>Команды открытия лаунчера, обычного и расширенного запуска GTA 6.</summary>
     public const string Vodka=CommandId.AppOpenVodka, Gta6=CommandId.AppOpenGta6, Gta6Plus=CommandId.AppOpenGta6Plus;
+    /// <summary>Распознаёт обе команды запуска самой игры GTA 6.</summary>
     public static bool IsGta(string? id)=>id is Gta6 or Gta6Plus;
+    /// <summary>Определяет команды VODKA и GTA 6, требующие локальной установки.</summary>
     public static bool LocalGame(string? id)=>id==Vodka||IsGta(id);
+    /// <summary>Распознаёт открытие Discord или YouTube.</summary>
     public static bool Media(string? id)=>id is Discord or Youtube;
+    /// <summary>Определяет действия с медиасервисами и остановку их сетевого профиля.</summary>
     public static bool Network(string? id)=>Media(id)||id==Stop;
+    /// <summary>Проверяет, что команда запрашивает обновление известного игрового клиента.</summary>
     public static bool Upgrade(string? id)=>Product(id)!=null&&id!.StartsWith("app-refresh-",StringComparison.Ordinal);
+    /// <summary>Находит продукт по команде открытия клиента, его сайта или обновления.</summary>
     public static LauncherWorkflow.Product? Product(string? id)=>id==null?null:LauncherWorkflow.Products.FirstOrDefault(p=>
         id=="app-open-"+p.Key||id=="app-site-"+p.Key||id=="app-refresh-"+p.Key);
     // Shell handoff opens a fixed site or a verified client. Stop is handled entirely by the service.
+    /// <summary>Проверяет возможность передать открытие сайта или клиента оболочке Windows.</summary>
     public static bool OpenOnly(string? id)=>Media(id)||Product(id)!=null&&!Upgrade(id);
+    /// <summary>Возвращает известное состояние сеанса станции и отбрасывает неизвестные значения.</summary>
     public static string? KnownStatus(string? value)=>value is "ready" or "shell" or "locked" or "busy" or "game" or "stale" or "paused" or "unavailable"?value:null;
+    /// <summary>Проверяет принадлежность идентификатора каталогу команд приложений.</summary>
     public static bool Valid(string? id)=>LocalGame(id)||Network(id)||Product(id)!=null;
+    /// <summary>Перечисляет идентификаторы действий для всех поддерживаемых клиентов и медиасервисов.</summary>
     public static IEnumerable<string> Kinds=>LauncherWorkflow.Products.SelectMany(p=>new[]{"app-open-"+p.Key,"app-site-"+p.Key,"app-refresh-"+p.Key})
         .Concat([Discord,Youtube,Stop,Vodka,Gta6,Gta6Plus]);
+    /// <summary>Проверяет источник задания, его идентификатор, вид команды и отсутствие постороннего параметра.</summary>
     public static bool Allowed(Job j)=>Valid(j.Kind)&&j.Origin==F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin&&j.Color==null&&Guid.TryParseExact(j.Id,"N",out _);
+    /// <summary>Возвращает фиксированный адрес страницы издателя для выбранного продукта.</summary>
     public static string Website(string key)=>key switch{
         "steam"=>"https://store.steampowered.com/about/",
         "epic"=>"https://store.epicgames.com/download",
@@ -30,6 +45,7 @@ public static class DesktopApps {
         "gog"=>"https://www.gog.com/galaxy",
         _=>throw new InvalidDataException("Неизвестный лаунчер.")
     };
+    /// <summary>Сопоставляет коду результата пояснение для оператора.</summary>
     public static string? Explain(string? code)=>code switch{
         "game-untrusted"=>"Запуск VODKA не разрешён. Нет действующего клубного эталона или локального разрешения. Проверьте эталон клуба либо откройте «Доверие к VODKA и GTA 6» в Setup Center на ПК.",
         "game-mismatch"=>"Файлы VODKA или GTA 6 не совпадают с разрешённым комплектом. Проверьте версии, расположение файлов и набор DLL. Запуск отменён.",
@@ -68,6 +84,7 @@ public static class DesktopApps {
         "failed"=>"Не удалось открыть приложение. Проверьте установку, подпись издателя и доступность сеанса.",
         _=>null
     };
+    /// <summary>Преобразует причину прерывания игрового запуска в сообщение для пользователя.</summary>
     public static string? GameInterruption(string? reason)=>reason switch{
         "desktop"=>"GTA 6 · рабочий стол Windows стал недоступен. Проверьте блокировку экрана и сеанс пользователя.",
         "session"=>"GTA 6 · агент потерял связь со службой или сервером. Проверьте подключение станции.",
@@ -78,4 +95,5 @@ public static class DesktopApps {
     };
 }
 // Keep Code=declined so an older service can still finish the request.
+/// <summary>Ответ агента о выполнении команды приложения с возможной причиной прерывания игры.</summary>
 public sealed record AppReceipt(string Id,string Code,string? GameIssue=null);

@@ -6,7 +6,9 @@ namespace F5.Shared;
 
 /// <summary>Wire format shared by the station and server. Only committed GTA story slots are transferable.</summary>
 public static class GtaSaveArchive {
+    /// <summary>Максимальный размер сжатого архива сохранений в байтах.</summary>
     public const int MaxArchiveBytes=32*1024*1024;
+    /// <summary>Общие ограничения на объём распакованных данных и число файлов.</summary>
     internal const int MaxExpandedBytes=32*1024*1024, MaxEntries=256;
     static readonly UTF8Encoding Utf8=new(false,true);
 
@@ -19,6 +21,7 @@ public static class GtaSaveArchive {
     /// <summary>The club starter must contain exactly the supplied story slot, with no other progress.</summary>
     public static void ValidateBase(byte[] bytes)=>ReadBase(bytes);
 
+    /// <summary>Извлекает проверенную клубную копию и отклоняет любые дополнительные сюжетные слоты.</summary>
     internal static Dictionary<string,byte[]> ReadBase(byte[] bytes){
         var files=Read(bytes);
         if(files.Keys.Any(path=>!path.StartsWith("SARC0011~f3ad39e1a05a846c/",StringComparison.Ordinal)))
@@ -27,9 +30,11 @@ public static class GtaSaveArchive {
     }
 
     // VODKA's container directory includes the FNV-1a hash of its exact ASCII name.
+    /// <summary>Распознаёт прежнее короткое имя слота из префикса SARC и четырёх цифр.</summary>
     internal static bool Legacy(string name)=>name.Length==8&&name.StartsWith("SARC",StringComparison.Ordinal)
         &&name.AsSpan(4).IndexOfAnyExceptInRange('0','9')<0;
 
+    /// <summary>Проверяет полное имя каталога слота и соответствие суффикса исходному имени.</summary>
     internal static bool Slot(string name){
         if(name.Length!=25||!Legacy(name[..8])||name[8]!='~')return false;
         ulong hash=0xcbf29ce484222325;
@@ -37,9 +42,11 @@ public static class GtaSaveArchive {
         return name[9..]==hash.ToString("x16");
     }
 
+    /// <summary>Возвращает положительный номер версии из имени каталога или ноль при неверном формате.</summary>
     internal static ulong VersionNumber(string name)=>name.Length is >=2 and <=21&&name[0]=='v'&&name[1]!='0'
         &&name.AsSpan(1).IndexOfAnyExceptInRange('0','9')<0&&ulong.TryParse(name.AsSpan(1),out var n)?n:0;
 
+    /// <summary>Определяет предельный размер файла по его роли в слоте. Ноль означает недопустимое имя.</summary>
     internal static int FileLimit(string name)=>name switch {
         "manifest"=>4096,
         "blobs"=>4,
@@ -49,6 +56,7 @@ public static class GtaSaveArchive {
 
     // The launcher stores name, display name and one UTF-8 string per numbered blob.
     // These are metadata only. None of the strings are ever used as file names.
+    /// <summary>Сверяет имя слота и возвращает ожидаемое число блоков данных из манифеста.</summary>
     static int BlobCount(ReadOnlySpan<byte> data,string slot){
         int fields=0;
         while(!data.IsEmpty){
@@ -64,6 +72,7 @@ public static class GtaSaveArchive {
         return fields-2;
     }
 
+    /// <summary>Проверяет, что каждый слот содержит одну завершённую версию и все блоки, перечисленные в манифесте.</summary>
     internal static void CheckContents(Dictionary<string,byte[]> files){
         if(files.Count is 0 or >MaxEntries)throw new InvalidDataException();
         foreach(var group in files.Keys.GroupBy(key=>key[..25])){
@@ -80,6 +89,7 @@ public static class GtaSaveArchive {
 
     // Only the simple, seekable ZIP written by the station. Bound the directory before
     // ZipArchive materializes its entries, including for forged counts and ZIP64 input.
+    /// <summary>Проверяет границы центрального каталога ZIP перед чтением его записей.</summary>
     static int DirectoryOffset(ReadOnlySpan<byte> data){
         if(data.Length is <22 or >MaxArchiveBytes)throw new InvalidDataException();
         var end=data[^22..];
@@ -94,6 +104,7 @@ public static class GtaSaveArchive {
 
     // Reject overlapping members, hidden payloads, local/central name mismatches,
     // descriptors and extra fields. Never extract paths via ZipFile.ExtractToDirectory.
+    /// <summary>Сверяет локальный и центральный заголовки одной записи и продвигает оба смещения.</summary>
     static void CheckHeaders(ReadOnlySpan<byte> bytes,ref int local,ref int central,ZipArchiveEntry entry){
         var name=Encoding.ASCII.GetBytes(entry.FullName);
         var l=bytes[local..];
@@ -116,6 +127,7 @@ public static class GtaSaveArchive {
         return value;
     }).ToArray();
 
+    /// <summary>Разбирает архив в памяти с проверкой путей, размеров, CRC и структуры слотов.</summary>
     internal static Dictionary<string,byte[]> Read(byte[] bytes){
         try{
             int start=DirectoryOffset(bytes),central=start,local=0,budget=MaxExpandedBytes;
@@ -148,6 +160,7 @@ public static class GtaSaveArchive {
         }
     }
 
+    /// <summary>Упаковывает проверенный набор файлов в ZIP и отклоняет архив сверх допустимого размера.</summary>
     internal static byte[] Pack(Dictionary<string,byte[]> files){
         CheckContents(files);
         using var buffer=new MemoryStream();

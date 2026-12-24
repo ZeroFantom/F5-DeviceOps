@@ -1,11 +1,14 @@
 using System.Diagnostics;
 using System.Text.Json;
 namespace F5.Shared;
+/// <summary>Ошибка подготовки OpenSSH с кодом этапа, пригодным для журнала станции.</summary>
 public sealed class SshSetupException(int stage):IOException(InstallationStatus.SshIssueText(InstallationStatus.SshIssue(stage))){
     public int Code {get;}=stage is InstallationStatus.SshAccount or InstallationStatus.SshConflict?stage:InstallationStatus.SshSetup;
     public string Issue {get;}=InstallationStatus.SshIssue(stage);
 }
+/// <summary>Варианты состояния службы после проверки управляемой установки.</summary>
 public enum SshResult {Managed,External,Stopped}
+/// <summary>Выполняет встроенный сценарий обслуживания OpenSSH с параметрами станции.</summary>
 public static class ManagedSsh {
     // A parent pwsh may export incompatible Security and Management modules to Windows PowerShell.
     internal static void UseSystemModules(ProcessStartInfo start){
@@ -13,6 +16,7 @@ public static class ManagedSsh {
         start.Environment["PSModulePath"]=Path.Combine(home,"Modules");
     }
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
+    /// <summary>Запускает выбранный режим проверки или обслуживания и преобразует код завершения в состояние службы.</summary>
     public static async Task<SshResult> Run(string root,string mode,string? ip,SshProfile? profile,CancellationToken ct,bool missingOnly=false){
         if(!OperatingSystem.IsWindows()||mode is not ("install" or "refresh" or "disable")||(mode!="disable"&&!SshManagement.PrivateIp(ip)))throw new InvalidDataException("Invalid SSH operation");
         if(mode=="install"&&profile==null)throw new InvalidDataException("Missing SSH policy");

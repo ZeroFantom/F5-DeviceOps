@@ -9,7 +9,9 @@ namespace F5.Shared;
 
 /// <summary>Общий профиль SDK для Updater, Service и Agent. Установка только проверенной x64 DLL, без запуска ПО из архива.</summary>
 public static class RgbSdkProvisioning {
+    /// <summary>Идентификатор команды обновления SDK подсветки.</summary>
     public const string Command=CommandId.UpdateRgbSdk;
+    /// <summary>Проверяет, поддерживает ли указанная версия станции подготовку SDK.</summary>
     public static bool Supported(string? version)=>ReleaseVersion.StableV1(version)&&Version.TryParse(version,out var v)&&v>=new Version(1,1,16);
     sealed record Package(string Key,string Version,string Name,string Url,string Entry,string ArchiveHash,string DllHash,string Host);
     static readonly Package[] Packages=[
@@ -48,6 +50,7 @@ public static class RgbSdkProvisioning {
         CheckPath(path);CheckPath(Marker(path));
         return File.Exists(path)&&!File.Exists(Marker(path));
     }
+    /// <summary>Ищет локально установленную библиотеку, которой отдан приоритет перед автоматической загрузкой.</summary>
     public static string? ManualPath(string name){
         var p=Spec(name);
         if(string.IsNullOrEmpty(ProgramFiles))throw new IOException("Каталог Program Files недоступен.");
@@ -95,6 +98,7 @@ public static class RgbSdkProvisioning {
             return File.Exists(MachineFile(p))||!machineOnly&&File.Exists(UserFile(p))?"damaged":"missing";
         }catch(Exception e) when(e is IOException or BadImageFormatException or UnauthorizedAccessException or System.Security.SecurityException){return "unavailable";}
     }
+    /// <summary>Собирает состояние каждого пакета и сообщает об отсутствующих зависимостях штатных библиотек.</summary>
     public static RgbSdkReport[] Report()=>Packages.Select(p=>{
         var state=Inspect(p);
         // A custom DLL may use a different runtime. Never suggest the pinned prerequisite for it.
@@ -102,10 +106,13 @@ public static class RgbSdkProvisioning {
     }).ToArray();
     // The pinned Logitech wrapper imports the x64 Visual C++ 2013 runtime.
     // Report the missing prerequisite without loading native code in Service/Updater.
+    /// <summary>Проверяет наличие требуемой библиотеке Logitech среды Visual C++ 2013 x64 в Windows.</summary>
     public static bool RuntimeMissing(string key)=>key=="ghub"&&OperatingSystem.IsWindows()&&
         !File.Exists(Path.Combine(Environment.SystemDirectory,"MSVCR120.dll"));
+    /// <summary>Возвращает подсказку по установке отсутствующей среды выполнения либо пустую строку.</summary>
     public static string RuntimeHint(string key)=>RuntimeMissing(key)
         ?" В System32 нет MSVCR120.dll. Выберите «Подсветка → Загрузить SDK» в панели для установки Visual C++ 2013 x64.":string.Empty;
+    /// <summary>Формирует для оператора сводку проверки библиотек Logitech LED и Mystic Light.</summary>
     public static string Summary()=>string.Join(" · ",Report().Select(r=>
         (r.Key=="ghub"?"Logitech LED":"Mystic Light")+" "+(r.State switch{
             "installed"=>r.Version+" в Program Files, SHA-256 совпадает"+RuntimeHint(r.Key),
@@ -115,6 +122,7 @@ public static class RgbSdkProvisioning {
             "damaged"=>"нужна повторная загрузка",
             _=>"DLL недоступна или несовместима, проверьте локальный импорт"
         })));
+    /// <summary>Проверяет разрешение и обновляет выбранный SDK с сохранением приоритета ручной установки.</summary>
     public static async Task<string> Refresh(string key,Func<bool> permitted,CancellationToken ct){
         var p=Packages.Single(x=>x.Key==key);
         if(!permitted())throw new OperationCanceledException();
@@ -126,6 +134,7 @@ public static class RgbSdkProvisioning {
         await Ensure(p.Name,permitted,true,ct);
         return "Архив и x64 DLL сверены с профилем "+p.Version+". Цвет не изменялся."+RuntimeHint(p.Key);
     }
+    /// <summary>Загружает проверенную библиотеку по полному пути, удерживая файл открытым на время загрузки.</summary>
     public static IntPtr Load(string name){
         var p=Spec(name);
         var path=VerifiedPath(p,Elevated())??throw new IOException("Загрузите проверенную библиотеку подсветки: "+p.Name);
@@ -175,6 +184,7 @@ public static class RgbSdkProvisioning {
         }
         return new(failed?"failed":"completed",string.Join(" · ",notes));
     }
+    /// <summary>Если подходящей локальной библиотеки нет, получает проверенный пакет и публикует DLL с учётом прав и отмены.</summary>
     public static async Task Ensure(string name,Func<bool>? permitted,bool refresh=false,CancellationToken cancellation=default){
         var p=Spec(name);
         var machine=Elevated();
@@ -266,6 +276,7 @@ public static class RgbSdkProvisioning {
             if(partial.State!="failed"||!partial.Summary.Contains("Logitech LED: ")||Packages.Length!=1)throw new Exception("Logitech SDK download failure");
         }finally{Directory.Delete(root,true);}
     }
+    /// <summary>Проверяет доверенные источники SDK, совместимость отчёта и отклонение повреждённых архивов.</summary>
     public static void SelfTest(){
         if(Http.DefaultRequestHeaders.UserAgent.ToString()!="F5-DeviceOps/"+ReleaseVersion.Current)throw new Exception("SDK request identity");
         StoreSelfTest().GetAwaiter().GetResult();

@@ -45,12 +45,6 @@ sealed partial class Store
     /// <summary>Проверяет последний успешный фикс браузера перед постановкой его отката.</summary>
     /// <param name="id">ID станции.</param>
     /// <param name="backup">ID задания, создавшего резервную копию.</param>
-    /// <param name="origin">Канал, откуда поступила команда.</param>
-    /// <param name="actor">Идентификатор оператора для аудита.</param>
-    /// <param name="urgentRestart">Запрошен срочный перезапуск.</param>
-    /// <param name="restartReason">Причина перезапуска, указанная оператором.</param>
-    /// <param name="silentRestart">Признак тихой перезагрузки.</param>
-    /// <param name="browserChanges">Изменения режимов выбранных браузеров.</param>
     /// <returns>Новое задание, отказ с пустым ID либо null для неизвестной станции.</returns>
     public Job? QueueBrowserRollback(string id, string backup)
     {

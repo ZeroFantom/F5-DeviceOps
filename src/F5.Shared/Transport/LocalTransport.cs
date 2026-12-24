@@ -4,18 +4,22 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 namespace F5.Shared;
+/// <summary>Этапы проверки, подготовки шейдеров и запуска игры, распознаваемые локальной службой.</summary>
 public enum GameStage { Checking=1, Preparing=2, Cached=3, Launching=4 }
 
 // The service constructs the displayed text itself. No engine output, paths or
 // command arguments cross the local pipe. An unavailable I/O counter is not zero.
+/// <summary>Этап запуска игры с временем подготовки и доступными счётчиками ввода-вывода.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GameProgress(GameStage Stage,int Seconds=0,long? ReadBytes=null,long? WrittenBytes=null){
     static bool Counter(long? value)=>value is null or >=0 and <=1_000_000_000_000_000L;
+    /// <summary>Проверяет диапазоны значений и разрешает счётчики только для этапа подготовки.</summary>
     public bool Valid()=>Stage switch{
         GameStage.Preparing=>Seconds is >=0 and <=3600&&Counter(ReadBytes)&&Counter(WrittenBytes),
         GameStage.Checking or GameStage.Cached or GameStage.Launching=>Seconds==0&&ReadBytes==null&&WrittenBytes==null,
         _=>false
     };
+    /// <summary>Формирует описание этапа для обычного или расширенного запуска без вывода путей и аргументов.</summary>
     public string Format(bool enhanced=false){
         if(!Valid())throw new InvalidDataException("Invalid game progress");
         return Stage switch{
@@ -27,23 +31,31 @@ public sealed record GameProgress(GameStage Stage,int Seconds=0,long? ReadBytes=
         };
     }
 }
+/// <summary>Сведения о ходе запуска игры, привязанные к заданию станции.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GameProgressReport(string Id,GameProgress Value,bool Cached=false){
+    /// <summary>Проверяет идентификатор задания и допустимость признака готового кэша для текущего этапа.</summary>
     public bool Valid()=>Guid.TryParseExact(Id,"N",out _)&&Value?.Valid()==true&&(!Cached||Value.Stage==GameStage.Launching);
 }
+/// <summary>Сообщение о неудачном старте исполнителя FlaUI с недостаточными правами.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorkerStartReport(string Id,int ExitCode){
+    /// <summary>Проверяет идентификатор задания и ожидаемый код завершения исполнителя.</summary>
     public bool Valid()=>ExitCode==21&&Guid.TryParseExact(Id,"N",out _);
 }
 /// <summary>Один локальный запрос на соединение; маршрут ограничен разрешённым перечнем.</summary>
 public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body,string? GuestToken=null,bool? WorkerAvailable=null,string? WorkerDeclined=null,bool AppsSupported=false,AppReceipt? AppResult=null,string? AppsStatus=null,GameProgressReport? GameStatus=null,WorkerStartReport? WorkerStart=null,bool HubSupported=false);
+/// <summary>Предложение на подготовку клиента G HUB с контрольной суммой пакета для текущего задания.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record HubClientOffer(string Id,string Sha256){
     // Intermediate heartbeats must never acknowledge completion of an offer.
+    /// <summary>Промежуточные стадии проверки и загрузки клиента G HUB.</summary>
     public const string Checking="hub-checking",Downloading="hub-downloading";
+    /// <summary>Проверяет соответствие предложения выданному заданию G HUB и допустимость последующей настройки мыши.</summary>
     public bool Matches(Job? job)=>Guid.TryParseExact(Id,"N",out _)&&CentralAssets.HashValid(Sha256)&&
         job is {Kind:CommandId.UpdateGhub,State:"delivered",Origin:F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin,Color:null,CancelRequested:false,ConfirmNvidiaBundle:false,ConfirmNvidiaAppTerms:false}&&
         job.Id==Id&&(job.MouseAfterGHub==null||MouseContinuation.Authorized(job));
+    /// <summary>Распознаёт итоговый код обработки предложения клиента G HUB.</summary>
     public static bool Result(string? code)=>InstallerProtocol.GHubResult(code)||code is "hub-session" or "hub-busy";
 }
 /// <summary>Ответ локального посредника: HTTP-подобный код и необязательное JSON-тело.</summary>
@@ -52,7 +64,7 @@ public sealed record HubClientOffer(string Id,string Sha256){
 /// <param name="ServerOrigin">Проверенный адрес сервера после смены привязки.</param>
 /// <param name="WorkerJob">Данные задания фонового исполнителя.</param>
 /// <param name="AppJob">Задание интерактивного приложения.</param>
-/// <param name="Hub">Параметры подключения к SignalR.</param>
+/// <param name="Hub">Предложение обновить G HUB с идентификатором задания и контрольной суммой пакета.</param>
 public record LocalAgentReply(int Status,string? Body,string? ServerOrigin=null,string? WorkerJob=null,string? AppJob=null,HubClientOffer? Hub=null);
 /// <summary>Контракт локального IPC: little-endian длина и UTF-8 JSON, не более 2 МиБ на обычный кадр, 10 МиБ для переноса рабочего стола.</summary>
 public static class LocalTransport {
@@ -61,13 +73,18 @@ public static class LocalTransport {
     const int MaxFrame=2*1024*1024;
     const int DesktopFrame=10*1024*1024;
     const string DesktopImagesWorkPath="desktop/work?shortcuts=1&backgrounds=1";
+    /// <summary>Путь опроса заданий рабочего стола с поддержкой фонов, точной раскладки и папок.</summary>
     public const string DesktopWorkPath=DesktopImagesWorkPath+"&exact=1&folders=1";
+    /// <summary>Максимальный размер результата задания рабочего стола в байтах.</summary>
     public const int DesktopResultLimit=8*1024*1024;
     static readonly JsonSerializerOptions Wire=new(){Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
     static int Limit<T>()=>typeof(T)==typeof(LocalAgentRequest)||typeof(T)==typeof(LocalAgentReply)?DesktopFrame:MaxFrame;
+    /// <summary>Заголовок с идентификатором действующего гостевого сеанса.</summary>
     public const string GuestSessionHeader="X-F5-Guest-Session";
+    /// <summary>Определяет по первому сегменту пути, требуется ли отдельная авторизация гостя.</summary>
     public static bool RequiresGuestSession(string? path)=>path?.Split('/',2)[0].ToLowerInvariant() is
         "guest-club" or "guest-faceit" or "guest-network" or "guest-pool" or "game-rooms" or "guest-browser-request" or "guest-ticket" or "guest-ideas" or "guest-bonus-estimate" or "guest-knowledge" or "guest-scenario-library" or "guest-graph-library" or "guest-friends" or "gaming-profile";
+    /// <summary>Проверяет формат токена гостевого сеанса до передачи запроса локальной службе.</summary>
     public static bool ValidGuestToken(string? token)=>token is {Length:64}&&token.All(Uri.IsHexDigit);
     /// <summary>Принимает смену адреса только при сохранённом TLS pin; не меняет доверие и токены.</summary>
     public static Uri? RecoveredOrigin(string current,string? pin,string? proposed){
@@ -184,4 +201,5 @@ public static class LocalTransport {
 /// <param name="Kind">Фиксированный идентификатор операции.</param>
 /// <param name="RequestId">Идентификатор запроса для сопоставления с локальным подтверждением.</param>
 public record LocalJobRequest(string Kind,string? RequestId=null);
+/// <summary>Подтверждение локальной операции с идентификаторами запроса и административного сеанса.</summary>
 public record LocalApproval(string Kind,string RequestId,string Session);

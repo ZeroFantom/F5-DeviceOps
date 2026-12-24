@@ -101,7 +101,9 @@ public static partial class PeripheralNames {
     }
     // Keep the inventory loop responsive even if an unplugged HID miniport stalls.
     // A cache entry applies only to an observed container and never authorizes a download.
+    /// <summary>Уточняет вариант клавиатуры Ucal по идентификатору устройства с возможностью обновления кэша.</summary>
     public static string? UcalModel(string? instance,bool refresh=false)=>UcalModel(instance,refresh,default);
+    /// <summary>Отличает варианты Ucal с общим USB-кодом по ответу устройства с учётом отмены запроса.</summary>
     public static string? UcalModel(string? instance,bool refresh,CancellationToken token){
         token.ThrowIfCancellationRequested();
         if(!OperatingSystem.IsWindows()||instance==null||!instance.StartsWith(MainKeyboard,StringComparison.OrdinalIgnoreCase)||

@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 namespace F5.Shared;
 
+/// <summary>Разбирает состояние и режим подключения по ответам клиента WARP.</summary>
 public static class WarpConnectionPolicy {
     // Count labelled rows before interpreting values. Otherwise a known value
     // alongside an unknown or conflicting one could falsely pass validation.
@@ -25,7 +26,9 @@ public static class WarpConnectionPolicy {
         issue=null;
         return match.Groups[1].Value.ToLowerInvariant();
     }
+    /// <summary>Проверяет, отмечен ли в выводе режим туннеля.</summary>
     public static bool TunnelMode(string text)=>TunnelMode(text,out _);
+    /// <summary>Проверяет режим туннеля и передаёт вызывающему коду причину ошибки распознавания.</summary>
     public static bool TunnelMode(string text,out string? issue){
         switch(Read(text,ModeRow,Mode,"Mode",out issue)){
             case "warpwithdnsoverhttps" or "tunnelonly":return true;
@@ -34,8 +37,11 @@ public static class WarpConnectionPolicy {
             default:return false;
         }
     }
+    /// <summary>Извлекает состояние соединения из вывода клиента.</summary>
     public static string? State(string text)=>State(text,out _);
+    /// <summary>Извлекает состояние соединения и пояснение для нераспознанного ответа.</summary>
     public static string? State(string text,out string? issue)=>Read(text,StatusRow,Status,"Status",out issue);
+    /// <summary>Проверяет разбор известных форматов и обработку неоднозначных данных.</summary>
     public static bool SelfTest(){
         static bool RejectMode(string text,string message)=>!TunnelMode(text,out var reason)&&reason?.Contains(message)==true;
         static bool RejectState(string text,string message)=>State(text,out var reason)==null&&reason?.Contains(message)==true;
