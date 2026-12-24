@@ -2,10 +2,220 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.38",
-    "description": "REST API 1.1.38: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.39",
+    "description": "REST API 1.1.39: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
+    "/api/v1/admin/game-trust/{id}": {
+      "get": {
+        "summary": "Состояние доверия клуба к сборке VODKA и GTA 6",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние доверия. Хеши и идентификатор источника доступны владельцу.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "owner": {
+                      "type": "boolean"
+                    },
+                    "observed": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^[0-9A-F]{64}$"
+                    },
+                    "approved": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^[0-9A-F]{64}$"
+                    },
+                    "sourceId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "matched": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "owner",
+                    "observed",
+                    "approved",
+                    "sourceId",
+                    "configured",
+                    "matched"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется вход"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "409": {
+            "description": "Изменился эталон, клуб или доступность сборки"
+          },
+          "503": {
+            "description": "Хранилище временно недоступно"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера"
+          }
+        }
+      },
+      "post": {
+        "summary": "Утверждение или отзыв эталона VODKA и GTA 6 владельцем клуба",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние доверия. Хеши и идентификатор источника доступны владельцу.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "owner": {
+                      "type": "boolean"
+                    },
+                    "observed": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^[0-9A-F]{64}$"
+                    },
+                    "approved": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^[0-9A-F]{64}$"
+                    },
+                    "sourceId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "matched": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "owner",
+                    "observed",
+                    "approved",
+                    "sourceId",
+                    "configured",
+                    "matched"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется вход"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "409": {
+            "description": "Изменился эталон, клуб или доступность сборки"
+          },
+          "503": {
+            "description": "Хранилище временно недоступно"
+          },
+          "500": {
+            "description": "Непредвиденная ошибка сервера"
+          },
+          "400": {
+            "description": "Некорректный запрос"
+          },
+          "403": {
+            "description": "Нужен владелец клуба и запрос с того же сайта"
+          }
+        },
+        "description": "Задайте digest из свежего наблюдения выбранной станции или null для отзыва. В expected передайте текущее значение approved, включая null. Обе строки обязательны. Игра не запускается.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "digest": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[0-9A-F]{64}$"
+                  },
+                  "expected": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "pattern": "^[0-9A-F]{64}$"
+                  }
+                },
+                "required": [
+                  "digest",
+                  "expected"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "summary": "Проверка состояния сервера",

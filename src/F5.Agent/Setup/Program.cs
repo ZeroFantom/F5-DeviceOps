@@ -347,13 +347,27 @@ sealed partial class SetupForm : F5Dialog {
         _=VerifiedUpdaterTask(true);
     }
     static bool Healthy(){try{using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"service-health.json")));var age=DateTimeOffset.UtcNow-d.RootElement.GetProperty("utc").GetDateTimeOffset();return d.RootElement.GetProperty("version").GetString()==ReleaseVersion.Current&&age>=TimeSpan.FromSeconds(-5)&&age<TimeSpan.FromSeconds(45);}catch{return false;}}
+    static void RemoveSavedGameApproval(){
+        var folder=LocalGameLaunch.ApprovalRoot;
+        if(!Directory.Exists(folder))return;
+        NoLink(folder);
+        var marker=LocalGameLaunch.SavedApproval;
+        if(File.Exists(marker)){NoLink(marker);File.Delete(marker);}
+        if(!Directory.EnumerateFileSystemEntries(folder).Any())Directory.Delete(folder);
+    }
     async Task ManageLocalGame(){
         RequireAdmin();CheckNoMigration();NoLink(Agent);
         var marker=LocalGameLaunch.Approval;
         if(File.Exists(marker)){
             NoLink(marker);
-            if(!await Confirm("Отозвать локальное разрешение на запуск VODKA и GTA 6 из панели? Файлы игры сохранятся."))return;
-            RequireAdmin();NoLink(marker);File.Delete(marker);Say("Разрешение отозвано.");return;
+            if(!await Confirm("Отозвать локальное разрешение на VODKA и GTA 6? Файлы игры сохранятся. Эталон клуба действует отдельно, им управляет владелец в панели."))return;
+            RequireAdmin();CheckNoMigration();
+            using var revoke=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
+            NoLink(Agent);
+            if(File.Exists(LocalGameLaunch.LegacyApproval)){
+                NoLink(LocalGameLaunch.LegacyApproval);File.Delete(LocalGameLaunch.LegacyApproval);
+            }
+            RemoveSavedGameApproval();Say("Локальное разрешение отозвано.");return;
         }
         if(LocalGameFiles.Find() is not [var app])throw new IOException("Нужна одна установка VODKA на C или D.");
         using var files=await Task.Run(()=>new LocalGameLaunch.VerifiedFiles(app));
@@ -362,7 +376,10 @@ sealed partial class SetupForm : F5Dialog {
             app.Launcher+"\n"+app.Game+"\nSHA-256 "+files.Digest))return;
         RequireAdmin();CheckNoMigration();NoLink(Agent);
         using var gate=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
-        using var file=new FileStream(marker,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        if(File.Exists(LocalGameLaunch.LegacyApproval)||!files.Intact())throw new IOException("Комплект изменился. Повторите проверку.");
+        var folder=LocalGameLaunch.ApprovalRoot;
+        Directory.CreateDirectory(folder);NoLink(folder);Protect(folder,true);
+        using var file=new FileStream(LocalGameLaunch.SavedApproval,FileMode.CreateNew,FileAccess.Write,FileShare.None);
         file.Write(System.Text.Encoding.ASCII.GetBytes(files.Digest));file.Flush(true);
         Say("Разрешение сохранено для этой установки. Чтобы отозвать его, откройте этот пункт снова.");
     }
@@ -421,7 +438,7 @@ sealed partial class SetupForm : F5Dialog {
     static async Task StopService(){using var sc=new System.ServiceProcess.ServiceController(ServiceName);if(sc.Status!=System.ServiceProcess.ServiceControllerStatus.Stopped){sc.Stop();await Task.Run(()=>sc.WaitForStatus(System.ServiceProcess.ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(30)));}}
     static void CheckTree(string path){NoLink(path);foreach(var f in Directory.EnumerateFiles(path))NoLink(f);foreach(var d in Directory.EnumerateDirectories(path))CheckTree(d);}
     async Task Remove(){RequireAdmin();RequireExternalKit();CheckNoMigration();if(ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Сначала завершите автоматическое самообновление Updater; задача восстановления ещё зарегистрирована.");if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите прерванную замену Updater.");if(!Directory.Exists(Root)||!Directory.Exists(Agent))throw new IOException("Не найдена полная установка F5; требуется диагностика.");CheckTree(Root);CheckTree(Agent);if(!File.Exists(Path.Combine(Root,"settings.json"))||!File.Exists(Path.Combine(Agent,"F5.Agent.exe")))throw new IOException("Не подтверждены каталоги F5");if(!Idle()||!await Confirm("Закройте агент и Worker, убедитесь в отсутствии заданий. Удалить службу, задачу обновления и каталоги F5 (включая настройки службы, сценарии и журналы)? MSI Center, G HUB, NVIDIA и сервер не затрагиваются."))return;var up=Path.Combine(Root,"updater");if(File.Exists(Path.Combine(up,"transaction.json")))throw new IOException("Незавершённое обновление");
-        FileStream? updaterLock=null;FileStream? gate=null;try{if(Directory.Exists(up)){await Run("schtasks.exe","/Change","/TN","F5DeviceOpsUpdater","/Disable");updaterLock=new FileStream(Path.Combine(up,"run.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}gate=new FileStream(Path.Combine(Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);if(!Idle())throw new IOException("Обнаружены активные компоненты");await StopService();if(!IsStopped())throw new IOException("Служба не остановилась");if(Directory.Exists(up))await Run("schtasks.exe","/Delete","/TN","F5DeviceOpsUpdater","/F");RemoveManagedAgent();RemoveWorkerStartup();await Run("sc.exe","delete",ServiceName);}finally{gate?.Dispose();updaterLock?.Dispose();}CheckTree(Root);CheckTree(Agent);Directory.Delete(Root,true);Directory.Delete(Agent,true);Say("Клиентские файлы и служба удалены. Очистите настройки в обычном пользовательском сеансе и отзовите регистрацию на сайте.");}
+        FileStream? updaterLock=null;FileStream? gate=null;try{if(Directory.Exists(up)){await Run("schtasks.exe","/Change","/TN","F5DeviceOpsUpdater","/Disable");updaterLock=new FileStream(Path.Combine(up,"run.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}gate=new FileStream(Path.Combine(Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);if(!Idle())throw new IOException("Обнаружены активные компоненты");await StopService();if(!IsStopped())throw new IOException("Служба не остановилась");if(Directory.Exists(up))await Run("schtasks.exe","/Delete","/TN","F5DeviceOpsUpdater","/F");RemoveManagedAgent();RemoveWorkerStartup();await Run("sc.exe","delete",ServiceName);}finally{gate?.Dispose();updaterLock?.Dispose();}CheckTree(Root);CheckTree(Agent);RemoveSavedGameApproval();Directory.Delete(Root,true);Directory.Delete(Agent,true);Say("Клиентские файлы и служба удалены. Очистите настройки в обычном пользовательском сеансе и отзовите регистрацию на сайте.");}
     async Task RemoveUser(){NormalOnly();if(Process.GetProcessesByName("F5.Agent").Count(p=>p.Id!=Environment.ProcessId)!=0)throw new IOException("Сначала закройте агент");if(!await Confirm("Удалить настройки, токен, журнал и автозапуск агента только текущего пользователя?"))return;var path=Path.Combine(Local,"agent");if(Directory.Exists(path))CheckTree(path);using(var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run",true))k?.DeleteValue("F5DeviceOps",false);if(Directory.Exists(path))Directory.Delete(path,true);Say("Настройки текущего пользователя удалены.");return;}
     static string SigningFolder=>Path.Combine(Local,"release-signing");
     static string SigningKey=>Path.Combine(SigningFolder,"release-private.key");

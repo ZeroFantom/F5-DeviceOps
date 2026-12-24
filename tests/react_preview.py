@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.38','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.39','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.38','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.39','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -69,6 +69,8 @@ with tempfile.TemporaryDirectory() as temp:
             process_leases, process_stops, process_closes = {}, [], []
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
             state = {'active':False,'saved':False}
+            trust_path='admin/game-trust/'+pcid
+            game_trust_requests=[]
             nas_requests = []
             fixtures = {
                 'admin/download-rules':{'revision':0,'useGitHub':True,'manual':[],'feeds':[
@@ -77,6 +79,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/download-alerts':[{'id':pcid,'name':'LAB-01','game':'Dota 2','reason':'Umbrella','extension':'.exe','at':now,'browserRename':True,'evidence':43,'count':1}],
                 'admin/device-care':[{'id':pcid,'name':'LAB-01','enabled':False,'samples':0,'controls':[],'alerts':[{'priority':'urgent','control':'test-F2','reason':'Проверьте F2','evidence':1741700000000}]}],
                 'admin/agents':[station],
+                trust_path:dict(owner=True,observed='A'*64,approved=None,sourceId=None,configured=False,matched=False),
                 'admin/station-policies':[],
                 'admin/desktop/layouts':{'profiles':[{'sourceId':pcid,'sourceName':'LAB-01','capturedAt':now,'contentCount':0,'grid':{'width':1280,'height':720,'stepX':80,'stepY':80,'icons':[{'key':'Steam.lnk','x':0,'y':0},{'key':'Apex.lnk','x':80,'y':80}]}}],'tasks':[]},
                 'admin/diagnostics/ai-models':{'state':'ok','models':['local-default','fixture-model']},
@@ -164,6 +167,17 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
                 path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
+                if path==trust_path and method=='POST':
+                    info=fixtures[path]
+                    assert info['owner']
+                    body=route.request.post_data_json
+                    assert body=={'digest':body.get('digest'),'expected':info['approved']},body
+                    assert body['digest'] is None or body['digest']==info['observed'],body
+                    game_trust_requests.append(body)
+                    digest=body['digest']
+                    info.update(approved=digest,sourceId=pcid if digest else None,
+                                configured=bool(digest),matched=bool(digest and digest==info['observed']))
+                    return route.fulfill(json=info)
                 if path=='admin/deployment/remote/execute' and method=='POST':
                     assert route.request.post_data_json=={'ip':'10.0.0.24','club':'Fixture','channel':'SSH','request':{
                         'hostname':'LAB-01','confirmed':True,'useClubPolicy':True,'updaterFingerprint':'D'*64,'updateStationId':pcid}}
@@ -466,6 +480,10 @@ with tempfile.TemporaryDirectory() as temp:
                     if len(commands)>1:
                         station['jobs']=[dict(id=job,kind=payload['kind'],state='completed',created=now)]
                         if payload['kind']=='app-discord': fixtures['admin/agents'][0]['jobs']=station['jobs']
+                    if payload['kind']=='app-open-gta6' and state.pop('refuse_gta',False):
+                        job='6'*32
+                        station['jobs']=[dict(id=job,kind='app-open-gta6',state='declined',created=now,result='Отказ запуска · нет доверия к сборке.'),
+                                         dict(id='7'*32,kind='app-open-gta6',state='completed',created=now,result='Чужой результат.')]
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':job}])
                 permissions={'config':'enabled','desktop-widget':'desktopWidget','network':'networkTools','ui-automation':'uiAutomation','display-changes':'displayChanges','peripheral-changes':'peripheralChanges','window-exploration':'windowExploration'}
                 if method=='POST' and path.startswith('admin/guest-support/') and path.split('/')[-1] in permissions:
@@ -1146,7 +1164,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.38'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.39'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1955,10 +1973,57 @@ with tempfile.TemporaryDirectory() as temp:
             play_gta=gta.get_by_role('button',name='Запустить GTA 6',exact=True)
             expect(play_gta).to_be_disabled()
             expect(gta).to_contain_text('Найдено несколько копий VODKA')
+            trust=gta.get_by_role('region',name='Доверие клуба к GTA 6')
+            make_reference=trust.get_by_role('button',name='Сделать эталоном клуба',exact=True)
+            revoke=trust.get_by_role('button',name='Отозвать',exact=True)
+            refresh_trust=trust.get_by_role('button',name='Обновить статус доверия')
+            expect(make_reference).to_be_disabled()
             installed_games.pop()
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(play_gta).to_be_enabled()
             expect(gta).to_contain_text('SHA-256')
+            expect(make_reference).to_be_enabled()
+            previous_commands=len(commands)
+            # The review must not authorize a changed build or launch software.
+            page.evaluate('window.reviewAction=true')
+            make_reference.click()
+            expect(approval).to_contain_text('A'*64)
+            fixtures[trust_path]['observed']='B'*64
+            approval.get_by_role('button',name='Подтвердить').click()
+            page.evaluate('window.reviewAction=false')
+            expect(trust).to_contain_text('Данные изменились')
+            expect(trust).to_contain_text('B'*64)
+            assert not game_trust_requests
+            page.set_viewport_size({'width':390,'height':850})
+            assert trust.evaluate("e=>e.scrollWidth<=e.clientWidth+2")
+            with page.expect_response(lambda r:r.url.endswith(trust_path) and r.request.method=='POST'):
+                review_action(make_reference.click,'LAB-01','B'*64,'без цифровой подписи','Игра сама не запустится')
+            expect(trust).to_contain_text('Сборка совпадает с эталоном')
+            expect(make_reference).to_have_count(0)
+            assert game_trust_requests==[{'digest':'B'*64,'expected':None}]
+            fixtures[trust_path].update(observed='C'*64,matched=False)
+            refresh_trust.click()
+            expect(trust).to_contain_text('Сборка отличается от эталона')
+            expect(play_gta).to_be_enabled()
+            expect(make_reference).to_be_enabled()
+            assert trust.evaluate("e=>e.scrollWidth<=e.clientWidth+2")
+            with page.expect_response(lambda r:r.url.endswith(trust_path) and r.request.method=='POST'):
+                review_action(revoke.click,'Отозвать доверие клуба','LAB-01','B'*64,'Локальные разрешения')
+            expect(trust).to_contain_text('Эталон не задан')
+            assert game_trust_requests[-1]=={'digest':None,'expected':'B'*64}
+            fixtures[trust_path].update(observed=None)
+            refresh_trust.click()
+            expect(trust).to_contain_text('Ожидаем SHA-256')
+            expect(make_reference).to_be_disabled()
+            fixtures[trust_path].update(owner=False,configured=True,matched=False)
+            refresh_trust.click()
+            expect(trust).to_contain_text('Совпадение не подтверждено')
+            expect(make_reference).to_have_count(0)
+            expect(revoke).to_have_count(0)
+            expect(trust.locator('code')).to_have_count(0)
+            expect(play_gta).to_be_enabled()
+            assert len(game_trust_requests)==2 and len(commands)==previous_commands
+            page.set_viewport_size({'width':1440,'height':850})
             search_games=page.get_by_label('Поиск игры')
             for term in ('GTA 6','GTA6'):
                 search_games.fill(term)
@@ -2004,12 +2069,16 @@ with tempfile.TemporaryDirectory() as temp:
             refresh_launch(state='cancelled')
             expect(launch_card).to_have_count(0)
             expect(play_gta).to_be_enabled()
+            state['refuse_gta']=True
             with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
                 review_action(play_gta.click,'GTA 6 через VODKA','SHA-256','до 60 минут')
             assert commands.pop()['kind']=='app-open-gta6'
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(gta).to_contain_text('Отказ запуска · нет доверия к сборке.')
+            expect(gta).not_to_contain_text('Чужой результат.')
             software_tabs.get_by_role('button',name='Лаунчеры',exact=True).click()
             expect(local.locator('button:enabled')).to_have_count(2)
+            expect(local).to_contain_text('Отказ запуска · нет доверия к сборке.')
             station['jobs']=previous_jobs
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             inventory.get_by_role('button',name='Список',exact=True).click()

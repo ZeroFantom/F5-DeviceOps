@@ -15,6 +15,7 @@ static async Task RunServer(string[] args, LinuxHost? localHost){
 if(args is ["--prepare-openssh-client"] or ["--prepare-openssh-client","--interactive"]){Environment.ExitCode=await OpenSshClientSetup.Run(args.Length==2);return;}
 if(args is ["--linux-server-self-test"]){await LinuxServer.SelfTest();return;}
 if(args is ["--station-pool-self-test"]){GuestInferencePool.SelfTest();DeviceUseTests.Run();return;}
+if(args is ["--game-trust-self-test"]){Store.GameTrustSelfTest();return;}
 if(args is ["--peripheral-presence-self-test"]){PeripheralPresenceStore.SelfTest();AudioStatusStore.SelfTest();return;}
 if(args is ["--startup-diagnostics-self-test"]){StartupDiagnostics.SelfTest();return;}
 if(args is ["--operation-history-self-test"]){OperationTracker.SelfTest();return;}
@@ -450,6 +451,17 @@ TelegramClub.Map(admin,app,telegram,store,software,vendorCatalog,hardware,events
 // Invitations use only a current personal owner session, not a server key or local station PIN.
 string? StaffActor(HttpContext ctx)=>adminSessions.Find(ctx,Bearer(ctx))?.AccountId;
 bool StaffOwner(HttpContext ctx)=>initialization.IsOwner(StaffActor(ctx));
+string? GameOwnerClub(HttpContext ctx)=>StaffOwner(ctx)?initialization.Read()?.Club:null;
+admin.MapGet("/game-trust/{id}",(HttpContext ctx,string id)=>{
+    ctx.Response.Headers.CacheControl="no-store";
+    return store.GameTrust(id,()=>GameOwnerClub(ctx));
+});
+admin.MapPost("/game-trust/{id}",(HttpContext ctx,string id,Store.GameTrustChange req)=>{
+    ctx.Response.Headers.CacheControl="no-store";
+    if(!AdminSessions.SameOrigin(ctx)||!StaffOwner(ctx))return Results.StatusCode(403);
+    if(req.Digest!=null&&releases.Target(id)?.State=="applying")return Results.Conflict(new{error="На ПК применяется выпуск F5."});
+    return store.GameTrust(id,()=>GameOwnerClub(ctx),req);
+});
 admin.MapPost("/telegram/owner/link",async Task<IResult>(HttpContext ctx,InitializationEndpoints.LinkRequest req)=>{
     if(!AdminSessions.SameOrigin(ctx)||!StaffOwner(ctx))return Results.StatusCode(403);
     try{var challenge=await telegram.BeginOwnerLink(initializationTelegram,req.Target,ctx.RequestAborted);
@@ -1096,17 +1108,22 @@ agent.MapPost("/device-use/record",(HttpContext ctx,string id,DeviceUseMinute re
 agent.MapPost("/events",(HttpContext ctx,string id,EventBatch batch)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():events.Append(id,"agent",batch)?Results.NoContent():Results.BadRequest());
 agent.MapPost("/heartbeat", (HttpContext ctx, string id, Heartbeat req) => {
     if (!store.Auth(id, Bearer(ctx))) return Results.Unauthorized();
+    if(req.GameBuild!=null&&!Store.ValidGameDigest(req.GameBuild)){
+        store.AgentWrite(id,Bearer(ctx),()=>store.ForgetGameBuild(id));
+        return Results.BadRequest();
+    }
     if (req.Snapshot is { } s && (s.Devices is null || s.Devices.Length > 500 || s.Machine is null || s.Os is null || s.Devices.Any(d=>d is null || d.Name is null || d.Class is null || d.Status is null || d.Name.Length>512 || d.Class.Length>128 || d.Status.Length>128) || s.Displays is {Length:>16} || s.Displays?.Any(d=>d==null||d.Name==null||d.Name.Length>256||d.Code?.Length>128||d.Width is <1 or >32768||d.Height is <1 or >32768||d.Hertz is <2 or >1000)==true || s.InventoryAt>DateTimeOffset.UtcNow.AddMinutes(2)||!RgbControllers.Valid(s.Rgb,DateTimeOffset.UtcNow)||!AiRuntimePolicy.Valid(s.Ai,DateTimeOffset.UtcNow))) return Results.BadRequest();
-    var pause=releases.Target(id)?.State=="applying";Job? job=null;string? cancelJobId=null;
+    var pause=releases.Target(id)?.State=="applying";Job? job=null;string? cancelJobId=null,clubGameDigest=null;
     if(!store.AgentWrite(id,Bearer(ctx),()=>{
         if(req.Usage is {} usage&&UsageCatalog.Valid(usage)){try{analytics.Observe(id,usage,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException e){dependencyDiagnostics.Report(DependencyDiagnostics.Failure.Analytics,e);/* Optional analytics must not block heartbeat. */}}
         job=store.Poll(id,req.Snapshot,false,pause:pause||recordings.Busy(id),adminSession:req.AdminSession,pinProtection:req.PinProtection,stationTools:req.StationTools,remoteCommands:req.RemoteCommands);
+        clubGameDigest=store.ExchangeGameBuild(id,req.GameBuild);
         cancelJobId=store.PendingCancellation(id,false);
         if(req.Snapshot!=null){hardware.ObservePeripherals(id,store.HealthContext(id).Inventory);aiTuning.Observe(id,req.Snapshot.Ai);}
         if(req.AudioStatus is {} audio&&AudioStatusPolicy.Valid(audio,DateTimeOffset.UtcNow)){try{audioStatus.Observe(id,audio,DateTimeOffset.UtcNow);}catch(Microsoft.Data.Sqlite.SqliteException){app.Logger.LogWarning("Optional audio status unavailable");}}
     }))return Results.Unauthorized();
     var badges=traffic.Badges(id);
-    return Results.Ok(new PollResponse(job,pause||recordings.Busy(id)?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),(inferencePool.Apply(id,aiTuning.Policy(id,guestSupport.State(id)),store.ClubOf) with{Tariff=store.ClubOf(id) is {} tariffClub?stationGroups.Context(id,tariffClub):null}),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id),AudioStatusEnabled:audioStatus.Enabled(id),DeviceUseEnabled:deviceUse.Enabled(id),DesiredRgb:req.RemoteCommands||store.PinStatus(id,req.AdminSession).SessionValid?store.Colors(id):null,Recording:pause?null:recordings.Offer(id,req.RecordingDeclined),CancelJobId:cancelJobId,ZapretAllowed:badges?.CountryCode=="RU",NetworkBadges:badges,RgbRefresh:store.RgbRefresh(id)));
+    return Results.Ok(new PollResponse(job,pause||recordings.Busy(id)?null:live.Poll(id),store.HasSnapshot(id),store.ActiveServiceJob(id),(inferencePool.Apply(id,aiTuning.Policy(id,guestSupport.State(id)),store.ClubOf) with{Tariff=store.ClubOf(id) is {} tariffClub?stationGroups.Context(id,tariffClub):null}),store.PinStatus(id,req.AdminSession),stationTransfers.PendingFor(id),AudioStatusEnabled:audioStatus.Enabled(id),DeviceUseEnabled:deviceUse.Enabled(id),DesiredRgb:req.RemoteCommands||store.PinStatus(id,req.AdminSession).SessionValid?store.Colors(id):null,Recording:pause?null:recordings.Offer(id,req.RecordingDeclined),CancelJobId:cancelJobId,ZapretAllowed:badges?.CountryCode=="RU",NetworkBadges:badges,RgbRefresh:store.RgbRefresh(id),ClubGameDigest:clubGameDigest));
 });
 agent.MapGet("/software", (HttpContext ctx,string id)=>!store.Auth(id,Bearer(ctx))?Results.Unauthorized():store.PinStatus(id,null).Configured?Results.StatusCode(403):Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))));
 agent.MapPost("/admin-pin/logout",(HttpContext ctx,string id,AdminPinSession req)=>{
@@ -1299,6 +1316,7 @@ service.MapPost("/heartbeat", (HttpContext ctx, string id, ServiceHeartbeat req)
     return guestNetwork.Dispatch(id,guestAccounts.BrowserRequestSession(id),guestSupport.State(id).NetworkTools,
         guestPermit=>store.ServiceWrite(id,Bearer(ctx),()=>{
         var job=store.Poll(id,null,true,req,pause,fromServerHost:ctx.Request.IsHttps&&BootstrapBundles.SameHost(ctx),guestPermit:guestPermit);
+        if(req.Version!=ReleaseVersion.Current)store.ForgetGameBuild(id);
         var hints=altHistory.Exchange(store,id,req,job,store.ZapretAllowed(id));
         return Results.Ok(new PollResponse(job,WebsitePolicy:websites,CancelJobId:store.PendingCancellation(id,true),ZapretAllowed:store.ZapretAllowed(id),CabinetRelays:relays,AltHints:hints));
     }));

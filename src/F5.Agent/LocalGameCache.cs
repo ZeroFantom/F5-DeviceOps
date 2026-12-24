@@ -79,11 +79,14 @@ internal static class LocalGameCache {
     struct FileStandardInfo {public long Allocated,Length;public uint Links;public byte DeletePending,Directory;}
     [DllImport("kernel32.dll",ExactSpelling=true)]
     static extern bool GetFileInformationByHandleEx(SafeFileHandle file,int kind,out FileStandardInfo info,uint size);
+    internal static bool SingleLink(SafeFileHandle file)=>!OperatingSystem.IsWindows()||SingleLink(file,out _);
+    static bool SingleLink(SafeFileHandle file,out FileStandardInfo info)=>
+        GetFileInformationByHandleEx(file,1,out info,(uint)Marshal.SizeOf<FileStandardInfo>())&&
+        info is {Links:1,Directory:0,DeletePending:0};
     static bool ShaderFile(string path){
         if(!SoftwareInventory.LocalPath(path,false))return false;
         using var file=File.OpenHandle(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
-        if(!GetFileInformationByHandleEx(file,1,out var info,(uint)Marshal.SizeOf<FileStandardInfo>())||
-           info is not {Links:1,Directory:0,DeletePending:0})return false;
+        if(!SingleLink(file,out var info))return false;
         // VODKA 0.9.1 shader_cache.rs: header, DXIL, at least 21 metadata words, digest.
         // This is a presence check. The engine validates the full entry against its key.
         Span<byte> header=stackalloc byte[16]; // Include the DXIL container signature.
@@ -153,10 +156,11 @@ internal static class LocalGameCache {
     }
     [DllImport("kernel32.dll",ExactSpelling=true)]
     static extern bool GetProcessIoCounters(SafeProcessHandle process,out IoCounters counters);
-    internal static async Task<string?> Prepare(LocalGameFiles.Installation app,string digest,Func<bool> guard,CancellationToken ct,Action<GameProgress>? gameProgress=null){
+    internal static async Task<string?> Prepare(LocalGameFiles.Installation app,string digest,Func<bool> guard,Func<bool,string?> verify,CancellationToken ct,Action<GameProgress>? gameProgress=null){
         bool Allowed()=>!ct.IsCancellationRequested&&GuestUiAutomation.GuestDesktop()&&guard();
         try{
             if(app.Game==null||!Valid(digest)||!Allowed())return "declined";
+            if(verify(false) is {} revoked)return revoked;
             var dir=Folder();
             var mutex=Path.Combine(dir,"prepare.lock");
             if(File.Exists(mutex))LauncherWorkflow.RequireOrdinaryFile(mutex);
@@ -170,17 +174,19 @@ internal static class LocalGameCache {
                 var receipt=Path.Combine(dir,id+".ready");
                 if(!Allowed())return "declined";
                 if(Read(receipt)==id&&HasShaders(shaders)){
+                    if(verify(true) is {} stale)return stale;
                     gameProgress?.Invoke(new(GameStage.Cached));
                     return null;
                 }
                 // The caller holds VerifiedFiles through preparation and launch.
-                if(LocalGameFiles.Find() is not [var current]||current!=app||Read(LocalGameLaunch.Approval)!=digest)return "declined";
                 using var job=CreateJobObjectW(IntPtr.Zero,IntPtr.Zero);
                 var limits=new Limits{Flags=0x2000}; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
                 if(job.IsInvalid||!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf<Limits>()))return "cache-failed";
                 if(!Allowed())return "declined";
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(Budget);
+                if(verify(true) is {} changed)return changed;
+                deadline.Token.ThrowIfCancellationRequested();
                 using var child=Process.Start(StartInfo(app));
                 if(child==null)return "cache-failed";
                 if(!AssignProcessToJobObject(job,child.SafeHandle)){
@@ -193,6 +199,8 @@ internal static class LocalGameCache {
                 try{
                     while(!child.HasExited){
                         if(!Allowed())return "declined";
+                        // Leaving this scope closes the private kill-on-close job.
+                        if(verify(false) is {} withdrawn)return withdrawn;
                         if(gameProgress!=null){
                             var sampled=GetProcessIoCounters(child.SafeHandle,out var counters);
                             gameProgress(new(GameStage.Preparing,(int)elapsed.Elapsed.TotalSeconds,
@@ -203,9 +211,11 @@ internal static class LocalGameCache {
                     }
                 }finally{Volatile.Write(ref preparingPid,0);}
                 if(!Allowed())return "declined";
+                if(verify(false) is {} lost)return lost;
                 if(deadline.IsCancellationRequested||child.ExitCode!=0||Drivers()!=drivers||
                    ShaderFolder(app)!=shaders||!HasShaders(shaders))return "cache-failed";
-                if(!Allowed()||Read(LocalGameLaunch.Approval)!=digest)return "declined";
+                if(!Allowed())return "declined";
+                if(verify(true) is {} replaced)return replaced;
                 Write(receipt,id);
                 return null;
             }

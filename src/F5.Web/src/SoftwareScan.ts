@@ -3,7 +3,7 @@ import {date} from './TelemetryUi';
 
 export interface ScanSource {
  serviceLastSeen:string|null;
- jobs:{id:string;kind:string;state:string}[];
+ jobs:{id:string;kind:string;state:string;result?:string|null;created?:string;updated?:string|null}[];
 }
 interface Receipt {at:string;scanJobId?:string|null}
 
