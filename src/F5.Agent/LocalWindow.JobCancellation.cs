@@ -67,7 +67,7 @@ internal sealed partial class LocalWindow {
         try{
             if(control.Requested){
                 // If this is a retry of an already committed RGB job the journal wins.
-                if(job.Kind is "rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board||MaintenanceJobs.MsiColor(job.Kind)||MaintenanceJobs.SignalRgb(job.Kind)||KeyboardLighting.Command(job.Kind))
+                if(job.Kind is "rgb-pc" or "rgb-mouse"||OpenRgbMachine.ColorJob(job.Kind)||MaintenanceJobs.MsiColor(job.Kind)||MaintenanceJobs.SignalRgb(job.Kind)||KeyboardLighting.Command(job.Kind))
                     return await Maintenance.Run(job,()=>false,()=>control.Requested);
                 return AgentJobControl.Cancelled();
             }
@@ -110,7 +110,7 @@ internal sealed partial class LocalWindow {
             var applied=await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
                 ()=>LightingPermission(()=>RemoteJob(job)&&job.Origin is ("admin-api" or "telegram")&&
                     !localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen),control.Token));
-            if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board)){
+            if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||OpenRgbMachine.ColorJob(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse")){
                 try{SavedLights().Remember(job,applied.Summary);}
                 catch(Exception e){WriteLog("RGB · "+e.Message);journal.Add("rgb-storage-failed",job.Id);}
             }

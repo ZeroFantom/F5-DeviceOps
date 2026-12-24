@@ -24,6 +24,15 @@ public static class UcalLighting {
     static bool Matches(string actual,string? expected)=>actual is
         ("Redragon Ucal Pro · K673RGB-PRO" or "Redragon Ucal Pro · K673RGB-PRO-MAX")&&
         (expected==null||actual==expected);
+    static void SendFrames(Func<bool> write,Action started,Func<int,bool> pause,CancellationToken token){
+        int sent=0;
+        while(!token.IsCancellationRequested){
+            // A rejected frame ends this stream. Never retry writes in a loop.
+            if(!write())throw new InvalidOperationException("Клавиатура перестала принимать цвет. Проверьте USB и другие контроллеры подсветки.");
+            if(sent<3&&++sent==3)started();
+            if(pause(sent<3?100:250))break;
+        }
+    }
     sealed class Session {
         internal readonly CancellationTokenSource Stop=new();
         internal readonly TaskCompletionSource<string> Started=new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -37,14 +46,9 @@ public static class UcalLighting {
                     // that supplied the model, not a cached inventory observation.
                     if(!Matches(model,expected))throw new InvalidOperationException("Подключена другая модель клавиатуры. Сохранённый цвет не применён.");
                     if(!permitted())throw new InvalidOperationException("Нет разрешения на изменение подсветки клавиатуры.");
-                    int sent=0;
-                    while(!token.IsCancellationRequested){
-                        if(!HidD_SetFeature(handle,data,(uint)data.Length))
-                            throw new InvalidOperationException("Клавиатура перестала принимать цвет. Проверьте USB и другие контроллеры подсветки.");
-                        if(++sent==3)Started.TrySetResult(model);
-                        if(token.WaitHandle.WaitOne(100))break;
-                    }
-                });
+                    SendFrames(()=>HidD_SetFeature(handle,data,(uint)data.Length),
+                        ()=>Started.TrySetResult(model),token.WaitHandle.WaitOne,token);
+                },token);
                 if(name==null)throw new InvalidOperationException("Подключите одну Redragon Ucal Pro или Pro Max по USB. Код модели не подтверждён.");
             }catch(Exception error){
                 var failure=error is InvalidOperationException?error:new InvalidOperationException("Не удалось включить подсветку Redragon. Проверьте подключение по USB.");
@@ -97,6 +101,21 @@ public static class UcalLighting {
         if(f.Length!=520||!f.AsSpan(0,8).SequenceEqual(new byte[]{6,8,0,0,1,0,122,1})||
             Enumerable.Range(0,96).Any(i=>!f.AsSpan(8+3*i,3).SequenceEqual(new byte[]{19,224,166}))||
             f.Skip(296).Any(n=>n!=0))throw new InvalidOperationException("UCAL direct lighting frame");
+        if(!Frame("#AC38FF").AsSpan(8+35*3,3).SequenceEqual(new byte[]{0xac,0x38,0xff}))
+            throw new InvalidOperationException("UCAL slot 35 must receive the selected RGB");
+        int writes=0,starts=0;
+        List<int> pauses=[];
+        SendFrames(()=>++writes>0,()=>{if(writes!=3)throw new Exception("UCAL startup timing");starts++;},
+            ms=>{pauses.Add(ms);return writes==6;},default);
+        if(starts!=1||!pauses.SequenceEqual([100,100,250,250,250,250]))
+            throw new InvalidOperationException("UCAL direct mode frequency");
+        writes=0;
+        try{
+            SendFrames(()=>++writes<2,()=>throw new Exception("UCAL failed startup"),_=>false,default);
+            throw new Exception("UCAL write failure ignored");
+        }catch(InvalidOperationException){}
+        SendFrames(()=>++writes>0,()=>{},_=>true,new CancellationToken(true));
+        if(writes!=2)throw new Exception("UCAL write after failure or cancellation");
         foreach(string bad in new[]{"","ffffff","#AB00QQ","#1234567"}){
             try{Frame(bad);}catch(InvalidOperationException){continue;}
             throw new InvalidOperationException("UCAL accepted invalid color");

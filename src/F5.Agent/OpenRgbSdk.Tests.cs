@@ -6,10 +6,60 @@ using System.Text.Json.Nodes;
 
 namespace F5.AgentInternal;
 internal static partial class OpenRgbSdk {
+    static async Task GroupSelfTest(Device sample){
+        const uint rgb=0x00332211;
+        Device Item(string key,int type)=>sample with{Identity=key,Public=sample.Public with{Type=type},Colors=[rgb]};
+        var board=Item("board",0);var memory=Item("ram",1);var other=Item("ram2",1);
+        Device[] inventory=[board,memory,other,Item("gpu",2),Item("led",4),Item("keyboard",6),sample];
+        if(PcLighting.Zone(OpenRgbMachine.Ram,"all")!="dram"||PcLighting.Zone(OpenRgbMachine.Both,"all")!="both"||
+           PcLighting.Zone(OpenRgbMachine.Board,"all")!="board"||PcLighting.Zone(OpenRgbMachine.Command,"case")!="case"||
+           !MaintenanceJobs.Valid(OpenRgbMachine.Ram,"#112233")||!MaintenanceJobs.Valid(OpenRgbMachine.Both,"#112233")||
+           !Group(inventory,"dram").SequenceEqual([memory,other])||!Group(inventory,"both").SequenceEqual([board,memory,other])||
+           Complete([memory],"both")||Complete([board],"both")||Complete([memory,other with{CanSelectDirect=false}],"dram"))
+            throw new Exception("OpenRGB exact group scope");
+        async Task Check(string zone,string fault,int expected){
+            using var stop=new CancellationTokenSource();
+            var writes=new List<string>();int directs=0,reads=0;
+            var selected=Group(inventory,zone);
+            Task<Device[]> Scan(){
+                reads++;
+                var rows=inventory.ToArray();
+                if(fault=="removed"&&reads==2)rows=rows.Where(d=>d!=memory).ToArray();
+                if(fault=="mode"&&reads==2)rows[1]=memory with{Public=memory.Public with{Direct=false}};
+                if(fault=="changed"&&reads==3)rows[1]=memory with{Colors=[0]};
+                return Task.FromResult(rows);
+            }
+            Task<Device> Select(Device d){
+                directs++;
+                if(fault=="direct"&&d==memory)throw new IOException();
+                return Task.FromResult(d);
+            }
+            Task Write(Device d,Action sending){
+                if(directs!=selected.Length||reads<2)throw new Exception("OpenRGB wrote before preflight");
+                sending();writes.Add(d.Identity);
+                if(fault=="write"&&writes.Count==2)throw new IOException();
+                if(fault=="cancel")stop.Cancel();
+                return Task.CompletedTask;
+            }
+            try{
+                await WriteGroup(zone,selected,rgb,Select,Scan,Write,()=>true,stop.Token);
+                if(fault!=""||reads!=3)throw new Exception("Unconfirmed OpenRGB success");
+            }catch(Exception e) when(e is InvalidOperationException or IOException){
+                if(fault==""||e.Message.Contains("частичная запись")!=(expected>0))throw;
+            }
+            if(!writes.SequenceEqual(selected.Take(expected).Select(d=>d.Identity)))throw new Exception("OpenRGB unexpected write");
+        }
+        await Check("both","",3);await Check("dram","",2);
+        await Check("both","direct",0);await Check("both","mode",0);await Check("both","removed",0);
+        await Check("both","write",2);await Check("both","cancel",1);await Check("both","changed",3);
+        Console.WriteLine("PASS: OpenRGB DRAM and board preflight, scoped writes, complete readback and partial failures");
+    }
     static async Task PcSelfTest(byte[] descriptor,Device original){
+        await GroupSelfTest(original);
         await PcLighting.SwitchSelfTest();
         var profile=new JsonObject();OpenRgbProfile.Configure(profile);
         if(profile["Detectors"]?["detectors"]?["Logitech G403 HERO"]?.GetValue<bool>()!=false||
+            profile["Detectors"]?["detectors"]?["Sinowealth Keyboard"]?.GetValue<bool>()!=false||
             profile["Server"]?["default_host"]?.GetValue<string>()!="127.0.0.1"||
             !OpenRgbProfile.Arguments.Contains("--startminimized --server --server-host 127.0.0.1 --server-port 6742"))
             throw new Exception("OpenRGB tray / G HUB isolation");
@@ -60,6 +110,15 @@ internal static partial class OpenRgbSdk {
 internal static partial class PcLighting {
     static async Task CloseSelfTest(){
         if(OperatingSystem.IsWindows()){
+            if(!NativeTray(true,1,1,1,0)||NativeTray(true,1,1,2,0)||NativeTray(true,1,1,1,1)||
+               NativeTray(false,1,1,1,0)||NativeTray(true,0,0,1,0)||NativeTray(true,2,1,1,0)||NativeTray(true,1,1,1,null))
+                throw new Exception("Unsplit tray scope");
+            foreach(var name in new[]{"FURYCTRL","LEDKeeper2","DCv2","OpenRGB"}){
+                var known=TrayRelease(name)!.Value;
+                if(!KnownRelease(name,known.File,_=>known.Hash)||KnownRelease(name,known.File,_=>"bad")||
+                   KnownRelease(name,known.File+".exe",_=>known.Hash)||KnownRelease("x",known.File,_=>known.Hash))
+                    throw new Exception("Controller release verification");
+            }
             using var pin=OpenProcess(QueryLimitedInformation|Synchronize,false,Environment.ProcessId);
             if(pin.IsInvalid||Exited(pin)||!StringComparer.OrdinalIgnoreCase.Equals(ImagePath(pin),Environment.ProcessPath))
                 throw new Exception("Read-only RGB process identity");
@@ -99,6 +158,10 @@ internal static partial class PcLighting {
         Console.WriteLine("PASS: limited RGB process handle, access denial, token checks and original failure on rollback");
     }
     internal static async Task SwitchSelfTest(){
+        if(Alternative(MaintenanceJobs.MsiBoard)!=OpenRgbMachine.Board||Alternative(MaintenanceJobs.MsiRam)!=OpenRgbMachine.Ram||
+           Alternative(MaintenanceJobs.MsiBoth)!=OpenRgbMachine.Both||Alternative("rgb-pc")!=OpenRgbMachine.Both||
+           Alternative(OpenRgbMachine.Both)!=null||Alternative("rgb-setup-msi")!=null||Alternative("rgb-mouse")!=null)
+            throw new Exception("MSI handoff changed target");
         await CloseSelfTest();
         var actions=new List<string>();
         Task Record(string action){actions.Add(action);return Task.CompletedTask;}

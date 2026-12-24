@@ -352,6 +352,18 @@ try{
  await call('agent/'+a.id+'/jobs/'+single.id+'/result','POST',a.token,{state:'completed',summary:'OpenRGB · ПК · #00A0FF.'});
  const scoped=(await pcReport('openrgb')).desiredRgb;
  assert.deepEqual([scoped.pc,scoped.dram],['#00A0FF',openRgb.color]);
+ for(const kind of ['rgb-openrgb-dram','rgb-openrgb-both']){
+   const specific={...openRgb,kind,color:kind.endsWith('dram')?'#FF8200':'#AC38FF'};
+   await pcReport('openrgb','driver');
+   assert.equal(await offerOpen(specific),'not-ready');
+   await pcReport('openrgb');
+   assert.equal(await offerOpen(specific),'queued');
+   const scopedJob=(await pcReport('openrgb')).job;
+   assert.equal(scopedJob.kind,kind);
+   await call('agent/'+a.id+'/jobs/'+scopedJob.id+'/result','POST',a.token,{state:'completed',summary:'OpenRGB · '+(kind.endsWith('dram')?'DRAM':'MB и DRAM')+' · '+specific.color+'.'});
+   const desired=(await pcReport('openrgb')).desiredRgb;
+   assert.deepEqual([desired.pc,desired.dram],[kind.endsWith('dram')?'#00A0FF':specific.color,specific.color]);
+ }
  console.log('PASS: managed OpenRGB capability, startup mode and independent board/DRAM persistence');
  const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.1.38',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
  await lampReport(false);

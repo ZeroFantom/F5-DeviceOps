@@ -45,6 +45,9 @@ internal static class OpenRgbProfile {
         }
         var detectors=Part(Part(root,"Detectors"),"detectors");
         foreach(var name in Logitech)detectors[name]=false;
+        // The managed PC profile must not probe the keyboard's feature interface.
+        detectors["Sinowealth Keyboard"]=false;
+        detectors["FL ESPORTS F11"]=false;
         Part(root,"UserInterface")["run_zone_checks"]=false;
         Part(root,"UserInterface")["minimize_on_close"]=true;
         var server=Part(root,"Server");

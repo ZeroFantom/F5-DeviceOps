@@ -11,11 +11,65 @@ internal static partial class OpenRgbSdk {
         if(!d.CanSelectDirect||d.Public.Vendor.Contains("Logitech",StringComparison.OrdinalIgnoreCase))return false;
         return zone switch{
             "dram"=>d.Public.Type==1,
+            "both"=>d.Public.Type is 0 or 1,
             "board"=>d.Public.Type==0,
             "case"=>d.Public.Type is 0 or 2 or 3 or 4 or 14 or 15,
             "all"=>OpenRgbMachine.PcType(d.Public.Type),
             _=>false
         };
+    }
+    // Retain unsupported DIMMs in the explicit selection so that one working
+    // stick cannot produce a success for the entire memory kit.
+    static Device[] Group(Device[] devices,string zone)=>devices.Where(d=>zone switch{
+        "dram"=>d.Public.Type==1,
+        "both"=>d.Public.Type is 0 or 1,
+        _=>PcTarget(d,zone)
+    }).ToArray();
+    static bool Complete(Device[] targets,string zone)=>targets.Length>0&&targets.All(d=>PcTarget(d,zone))&&
+        (zone!="both"||targets.Any(d=>d.Public.Type==0)&&targets.Any(d=>d.Public.Type==1));
+
+    static async Task WriteGroup(string zone,Device[] chosen,uint rgb,Func<Device,Task<Device>> direct,
+        Func<Task<Device[]>> enumerate,Func<Device,Action,Task> write,Func<bool> allowed,CancellationToken ct){
+        void Check(){
+            ct.ThrowIfCancellationRequested();
+            if(!allowed())throw new InvalidOperationException("OpenRGB · разрешение на управление отозвано.");
+        }
+        void Validate(Device[] group,bool requireDirect,bool checkColor){
+            if(!Complete(group,zone)||group.DistinctBy(d=>d.Identity).Count()!=group.Length||
+               !group.Select(d=>d.Identity).SequenceEqual(chosen.Select(d=>d.Identity))||
+               requireDirect&&group.Any(d=>!d.Public.Direct||d.Public.Leds<=0||d.Colors.Length!=d.Public.Leds))
+                throw new InvalidOperationException("OpenRGB · изменился состав устройств или режим Direct.");
+            if(checkColor&&group.Any(d=>d.Colors.Any(v=>(v&0xffffff)!=rgb)))
+                throw new IOException("OpenRGB · итоговая проверка цвета не пройдена.");
+        }
+        Validate(chosen,false,false);
+        Check();
+        Validate(Group(await enumerate(),zone),false,false);
+        foreach(var device in chosen){
+            Check();
+            var active=await direct(device);
+            if(active.Identity!=device.Identity||!active.Public.Direct)
+                throw new IOException("OpenRGB · не удалось включить Direct. Цвет не отправлен.");
+        }
+        // No colour packet until the whole selection is simultaneously in Direct.
+        var ready=Group(await enumerate(),zone);
+        Validate(ready,true,false);
+        int confirmed=0;
+        bool started=false;
+        try{
+            foreach(var device in ready){
+                Check();
+                await write(device,()=>started=true);
+                confirmed++;
+            }
+            Validate(Group(await enumerate(),zone),true,true);
+            Check();
+        }catch(Exception e) when(started&&e is not OutOfMemoryException){
+            var detail=confirmed==ready.Length?"Итоговая проверка всех устройств не завершена.":
+                $"Подтверждено {confirmed} из {ready.Length} устройств.";
+            var reason=e is OperationCanceledException?"Выполнение остановлено.":e.Message;
+            throw new InvalidOperationException($"OpenRGB · возможна частичная запись цвета. {detail} {reason}",e);
+        }
     }
     static async Task<Device> SelectDirect(Stream s,Device chosen,Func<bool> allowed,CancellationToken ct){
         var found=(await Enumerate(s,ct)).Single(d=>d.Identity==chosen.Identity);
@@ -37,18 +91,22 @@ internal static partial class OpenRgbSdk {
         bool Ready()=>allowed()&&OpenRgbProfile.Owned()&&PcLighting.Exclusive();
         // OpenRGB's listener can accept connections before the SMBus scan completes.
         Device[] selected=[];
+        bool strict=zone is "dram" or "both",stableGroup=false;
         for(int i=0,stable=0;i<24;i++){
             if(!Ready())throw new InvalidOperationException("OpenRGB · проверьте сервер и другие контроллеры.");
             Device[] current;
-            try{current=(await List(ct)).Where(d=>PcTarget(d,zone)).ToArray();}
+            try{current=Group(await List(ct),zone);}
             catch(Exception e) when((e is IOException or SocketException or OperationCanceledException)&&!ct.IsCancellationRequested){
                 current=[];
             }
-            stable=current.Length>0&&current.Select(d=>d.Identity).SequenceEqual(selected.Select(d=>d.Identity))?stable+1:0;
+            stable=Complete(current,zone)&&current.Select(d=>d.Identity).SequenceEqual(selected.Select(d=>d.Identity))?stable+1:0;
             selected=current;
-            if(stable>=2&&(zone!="all"||i>=5||current.Any(d=>d.Public.Type==1)))break;
+            if(stable>=2&&(zone!="all"||i>=5||current.Any(d=>d.Public.Type==1))){stableGroup=true;break;}
             await Task.Delay(500,ct);
         }
+        if(strict&&!stableGroup)throw new InvalidOperationException(zone=="both"?
+            "OpenRGB · нужны плата и все модули DRAM с поддержкой Direct. Цвет не отправлен. Проверьте доступ к SMBus.":
+            "OpenRGB · не подтверждены модули DRAM с поддержкой Direct. Цвет не отправлен. Проверьте PawnIO и доступ к SMBus.");
         if(selected.Length==0)throw new InvalidOperationException(zone=="dram"?
             "OpenRGB · память не найдена в Direct. Проверьте драйвер PawnIO и доступ к SMBus.":
             "OpenRGB · нет подходящих устройств Direct. Проверьте PawnIO и число светодиодов в зонах.");
@@ -59,11 +117,14 @@ internal static partial class OpenRgbSdk {
         await tcp.ConnectAsync(IPAddress.Loopback,6742,ct);
         using var s=tcp.GetStream();await Init(s,ct);
         bool WriteAllowed()=>Ready()&&tcp.Available==0;
-        foreach(var device in selected){
+        if(strict){
+            await WriteGroup(zone,selected,rgb,device=>SelectDirect(s,device,WriteAllowed,ct),
+                ()=>Enumerate(s,ct),(device,writing)=>WriteAndVerify(s,device,rgb,color,WriteAllowed,ct,writing),WriteAllowed,ct);
+        }else foreach(var device in selected){
             var active=await SelectDirect(s,device,WriteAllowed,ct);
             await WriteAndVerify(s,active,rgb,color,WriteAllowed,ct);
         }
-        var area=selected.All(d=>d.Public.Type==1)?"DRAM":selected.Any(d=>d.Public.Type==1)?"ПК и DRAM":"ПК";
+        var area=zone=="both"?"MB и DRAM":selected.All(d=>d.Public.Type==1)?"DRAM":selected.Any(d=>d.Public.Type==1)?"ПК и DRAM":"ПК";
         return $"OpenRGB · {area} · {color}. SDK подтвердил цвет. Устройств — {selected.Length}, из них память — {selected.Count(d=>d.Public.Type==1)}.";
     }
 }

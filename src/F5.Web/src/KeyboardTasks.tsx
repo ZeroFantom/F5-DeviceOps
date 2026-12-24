@@ -71,9 +71,11 @@ export function KeyboardTasks({station,observation,stale,refresh,...props}:PageP
   station.appsStatus!=='ready'?'Для установки нужен свободный ПК с доступным рабочим столом.':
   station.snapshot.inventoryError?'Дождитесь успешной проверки оборудования.':'';
  const device=model&&keys?.[0].instance&&/^[a-f0-9]{64}$/.test(keys[0].instance)?keys[0].instance:null;
- const supportsPersist=release==='1.1.38'&&station.snapshot?.agentVersion===release;
- const [persist,setPersist]=useState(false);
- useLayoutEffect(()=>setPersist(false),[id,model,device,supportsPersist,props.session]);
+ // A draft for the next explicit Apply action, never a claim about the stored device profile.
+ const supportsPersist=release==='1.1.38'&&station.snapshot?.agentVersion===release&&!!model;
+ const [temporary,setTemporary]=useState(false);
+ const persist=supportsPersist&&!temporary;
+ useLayoutEffect(()=>setTemporary(false),[id,model,device,supportsPersist,props.session.token]);
  const installScope=canService&&!installIssue&&device?id+':'+device+':'+model:null;
  const [approved,setApproved]=useState(false);
  const installGeneration=useRef(0);
@@ -111,10 +113,7 @@ export function KeyboardTasks({station,observation,stale,refresh,...props}:PageP
     m.setError(kind===install&&row?.status==='not-ready'?
      'Установка недоступна. Проверьте подключение клавиатуры и нет ли уже назначения в разделе «Политики».':
      'Задание не принято · '+(row?.status&&row.status!=='queued'?labels[row.status]||row.status:'нет подтверждения'));
-   }else{
-    if(kind==='rgb-keyboard-restore')setPersist(false);
-    setWaiting({id:row.jobId,kind});
-   }
+   }else setWaiting({id:row.jobId,kind});
    refresh();
   });
  }
@@ -159,10 +158,12 @@ export function KeyboardTasks({station,observation,stale,refresh,...props}:PageP
     <strong>Подсветка по USB</strong>
     {model&&<span className="monitor-status" data-tone="ok">{model}</span>}
    </div>
-   {supportsPersist&&model&&<label className="ucal-check"><input type="checkbox" checked={persist} autoComplete="off"
-    disabled={m.busy||!canRestore} onChange={e=>setPersist(e.target.checked)}/>Сохранять цвет в F5</label>}
-   <small>{persist?'После перезапуска агент вернёт цвет на клавиатуре той же модели. «Вернуть эффект» отменит сохранение.':
-    'Цвет действует, пока запущен агент.'} F5 не меняет прошивку и профили клавиатуры.</small>
+   {supportsPersist&&<label className="ucal-check"><input type="checkbox" checked={persist} autoComplete="off"
+    disabled={m.busy||!canRestore} onChange={e=>setTemporary(!e.target.checked)}/>Сохранять цвет в F5</label>}
+   {supportsPersist&&<small>{persist?
+    'Нажмите «Применить» один раз. Пока агент работает, F5 поддерживает выбранный цвет и вернёт его после следующего входа с клавиатурой той же модели.':
+    'Временный режим. После нажатия «Применить» цвет будет действовать до выхода из агента. F5 отключит восстановление ранее сохранённого цвета.'}</small>}
+   <small>«Вернуть эффект» отключает сохранение цвета и возвращает управление клавиатуре. F5 не меняет прошивку и профили клавиатуры.</small>
    {(agentIssue||modelIssue)&&<small className="hw-keyboard-issue">{agentIssue||modelIssue}</small>}
    <div className="rgb-main">
     <label className="rgb-native">Цвет<input type="color" value={valid?color:'#000000'} disabled={!canRestore||!model||m.busy} onChange={e=>setColor(e.target.value.toUpperCase())}/></label>

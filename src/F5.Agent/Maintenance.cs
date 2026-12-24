@@ -21,7 +21,7 @@ static class Maintenance {
     /// <summary>Выполняет разрешённую RGB-операцию после сохранения маркера и возвращает прежний результат при повторной доставке.</summary>
     public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null,Func<bool>? cancelRequested=null,Func<bool>? allowMsiUi=null,CancellationToken ct=default,KeyboardProfile? keyboard=null) {
         if(KeyboardLighting.Command(j.Kind))return await KeyboardLighting.Run(j,Journal,permitted,cancelRequested,ct,keyboard);
-        if((j.Kind is not ("rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board)&&!MaintenanceJobs.MsiColor(j.Kind)&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
+        if((j.Kind is not ("rgb-pc" or "rgb-mouse")&&!OpenRgbMachine.ColorJob(j.Kind)&&!MaintenanceJobs.MsiColor(j.Kind)&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
         return await DurableJobJournal.Run(Journal,j.Id,async () =>
         {
             if(cancelRequested?.Invoke()==true)return F5.AgentInternal.AgentJobControl.Cancelled();
@@ -29,7 +29,7 @@ static class Maintenance {
             try {
                 if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; команда не выполнена.");
                 string summary=j.Kind switch {
-                    var target when (MaintenanceJobs.MsiColor(target)||target is "rgb-pc" or OpenRgbMachine.Command or OpenRgbMachine.Board)&&allowMsiUi!=null=>
+                    var target when (MaintenanceJobs.MsiColor(target)||target=="rgb-pc"||OpenRgbMachine.ColorJob(target))&&allowMsiUi!=null=>
                         await PcLighting.Apply(target,j.Color!,()=>permitted?.Invoke()==true&&allowMsiUi(),ct),
                     "rgb-pc"=>throw new InvalidOperationException("Для MSI Center нужен свободный рабочий стол."),
                     "rgb-mouse"=>await Lighting.ApplyMouse(j.Color!,permitted,ct:ct,allowSettingsUi:allowMsiUi),

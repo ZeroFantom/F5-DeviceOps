@@ -56,16 +56,35 @@ const msiOptions=[
  {value:'rgb-msi-dram',label:'Оперативная память · DRAM'},
  {value:'rgb-msi-both',label:'Плата и память'}
 ];
-const lightingOptions=[...msiOptions,{value:'rgb-openrgb-pc',label:'OpenRGB · весь ПК'},{value:'rgb-openrgb-board',label:'OpenRGB · плата'}];
-const openRgbHelp='Агент закроет MSI Center, запустит OpenRGB в трее и проверит цвет. Мышь останется под управлением G HUB.';
+const lightingOptions=[...msiOptions,
+ {value:'rgb-openrgb-pc',label:'OpenRGB · весь ПК'},{value:'rgb-openrgb-board',label:'OpenRGB · плата'},
+ {value:'rgb-openrgb-dram',label:'OpenRGB · память'},{value:'rgb-openrgb-both',label:'OpenRGB · плата и память'}
+];
+const openRgbMemory=(kind:string)=>kind==='rgb-openrgb-dram'||kind==='rgb-openrgb-both';
+function openRgbHelp(kind:string){
+ const scope=kind==='rgb-openrgb-dram'?'Только оперативная память в режиме Direct. Остальные устройства сохранят свой цвет. ':
+  kind==='rgb-openrgb-both'?'Только плата и память. Обе зоны должны поддерживать режим Direct. Остальные устройства сохранят свой цвет. ':'';
+ return scope+'Агент попробует закрыть MSI Center, запустит OpenRGB в трее и проверит цвет. Мышь останется под управлением G HUB.';
+}
+const msiFallback='MSI Center запущен с правами администратора. Закройте его на ПК и выберите OpenRGB в списке «Контроллер и зона».';
+const elevatedMsi=(job:Job)=>['failed','declined'].includes(job.state)&&/MSI Center[^.\n]*(?:правами администратора|повышенн|повышения прав)/i.test(job.result||'');
+function lightingChoices(targets:Pc[]){
+ return lightingOptions.map(o=>{
+  const issue=openRgbMemory(o.value)&&targets.map(p=>msiIssue(p,o.value)).find(Boolean);
+  return issue?{...o,disabled:true,detail:issue}:o;
+ });
+}
 const packageLabel={preparing:'Подготовка OpenRGB',ready:'OpenRGB и PawnIO готовы',reboot:'PawnIO · нужна перезагрузка',driver:'PawnIO недоступен · память может не определиться',failed:'Ошибка установки OpenRGB'};
 const mouseHelp='Агент проверит настройки G HUB до трёх раз. При расхождениях на свободном ПК он включит игровую подсветку и снимет постоянный профиль. На передачу цвета через Logitech LED SDK отводится ещё до трёх попыток.';
 const mouseApproval='На свободных ПК Windows разрешить обновление уже установленного G HUB перед сменой цвета? F5 запустит его при подтверждении новой версии в каталоге Logitech и на станции. Окно G HUB может выйти на передний план. Если обновление не подтверждено, F5 сразу перейдёт к подсветке.';
-const msiHelp='FlaUI откроет MSI Center, если нужно. Цвет выбранной зоны сохранится для восстановления после перезагрузки.';
+const msiHelp='FlaUI откроет MSI Center. Если окно требует повышенных прав, агент 1.1.38 попробует OpenRGB для тех же зон. Цвет восстановится после перезагрузки.';
 function msiIssue(p:Pc,key:string){
  const managed=p.snapshot?.rgb?.pcLighting;
  if(key.startsWith('rgb-openrgb-')){
   if(linuxMode(p)||!managed)return 'Обновите агент и службу Windows для управления OpenRGB.';
+  if(openRgbMemory(key)&&(document.documentElement.dataset.release!=='1.1.38'||p.snapshot?.agentVersion!=='1.1.38'))
+   return 'Для управления памятью через OpenRGB нужен агент Windows 1.1.38.';
+  if(openRgbMemory(key)&&managed.package!=='ready')return managed.package==='driver'?'Для управления памятью нужен работающий PawnIO.':packageLabel[managed.package];
   if(managed.package==='preparing'||managed.package==='failed')return packageLabel[managed.package];
   return '';
  }
@@ -118,6 +137,7 @@ function NvidiaAppTerms({name,checked,change}:{name?:string;checked:boolean;chan
 }
 const nvidiaBundleScope='Если драйвер актуален, установка не запускается. При наличии актуальной NVIDIA App F5 проверит «Драйверы» и попробует обновить указанную версию Game Ready через приложение. После начала обновления второй установщик не запускается. Для проверенного пакета Game Ready 621.47 Worker выберет драйвер и NVIDIA App, прокрутит соглашение и примет условия. Другие версии и новые условия подтвердите на ПК. При первом запуске F5 выберет Game Ready, отключит автооптимизацию игр и пропустит вход. Старый Worker может запросить подтверждение на ПК.';
 async function approveCommand(kind:string,message:string,windowsMouse=false):Promise<{confirmNvidiaBundle?:true;confirmGHubBeforeMouse?:true}|null>{
+ if(openRgbMemory(kind))return await askConfirm(message+'\n\n'+openRgbHelp(kind))?{}:null;
  if(kind==='rgb-mouse'&&windowsMouse)return await askConfirm(message+'\n\n'+mouseApproval+'\n\n'+mouseHelp)?{confirmGHubBeforeMouse:true}:null;
  if(kind!=='update-nvidia-driver')return await askConfirm(message)?{}:null;
  const consent='Нажимая «Подтвердить» для Game Ready 621.47 и NVIDIA App, вы разрешаете установку на выбранных ПК, принимаете условия лицензии NVIDIA и соглашаетесь передавать NVIDIA данные о конфигурации ПК, приложениях, производительности, регионе и использовании NVIDIA App.';
@@ -649,9 +669,9 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  })}
  <p>«Обычный» разрешает приватные окна. «Без инкогнито» запрещает их. После изменения перезапустите браузер.</p>
 </div>}
-{group==='rgb-pc'&&(!targets.some(p=>linuxMode(p))||kind!=='rgb-pc')&&<SelectField label="Контроллер и зона" options={lightingOptions} value={kind} onChange={chooseKind} disabled={m.busy}/>}
+{group==='rgb-pc'&&(!targets.some(p=>linuxMode(p))||kind!=='rgb-pc')&&<SelectField label="Контроллер и зона" options={lightingChoices(targets)} value={kind} onChange={chooseKind} disabled={m.busy}/>}
 {kind==='rgb-setup-ghub'&&<p className="command-help">Агент откроет G HUB, включит игровую подсветку и выберет «Нет» для постоянного профиля. Окно может выйти на передний план.</p>}
-{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<p className="command-help">{targets.some(p=>linuxMode(p))?openRgbSetup:kind.startsWith('rgb-openrgb-')?openRgbHelp:group==='rgb-pc'?msiHelp:kind==='rgb-mouse'?mouseHelp:'Agent применит цвет через SDK.'}{!simple&&' Результат смотрите в истории команд.'}</p>}{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&ids.length!==1&&<p>Для этой операции нужен ровно один ПК.</p>}
+{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<p className="command-help">{targets.some(p=>linuxMode(p))?openRgbSetup:kind.startsWith('rgb-openrgb-')?openRgbHelp(kind):group==='rgb-pc'?msiHelp:kind==='rgb-mouse'?mouseHelp:'Agent применит цвет через SDK.'}{!simple&&' Результат смотрите в истории команд.'}</p>}{kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'&&<CommandColorPicker value={color} onChange={setColor} disabled={m.busy}/>}{kind.startsWith('restart-')&&<div className="restart-options"><SelectField label="После перезагрузки" value={kind} onChange={chooseKind} options={choices([['restart-pc','Загрузить Windows'],['restart-firmware','Открыть настройки UEFI']])}/><SelectField label="Уведомление гостя" value={restartMode} onChange={setRestartMode} options={restartModes}/></div>}<div className="command-targets"><span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span><p>{targets.length?targets.map(p=>p.name).join(' · '):'Выберите компьютеры выше'}</p></div>{(single||kind.startsWith('restart-')&&restartMode!=='ask')&&ids.length!==1&&<p>Для этой операции нужен ровно один ПК.</p>}
 {processClose&&selected.length!==1?<p className="command-help" role="status">В разделе «Выбор ПК» отметьте один компьютер.</p>:
  processClose&&fresh&&allReady&&targets.length===1?
   <ProcessesPanel key={targets[0].id} {...props} pcId={targets[0].id} pcName={targets[0].name} online={targets[0].online}/>:
@@ -690,6 +710,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
       <Progress job={job}/>
      </>}
      {job.result&&<p className="job-result">{job.result}</p>}
+     {elevatedMsi(job)&&<p className="command-help">{msiFallback}</p>}
      {station&&<CancelJobButton station={station} job={job} cancel={cancel}/>}
     </>}
     {station&&<button type="button" className="secondary" disabled={m.busy} onClick={()=>openDetail(station.id)}>Открыть ПК · {station.name}</button>}
@@ -776,6 +797,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {detailTab==='jobs'&&<><h3>Задания ПК</h3>{!pc.jobs.length&&<p>История команд пока пуста.</p>}{[...pc.jobs].reverse().slice(Math.min(jobPage,Math.max(0,Math.ceil(pc.jobs.length/12)-1))*12,(Math.min(jobPage,Math.max(0,Math.ceil(pc.jobs.length/12)-1))+1)*12).map(j=><article key={j.id} className="diagnostic-row"><strong>{jobTitle(j)} · {jobStatus(j)}</strong>
  {fresh&&gameLaunch(j)?<GameLaunchStatus job={j}/>:<><p>{date(j.updated||j.created)}{j.progress&&' · '+j.progress}</p><Progress job={j}/></>}
  {fresh&&<CancelJobButton station={pc} job={j} cancel={cancel}/>}
+ {elevatedMsi(j)&&<p className="command-help">{msiFallback}</p>}
  {j.cancelledBy&&<p>{j.state==='cancelled'?'Отменил':'Запросил отмену'} · {j.cancelledBy}</p>}{j.restartConsent&&<p>{j.restartConsent==='silent'?'Без уведомления гостя':j.restartConsent==='urgent'?'Срочная перезагрузка':'Запрос согласия'} · {j.origin||'—'} · {j.actor||'—'}</p>}{j.restartReason&&<p>Причина: {j.restartReason}</p>}{j.result&&<p className="job-result">{j.result}</p>}{j.kind==='device-test-local'?<PeripheralFindings findings={j.findings} note={j.operatorNote}/>:j.findings?.map((f,i)=><p key={i}>{f.key} · {f.state}</p>)}</article>)}<Pagination total={pc.jobs.length} page={jobPage} size={12} onPage={setJobPage} label="Страницы истории команд"/>
  <button className="secondary" disabled={m.busy} onClick={async ()=>{if((await askConfirm('Удалить '+pc.name+', историю и отозвать токены?')))void m.run(async()=>{await deleteAdmin('/agents/'+encodeURIComponent(pc.id),props.session);openDetail('');setSelected(old=>old.filter(x=>x!==pc.id));fleet.refresh();});}}>Удалить регистрацию ПК</button></>}</WorkspaceTabPanel></WorkspaceTabPanel></section>}</WorkspaceTabPanel></div>;
 }
@@ -799,12 +821,13 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  const managed=watch?.pcLighting;
  const pcLight=selection||(managed?.mode==='openrgb'?'rgb-openrgb-pc':'rgb-pc');
  const openChoice=pcLight.startsWith('rgb-openrgb-');
+ const lastPcLight=pc.jobs.filter(j=>j.kind==='rgb-pc'||j.kind.startsWith('rgb-msi-')||j.kind.startsWith('rgb-openrgb-')||j.kind==='rgb-setup-msi').at(-1);
  const conflict=!managed&&(running('signalrgb')||running('openrgb'));
  const mouseConflict=running('signalrgb')||running('openrgb')&&managed?.mode!=='openrgb';
  const agent=pc.snapshot?.agentVersion||'';
  const legacyFury=running('fury-ctrl')&&!(/^1\.1\.\d+$/.test(agent)&&Number(agent.split('.')[2])>=16);
  async function send(kind:string,label:string,params?:object){
-  if(busy||kind==='update-ghub'&&!!workerReason(pc))return;
+  if(busy||kind==='update-ghub'&&!!workerReason(pc)||openRgbMemory(kind)&&(locked||!!msiIssue(pc,kind)))return;
   const approval=await approveCommand(kind,label+' · '+pc.name+'?',!linuxMode(pc));
   if(!approval)return;
   await m.run(async()=>{
@@ -856,9 +879,10 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
    <article>
     <Device unit="pc" color={color}/>
     <div><h4>Компьютер</h4><small>{managed?(managed.mode==='openrgb'?'Автозапуск · OpenRGB':'Автозапуск · MSI Center'):'MSI Center · Mystic Light'}</small></div>
-    <SelectField label={managed?"Контроллер и зона":"Подсветка MSI Center"} options={managed?lightingOptions:msiOptions} value={pcLight} onChange={setPcLight} disabled={busy}/>
+    <SelectField label={managed?"Контроллер и зона":"Подсветка MSI Center"} options={managed?lightingChoices([pc]):msiOptions} value={pcLight} onChange={setPcLight} disabled={busy}/>
+    {managed&&lastPcLight&&elevatedMsi(lastPcLight)&&<small className="light-warning">{msiFallback}</small>}
     <button aria-label={msiLabel} disabled={locked||conflict||legacyFury||!!msiIssue(pc,pcLight)} onClick={()=>void send(pcLight,(msiLabel||'Цвет ПК Mystic Light')+' '+color)}>Применить к ПК</button>
-    <small className="light-note">{msiIssue(pc,pcLight)||(openChoice?openRgbHelp:managed?'Агент закроет OpenRGB, откроет MSI Center и сохранит выбор после применения.':running('fury-ctrl')?legacyFury?'Обновите Agent для работы с FURY CTRL.':'Память остаётся под управлением FURY CTRL.':'Агент откроет окно MSI Center. Оставьте мышь свободной.')}</small>
+    <small className="light-note">{msiIssue(pc,pcLight)||(openChoice?openRgbHelp(pcLight):managed?msiHelp:running('fury-ctrl')?legacyFury?'Обновите Agent для работы с FURY CTRL.':'Память остаётся под управлением FURY CTRL.':'Агент откроет окно MSI Center. Оставьте мышь свободной.')}</small>
    </article>
    <article>
     <Device unit="mouse" color={color}/>

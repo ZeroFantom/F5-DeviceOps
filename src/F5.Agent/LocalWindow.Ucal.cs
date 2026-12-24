@@ -74,7 +74,7 @@ internal sealed partial class LocalWindow {
             };
             options.Items.Add(item);
         }
-        Add("Временный цвет…",UcalControl.Color);
+        Add("Сохранить цвет в F5…",UcalControl.Color);
         Add("Вернуть свой эффект…",UcalControl.Restore);
         return new NativeMenuItem(UcalLabel){Menu=options};
     }
@@ -88,7 +88,7 @@ internal sealed partial class LocalWindow {
         selectUcal?.Invoke(requested.Value);
     }
 
-    // Both local controls explicitly replace any persistent web-panel choice.
+    // Local and remote choices share the same per-station preference.
     async Task RunUcal(bool restore,string? hex){
         RequirePin();
         var epoch=lockEpoch;
@@ -112,7 +112,7 @@ internal sealed partial class LocalWindow {
                 var profile=CurrentKeyboardProfile()??throw new InvalidOperationException("Не подтверждена регистрация станции.");
                 bool Allowed()=>ReadPermission(()=>Current()&&cfg?.Id==profile.Station&&desktopAvailable,ct)&&
                     Automation.Program.DesktopReady()&&(restore||!GuestResources.GameRunning());
-                var result=await profile.Change(restore?null:hex,false,Allowed,ct);
+                var result=await profile.Change(restore?null:hex,!restore,Allowed,ct);
                 journal.Add("local-rgb-applied");
                 ShowResult(result,false);
             }catch(OperationCanceledException)when(ct.IsCancellationRequested){

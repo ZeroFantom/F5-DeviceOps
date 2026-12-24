@@ -677,6 +677,10 @@ sealed partial class Store {
             if(origin is not ("admin-api" or "telegram")||LinuxStation(a)||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
                 return new("",kind,DateTimeOffset.UtcNow,"not-ready");
             if(a.Snapshot?.Rgb?.PcLighting==null)return new("",kind,DateTimeOffset.UtcNow,"old-agent");
+            if(OpenRgbMachine.RequiresRam(kind)){
+                if(a.Snapshot.AgentVersion!=ReleaseVersion.Current)return new("",kind,DateTimeOffset.UtcNow,"old-agent");
+                if(origin!="admin-api"||a.Snapshot.Rgb.PcLighting.Package!="ready")return new("",kind,DateTimeOffset.UtcNow,"not-ready");
+            }
             if(a.Snapshot.Rgb.PcLighting.Package is "preparing" or "failed")return new("",kind,DateTimeOffset.UtcNow,"not-ready");
             if(a.LastSeen is not {} seen||DateTimeOffset.UtcNow-seen>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");
         }
@@ -815,8 +819,10 @@ sealed partial class Store {
             if(job==null&&n>=0)a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Для управления клавиатурой нужен актуальный агент Windows и разрешение на подсветку.",Updated=DateTimeOffset.UtcNow};
             Save(a);Changed?.Invoke();return null;
         }
-        if(!service&&OpenRgbMachine.ColorJob(job?.Kind??(n>=0?a.Jobs[n].Kind:null))&&
-            (LinuxStation(a)||a.Snapshot?.Rgb?.PcLighting==null)){
+        if(!service&&(job??(n>=0?a.Jobs[n]:null)) is {} openColor&&OpenRgbMachine.ColorJob(openColor.Kind)&&
+            (LinuxStation(a)||a.Snapshot?.Rgb?.PcLighting==null||
+             OpenRgbMachine.RequiresRam(openColor.Kind)&&(openColor.Origin!="admin-api"||a.Snapshot.AgentVersion!=ReleaseVersion.Current||
+                a.Snapshot.Rgb.PcLighting.Package!="ready"))){
             if(job==null&&n>=0)a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Агент не поддерживает переключение OpenRGB.",Updated=DateTimeOffset.UtcNow};
             Save(a);Changed?.Invoke();return null;
         }

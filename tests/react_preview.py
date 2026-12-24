@@ -425,6 +425,8 @@ with tempfile.TemporaryDirectory() as temp:
                         color={} if payload['kind']=='rgb-keyboard-restore' else {'color':'#123ABC'}
                         assert payload=={'agentIds':[pcid],'kind':payload['kind'],**color},payload
                         commands.append(payload)
+                        if state.pop('reject_keyboard_color',False):
+                            return route.fulfill(json=[{'id':pcid,'status':'busy'}])
                         job=f'{len(commands):032x}'
                         fixtures['admin/agents'][0]['jobs']=[dict(id=job,kind=payload['kind'],state='completed',
                             created=now,result='Тестовый результат '+payload['kind'],**color)]
@@ -436,7 +438,7 @@ with tempfile.TemporaryDirectory() as temp:
                         fixtures['admin/agents'][0]['jobs']=[dict(id=job,kind=payload['kind'],state='completed',
                             created=now,result='Тестовый результат проверки Redragon 2.0')]
                         return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':job}])
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-open-vodka','app-open-gta6','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','update-rgb-sdk','update-software-scan','update-nvidia-driver','update-nvidia-app','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-open-vodka','app-open-gta6','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','rgb-openrgb-dram','rgb-openrgb-both','update-rgb-sdk','update-software-scan','update-nvidia-driver','update-nvidia-app','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
                     if payload['kind']=='update-nvidia-driver':
                         assert payload['confirmInstallation'] is True and payload['confirmNvidiaBundle'] is True
                     else:
@@ -448,7 +450,8 @@ with tempfile.TemporaryDirectory() as temp:
                         assert 'confirmNvidiaAppTerms' not in payload
                     if payload['kind'] in ('app-open-vodka','app-open-gta6'):
                         assert set(payload)=={'agentIds','kind','confirmInstallation'} and payload['confirmInstallation'] is False
-                    if payload['kind'] in ('rgb-pc','rgb-msi-board','rgb-openrgb-pc'): assert payload['color']=='#38d6ff'
+                    if payload['kind'] in ('rgb-pc','rgb-msi-board','rgb-openrgb-pc','rgb-openrgb-dram','rgb-openrgb-both'):
+                        assert payload['color']=='#38d6ff'
                     if payload['kind'] in ('update-rgb-sdk','fix-faceit-ac'): assert payload['confirmInstallation'] is True and payload['color'] is None
                     if payload['kind']=='update-software-scan': assert payload['confirmInstallation'] is True
                     if payload['kind']=='browser-overrides':
@@ -841,6 +844,34 @@ with tempfile.TemporaryDirectory() as temp:
             lighting.get_by_role('button',name='OpenRGB · весь ПК',exact=True).click()
             expect(lighting.get_by_role('button',name='OpenRGB · весь ПК',exact=True)).to_be_enabled()
             assert commands.pop()['kind']=='rgb-openrgb-pc'
+            zone=lighting.get_by_role('combobox',name=re.compile('Контроллер и зона'))
+            saved_light_jobs=station['jobs']
+            saved_light_version=station['snapshot']['agentVersion']
+            station['jobs']=[dict(id='7'*32,kind='rgb-msi-board',state='failed',created=now,
+                                  result='MSI Center запущен с правами администратора.')]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(lighting).to_contain_text('выберите OpenRGB в списке')
+            for caption,kind,scope in [('OpenRGB · память','rgb-openrgb-dram','Только оперативная память в режиме Direct'),
+                                       ('OpenRGB · плата и память','rgb-openrgb-both','Обе зоны должны поддерживать режим Direct')]:
+                zone.click()
+                page.get_by_role('option',name=caption,exact=True).click()
+                expect(lighting).to_contain_text(scope)
+                with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                    review_action(lighting.get_by_role('button',name=caption,exact=True).click,scope,'LAB-01')
+                assert commands.pop()['kind']==kind
+            station['snapshot']['agentVersion']='1.1.37'
+            station['jobs']=saved_light_jobs
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(lighting.get_by_role('button',name='OpenRGB · плата и память',exact=True)).to_be_disabled()
+            zone.click()
+            expect(page.get_by_role('option',name=re.compile('^OpenRGB · память'))).to_have_attribute('aria-disabled','true')
+            expect(page.get_by_role('option',name='OpenRGB · плата',exact=True)).not_to_have_attribute('aria-disabled','true')
+            page.keyboard.press('Escape')
+            station['snapshot']['agentVersion']=saved_light_version
+            station['snapshot']['rgb']['pcLighting']['package']='driver'
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(lighting).to_contain_text('Для управления памятью нужен работающий PawnIO.')
+            expect(lighting.get_by_role('button',name='OpenRGB · плата и память',exact=True)).to_be_disabled()
             station['snapshot']['rgb']['pcLighting']={'mode':'openrgb','package':'ready'}
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(lighting.get_by_text('Автозапуск · OpenRGB')).to_be_visible(timeout=10000)
@@ -2346,22 +2377,49 @@ with tempfile.TemporaryDirectory() as temp:
             observe_keyboard('Gaming Keyboard','b')
             expect(page.locator('.hw-presence')).to_contain_text('Gaming Keyboard')
             expect(install).to_have_count(0)
+            # Shared VID/PID must not become a confirmed model or unlock UCAL controls.
+            observed=page.locator('.hw-presence')
+            elf=observed.get_by_text('Возможная модель · Redragon Elf K649',exact=True)
+            before_elf=len(commands)
+            for suffix in ('', ' · REV 0105'):
+                observe_keyboard('Gaming Keyboard · USB 258A:0049'+suffix,'b')
+                expect(elf).to_be_visible()
+                expect(observed).to_contain_text('модель не определена')
+                expect(observed).to_contain_text('Сверьте модель по наклейке')
+                expect(observed.get_by_role('link',name='ПО для Elf · K649-RGB 1.6.6')).to_have_attribute('href','https://redragon.ru/product/elf')
+                expect(install).to_have_count(0)
+                expect(keyboard.get_by_role('button',name='Применить',exact=True)).to_be_disabled()
+            observe_keyboard('Gaming Keyboard · USB 258A:00490','b')
+            expect(observed).to_contain_text('258A:00490')
+            expect(elf).to_have_count(0)
+            assert len(commands)==before_elf
             observe_keyboard('Redragon Ucal Pro · K673RGB-PRO','b')
             expect(install).to_contain_text('Без цифровой подписи')
+            persist=keyboard.get_by_role('checkbox',name='Сохранять цвет в F5',exact=True)
+            expect(persist).to_be_checked()
+            persist.uncheck()
+            expect(keyboard).to_contain_text('Временный режим')
             expect(consent).not_to_be_checked()
             expect(start_install).to_be_disabled()
             consent.check()
             expect(start_install).to_be_enabled()
             observe_keyboard('Redragon Ucal Pro · K673RGB-PRO-MAX','c')
             expect(install).to_contain_text('K673RGB-PRO-MAX')
+            expect(persist).to_be_checked()
+            expect(keyboard).to_contain_text('после следующего входа')
             expect(consent).not_to_be_checked()
-            for old in ({'serviceVersion':'1.1.36'},{'snapshot':{**keyboard_pc['snapshot'],'agentVersion':'1.1.36'}}):
+            for old in ({'serviceVersion':'1.1.36'},{'snapshot':{**keyboard_pc['snapshot'],'agentVersion':'1.1.37'}}):
                 fixtures['admin/agents']=[{**keyboard_pc,**old}]
                 page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
                 expect(consent).to_be_disabled()
+                if 'snapshot' in old:
+                    expect(persist).to_have_count(0)
+                    expect(keyboard.get_by_role('button',name='Применить',exact=True)).to_be_disabled()
                 fixtures['admin/agents']=[keyboard_pc]
                 page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
                 expect(consent).to_be_enabled()
+                expect(persist).to_be_checked()
+            assert len(commands)==before_elf
             before_install=len(commands)
             page.evaluate('window.reviewAction=true')
             consent.check()
@@ -2377,19 +2435,26 @@ with tempfile.TemporaryDirectory() as temp:
             expect(consent).not_to_be_checked()
             expect(start_install).to_be_disabled()
             assert len(commands)==before_install+1
-            persist=keyboard.get_by_role('checkbox',name='Сохранять цвет в F5',exact=True)
-            expect(persist).not_to_be_checked()
+            expect(persist).to_be_checked()
             keyboard.get_by_role('textbox',name='HEX подсветки клавиатуры').fill('#123abc')
-            for kind in ('rgb-keyboard','rgb-keyboard-persist','rgb-keyboard-restore'):
-                if kind=='rgb-keyboard-persist':
+            assert len(commands)==before_install+1
+            state['reject_keyboard_color']=True
+            keyboard.get_by_role('button',name='Применить',exact=True).click()
+            expect(keyboard).to_contain_text('Задание не принято · ПК занят')
+            expect(persist).to_be_checked()
+            assert len(commands)==before_install+2 and commands[-1]['kind']=='rgb-keyboard-persist'
+            for kind in ('rgb-keyboard-persist','rgb-keyboard','rgb-keyboard-restore'):
+                if kind=='rgb-keyboard':
+                    persist.uncheck()
+                    expect(keyboard).to_contain_text('Временный режим')
+                if kind=='rgb-keyboard-restore':
                     persist.check()
-                    expect(keyboard).to_contain_text('После перезапуска')
                 label='Вернуть эффект' if kind=='rgb-keyboard-restore' else 'Применить'
                 with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
                     keyboard.get_by_role('button',name=label,exact=True).click()
                 assert commands[-1]['kind']==kind
-                expect(keyboard).to_contain_text('Тестовый результат '+kind)
-            expect(persist).not_to_be_checked()
+                expect(keyboard.get_by_text('Тестовый результат '+kind,exact=True)).to_be_visible()
+            expect(persist).to_be_checked()
             fixtures[presence_path]={**presence,'at':datetime.now(timezone.utc).isoformat()}
             fixtures['admin/agents']=[station]
             page.get_by_text('F5-M-001 · Мышь · Test mouse',exact=True).wait_for()
