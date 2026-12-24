@@ -56,6 +56,7 @@ internal sealed class StationDiagnostics(Database database)
         ["rgb-openrgb-fallback"] = new("info", "После ошибки MSI Center цвет применён через OpenRGB. При следующей смене цвета агент снова начнёт с MSI Center."),
         ["rgb-switch-failed"] = new("error", "Проверьте доступ к службам MSI, SDK OpenRGB и драйвер PawnIO. Подробности в истории команд."),
         [EventCodes.MouseLightingFailed] = new("error", "Проверьте установку G HUB, разрешение игровой подсветки и подключение мыши. Для удалённой команды причина указана в истории заданий."),
+        ["rgb-keyboard-failed"] = new("error", "Не удалось изменить цвет клавиатуры. Проверьте подключение Redragon по USB и результат задания."),
         ["rgb-restore-keyboard-failed"] = new("error", "Не удалось восстановить цвет клавиатуры. Проверьте модель Redragon и проводное подключение."),
         ["rgb-restore-mouse-failed"] = new("error", "Не удалось восстановить цвет мыши за 3 попытки. Проверьте G HUB и доступ к мыши."),
         ["rgb-storage-failed"] = new("error", "Ошибка сохранения настроек подсветки. Проверьте доступ к профилю Windows."),
@@ -177,10 +178,15 @@ internal sealed class StationDiagnostics(Database database)
                     view.Read(pc,"service",null,200).Any(x=>x.Code==code)!=(code!="chrome-driver-ready"))
                     throw new InvalidOperationException("Provisioning diagnostic projection: "+code);
             }
-            var mouse=new ClientEvent(Guid.NewGuid().ToString("N"),now,EventCodes.MouseLightingFailed,Guid.NewGuid().ToString("N"));
-            if(!new EventStore(db).Append(pc,"agent",new([mouse,mouse]))||
-                view.Read(pc,"agent","error",200).Single(x=>x.Code==mouse.Code).JobId!=mouse.JobId)
-                throw new InvalidOperationException("G HUB failure missing or duplicated in station diagnostics.");
+            var lighting=new[]{EventCodes.MouseLightingFailed,"rgb-keyboard-failed","rgb-switch-failed",
+                "rgb-restore-mouse-failed","rgb-restore-keyboard-failed","rgb-restore-board-failed","rgb-restore-dram-failed"}
+                .Select(code=>new ClientEvent(Guid.NewGuid().ToString("N"),now,code,Guid.NewGuid().ToString("N"))).ToArray();
+            if(!new EventStore(db).Append(pc,"agent",new([..lighting,..lighting])))
+                throw new InvalidOperationException("Lighting events rejected.");
+            var errors=view.Read(pc,"agent","error",200);
+            foreach(var item in lighting)
+                if(errors.SingleOrDefault(x=>x.Code==item.Code)?.JobId!=item.JobId)
+                    throw new InvalidOperationException("Lighting failure missing or duplicated in station diagnostics: "+item.Code);
             try { view.Read(null,"server",null,1); throw new InvalidOperationException("Invalid filter accepted."); }
             catch (InvalidDataException) { }
             using(var c = db.Open()) Database.Execute(c,null,"DELETE FROM agents WHERE id=$id",("$id",other));
