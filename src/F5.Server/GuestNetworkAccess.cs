@@ -30,7 +30,7 @@ sealed class GuestNetworkAccess {
                 "queued"=>"Запрос передан службе…",
                 "delivered"=>"Проверяем подключение…",
                 "completed" when j.Actor=="warp"=>"WARP подключён. Проверьте соединение в игре.",
-                "completed"=>j.Actor=="discord"?"Discord доступен.":"YouTube доступен.",
+                "completed"=>j.Actor=="discord"?"API и сервер обновлений Discord доступны. Проверьте голос в канале Discord.":"YouTube доступен.",
                 _=>"Подключение не подтверждено. Обратитесь к администратору."
             };
             return Results.Ok(new GuestConnectionStatus(j.Id,j.State,text));

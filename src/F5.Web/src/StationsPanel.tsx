@@ -93,6 +93,30 @@ const commands=[
 ] as const;
 const servicing=new Set(['fix-windows-chkdsk-read','fix-windows-sfc-verify','fix-windows-dism-check','fix-windows-dism-scan','fix-windows-dism-restore','fix-windows-sfc-repair']);
 const preparationNotice='Проверка подготовки назначена. Результат появится в карточке ПК на вкладке «История команд».';
+function zapretChecks(targets:Pc[]){
+ const counts={legacy:0,combined:0,gateway:0,unknown:0};
+ for(const pc of targets){
+  const v=/^(\d+)\.(\d+)\.(\d+)$/.exec(pc.serviceVersion||'');
+  if(!v){counts.unknown++;continue;}
+  const [major,minor,patch]=v.slice(1).map(Number);
+  if(major<1||major===1&&(minor<1||minor===1&&patch<34))counts.legacy++;
+  else if(major===1&&minor===1&&patch<43)counts.combined++;
+  else counts.gateway++;
+ }
+ const notes:string[]=[];
+ function add(count:number,message:string){
+  if(!count)return;
+  const prefix=targets.length===1?(targets[0].serviceVersion?'Служба '+targets[0].serviceVersion+'. ':''):count+' из '+targets.length+' ПК · ';
+  notes.push(prefix+message);
+ }
+ add(counts.gateway,'На одном ALT служба проверит ответ шлюза Discord (WebSocket HELLO), доступ к обновлениям Discord и главной странице YouTube.');
+ add(counts.combined,'Discord и YouTube проверяются на одном ALT без подтверждения ответа шлюза по WebSocket.');
+ add(counts.legacy,'Старая служба может выбрать ALT только по Discord, без проверки YouTube.');
+ add(counts.unknown,'Версия службы неизвестна. Набор проверок не подтверждён.');
+ if(counts.legacy||counts.combined||counts.unknown)notes.push('Для проверки WebSocket обновите службу до 1.1.43 или новее.');
+ notes.push('Проверяются только разрешённые в клубе сервисы. Приложения не открываются. Вход в Discord и голосовая связь не проверяются.');
+ return notes.join(' ');
+}
 const networkFix=new Set(['fix-apex-network','fix-apex-network-restart','fix-apex-warp']);
 const vendorUpdates=new Set(['update-ghub','update-nvidia-app','update-nvidia-driver']);
 const afterGameHelp='F5 подождёт свободного рабочего стола до 30 минут. Если ПК уже свободен, установка может начаться сразу. До запуска задание можно отменить в истории команд.';
@@ -342,16 +366,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const targets=rows.filter(p=>ids.includes(p.id)),single=processClose||kind==='fix-faceit-ac'||usbReconnect||nvidiaApp||kind==='rgb-setup-ghub'||kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
  const linuxOnly=targets.length>0&&targets.every(p=>linuxMode(p));
  const zapretCheck=kind==='fix-apex-network'||kind==='fix-apex-network-restart';
- const olderZapret=zapretCheck?targets.filter(p=>{
-  const v=/^(\d+)\.(\d+)\.(\d+)$/.exec(p.serviceVersion||'');
-  if(!v)return true;
-  const [major,minor,patch]=v.slice(1).map(Number);
-  return major<1||major===1&&(minor<1||minor===1&&patch<34);
- }):[];
- const zapretNotice=olderZapret.length
-  ? (targets.length===1?'Служба '+(olderZapret[0].serviceVersion||'неизвестной версии')+'. ':'Обновление нужно на '+olderZapret.length+' из '+targets.length+' ПК. ')+
-    'Старая служба может выбрать ALT только по Discord. Для проверки YouTube на том же ALT обновите службу до 1.1.34 или новее.'
-  : 'Один ALT должен пройти проверку шлюза и обновлений Discord и главной страницы YouTube, если они разрешены в клубе.';
+ const zapretNotice=zapretCheck?zapretChecks(targets):'';
  const catalog=linuxOnly?commandCards.filter(([,key])=>targets.every(p=>!linuxIssue(p,key))):commandCards.filter(([,key])=>key!=='rgb-pc');
  const [filtersOpen,setFiltersOpen]=useState(false);
  const [networkFilter,setNetworkFilter]=useState<NetworkFilter[]>([]);
@@ -539,7 +554,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    });
    return;
   }
-  const special=usbReconnect?' '+usbScope+' '+usbWarning+' '+usbRisk:kind==='fix-faceit-ac'?' Закройте CS2 и FACEIT AC. Служба загрузит подписанный установщик FACEIT и повторит установку без автоматической перезагрузки.':kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Настройки откроются на экране ПК. Для выхода из UEFI нужна клавиатура на месте.':kind.startsWith('network-stop-')?' Соединение может прерваться. Настройки и установленные программы сохранятся.':kind==='fix-apex-network'||kind==='fix-apex-network-restart'?' '+zapretNotice+' Запуск клиента и воспроизведение видео не проверяются. Соединение может прерваться.':networkFix.has(kind)?' Сначала проверим профиль станции и пакеты клуба, затем встроенный пакет. Соединение может прерваться. При первом входе в WARP подтвердите условия Cloudflare на ПК.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
+  const special=usbReconnect?' '+usbScope+' '+usbWarning+' '+usbRisk:kind==='fix-faceit-ac'?' Закройте CS2 и FACEIT AC. Служба загрузит подписанный установщик FACEIT и повторит установку без автоматической перезагрузки.':kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Настройки откроются на экране ПК. Для выхода из UEFI нужна клавиатура на месте.':kind.startsWith('network-stop-')?' Соединение может прерваться. Настройки и установленные программы сохранятся.':zapretCheck?' '+zapretNotice+' Воспроизведение видео не проверяется. Соединение может прерваться.':networkFix.has(kind)?' Сначала проверим профиль станции и пакеты клуба, затем встроенный пакет. Соединение может прерваться. При первом входе в WARP подтвердите условия Cloudflare на ПК.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
   if((urgent||silent)&&(!kind.startsWith('restart-')||ids.length!==1))return;
   const reason=urgent||silent?(await askText('Причина срочной перезагрузки (до 200 символов). Не включайте личные данные гостя.',200))?.trim():null;
   if((urgent||silent)&&(!reason||reason.length>200))return;

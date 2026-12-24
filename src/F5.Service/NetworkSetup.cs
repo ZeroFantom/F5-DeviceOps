@@ -226,10 +226,12 @@ internal static class NetworkSetup {
             if(media)return await MediaNetwork.PrepareProfile(restart,progress,timeout.Token,zapretAllowed,cancel,plan,common);
             if(common==null)return ApexNetwork.Run(restart,cancel,zapretAllowed);
             MediaNetwork.CheckPolicy(common,true);
+            using var service=new System.ServiceProcess.ServiceController("zapret");
+            MediaNetwork.BeforeApprovedStart(service.Status==System.ServiceProcess.ServiceControllerStatus.Running);
             _=ApexNetwork.Run(restart,cancel,zapretAllowed);
             progress("Служба Zapret запущена. Проверяем разрешённые ресурсы.");
             var report=await MediaNetwork.VerifyApproved(common,timeout.Token,zapretAllowed);
-            using var service=new System.ServiceProcess.ServiceController("zapret");
+            service.Refresh();
             if(!ApexNetwork.Ready()||service.Status!=System.ServiceProcess.ServiceControllerStatus.Running)
                 throw new InvalidOperationException("После проверки ресурсов работа утверждённой службы Zapret не подтверждена.");
             return report;

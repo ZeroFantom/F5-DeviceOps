@@ -1,6 +1,7 @@
 using F5.Shared;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 
@@ -10,6 +11,7 @@ namespace F5.Network;
 // file or shared connection pool. A successful probe is not an application launch.
 internal static class MediaProbes {
     const string Gateway="https://discord.com/api/v10/gateway";
+    static readonly Uri GatewaySocket=new("wss://gateway.discord.gg/?v=10&encoding=json");
     const string Manifest="https://updates.discord.com/distributions/app/manifests/latest?channel=stable&platform=win&arch=x64";
     const string Distribution="https://stable.dl2.discordapp.net/distro/app/stable/win/x64/";
     const string Home="https://www.youtube.com/";
@@ -58,6 +60,47 @@ internal static class MediaProbes {
         using var json=JsonDocument.Parse(await Read(http,Gateway,"application/json",4096,ct));
         return Field(json.RootElement,"url",out var url)&&url.ValueKind==JsonValueKind.String&&
                url.GetString() is "wss://gateway.discord.gg" or "wss://gateway.discord.gg/";
+    }
+
+    // A working update CDN and an HTTPS URL for the Gateway do not imply
+    // that the client can reach it. Read only the public, pre-login Hello.
+    internal static async Task<bool> GatewayReady(CancellationToken ct){
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        using var http=new HttpMessageInvoker(new SocketsHttpHandler{AllowAutoRedirect=false,UseCookies=false});
+        using var socket=new ClientWebSocket();
+        try{
+            ct.ThrowIfCancellationRequested();
+            await socket.ConnectAsync(GatewaySocket,http,timeout.Token);
+            var ready=await ReadHello(socket,timeout.Token);
+            if(socket.State==WebSocketState.Open)
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure,null,timeout.Token);
+            return ready;
+        }catch(OperationCanceledException) when(!ct.IsCancellationRequested){return false;}
+        catch(Exception e) when(e is WebSocketException or HttpRequestException or IOException){
+            ct.ThrowIfCancellationRequested();
+            return false;
+        }
+    }
+
+    static async Task<bool> ReadHello(WebSocket socket,CancellationToken ct){
+        var buffer=new byte[16384];
+        int used=0;
+        while(used<buffer.Length){
+            ct.ThrowIfCancellationRequested();
+            var frame=await socket.ReceiveAsync(buffer.AsMemory(used),ct);
+            if(frame.MessageType!=WebSocketMessageType.Text)return false;
+            used+=frame.Count;
+            if(!frame.EndOfMessage)continue;
+            try{
+                using var hello=JsonDocument.Parse(buffer.AsMemory(0,used));
+                return Field(hello.RootElement,"op",out var op)&&op.ValueKind==JsonValueKind.Number&&
+                    op.TryGetInt32(out var code)&&code==10&&Field(hello.RootElement,"d",out var data)&&
+                    Field(data,"heartbeat_interval",out var interval)&&interval.ValueKind==JsonValueKind.Number&&
+                    interval.TryGetInt32(out var ms)&&ms>0;
+            }catch(JsonException){return false;}
+        }
+        return false;
     }
     static async Task<bool> CheckUpdate(HttpClient http,CancellationToken ct){
         using var json=JsonDocument.Parse(await Read(http,Manifest,"application/json",262144,ct));
@@ -116,5 +159,26 @@ internal static class MediaProbes {
         try{await Probe(DesktopApps.Discord,new Fixture(""),new CancellationToken(true));throw new Exception("Cancellation lost");}
         catch(OperationCanceledException){}
         Console.WriteLine("PASS: YouTube page, Discord Gateway, manifest and bounded package probe");
+        // Feed unmasked server frames to a real WebSocket reader without using a network.
+        static async Task<bool> Receive(byte[] frames,CancellationToken ct=default){
+            using var socket=WebSocket.CreateFromStream(new MemoryStream(frames),false,null,Timeout.InfiniteTimeSpan);
+            return await ReadHello(socket,ct);
+        }
+        static byte[] Frame(byte opcode,string body){
+            var data=Encoding.UTF8.GetBytes(body);
+            return [opcode,checked((byte)data.Length),..data];
+        }
+        const string hello="""{"op":10,"d":{"heartbeat_interval":41250}}""";
+        if(!await Receive(Frame(0x81,hello))||
+           !await Receive([..Frame(0x01,hello[..8]),..Frame(0x80,hello[8..])])||
+           await Receive(Frame(0x82,hello))||await Receive([0x88,0])||
+           await Receive([0x81,126,0x40,0x01,..Encoding.UTF8.GetBytes(hello.PadRight(16385))]))
+            throw new Exception("Discord Gateway framing or length limit");
+        foreach(var data in new[]{"{}", "bad json", hello.Replace(":10",":0"),hello.Replace("41250","0"),
+                                   hello.Replace("41250","null"),hello.Replace("heartbeat_interval","delay")})
+            if(await Receive(Frame(0x81,data)))throw new Exception("Invalid Discord Hello accepted");
+        try{await Receive(Frame(0x81,hello),new CancellationToken(true));throw new Exception("Gateway cancellation lost");}
+        catch(OperationCanceledException){}
+        Console.WriteLine("PASS: Discord Gateway WebSocket Hello, fragments, invalid/closed frames, size and cancellation");
     }
 }
