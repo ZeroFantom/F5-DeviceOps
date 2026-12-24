@@ -59,6 +59,7 @@ static partial class VendorUpdates {
         return Identify(JsonSerializer.Deserialize<Adapter[]>(output)??[]);
     }
     static Gpu Identify(Adapter[] adapters){
+        if(adapters.Length==0)throw new InvalidOperationException("Windows не обнаружила видеокарту PCI. Дождитесь окончания поиска устройств и повторите проверку NVIDIA.");
         if(adapters.Length!=1)throw new InvalidOperationException($"Ожидалась одна видеокарта PCI, обнаружено {adapters.Length}. Автоподбор остановлен.");
         var a=adapters[0];
         var id=a.PNPDeviceID??"";
@@ -88,11 +89,19 @@ static partial class VendorUpdates {
            string.IsNullOrWhiteSpace(a.DriverVersion)&&a.Signed==null)return null;
         if(a.ErrorCode==0&&a.Signed==true&&string.Equals(a.Service,"BasicDisplay",StringComparison.OrdinalIgnoreCase)&&
            string.Equals(a.Provider,"Microsoft",StringComparison.OrdinalIgnoreCase))return null;
-        if(a.ErrorCode!=0||a.Signed!=true||!string.Equals(a.Service,"nvlddmkm",StringComparison.OrdinalIgnoreCase)||
-           !(string.Equals(a.Provider,"NVIDIA",StringComparison.OrdinalIgnoreCase)||string.Equals(a.Provider,"NVIDIA Corporation",StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("Не удалось подтвердить поставщика или состояние драйвера видеокарты.");
+        static InvalidDataException Unverified(string reason)=>new(reason+" После обнаружения устройств повторите проверку NVIDIA.");
+        if(a.ErrorCode==null)throw Unverified("Windows не сообщила состояние видеокарты.");
+        if(a.ErrorCode!=0)throw Unverified($"Windows сообщает об ошибке видеокарты (код {a.ErrorCode}).");
+        if(a.Signed==null)throw Unverified("Windows не вернула сведения о подписи драйвера видеокарты.");
+        if(a.Signed!=true)throw Unverified("Windows не подтвердила цифровую подпись драйвера видеокарты.");
+        if(string.IsNullOrWhiteSpace(a.Service))throw Unverified("Windows не указала службу драйвера видеокарты.");
+        if(!string.Equals(a.Service,"nvlddmkm",StringComparison.OrdinalIgnoreCase))
+            throw Unverified("Служба драйвера видеокарты отличается от nvlddmkm.");
+        if(string.IsNullOrWhiteSpace(a.Provider))throw Unverified("Windows не указала поставщика драйвера видеокарты.");
+        if(!(string.Equals(a.Provider,"NVIDIA",StringComparison.OrdinalIgnoreCase)||string.Equals(a.Provider,"NVIDIA Corporation",StringComparison.OrdinalIgnoreCase)))
+            throw Unverified("Указанный поставщик драйвера видеокарты не совпадает с NVIDIA.");
         if(!Version.TryParse(a.DriverVersion,out var v)||v.Build is <11 or >19||v.Revision is <0 or >9999)
-            throw new InvalidDataException("Не определена установленная версия NVIDIA.");
+            throw Unverified("Не определена установленная версия NVIDIA.");
         int number=(v.Build%10)*10000+v.Revision;
         return new Version(number/100,number%100);
     }
@@ -297,9 +306,27 @@ static partial class VendorUpdates {
            Confirmed(target,Identify([nv with{DriverVersion="32.0.15.9104"}]))||
            Display(Installed(nv with{DriverVersion="32.0.15.9104"})!)!="591.04")
             throw new InvalidOperationException("Initial, current or older Game Ready driver");
-        foreach(Adapter[] bad in new Adapter[][]{[],[basic,nv],[basic with{PNPDeviceID=pci.Replace("2689","2688")}],
-            [basic with{Name="GeForce RTX 4070 Laptop GPU"}],[nv with{Provider="Microsoft"}],[nv with{Signed=false}],
-            [nv with{DriverVersion=null}],[nv with{ErrorCode=28}],[absent with{ErrorCode=0}],[nv with{Name="GeForce RTX 4090"}]}){
+        static void ExpectDiagnostic(Adapter[] rows,string reason){
+            try{Identify(rows);}
+            catch(Exception e) when(e is InvalidOperationException or InvalidDataException){
+                if(e.Message.Contains(reason)&&e.Message.Contains("повторите проверку NVIDIA")&&!e.Message.Contains("RAW_TEST"))return;
+                throw new InvalidOperationException("Unexpected GPU diagnostic",e);
+            }
+            throw new InvalidOperationException("Unverified driver accepted");
+        }
+        ExpectDiagnostic([],"не обнаружила видеокарту PCI");
+        ExpectDiagnostic([nv with{ErrorCode=null}],"не сообщила состояние");
+        ExpectDiagnostic([nv with{ErrorCode=28}],"код 28");
+        ExpectDiagnostic([nv with{Signed=null}],"сведения о подписи");
+        ExpectDiagnostic([nv with{Signed=false}],"не подтвердила цифровую подпись");
+        ExpectDiagnostic([nv with{Service=null}],"не указала службу");
+        ExpectDiagnostic([nv with{Service="RAW_TEST"}],"отличается от nvlddmkm");
+        ExpectDiagnostic([nv with{Provider=null}],"не указала поставщика");
+        ExpectDiagnostic([nv with{Provider="RAW_TEST"}],"не совпадает с NVIDIA");
+        ExpectDiagnostic([nv with{DriverVersion=null}],"Не определена установленная версия");
+        foreach(Adapter[] bad in new Adapter[][]{[basic,nv],[basic with{PNPDeviceID=pci.Replace("2689","2688")}],
+            [basic with{Name="GeForce RTX 4070 Laptop GPU"}],[nv with{Provider="Microsoft"}],
+            [absent with{ErrorCode=0}],[nv with{Name="GeForce RTX 4090"}]}){
             try{Identify(bad);}catch(Exception e) when(e is InvalidOperationException or InvalidDataException){continue;}
             throw new InvalidOperationException("Ambiguous GPU accepted");
         }

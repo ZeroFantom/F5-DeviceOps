@@ -15,7 +15,7 @@ internal static partial class Program {
         internal const string Only="Только графический драйвер", Next="Далее", Later="Перезагрузить позже", Close="Закрыть";
         internal sealed class Review(string code):Exception { internal string Code=>code; }
         internal static string Detail(string code)=>code switch{
-            Reboot=>"Game Ready · для продолжения установки NVIDIA требуется перезагрузка. Она выполняется только по отдельной подтверждённой команде. После неё повторите проверку NVIDIA.",
+            Reboot=>"Game Ready · для продолжения установки NVIDIA требуется перезагрузка. F5 перезагружает ПК только по отдельной подтверждённой команде. Затем повторите проверку NVIDIA и выберите в F5 Setup «Проверить незавершённую автоматизацию».",
             Failed=>"Game Ready · установщик сообщил об ошибке. Проверьте список компонентов и совместимость драйвера на ПК.",
             Cpp=>"Game Ready · ошибка пакета 0xe06d7363. Проверьте установщик и версию на ПК.",
             Package=>"Game Ready · ошибка пакета NVIDIA. Проверьте окно установки и версию на ПК.",

@@ -22,7 +22,7 @@ internal static partial class Program
             ErrorCode=>"NVIDIA App · ошибка пакета. Проверьте установщик и версию на ПК. Автоматического повтора не было.",
             DecisionCode=>"NVIDIA App · истекло время ожидания решения о лицензии и передаче данных. Проверьте окно и версию на ПК.",
             FailedCode=>"NVIDIA App · мастер сообщил о сбое. Проверьте причину в окне NVIDIA. После удаления компонентов может потребоваться перезагрузка.",
-            RebootCode=>"NVIDIA App · установщик запросил перезагрузку. Решение остаётся за оператором. После перезагрузки проверьте версию.",
+            RebootCode=>"NVIDIA App · установщик запросил перезагрузку. Сохраните работу и перезагрузите ПК вручную. Затем проверьте версию и выберите в F5 Setup «Проверить незавершённую автоматизацию».",
             IoCode=>"NVIDIA App · ошибка ввода-вывода при работе с установщиком. Завершение не подтверждено. Проверьте окно и версию на ПК.",
             _=>throw new InvalidDataException()
         };
@@ -250,6 +250,8 @@ internal static partial class Program
         }
 
         internal static void SelfTest(){
+            if(!Detail(RebootCode).Contains("Проверить незавершённую автоматизацию"))
+                throw new InvalidOperationException("Missing NVIDIA App restart recovery guidance");
             if(!PackageError("Package: ошибка")||!PackageError("Package: Error")||PackageError("Package")||
                Classify("Код исключения:\n0xe06d7363")!=CppCode||Classify("0xe06d73630")!=ErrorCode||
                MaySwitch(1,false,false)||MaySwitch(0,true,false)||MaySwitch(0,false,true)||!MaySwitch(0,false,false))
