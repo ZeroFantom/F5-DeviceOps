@@ -20,13 +20,14 @@ internal static class PeripheralInventory {
     readonly record struct Candidate(PeripheralObservation Device,string PnpId,Guid? Container);
     static PeripheralObservation[] Visible(IEnumerable<Candidate> candidates){
         var seen=new HashSet<Guid>();
-        return candidates.OrderBy(c=>c.Device.ErrorCode!=0).ThenBy(c=>c.PnpId,StringComparer.OrdinalIgnoreCase)
+        return candidates.Where(c=>!PeripheralNames.KeyboardMouse(c.Device.Kind,c.PnpId,c.Device.Name))
+            .OrderBy(c=>c.Device.ErrorCode!=0).ThenBy(c=>c.PnpId,StringComparer.OrdinalIgnoreCase)
             .Where(c=>c.Device.Kind!="keyboard"||c.Device.ErrorCode is >0||c.Container is not Guid id||
                 id==Guid.Empty||id==new Guid("00000000-0000-0000-ffff-ffffffffffff")||seen.Add(id))
             .Select(c=>c.Device).OrderBy(x=>x.Instance,StringComparer.Ordinal).ToArray();
     }
     static PeripheralPresenceSample Read(string station,CancellationToken ct){
-        var rows=new List<Candidate>();var physical=new List<PeripheralObservation>();
+        var rows=new List<Candidate>();
         using var search=new ManagementObjectSearcher(new ManagementScope("root\\CIMV2"),new ObjectQuery("SELECT PNPDeviceID,PNPClass,Name,ConfigManagerErrorCode,Present FROM Win32_PnPEntity WHERE Present=TRUE AND (PNPClass='Mouse' OR PNPClass='Keyboard' OR PNPClass='AudioEndpoint' OR PNPClass='Monitor')"),new System.Management.EnumerationOptions{Timeout=TimeSpan.FromSeconds(10),ReturnImmediately=true,Rewindable=false});
         using var result=search.Get();
         foreach(ManagementObject item in result){using(item){
@@ -39,13 +40,12 @@ internal static class PeripheralInventory {
             if(instance!=null&&Kind(kind)=="audio-endpoint"&&!PeripheralLinks.ActiveAudioEndpoint(instance))continue;
             var projected=Project(station,kind,instance,PeripheralNames.Resolve(kind,instance,item["Name"] as string),error);
             if(projected==null||rows.Count>=500)throw new InvalidDataException("Incomplete peripheral inventory");
-            if(projected.Kind!="audio-endpoint"){
-                if(!PeripheralLinks.Physical(instance!,projected.Name))continue;
-                physical.Add(projected);
-            }
+            if(projected.Kind!="audio-endpoint"&&!PeripheralLinks.Physical(instance!,projected.Name))continue;
             rows.Add(new(projected,instance!,projected.Kind=="keyboard"?PeripheralNames.ContainerId(instance):null));
         }}
-        var sample=new PeripheralPresenceSample(DateTimeOffset.UtcNow,Visible(rows),PeripheralLinks.Read(physical));
+        // A keyboard mouse collection must neither appear in inventory nor keep the mouse badge green.
+        var devices=Visible(rows);
+        var sample=new PeripheralPresenceSample(DateTimeOffset.UtcNow,devices,PeripheralLinks.Read(devices));
         if(!PeripheralPresencePolicy.Valid(sample,sample.At))throw new InvalidDataException("Invalid peripheral inventory");
         return sample;
     }
@@ -80,6 +80,7 @@ internal static class PeripheralInventory {
     }
     internal static void SelfTest(){
         KeyboardContainerSelfTest();
+        KeyboardMouseSelfTest();
         PeripheralNames.SelfTest();
         PeripheralLinks.SelfTest();
         UsbReconnect.SelfTest();
@@ -88,6 +89,21 @@ internal static class PeripheralInventory {
             Instance("b",@"HID\VID_1234&PID_5678\1")==x.Instance||Instance("a",@"HID\VID_1234&PID_5678\2")==x.Instance||
             Project("a","DiskDrive","id","Disk",0)!=null||Project("a","Keyboard",null,"K",0)!=null)throw new Exception("Peripheral projection");
         Console.WriteLine("PASS: station-scoped PnP identity and bounded peripheral projection");
+    }
+    static void KeyboardMouseSelfTest(){
+        static Candidate Row(string kind,string id,string name)=>new(Project("TEST",kind,id,name,0)!,id,null);
+        var keyboard=Row("Keyboard",@"HID\VID_258A&PID_0049&MI_00\A","Gaming Keyboard · USB 258A:0049 · REV 0105");
+        var auxiliary=Row("Mouse",@"HID\VID_258A&PID_0049&MI_01&COL02\A","Gaming Keyboard");
+        var mouse=Row("Mouse",@"HID\VID_046D&PID_C08F&MI_00\B","Logitech G403 HERO");
+        var receiver=Row("Mouse",@"HID\VID_1234&PID_5678&MI_01\C","2.4G Wireless Receiver");
+        var plugged=Visible([keyboard,auxiliary,mouse]);
+        var removed=Visible([auxiliary,keyboard]);
+        if(plugged.Length!=2||!plugged.Contains(mouse.Device)||PeripheralLinks.Connected(plugged,"mouse")!=true||
+           !removed.SequenceEqual([keyboard.Device])||PeripheralLinks.Connected(removed,"mouse")!=false||
+           PeripheralLinks.Connected(removed,"keyboard")!=true||
+           PeripheralLinks.Connected(Visible([receiver,auxiliary]),"mouse")!=true||
+           !Visible([mouse,auxiliary,keyboard]).SequenceEqual(plugged))
+            throw new Exception("Mouse unplug, replug and keyboard mouse collection");
     }
     static void KeyboardContainerSelfTest(){
         var a=Guid.Parse("11111111-2222-3333-4444-555555555555");

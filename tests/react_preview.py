@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.39','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.40','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.39','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.40','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -435,6 +435,15 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
+                    if 'waitForDesktop' in payload:
+                        kind=payload['kind']
+                        extra={'update-ghub':{},'update-nvidia-driver':{'confirmNvidiaBundle':True},
+                               'update-nvidia-app':{'confirmNvidiaAppTerms':True}}[kind]
+                        assert payload=={'agentIds':[pcid],'kind':kind,'waitForDesktop':True,'confirmInstallation':True,**extra},payload
+                        commands.append(payload)
+                        station['jobs']=[dict(id='b'*32,kind=kind,state='queued',created=now,waitForDesktop=True,
+                            progress='Ожидаем завершения игры и готовности рабочего стола. Срок ожидания — 30 минут.')]
+                        return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':'b'*32}])
                     if payload['kind'] in ('rgb-keyboard','rgb-keyboard-persist','rgb-keyboard-restore'):
                         color={} if payload['kind']=='rgb-keyboard-restore' else {'color':'#123ABC'}
                         assert payload=={'agentIds':[pcid],'kind':payload['kind'],**color},payload
@@ -949,7 +958,12 @@ with tempfile.TemporaryDirectory() as temp:
                           zapret=True,warp=False,fixnet=True)
             links={'at':now,'devices':[{'kind':kind,'since':now,'connected':state} for kind,state in
                     [('mouse',False),('keyboard',True),('monitor',False),('headset',None)]]}
-            fixtures['admin/agents']=[{**station,'networkBadges':abroad,'serverHost':True,'peripheralLinks':links},
+            # The Agent's inventory can predate a service disconnect, including a keyboard's secondary mouse collection.
+            previous_devices=[{'class':kind,'name':name,'status':'OK'} for kind,name in
+                              [('Mouse','Logitech G403'),('MOUSE','Secondary HID Mouse'),
+                               ('Keyboard','Gaming Keyboard'),('HIDClass','Fixture HID controller')]]
+            fixtures['admin/agents']=[{**station,'networkBadges':abroad,'serverHost':True,'peripheralLinks':links,
+                                       'snapshot':{**station['snapshot'],'devices':previous_devices}},
                 {**station,'id':'d'*32,'name':'LAB-04','networkBadges':domestic},
                 {**station,'id':'c'*32,'name':'LAB-Unknown','networkBadges':None}]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -983,6 +997,31 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('tab',name='Устройства',exact=True).click()
             expect(page.locator('.link-status[data-state=missing]')).to_have_count(2)
             expect(page.locator('.link-status[data-state=unknown]')).to_contain_text('Наушники')
+            device_card=page.locator('.inventory-card')
+            expect(device_card.get_by_role('heading',name='Устройства · 2',exact=True)).to_be_visible()
+            expect(device_card.locator('tbody tr')).to_have_count(2)
+            expect(device_card).not_to_contain_text('Logitech G403')
+            expect(device_card).not_to_contain_text('Secondary HID Mouse')
+            expect(device_card).to_contain_text('Gaming Keyboard')
+            expect(device_card).to_contain_text('Fixture HID controller')
+            changed_links=deepcopy(links)
+            fixtures['admin/agents'][0]['peripheralLinks']=changed_links
+            changed_links['devices'][0]['connected']=None
+            changed_links['devices'][1]['connected']=False
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(device_card.get_by_role('heading',name='Устройства · 3',exact=True)).to_be_visible()
+            expect(device_card.locator('tbody tr')).to_have_count(3)
+            expect(device_card).to_contain_text('Logitech G403')
+            expect(device_card).to_contain_text('Secondary HID Mouse')
+            expect(device_card).not_to_contain_text('Gaming Keyboard')
+            changed_links['devices'][0]['connected']=True
+            changed_links['devices'][1]['connected']=None
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(device_card.get_by_role('heading',name='Устройства · 4',exact=True)).to_be_visible()
+            expect(device_card).to_contain_text('Gaming Keyboard')
+            fixtures['admin/agents'][0]['peripheralLinks']=links
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(device_card.get_by_role('heading',name='Устройства · 2',exact=True)).to_be_visible()
             page.get_by_role('button',name='Закрыть',exact=True).click()
             def reveal_fleet_filters():
                 control=page.locator('.fleet-list .toggle-filters')
@@ -1164,7 +1203,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.39'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.40'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1338,9 +1377,25 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.command-selection strong')).to_have_text('Обновление драйвера NVIDIA')
             worker_status=page.locator('.operations-inspector .worker-status')
             expect(worker_status).to_contain_text('Установка не завершена')
+            wait_desktop=page.locator('.operations-inspector').get_by_role('checkbox',name='Выполнить после игры',exact=True)
+            expect(wait_desktop).to_be_disabled()
             expect(worker_status).to_contain_text('В Setup Center от имени администратора выберите «Проверить незавершённую автоматизацию»')
             expect(page.get_by_role('button',name='Выполнить · 1 ПК',exact=True)).to_be_disabled()
             assert not commands
+            # The station returns to on-demand after code 21. An inventory refresh cannot prove elevation.
+            no_admin=dict(id='c'*32,kind='update-nvidia-driver',created=now,state='failed',
+                          result='FlaUI Worker не получил права администратора (код 21). Установщик не запущен.')
+            retry_pc={**station,'automationReady':False,'automationStatus':'on-demand',
+                      'jobs':[no_admin,dict(id='d'*32,kind='update-nvidia-check',created=now,state='completed')]}
+            fixtures['admin/agents']=[retry_pc]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(worker_status).to_contain_text('Последний запуск без прав · 21')
+            expect(worker_status).to_have_attribute('data-ready','false')
+            expect(page.get_by_role('button',name='Выполнить · 1 ПК',exact=True)).to_be_enabled()
+            fixtures['admin/agents']=[{**retry_pc,'automationReady':True,'automationStatus':'ready'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(worker_status).to_have_attribute('data-ready','true')
+            expect(worker_status).not_to_contain_text('Последний запуск без прав')
             fixtures['admin/agents']=[station]
             picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
             assert picker.locator('.command-card').count()==5
@@ -1615,6 +1670,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(terms.get_by_role('link',name='Лицензия NVIDIA App')).to_have_attribute('href','https://www.nvidia.com/en-us/software/nvidia-app/terms/')
             expect(terms.get_by_role('link',name='Политика конфиденциальности')).to_have_attribute('href','https://www.nvidia.com/ru-ru/about-nvidia/privacy-policy/')
             expect(accept_app).to_be_disabled()
+            expect(wait_desktop).to_be_disabled()
             expect(run_app).to_be_disabled()
             release=page.locator('html').get_attribute('data-release')
             prior_version=station['snapshot']['agentVersion']
@@ -1670,6 +1726,46 @@ with tempfile.TemporaryDirectory() as temp:
             assert len(commands)==before_driver+3 and commands[-1]['kind']=='update-nvidia-app'
             assert commands[-1]['confirmNvidiaAppTerms'] is False
             page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
+            # Only the explicit single-PC option permits scheduling on an occupied desktop.
+            # Explorer may report shell even during a game. Keep the normal cancellation route.
+            station['automationStatus']='occupied'
+            previous_apps_status=station.get('appsStatus')
+            station['appsStatus']='shell'
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(worker_status).to_contain_text('Станция занята')
+            expect(wait_desktop).not_to_be_checked()
+            expect(run_app).to_be_disabled()
+            wait_desktop.check()
+            accept_app.check()
+            page.locator('.compact-station-picker summary').click()
+            app_station.uncheck()
+            expect(wait_desktop).to_be_disabled()
+            app_station.check()
+            page.locator('.compact-station-picker summary').click()
+            expect(accept_app).not_to_be_checked()
+            expect(wait_desktop).not_to_be_checked()
+            wait_desktop.check()
+            for caption,kind,consent in [('G HUB','update-ghub','Обновление G HUB'),
+                                         ('Драйвер NVIDIA','update-nvidia-driver','принимаете условия лицензии NVIDIA'),
+                                         ('NVIDIA App','update-nvidia-app','только для этой установки')]:
+                component.click()
+                page.get_by_role('option',name=caption,exact=True).click()
+                expect(wait_desktop).not_to_be_checked()
+                expect(run_app).to_be_disabled()
+                wait_desktop.check()
+                if kind=='update-nvidia-app': accept_app.check()
+                with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                    review_action(run_app.click,'LAB-01','Выполнить после игры','до 30 минут',consent)
+                assert commands[-1]['kind']==kind and commands[-1]['waitForDesktop'] is True
+                expect(batch_result).to_contain_text('LAB-01 · Ожидаем рабочий стол')
+                expect(batch_result).to_contain_text('Срок ожидания — 30 минут')
+                expect(wait_desktop).to_be_disabled()
+                review_action(batch_result.get_by_role('button',name='Отменить задание',exact=True).click,'LAB-01','Отменить')
+                expect(batch_result).to_contain_text('LAB-01 · Отменено')
+                expect(wait_desktop).to_be_enabled()
+                expect(wait_desktop).not_to_be_checked()
+            if previous_apps_status is None: station.pop('appsStatus')
+            else: station['appsStatus']=previous_apps_status
             station['snapshot']['agentVersion']=prior_version
             station['serviceVersion']=prior_service
             station['jobs']=prior_jobs
@@ -1999,6 +2095,7 @@ with tempfile.TemporaryDirectory() as temp:
             with page.expect_response(lambda r:r.url.endswith(trust_path) and r.request.method=='POST'):
                 review_action(make_reference.click,'LAB-01','B'*64,'без цифровой подписи','Игра сама не запустится')
             expect(trust).to_contain_text('Сборка совпадает с эталоном')
+            expect(gta).to_contain_text('При совпадении с эталоном клуба отдельное разрешение на ПК не требуется')
             expect(make_reference).to_have_count(0)
             assert game_trust_requests==[{'digest':'B'*64,'expected':None}]
             fixtures[trust_path].update(observed='C'*64,matched=False)
@@ -2052,9 +2149,20 @@ with tempfile.TemporaryDirectory() as temp:
             expect(launch_card).not_to_contain_text('%')
             assert launch_card.get_by_role('progressbar').get_attribute('aria-valuenow') is None
             expect(local.locator('button:disabled')).to_have_count(2)
+            fixtures[trust_path].update(owner=True,configured=True,matched=True,observed='B'*64,approved='B'*64,sourceId=pcid)
             software_tabs.get_by_role('button',name='Игры',exact=True).click()
             expect(launch_card).to_contain_text('Подготовка шейдеров')
             expect(play_gta).to_be_disabled()
+            # The previous digest can expire while the agent pauses inventory for warm-up.
+            expect(trust).to_contain_text('Сборка совпадает с эталоном')
+            fixtures[trust_path].update(observed=None,matched=False)
+            refresh_trust.click()
+            expect(trust).to_contain_text('Ждём свежие данные после запуска')
+            expect(trust).not_to_contain_text('Сборка совпадает с эталоном')
+            expect(trust).not_to_contain_text('Ожидаем SHA-256')
+            expect(trust.locator('.game-trust-state')).to_have_attribute('data-match','false')
+            expect(make_reference).to_be_disabled()
+            expect(revoke).to_be_disabled()
             for width in (320,390,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert launch_card.evaluate("e=>[e,...e.querySelectorAll('*')].every(x=>!x.clientWidth||x.scrollWidth<=x.clientWidth+2)"),width
@@ -2068,6 +2176,8 @@ with tempfile.TemporaryDirectory() as temp:
             expect(launch_card).to_contain_text('Отмена запрошена')
             refresh_launch(state='cancelled')
             expect(launch_card).to_have_count(0)
+            expect(trust).to_contain_text('Ожидаем SHA-256')
+            expect(trust).not_to_contain_text('Ждём свежие данные после запуска')
             expect(play_gta).to_be_enabled()
             state['refuse_gta']=True
             with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
@@ -2317,8 +2427,16 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('combobox',name='Рабочая станция',exact=True).click()
             page.get_by_role('listbox').get_by_role('option',name=re.compile('^LAB-01')).click()
             page.get_by_role('button',name='Запросить инвентаризацию',exact=True).wait_for()
+            before_devices=fixtures['admin/agents']
+            fixtures['admin/agents']=[{**station,'peripheralLinks':links,'snapshot':{**station['snapshot'],'devices':previous_devices}}]
             page.reload()
             page.get_by_role('heading',name='Устройства станции',exact=True).wait_for()
+            simple_devices=page.locator('.simple-devices')
+            expect(simple_devices).to_contain_text('Gaming Keyboard')
+            expect(simple_devices).not_to_contain_text('Logitech G403')
+            expect(simple_devices).not_to_contain_text('Secondary HID Mouse')
+            expect(simple_devices.locator('tbody tr')).to_have_count(2)
+            fixtures['admin/agents']=before_devices
             assert page.get_by_role('navigation',name='Основные разделы').count()==0
             page.get_by_role('button',name='Запросить инвентаризацию',exact=True).click()
             assert page.locator('.command-selection strong').inner_text()=='Обновить инвентаризацию'

@@ -55,5 +55,14 @@ public static class DesktopApps {
         "failed"=>"Не удалось открыть приложение. Проверьте установку, подпись издателя и доступность сеанса.",
         _=>null
     };
+    public static string? GameInterruption(string? reason)=>reason switch{
+        "desktop"=>"GTA 6 · рабочий стол Windows стал недоступен. Проверьте блокировку экрана и сеанс пользователя.",
+        "session"=>"GTA 6 · агент потерял связь со службой или сервером. Проверьте подключение станции.",
+        "job"=>"GTA 6 · активное задание изменилось, отменено или больше не подтверждено службой.",
+        "occupied"=>"GTA 6 · рабочий стол занят другой операцией или игрой.",
+        "ui-timeout"=>"GTA 6 · интерфейс агента не ответил на проверку сеанса за 5 секунд. Проверьте нагрузку на ПК.",
+        _=>null
+    };
 }
-public sealed record AppReceipt(string Id,string Code);
+// Keep Code=declined so an older service can still finish the request.
+public sealed record AppReceipt(string Id,string Code,string? GameIssue=null);

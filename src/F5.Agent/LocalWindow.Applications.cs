@@ -89,11 +89,11 @@ internal sealed partial class LocalWindow {
         appReceipt=null;
         SetGameProgress(null);
         if(AgentJobControl.Matches(job,data)){appReceipt=new(id,"cancelled-before-start");return;}
+        var game=job.Kind==DesktopApps.Gta6;
         if(automationOpen||InteractionOpen||!AppAvailable(job)||data.Recording!=null){
-            appReceipt=new(id,"declined");return;
+            appReceipt=new(id,"declined",game?(!desktopAvailable||!GuestUiAutomation.GuestDesktop()?"desktop":"occupied"):null);return;
         }
         var stop=lifetime.Token;
-        var game=job.Kind==DesktopApps.Gta6;
         GameProgress? lastUpdate=null;
         void Report(GameProgress value){
             if(stop.IsCancellationRequested||!value.Valid()||value==lastUpdate)return;
@@ -104,11 +104,29 @@ internal sealed partial class LocalWindow {
                     SetGameProgress(value);
             });
         }
+        string? issue=null;
+        string? CheckSession(){
+            if(!desktopAvailable||exiting)return "desktop";
+            if(!RemoteReady)return "session";
+            if(serviceJob?.Id!=id||serviceJob.CancelRequested||appRequested!=id)return "job";
+            if(automationOpen||InteractionOpen)return "occupied";
+            if(AppAvailable(job))return null;
+            return GuestUiAutomation.GuestDesktop()?"occupied":"desktop";
+        }
         bool Guard(){
             if(stop.IsCancellationRequested)return false;
-            var t=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Dispatcher.UIThread.Post(()=>t.TrySetResult(!automationOpen&&!InteractionOpen&&RemoteReady&&serviceJob?.Id==id&&!serviceJob.CancelRequested&&appRequested==id&&AppAvailable(job)));
-            try{return t.Task.WaitAsync(TimeSpan.FromSeconds(2),stop).GetAwaiter().GetResult()&&Automation.Program.DesktopReady();}
+            var t=new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Dispatcher.UIThread.Post(()=>{
+                if(!t.Task.IsCompleted)t.TrySetResult(CheckSession());
+            });
+            // One fresh check per step. A slow UI during shader compilation can take
+            // more than two seconds. Never retry a denial or launch on a late reply.
+            try{
+                issue=t.Task.WaitAsync(TimeSpan.FromSeconds(game?5:2),stop).GetAwaiter().GetResult();
+                if(issue==null&&!Automation.Program.DesktopReady())issue="desktop";
+                return issue==null&&!stop.IsCancellationRequested;
+            }
+            catch(TimeoutException){t.TrySetCanceled();issue="ui-timeout";return false;}
             catch{return false;}
         }
         appTask=Task.Run(async()=>{
@@ -117,7 +135,10 @@ internal sealed partial class LocalWindow {
             catch(OperationCanceledException){code="declined";}
             catch(Exception e){WriteLog("Applications "+e.GetType().Name);}
             finally{
-                appReceipt=new(id,code);
+                // GuestDesktop can also reject the session before Guard is reached.
+                var declined=game&&code=="declined"&&!stop.IsCancellationRequested;
+                if(declined&&issue==null&&!GuestUiAutomation.GuestDesktop())issue="desktop";
+                appReceipt=new(id,code,declined?issue:null);
                 if(game)Dispatcher.UIThread.Post(()=>{if(lastApp==id)SetGameProgress(null);});
             }
         });

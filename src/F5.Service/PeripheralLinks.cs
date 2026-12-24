@@ -97,14 +97,14 @@ internal static class PeripheralLinks {
         return Endpoints("Render").Where(d=>d.State==1&&d.Adapter.StartsWith(@"{1}.USB\VID_",StringComparison.OrdinalIgnoreCase)&&
             Classify([d],capture).Attached==true).Select(d=>d.Adapter[4..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
+    internal static bool? Connected(IEnumerable<PeripheralObservation> physical,string kind){
+        var matching=physical.Where(x=>x.Kind==kind);
+        if(matching.Any(x=>x.ErrorCode is null or 0))return true;
+        return matching.Any(x=>x.ErrorCode is not (24 or 45))?null:false;
+    }
     internal static PeripheralSignal Read(IEnumerable<PeripheralObservation> physical){
         var audio=Headset();
-        bool? Connected(string kind){
-            var matching=physical.Where(x=>x.Kind==kind);
-            if(matching.Any(x=>x.ErrorCode is null or 0))return true;
-            return matching.Any(x=>x.ErrorCode is not (24 or 45))?null:false;
-        }
-        return new(Connected("mouse"),Connected("keyboard"),Connected("monitor"),audio.Attached,audio.Speakers);
+        return new(Connected(physical,"mouse"),Connected(physical,"keyboard"),Connected(physical,"monitor"),audio.Attached,audio.Speakers);
     }
     internal static void SelfTest(){
         if(!Physical(@"HID\VID_0123","Mouse")||Physical(@"ROOT\RDP_KBD","Keyboard")||Physical(@"DISPLAY\abc","Virtual Display")||

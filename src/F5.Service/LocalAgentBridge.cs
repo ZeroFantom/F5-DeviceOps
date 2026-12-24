@@ -171,7 +171,14 @@ internal static class LocalAgentBridge {
             if(trusted&&GetNamedPipeClientProcessId(pipe.SafePipeHandle,out installedPid)){
                 Volatile.Write(ref consolePid,installedPid);Volatile.Write(ref lastConsoleHeartbeat,Environment.TickCount64);
             }
-            var launch=trusted?WorkerLaunch.Observe(request.WorkerAvailable==true,request.WorkerDeclined,request.WorkerStart):null;
+            ManagedInstallerOffer? offer=null;
+            if(trusted&&request.WorkerAvailable==true&&request.WorkerStart!=null&&installedPid!=0){
+                try{
+                    var poll=JsonSerializer.Deserialize<NvidiaPoll>(body,WebJson);
+                    offer=WorkerLaunch.OfferFor(poll?.ServiceJob,poll?.CancelJobId,installedPid,request.WorkerStart,DateTimeOffset.UtcNow);
+                }catch(JsonException){/* Do not authorize on an incomplete heartbeat. */}
+            }
+            var launch=trusted?WorkerLaunch.Observe(request.WorkerAvailable==true,request.WorkerDeclined,request.WorkerStart,offer):null;
             var app=trusted?AppDispatch.Observe(request.AppsSupported,request.AppResult,request.AppsStatus,request.GameStatus):null;
             if(trusted&&request.WorkerAvailable==true&&app==null&&launch==null)
                 app=NvidiaClientOffer(body,Path.Combine(Operations.Root,"automation"),DateTimeOffset.UtcNow);

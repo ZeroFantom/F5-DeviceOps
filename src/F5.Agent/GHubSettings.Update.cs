@@ -436,7 +436,7 @@ internal static partial class GHubSettings
                 if((hidden||minimized)&&SameClient()&&IsWindowVisible(hwnd)&&MainWindow(hwnd,pid)&&
                    GuestUiAutomation.ForegroundPid()!=pid)ShowWindowAsync(hwnd,hidden?Hide:MinimizeNoActivate);
             }
-        }catch(WhatsNew.Blocked){return "windows";}
+        }catch(WhatsNew.Blocked notice){return notice.Code;}
         catch(Automation.InstallerCancellation.ReviewRequired){throw;}
         catch(OperationCanceledException){return sent??(!Automation.Program.DesktopReady()?"locked":GuestResources.GameRunning()?"game":"timeout");}
         catch{return sent??failure;}

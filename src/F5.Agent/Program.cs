@@ -10,6 +10,9 @@ static class Inventory {
         id!=new Guid("00000000-0000-0000-ffff-ffffffffffff")?id:null;
     static bool Fault(PnpDevice d)=>d.Problem is >0||d.Status.ToUpperInvariant() is "ERROR" or "DEGRADED";
     static Guid? KeyboardContainer(PnpDevice d)=>d.Class.Equals("Keyboard",StringComparison.OrdinalIgnoreCase)&&!Fault(d)?Container(d):null;
+    // Only the resolved product distinguishes this auxiliary collection from a real mouse.
+    static Device? Project(PnpDevice d,string label)=>PeripheralNames.KeyboardMouse(d.Class,d.InstanceId,label)
+        ?null:new Device(d.Class,string.Concat(label.Take(512)),d.Status);
     static IEnumerable<PnpDevice> Visible(IEnumerable<PnpDevice> source,Func<string,bool> activeAudio){
         var present=source.Where(d=>d.Problem is not (24 or 45)&&!PeripheralNames.AuxiliaryHid(d.Class,d.InstanceId)&&
             (d.Class.Equals("AudioEndpoint",StringComparison.OrdinalIgnoreCase)?activeAudio(d.InstanceId):
@@ -35,6 +38,11 @@ static class Inventory {
     }
     internal static void SelfTest(){
         KeyboardContainerSelfTest();
+        var auxiliary=new PnpDevice("Mouse","HID-compliant mouse","OK",@"HID\VID_258A&PID_0049&MI_01&COL02\A");
+        if(Project(auxiliary,"Gaming Keyboard")!=null||Project(auxiliary,"2.4G Wireless Receiver")==null||
+           Project(auxiliary with{Class="Keyboard"},"Gaming Keyboard")==null||
+           Project(auxiliary with{InstanceId=@"HID\VID_046D&PID_C08F&MI_00\A"},"Logitech G403 HERO")==null)
+            throw new Exception("Mouse inventory after HID product resolution");
         const string a="11111111-2222-3333-4444-555555555555",b="11111111-2222-3333-4444-666666666666";
         var key=new PnpDevice("Keyboard","Gaming Keyboard","OK",@"USB\VID_258A&PID_010C&MI_00\A",0,a);
         var hid=key with{Class="HIDClass",InstanceId=@"USB\VID_258A&PID_010C&MI_01\A"};
@@ -114,8 +122,8 @@ static class Inventory {
                         token.ThrowIfCancellationRequested();
                         var label=PeripheralNames.Resolve(d.Class,d.InstanceId,d.Name);
                         if(PeripheralLinks.IsHeadsetOutput(outputs,d.InstanceId))label=PeripheralLinks.HeadsetLabel+label;
-                        return new Device(d.Class,string.Concat(label.Take(512)),d.Status);
-                    }).ToArray();
+                        return Project(d,label);
+                    }).OfType<Device>().ToArray();
             },token);
             return new(Environment.MachineName,Environment.OSVersion.VersionString,devices,null,Displays:displays,InventoryAt:at);
         }catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}

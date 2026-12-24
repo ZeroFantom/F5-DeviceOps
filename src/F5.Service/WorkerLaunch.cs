@@ -10,6 +10,7 @@ internal static class WorkerLaunch {
     sealed class StartSignal(string id){
         internal string Id=>id;
         internal volatile bool Declined,NeedsAdmin;
+        internal volatile ManagedInstallerOffer? Offer;
     }
     static StartSignal? pending;
     static string Folder=>Path.Combine(Operations.Root,"automation");
@@ -18,12 +19,15 @@ internal static class WorkerLaunch {
     static bool Recent(Availability? state)=>state!=null&&Environment.TickCount64-state.At<35_000;
     internal static bool Available=>Volatile.Read(ref observed) is {Available:true} s&&Recent(s);
 
-    internal static string? Observe(bool available,string? refused,WorkerStartReport? issue=null){
+    internal static string? Observe(bool available,string? refused,WorkerStartReport? issue=null,ManagedInstallerOffer? offer=null){
         Volatile.Write(ref observed,new(available,Environment.TickCount64));
         var request=Volatile.Read(ref pending);
         if(request==null)return null;
         if(request.Id==refused||!available)request.Declined=true;
-        else if(issue!=null&&issue.Id==request.Id&&issue.Valid())request.NeedsAdmin=true;
+        else if(issue!=null&&issue.Id==request.Id&&issue.Valid()&&!request.Declined&&!request.NeedsAdmin){
+            request.Offer=offer;
+            request.NeedsAdmin=true;
+        }
         return request.Declined||request.NeedsAdmin?null:request.Id;
     }
     internal static string Status(){
@@ -55,6 +59,13 @@ internal static class WorkerLaunch {
             try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
     }
+    // The installed console client has already attempted normal Windows launch.
+    // A cancelled prompt, a stale report or a user-supplied job never qualifies.
+    internal static ManagedInstallerOffer? OfferFor(Job? current,string? cancelled,uint pid,WorkerStartReport? issue,DateTimeOffset now){
+        if(pid==0||current==null||!ManagedInstallerOffer.Approved(current)||current.Id==cancelled||
+           issue==null||!issue.Valid()||issue.Id!=current.Id)return null;
+        return new(current.Id,current.Kind,pid,now.AddSeconds(25));
+    }
     internal static async Task<IDisposable?> Prepare(Job job,Action<string> progress,CancellationToken cancel=default){
         cancel.ThrowIfCancellationRequested();
         if(!MaintenanceJobs.NeedsAutomation(job.Kind))return null;
@@ -70,6 +81,8 @@ internal static class WorkerLaunch {
         var demand=new WorkerDemand(job.Id,job.Kind,DateTimeOffset.UtcNow.AddMinutes(50));
         var path=PathFor(folder,job.Id);
         var file=new DemandFile(path);
+        string offerPath=Path.Combine(folder,ManagedInstallerOffer.FileName);
+        DemandFile? offered=null;
         try{
             InstallerProtocol.Write(path,demand);
             var signal=new StartSignal(job.Id);
@@ -89,14 +102,19 @@ internal static class WorkerLaunch {
                 if(current is not ("missing" or "stale"))InteractiveInstall.RequireReady();
                 if(signal.NeedsAdmin&&!notified){
                     notified=true;
-                    progress("FlaUI Worker запущен без прав администратора (код 21). На свободном ПК откройте Setup Center от имени администратора и выберите «Запустить FlaUI Worker». Ожидаем готовности до 90 секунд с начала запуска.");
+                    if(job.Origin=="admin-api"&&signal.Offer is {} offer&&offer.Matches(demand,offer.Client,DateTimeOffset.UtcNow)){
+                        cancel.ThrowIfCancellationRequested();
+                        offered=new DemandFile(offerPath);
+                        InstallerProtocol.Write(offerPath,offer);
+                        progress("FlaUI Worker · код 21. Проверяем доступность административного сеанса F5 для этой установки.");
+                    }else progress("FlaUI Worker запущен без прав администратора (код 21). На свободном ПК откройте Setup Center от имени администратора и выберите «Запустить FlaUI Worker». Ожидаем готовности до 90 секунд с начала запуска.");
                 }
                 await Task.Delay(350,cancel);
             }while(Environment.TickCount64<until);
             if(signal.NeedsAdmin)throw new TimeoutException("FlaUI Worker не получил права администратора (код 21). За 90 секунд готовность не подтверждена. Установщик не запущен. Перед повтором откройте Setup Center от имени администратора и выберите «Запустить FlaUI Worker».");
             throw new TimeoutException("FlaUI не подтвердил готовность за 90 секунд. Проверьте журнал агента, локальный сеанс и запрос Windows. Можно запустить FlaUI Worker из Setup от имени администратора. Установщик не запущен.");
         }catch{file.Dispose();throw;}
-        finally{Volatile.Write(ref pending,null);}
+        finally{Volatile.Write(ref pending,null);offered?.Dispose();}
     }
 
     internal static async Task SelfTest(string folder){
@@ -124,6 +142,33 @@ internal static class WorkerLaunch {
             if(File.Exists(path))throw new InvalidOperationException("Worker demand leaked");
             var messages=new List<string>();
             var issue=new WorkerStartReport(id,21);
+            var delivered=job with{State="delivered"};
+            var holder=OfferFor(delivered,null,123,issue,now)??throw new Exception("No managed installer offer");
+            if(OfferFor(delivered,id,123,issue,now)!=null||OfferFor(delivered,null,0,issue,now)!=null||
+               OfferFor(delivered,null,123,issue with{ExitCode=2},now)!=null||
+               OfferFor(delivered with{Kind="update-nvidia-app"},null,123,issue,now)!=null||
+               OfferFor(delivered with{Kind="update-nvidia-app",ConfirmNvidiaAppTerms=true},null,123,issue,now)==null||
+               OfferFor(delivered with{Kind="update-nvidia-driver",ConfirmNvidiaBundle=true},null,123,issue,now)==null||
+               OfferFor(delivered with{Origin="local-service"},null,123,issue,now)!=null||
+               OfferFor(delivered with{Kind="update-steam"},null,123,issue,now)!=null||
+               OfferFor(delivered with{CancelRequested=true},null,123,issue,now)!=null||
+               OfferFor(job,null,123,issue,now)!=null)
+                throw new InvalidOperationException("Managed installer authorization");
+            var envelope=Path.Combine(folder,ManagedInstallerOffer.FileName);
+            int probes=0;
+            using(var started=await AwaitStart(delivered,messages.Add,folder,()=>{
+                ++probes;
+                if(probes==1&&Observe(true,null)!=id)throw new Exception("Worker startup request");
+                if(probes==2&&Observe(true,null,issue,holder)!=null)throw new Exception("Duplicate privilege request");
+                if(probes<3)return "missing";
+                if(InstallerProtocol.Read<ManagedInstallerOffer>(envelope)!=holder)
+                    throw new Exception("Missing one-job fallback");
+                return "ready";
+            })){
+                if(File.Exists(envelope)||!File.Exists(path)||!messages.Any(m=>m.Contains("код 21")))
+                    throw new InvalidOperationException("Managed installer lifecycle");
+            }
+            messages.Clear();
             int polls=0;
             using(var ready=await AwaitStart(job,messages.Add,folder,()=>{
                 if(++polls==1){

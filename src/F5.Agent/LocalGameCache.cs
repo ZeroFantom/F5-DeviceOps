@@ -17,6 +17,18 @@ internal static class LocalGameCache {
     // Only the Agent that owns the preparation job can exclude that child
     // from its own desktop guard. A separate installer Worker still sees it.
     internal static bool OwnPreparation(int pid)=>pid>0&&Volatile.Read(ref preparingPid)==pid;
+    sealed class PreparationScope:IDisposable{
+        int pid;
+        internal void Attach(int value){
+            if(value<=0||pid!=0||Interlocked.CompareExchange(ref preparingPid,value,0)!=0)
+                throw new InvalidOperationException("Shader preparation already active");
+            pid=value;
+        }
+        public void Dispose(){
+            if(pid!=0)Interlocked.CompareExchange(ref preparingPid,0,pid);
+            pid=0;
+        }
+    }
     static bool Valid(string digest)=>digest is {Length:64}&&digest.All(Uri.IsHexDigit);
     static string Key(string digest,string user,string drivers)=>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("prepare-shaders-v1\0"+digest+"\0"+user+"\0"+drivers)));
@@ -179,6 +191,9 @@ internal static class LocalGameCache {
                     return null;
                 }
                 // The caller holds VerifiedFiles through preparation and launch.
+                // Keep the child excluded from our own desktop checks through
+                // the final verification and cleanup, including early returns.
+                using var preparation=new PreparationScope();
                 using var job=CreateJobObjectW(IntPtr.Zero,IntPtr.Zero);
                 var limits=new Limits{Flags=0x2000}; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
                 if(job.IsInvalid||!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf<Limits>()))return "cache-failed";
@@ -195,21 +210,19 @@ internal static class LocalGameCache {
                 }
                 using var stop=deadline.Token.Register(job.Dispose);
                 var elapsed=Stopwatch.StartNew();
-                Volatile.Write(ref preparingPid,child.Id);
-                try{
-                    while(!child.HasExited){
-                        if(!Allowed())return "declined";
-                        // Leaving this scope closes the private kill-on-close job.
-                        if(verify(false) is {} withdrawn)return withdrawn;
-                        if(gameProgress!=null){
-                            var sampled=GetProcessIoCounters(child.SafeHandle,out var counters);
-                            gameProgress(new(GameStage.Preparing,(int)elapsed.Elapsed.TotalSeconds,
-                                sampled&&counters.ReadBytes<=long.MaxValue?(long)counters.ReadBytes:null,
-                                sampled&&counters.WrittenBytes<=long.MaxValue?(long)counters.WrittenBytes:null));
-                        }
-                        await Task.Delay(1000,deadline.Token).ConfigureAwait(false);
+                preparation.Attach(child.Id);
+                while(!child.HasExited){
+                    if(!Allowed())return "declined";
+                    // Leaving this scope closes the private kill-on-close job.
+                    if(verify(false) is {} withdrawn)return withdrawn;
+                    if(gameProgress!=null){
+                        var sampled=GetProcessIoCounters(child.SafeHandle,out var counters);
+                        gameProgress(new(GameStage.Preparing,(int)elapsed.Elapsed.TotalSeconds,
+                            sampled&&counters.ReadBytes<=long.MaxValue?(long)counters.ReadBytes:null,
+                            sampled&&counters.WrittenBytes<=long.MaxValue?(long)counters.WrittenBytes:null));
                     }
-                }finally{Volatile.Write(ref preparingPid,0);}
+                    await Task.Delay(1000,deadline.Token).ConfigureAwait(false);
+                }
                 if(!Allowed())return "declined";
                 if(verify(false) is {} lost)return lost;
                 if(deadline.IsCancellationRequested||child.ExitCode!=0||Drivers()!=drivers||
@@ -242,12 +255,15 @@ internal static class LocalGameCache {
     }
 
     internal static void SelfTest(){
-        Volatile.Write(ref preparingPid,123);
-        try{
+        using(var scope=new PreparationScope()){
+            scope.Attach(123);
+            using var other=new PreparationScope();
+            try{other.Attach(124);throw new Exception("Overlapping shader preparation");}
+            catch(InvalidOperationException){}
             if(!OwnPreparation(123)||OwnPreparation(124)||!UpdateSessionGuard.IsGame("VODKA")||
                 !UpdateSessionGuard.IsGame("game_scarlett_master")||UpdateSessionGuard.IsGame("vodka-launcher"))
                 throw new InvalidOperationException("Game and preparation process isolation");
-        }finally{Volatile.Write(ref preparingPid,0);}
+        }
         if(OwnPreparation(0)||OwnPreparation(123))throw new InvalidOperationException("Stale preparation process");
         var app=new LocalGameFiles.Installation(Path.Combine("Launcher","Vodka","vodka-launcher.exe"),
             Path.Combine("Launcher","Vodka","vodka.exe"),Path.Combine("GTA 6","Game","game_scarlett_master.exe"));

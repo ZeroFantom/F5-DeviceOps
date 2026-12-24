@@ -48,6 +48,10 @@ internal static class AppDispatch {
                         Completion.TrySetCanceled(cancel);
                         return null;
                     }
+                    if(updates!=null&&receipt.Code=="declined"&&DesktopApps.GameInterruption(receipt.GameIssue)!=null){
+                        Completion.TrySetResult("session-"+receipt.GameIssue);
+                        return null;
+                    }
                     if(DesktopApps.Explain(receipt.Code)!=null){
                         Completion.TrySetResult(receipt.Code);
                         return null;
@@ -125,11 +129,24 @@ internal static class AppDispatch {
            Observe(false,new(id,"declined"))!=null||await pendingGame!="declined"||
            Observe(true,null,report:launching)!=null||messages.Count!=1)
             throw new Exception("Cancelled or completed warm-up progress");
+        foreach(var issue in new[]{"desktop","session","job","occupied","ui-timeout","game-first","arbitrary"}){
+            var nextId=Guid.NewGuid().ToString("N");
+            var check=RequestOpen(nextId,TimeSpan.FromSeconds(3),gameProgress:messages.Add);
+            bool valid=issue is not ("game-first" or "arbitrary");
+            if(Observe(true,null)!=nextId||Observe(false,new(nextId,"declined",issue))!=null)
+                throw new Exception("Game session receipt");
+            var code=await check;
+            if((DesktopApps.GameInterruption(issue)!=null)!=valid||code!=(valid?"session-"+issue:"declined")||
+               ReceiptText(DesktopApps.Gta6,code)!=(DesktopApps.GameInterruption(issue)??DesktopApps.Explain("declined")))
+                throw new Exception("Game session diagnostics");
+        }
     }
 
     // "opened" covers both Process.Start and a handoff to Explorer. Neither can
     // confirm that the launcher loaded its profile or even reached its main view.
     static string? ReceiptText(string kind,string code){
+        if(kind==DesktopApps.Gta6&&code.StartsWith("session-",StringComparison.Ordinal))
+            return DesktopApps.GameInterruption(code["session-".Length..])??DesktopApps.Explain("declined");
         if(code=="opened"&&DesktopApps.LocalGame(kind))
             return (kind==DesktopApps.Vodka?"VODKA":"GTA 6 через VODKA")+" · Комплект проверен по SHA-256. Процесс работает. Загрузка главного меню не проверена.";
         if(code!="opened"||!kind.StartsWith("app-open-",StringComparison.Ordinal)||DesktopApps.Product(kind) is not {} product)

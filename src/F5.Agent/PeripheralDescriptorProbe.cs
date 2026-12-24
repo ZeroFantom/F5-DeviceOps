@@ -71,12 +71,14 @@ internal static class PeripheralDescriptorProbe {
             if(F5.Shared.PeripheralNames.AuxiliaryHid(kind,path))continue;
             var attributes=new Attributes{Size=(uint)Marshal.SizeOf<Attributes>()};
             if(!HidD_GetAttributes(handle,ref attributes)||attributes.VendorId==0||attributes.ProductId==0){incomplete=true;continue;}
+            var product=F5.Shared.PeripheralNames.ReadHidModel(handle);
+            if(F5.Shared.PeripheralNames.KeyboardMouse(kind,path,product))continue;
             string? serial=null;
             if(kind=="mouse"){
                 var bytes=new byte[512];
                 if(HidD_GetSerialNumberString(handle,bytes,(uint)bytes.Length))serial=Encoding.Unicode.GetString(bytes).Split('\0')[0];
             }
-            rows.Add(Describe(kind,path,attributes,F5.Shared.PeripheralNames.ReadHidModel(handle),serial));
+            rows.Add(Describe(kind,path,attributes,product,serial));
         }
         // Do not collapse identical collections or treat a duplicated serial as a unique physical identity.
         return new(rows.ToArray(),incomplete);

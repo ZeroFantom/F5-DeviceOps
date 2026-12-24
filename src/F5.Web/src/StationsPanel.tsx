@@ -47,7 +47,7 @@ import {writeAdmin,deleteAdmin} from './api';
 import {useResource,date,number,StationSelect,stationAvailable} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,StationPicker,Pagination} from './AdminUi';
-interface Job {mouseAfterGHub?:{jobId:string;color:string}|null;cancelRequested?:boolean;cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
+interface Job {waitForDesktop?:boolean;mouseAfterGHub?:{jobId:string;color:string}|null;cancelRequested?:boolean;cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
 interface Pc extends Station {peripheralLinks?:PeripheralLinks|null;updater?:{version?:string|null;state:string;target?:string|null}|null;serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;dram?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;elevated?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;setupAvailable?:boolean;pcLighting?:{mode:'msi'|'openrgb';package:'preparing'|'ready'|'reboot'|'driver'|'failed'};ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;type:number;direct:boolean;target?:string|null}[]}};jobs:Job[]}
 interface BatchResult {id:string;status:string;jobId:string|null}
 const msiOptions=[
@@ -77,19 +77,19 @@ function lightingChoices(targets:Pc[]){
 const packageLabel={preparing:'Подготовка OpenRGB',ready:'OpenRGB и PawnIO готовы',reboot:'PawnIO · нужна перезагрузка',driver:'PawnIO недоступен · память может не определиться',failed:'Ошибка установки OpenRGB'};
 const mouseHelp='Агент проверит настройки G HUB до трёх раз. При расхождениях на свободном ПК он включит игровую подсветку и снимет постоянный профиль. На передачу цвета через Logitech LED SDK отводится ещё до трёх попыток.';
 const mouseApproval='На свободных ПК Windows разрешить обновление уже установленного G HUB перед сменой цвета? F5 запустит его при подтверждении новой версии в каталоге Logitech и на станции. Окно G HUB может выйти на передний план. Если обновление не подтверждено, F5 сразу перейдёт к подсветке.';
-const msiHelp='FlaUI откроет MSI Center. Если окно требует повышенных прав, агент 1.1.39 попробует OpenRGB для тех же зон. Цвет восстановится после перезагрузки.';
+const msiHelp='FlaUI откроет MSI Center. Если окно требует повышенных прав, агент 1.1.40 попробует OpenRGB для тех же зон. Цвет восстановится после перезагрузки.';
 function msiIssue(p:Pc,key:string){
  const managed=p.snapshot?.rgb?.pcLighting;
  if(key.startsWith('rgb-openrgb-')){
   if(linuxMode(p)||!managed)return 'Обновите агент и службу Windows для управления OpenRGB.';
-  if(openRgbMemory(key)&&(document.documentElement.dataset.release!=='1.1.39'||p.snapshot?.agentVersion!=='1.1.39'))
-   return 'Для управления памятью через OpenRGB нужен агент Windows 1.1.39.';
+  if(openRgbMemory(key)&&(document.documentElement.dataset.release!=='1.1.40'||p.snapshot?.agentVersion!=='1.1.40'))
+   return 'Для управления памятью через OpenRGB нужен агент Windows 1.1.40.';
   if(openRgbMemory(key)&&managed.package!=='ready')return managed.package==='driver'?'Для управления памятью нужен работающий PawnIO.':packageLabel[managed.package];
   if(managed.package==='preparing'||managed.package==='failed')return packageLabel[managed.package];
   return '';
  }
  if(!key.startsWith('rgb-msi-'))return '';
- if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34','1.1.35','1.1.36','1.1.37','1.1.38','1.1.39'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+ if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34','1.1.35','1.1.36','1.1.37','1.1.38','1.1.39','1.1.40'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
  if(!managed&&key!=='rgb-msi-board'&&liveLighting(p)&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
  return '';
 }
@@ -119,6 +119,30 @@ const servicing=new Set(['fix-windows-chkdsk-read','fix-windows-sfc-verify','fix
 const preparationNotice='Проверка подготовки назначена. Результат появится в карточке ПК на вкладке «История команд».';
 const networkFix=new Set(['fix-apex-network','fix-apex-network-restart','fix-apex-warp']);
 const vendorUpdates=new Set(['update-ghub','update-nvidia-app','update-nvidia-driver']);
+const afterGameHelp='F5 подождёт свободного рабочего стола до 30 минут. Если ПК уже свободен, установка может начаться сразу. До запуска задание можно отменить в истории команд.';
+function afterGameIssue(pc:Pc){
+ const release=document.documentElement.dataset.release;
+ if(linuxMode(pc)||!/Windows/i.test(pc.snapshot?.os||'')||!pc.online||!pc.serviceOnline)return 'Нужен ПК Windows с агентом и службой в сети.';
+ if(!release||pc.serviceVersion!==release||pc.snapshot?.agentVersion!==release)return 'Обновите агент и службу Windows до версии панели.';
+ return pc.automationStatus==='occupied'?null:workerReason(pc);
+}
+function useAfterGame(pc:Pc|undefined,kind:string,session:PageProps['session'],blocked:boolean){
+ const [requested,setRequested]=useState(false);
+ const reason=!pc?'Выберите один ПК.':blocked?'Дождитесь готовности станции.':afterGameIssue(pc);
+ const target=pc&&vendorUpdates.has(kind)&&!reason?pc.id+':'+kind:null;
+ const revision=useRef(0);
+ useLayoutEffect(()=>{
+  setRequested(false);
+  return ()=>{revision.current++;};
+ },[target,session]);
+ const checked=!!target&&requested;
+ return {checked,revision,clear:()=>setRequested(false),
+  message:checked?'\n\nВыполнить после игры. '+afterGameHelp:'',
+  control:<div className="after-game">
+   <label><input type="checkbox" autoComplete="off" disabled={!target} checked={checked} onChange={e=>setRequested(e.target.checked)}/>Выполнить после игры</label>
+   <small>{reason||afterGameHelp}</small>
+  </div>};
+}
 const appData='NVIDIA получит сведения о конфигурации ПК, установленных играх и приложениях, настройках, производительности, регионе и использовании NVIDIA App.';
 const appManual='Без разрешения в панели решение по лицензии и передаче данных принимают на ПК.';
 function NvidiaAppTerms({name,checked,change}:{name?:string;checked:boolean;change:(value:boolean)=>void}){
@@ -169,7 +193,8 @@ function currentJob(pc:Pc){
  return pc.jobs.find((j):j is Job&{state:'delivered'}=>j.state==='delivered')??pc.jobs.find(inProgress);
 }
 const activeState=(pc:Pc)=>currentJob(pc)?.state;
-const jobStatus=(job:Job)=>inProgress(job)&&job.cancelRequested?'Отмена запрошена':jobStates[job.state]||job.state;
+const jobStatus=(job:Job)=>inProgress(job)&&job.cancelRequested?'Отмена запрошена':
+ job.state==='queued'&&job.waitForDesktop?'Ожидаем рабочий стол':jobStates[job.state]||job.state;
 const jobTitle=(job:Job)=>job.mouseAfterGHub?'G HUB перед подсветкой мыши · '+job.mouseAfterGHub.color:names.get(job.kind)||job.kind;
 const active=(pc:Pc)=>!!activeState(pc);
 const observedUpdater=(p:Pc,fresh:boolean)=>fresh&&p.serviceOnline&&!linuxMode(p)?p.updater?.version:null;
@@ -191,6 +216,18 @@ const statIcons={all:PanelsTopLeft,full:MonitorCheck,"agent-offline":MonitorCog,
 const connectionLabels={full:'В сети',service:'Только служба',agent:'Только агент',offline:'Нет связи'} as const;
 const orderNames=new Intl.Collator('ru',{numeric:true,sensitivity:'base'});
 const links=(pc:Pc,fresh:boolean)=>fresh&&pc.serviceOnline&&!linuxMode(pc)?pc.peripheralLinks:null;
+function inventoryRows(pc:Pc|undefined,fresh:boolean){
+ const rows=pc?.snapshot?.devices??[];
+ const report=pc&&links(pc,fresh);
+ // The service sees unplug events between Agent inventory scans. Unknown is not a disconnect.
+ if(!report)return rows;
+ const mouse=report.devices.find(d=>d.kind==='mouse')?.connected;
+ const keyboard=report.devices.find(d=>d.kind==='keyboard')?.connected;
+ return rows.filter(d=>{
+  const kind=d.class?.toLowerCase();
+  return !(kind==='mouse'&&mouse===false||kind==='keyboard'&&keyboard===false);
+ });
+}
 const validScore=(p:Pc)=>typeof p.health?.score==='number'&&Number.isFinite(p.health.score)?Math.max(0,Math.min(100,p.health.score)):null;
 const serverRole='На этом ПК работает F5 Server';
 function ServerBadge(){
@@ -389,7 +426,10 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   return activeState(p)??(awaiting[p.id]&&!p.jobs.some(j=>j.id===awaiting[p.id])?'queued':undefined);
  }
  const [restartMode,setRestartMode]=useState('ask');
- function channelIssue(p:Pc){
+ const fresh=!fleet.error&&fleet.data!=null;
+ const waitPc=view==='commands'&&!notice&&vendorUpdates.has(kind)&&selected.length===1?targets[0]:undefined;
+ const afterGame=useAfterGame(waitPc,kind,props.session,m.busy||!fresh||!!(waitPc&&commandState(waitPc)));
+ function channelIssue(p:Pc,picking=false){
   if(kind==='rgb-setup-ghub'&&!p.snapshot?.rgb?.setupAvailable)return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
   const issue=msiIssue(p,kind);if(issue)return issue;
   if(!stationAvailable(p))return 'Нет связи';
@@ -420,6 +460,10 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if((networkFix.has(kind)||kind==='app-youtube'||kind==='app-discord')&&!p.zapretAllowed)return 'Zapret доступен только в России. Проверьте страну внешнего IP в разделе «Трафик».';
   if(networkFix.has(kind))return networkIssue(p);
   if(clubLauncher&&!p.launcherWorkflowReady)return 'Нет доступа к профилю клуба';
+  // A busy desktop may be selected, but dispatch still requires an explicit one-PC opt-in.
+  if(vendorUpdates.has(kind)&&p.automationStatus==='occupied'&&!afterGameIssue(p)){
+   return picking||afterGame.checked&&p.id===waitPc?.id?null:'Станция занята. Выберите «Выполнить после игры».';
+  }
   if(needsWorker)return workerReason(p);
   if(privacy&&!p.browserModes?.some(b=>b.clubState))return 'Обновите службу';
   if(privacy&&!commandState(p)&&browserChanges.some(c=>!browserReady(p,c.key)))return 'Проверьте политику браузера';
@@ -479,7 +523,8 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const toggleStation=(id:string)=>setSelected(old=>old.includes(id)?old.filter(x=>x!==id):fresh&&rows.some(p=>p.id===id&&selectable(p))&&old.length<100?[...old,id]:old);
  const hiddenCount=targets.filter(p=>!visible.some(row=>row.id===p.id)).length;
  const counts={full:rows.filter(p=>connection(p)==='full').length,service:rows.filter(p=>connection(p)==='service').length,agent:rows.filter(p=>connection(p)==='agent').length,offline:rows.filter(p=>connection(p)==='offline').length};
- const fresh=!fleet.error&&fleet.data!=null;
+ const inventory=inventoryRows(pc,fresh);
+ const emptyInventory=!!pc?.snapshot?.devices?.length&&!inventory.length;
  const appTarget=nvidiaApp&&view==='commands'&&!notice&&fresh&&allReady&&ids.length===1?ids[0]:null;
  const [termsFor,setTermsFor]=useState<string|null>(null);
  const appScope=useRef(0);
@@ -488,7 +533,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  useLayoutEffect(()=>{
   setTermsFor(null);
   return ()=>{appScope.current++;};
- },[appTarget,props.session]);
+ },[appTarget,props.session,afterGame.checked]);
  const hiddenFilters=Number(!!search)+Number(!!groupId)+Number(sort!=='name'&&sort!=='custom')+networkFilter.length+Number(filter!=='all');
  const clearFilters=()=>{setFilter('all');setSearch('');setGroupId('');setSort('name');setNetworkFilter([]);};
  const summaries=[{key:'all',label:'Все станции',value:rows.length},{key:'full',label:'В сети',value:counts.full},{key:'agent-offline',label:'Только Service',value:counts.service},{key:'agent-only',label:'Только Agent',value:counts.agent},{key:'offline',label:'Офлайн',value:counts.offline},{key:'busy',label:'Задания',value:rows.filter(active).length},...(disconnected.length||filter==='disconnected'?[{key:'disconnected',label:'Отключения',value:disconnected.length}]:[])];
@@ -517,14 +562,17 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if((urgent||silent)&&(!reason||reason.length>200))return;
   if(nvidiaApp&&!appTarget)return;
   const review=appScope.current,confirmNvidiaAppTerms=!!appTarget&&termsFor===appTarget;
+  const waitReview=afterGame.revision.current;
   const appMessage=!nvidiaApp?'':confirmNvidiaAppTerms?
    '\n\nВы принимаете условия лицензии NVIDIA App 11.0.9.603 и разрешаете передачу данных NVIDIA. '+appData+' Worker подтвердит согласие только для этой установки на '+targets[0].name+'.':
    '\n\n'+appManual;
   if(nvidiaApp)setTermsFor(null);
-  const approval=await approveCommand(kind,'Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(kind.startsWith('restart-')?'\n'+restartWarning(restartMode):needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special+appMessage,targets.some(p=>!linuxMode(p)));
+  const approval=await approveCommand(kind,'Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(kind.startsWith('restart-')?'\n'+restartWarning(restartMode):needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+afterGame.message+special+appMessage,targets.some(p=>!linuxMode(p)));
+  if(afterGame.checked)afterGame.clear();
   if(!approval)return;
-  if(nvidiaApp&&review!==appScope.current){m.setError('Состояние ПК изменилось. Проверьте выбор и повторите подтверждение.');return;}
+  if(nvidiaApp&&review!==appScope.current||afterGame.checked&&waitReview!==afterGame.revision.current){m.setError('Состояние ПК изменилось. Проверьте выбор и повторите подтверждение.');return;}
   await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,
+   afterGame.checked?{agentIds:ids,kind,waitForDesktop:true,confirmInstallation:true,...approval,...(nvidiaApp?{confirmNvidiaAppTerms}:{})}:
    nvidiaApp?{agentIds:ids,kind,confirmInstallation:true,confirmNvidiaAppTerms}:
    {agentIds:ids,kind,...approval,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:!!approval.confirmGHubBeforeMouse||kind==='fix-faceit-ac'||kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind)||kind.startsWith('network-stop-'),confirmServicing:usbReconnect||servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
    if(!Array.isArray(r)||r.length!==ids.length||new Set(r.map(x=>x?.id)).size!==ids.length||
@@ -625,7 +673,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <StationSelect stations={rows} value={pc?.id||''} onChange={id=>openView('devices',id)} disabled={!fresh}/>
  {pc&&<>{pc.serverHost&&<ServerBadge/>}<NetworkBadges data={fresh?pc.networkBadges:null} details/>{!linux&&<PeripheralOverview report={links(pc,fresh)}/>}<p>{pc.online?linux?'Агент Linux в сети':'Agent в сети':'Последняя известная конфигурация'} · {date(pc.lastSeen)}</p>
  {pc.snapshot?.inventoryError&&<p role="alert">{pc.snapshot.inventoryError}</p>}
- {pc.snapshot?.devices?.length?<DataTable columns={["Класс", "Устройство", "Состояние"]}>{pc.snapshot.devices.map((d,i)=><tr key={i}><td>{d.class}</td><td>{d.name}</td><td>{d.status||'—'}</td></tr>)}</DataTable>:<p>Agent ещё не передал список устройств.</p>}
+ {inventory.length?<DataTable columns={["Класс", "Устройство", "Состояние"]}>{inventory.map((d,i)=><tr key={i}><td>{d.class}</td><td>{d.name}</td><td>{d.status||'—'}</td></tr>)}</DataTable>:<p>{emptyInventory?'Подключённых устройств в этой описи нет.':'Agent ещё не передал список устройств.'}</p>}
  <button className="secondary" disabled={!fresh||!pc.online||active(pc)||m.busy} onClick={()=>{setSelected([pc.id]);chooseKind('inventory');openView('commands');}}>Запросить инвентаризацию</button></>}</section>}
  {view==='devices'&&!linux&&<DeviceCarePanel {...props} stationId={pc?.id}/>}
  {view==='groups'&&<GroupsPanel {...props} stations={rows} selected={ids} state={groups}
@@ -637,7 +685,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
     openView(command);
   }}/>}
  {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel">{!simple&&<div className="section-heading"><h2>Команды для выбранных ПК</h2></div>}<details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length?ids.length+' выбрано':'Выберите станции'}</small></summary><StationPicker max={!notice&&(processClose||usbReconnect||nvidiaApp)?1:100} stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy}
-  available={p=>notice?p.online&&!linuxIssue(p,notice):!channelIssue(p)} busyState={notice?undefined:commandState}
+  available={p=>notice?p.online&&!linuxIssue(p,notice):!channelIssue(p,true)} busyState={notice?undefined:commandState}
   blockedReason={p=>notice?linuxIssue(p,notice)||'Агент не в сети':'Команда · '+channelIssue(p)}/></details>
  <StationNotices value={notice} change={next=>{m.setError('');m.setNotice('');setNotice(next);}} session={props.session}
   targets={targets} fresh={fresh} missing={missing} action={m}/>
@@ -655,6 +703,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   onChange={value=>chooseKind((value==='club'?'update-launcher-':'app-refresh-')+launcherSelection)}/>}
 {kind==='update-ghub'&&<small>Для установленного G HUB агент откроет окно, проверит обновления и нажмёт «Загрузить» и «Установить сейчас», если они доступны.</small>}
 {kind==='update-nvidia-driver'&&<small>GeForce Game Ready WHQL · первичная установка или обновление без автоматической перезагрузки. {nvidiaBundleScope} Перед отправкой подтвердите лицензию и передачу данных NVIDIA.</small>}
+{vendorUpdates.has(kind)&&afterGame.control}
 {nvidiaApp&&<NvidiaAppTerms name={appTarget&&!m.busy?targets[0].name:undefined} checked={!!appTarget&&termsFor===appTarget} change={checked=>setTermsFor(checked?appTarget:null)}/>}
 {kind==='app-open-gta6'&&<small>При первом запуске F5 подготовит шейдеры на этом ПК. Подготовка может занять до 60 минут. При ошибке игра не запустится.</small>}
 {needsWorker&&targets.length===1&&<WorkerStatus pc={targets[0]}/>}
@@ -677,7 +726,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   <ProcessesPanel key={targets[0].id} {...props} pcId={targets[0].id} pcName={targets[0].name} online={targets[0].online}/>:
  <section className="batch-preflight" aria-label="Предварительная проверка команды">
  {!simple&&<strong>Предварительная проверка</strong>}
- <p className="command-channel" data-ready={fresh&&allReady}>{simple&&fresh&&allReady?'Все выбранные ПК готовы':(desktopApp?'Агент и служба':serviceCommand?'Служба Windows':linuxOnly?'Агент Linux':'Агент')+' · '+(fresh?'канал доступен на '+availableTargets.length+' из '+targets.length+' ПК':'нет свежего состояния')}</p>
+ <p className="command-channel" data-ready={fresh&&allReady}>{afterGame.checked?'Можно поставить в очередь на 30 минут':simple&&fresh&&allReady?'Все выбранные ПК готовы':(desktopApp?'Агент и служба':serviceCommand?'Служба Windows':linuxOnly?'Агент Linux':'Агент')+' · '+(fresh?'канал доступен на '+availableTargets.length+' из '+targets.length+' ПК':'нет свежего состояния')}</p>
  {targets.length>0&&!(simple&&allReady&&fresh)&&<DataTable listOnly columns={['ПК','Канал и разрешение','Задание']}>{targets.map(p=>{
   const job=commandState(p),current=currentJob(p);
   return <tr key={p.id}><td>{p.name}</td>
@@ -785,12 +834,12 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  {detailTab==='rgb'&&<StationLighting key={pc.id} {...props} pc={pc} blocked={m.busy||!fresh||active(pc)} refresh={fleet.refresh}/>}
  {detailTab==='tools'&&<article className="settings-card inventory-card">
   {!linux&&<PeripheralOverview report={links(pc,fresh)}/>}
-  <h3>Устройства · {pc.snapshot?.devices.length||0}</h3>
+  <h3>Устройства · {inventory.length}</h3>
   {linux&&<p>{linux==='headless'?'Агент Linux работает без окна. Инвентаризацию можно обновить удалённо.':'Доступны инвентаризация, открытие окна агента и обычные уведомления.'}{linuxLighting(pc)&&' Для смены цвета откройте «Подсветка».'}</p>}
   {pc.snapshot?.inventoryError&&<p role="alert">{pc.snapshot.inventoryError}</p>}
-  {pc.snapshot?.devices.length?<DataTable listOnly columns={['Устройство','Класс','Состояние']}>
-   {pc.snapshot.devices.map((d,i)=><tr key={i}><td>{d.name}</td><td>{d.class}</td><td>{d.status}</td></tr>)}
-  </DataTable>:<p>Нет данных об устройствах.</p>}
+  {inventory.length?<DataTable listOnly columns={['Устройство','Класс','Состояние']}>
+   {inventory.map((d,i)=><tr key={i}><td>{d.name}</td><td>{d.class}</td><td>{d.status}</td></tr>)}
+  </DataTable>:<p>{emptyInventory?'Подключённых устройств в этой описи нет.':'Нет данных об устройствах.'}</p>}
  </article>}
  {detailTab==='startup'&&<ProcessesPanel startup key={'startup-'+pc.id} {...props} pcId={pc.id} pcName={pc.name} online={fresh&&pc.online}/>}
  {detailTab==='processes'&&<ProcessesPanel key={pc.id} {...props} pcId={pc.id} pcName={pc.name} online={fresh&&pc.online}/>}
@@ -818,6 +867,8 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  const installed=(key:string)=>inventory?.components.find(c=>c.key===key&&c.state==='installed');
  const present=Object.keys(providers).filter(key=>running(key)||installed(key));
  const busy=m.busy||blocked,locked=busy||!pc.online||!pc.remoteCommands&&!pc.snapshot?.maintenanceAllowed;
+ const afterGame=useAfterGame(pc,'update-ghub',props.session,busy);
+ const hubIssue=afterGame.checked?null:workerReason(pc);
  const managed=watch?.pcLighting;
  const pcLight=selection||(managed?.mode==='openrgb'?'rgb-openrgb-pc':'rgb-pc');
  const openChoice=pcLight.startsWith('rgb-openrgb-');
@@ -827,13 +878,18 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  const agent=pc.snapshot?.agentVersion||'';
  const legacyFury=running('fury-ctrl')&&!(/^1\.1\.\d+$/.test(agent)&&Number(agent.split('.')[2])>=16);
  async function send(kind:string,label:string,params?:object){
-  if(busy||kind==='update-ghub'&&!!workerReason(pc)||openRgbMemory(kind)&&(locked||!!msiIssue(pc,kind)))return;
-  const approval=await approveCommand(kind,label+' · '+pc.name+'?',!linuxMode(pc));
+  if(busy||kind==='update-ghub'&&!!hubIssue||openRgbMemory(kind)&&(locked||!!msiIssue(pc,kind)))return;
+  const waiting=kind==='update-ghub'&&afterGame.checked,review=afterGame.revision.current;
+  const approval=await approveCommand(kind,label+' · '+pc.name+'?'+(waiting?afterGame.message:''),!linuxMode(pc));
+  if(waiting)afterGame.clear();
   if(!approval)return;
+  if(waiting&&review!==afterGame.revision.current){m.setError('Состояние ПК изменилось. Проверьте выбор и повторите подтверждение.');return;}
   await m.run(async()=>{
    if(params)await writeAdmin('/agents/'+pc.id+'/'+kind,props.session,{...params,confirm:true});
    else{
-    const rows=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,...approval,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmInstallation:!!approval.confirmGHubBeforeMouse||kind.startsWith('app-refresh-')||kind.startsWith('update-')});
+    const rows=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,
+     waiting?{agentIds:[pc.id],kind,waitForDesktop:true,confirmInstallation:true}:
+     {agentIds:[pc.id],kind,...approval,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmInstallation:!!approval.confirmGHubBeforeMouse||kind.startsWith('app-refresh-')||kind.startsWith('update-')});
     if(rows[0]?.status!=='queued')throw Error('Команда не поставлена в очередь · '+(jobStates[rows[0]?.status]||rows[0]?.status||'нет ответа'));
     if(kind==='update-software-scan'){
      if(!rows[0].jobId)throw Error('Сервер не вернул номер проверки.');
@@ -909,7 +965,8 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
   <div className="hub-actions">
    <strong>Logitech G HUB</strong>
    <button className="secondary" aria-label="G HUB · настройки по умолчанию" disabled={locked||mouseConflict||!watch?.setupAvailable} onClick={()=>void send('rgb-setup-ghub','Открыть G HUB, разрешить игровую подсветку и поставить постоянный профиль «Нет»')}>Настройки по умолчанию</button>
-   <button disabled={busy||!!workerReason(pc)} title={workerReason(pc)||undefined} className="secondary" onClick={()=>void send('update-ghub',hub?'Проверить и установить обновление через Logitech G HUB':'Запустить официальный установщик Logitech G HUB')}>{hub?'Обновить G HUB':'Установить Logitech G HUB'}</button>
+   <button disabled={busy||!!hubIssue} title={hubIssue||undefined} className="secondary" onClick={()=>void send('update-ghub',hub?'Проверить и установить обновление через Logitech G HUB':'Запустить официальный установщик Logitech G HUB')}>{hub?'Обновить G HUB':'Установить Logitech G HUB'}</button>
+   {afterGame.control}
   </div>
   <details className="software-fold light-detail">
    <summary><SlidersHorizontal size={17}/>Диагностика подсветки{needsSdk&&<small className="light-warning">Проверьте SDK</small>}<ChevronDown size={16}/></summary>
