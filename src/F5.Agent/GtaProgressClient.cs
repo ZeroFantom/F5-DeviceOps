@@ -38,6 +38,9 @@ internal sealed partial class GtaProgressClient(Settings station,HttpClient? tes
         if(token!=null)request.Headers.Add(LocalTransport.GuestSessionHeader,token);
         if(upload!=null){
             GtaSaveArchive.Validate(upload);
+            // Kestrel can reject an expired session or missing precondition before
+            // reading the body. Wait for 100 Continue before streaming the archive.
+            request.Headers.ExpectContinue=true;
             request.Content=new ByteArrayContent(upload);
             request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/zip");
             request.Headers.Add("X-F5-Confirmed","true");

@@ -8,7 +8,7 @@ internal sealed partial class GtaProgressClient {
     sealed class SaveProbe(byte[] archive,GuestAccountGrant owner):HttpMessageHandler {
         internal int Writes;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken cancel){
-            if(req.Method!=HttpMethod.Put||req.RequestUri?.AbsolutePath!="/api/v1/agent/test/gaming-profile/gta6"||
+            if(req.Method!=HttpMethod.Put||req.Headers.ExpectContinue!=true||req.RequestUri?.AbsolutePath!="/api/v1/agent/test/gaming-profile/gta6"||
                 req.Headers.GetValues(LocalTransport.GuestSessionHeader).Single()!=owner.Token||
                 req.Headers.GetValues("X-F5-Confirmed").Single()!="true"||req.Content==null||
                 !(await req.Content.ReadAsByteArrayAsync(cancel)).SequenceEqual(archive))throw new InvalidOperationException();

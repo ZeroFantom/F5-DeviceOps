@@ -29,13 +29,33 @@ function slot(seed,folders=['SARC0011~f3ad39e1a05a846c']){
     return Buffer.concat([...local,index,u32(0x06054b50),u32(0),u16(central.length),u16(central.length),u32(index.length),u32(offset),u16(0)]);
 }
 
+// Match the station's Expect: 100-continue handshake. Sending a large body
+// concurrently with a header-only rejection can reset the socket on Windows.
+async function send(url,options){
+    if(!Buffer.isBuffer(options.body))return fetch(url,options);
+    const {body,headers,...rest}=options;
+    const upload=httpRequest(url,{...rest,agent:false,headers:{...headers,
+        'Content-Length':body.length,Expect:'100-continue'}});
+    const result=once(upload,'response');
+    upload.once('continue',()=>upload.end(body));
+    upload.flushHeaders();
+    try{
+        const [response]=await result;
+        const chunks=[];
+        for await(const part of response)chunks.push(part);
+        return new Response(chunks.length?Buffer.concat(chunks):null,{
+            status:response.statusCode,headers:response.headers
+        });
+    }finally{upload.destroy();}
+}
+
 export async function testGtaSaves({base,root,call,key,a,b,restart}){
     const sha=value=>createHash('sha256').update(value).digest('hex').toUpperCase();
     const tag=bytes=>'"'+sha(bytes)+'"';
     const credentials={nick:'TravelGuest',password:'travel-fixture-password'};
     const profile=(pc,action='login',body=credentials)=>call('agent/'+pc.id+'/guest-account/'+action,'POST',pc.token,body);
     async function request(pc,guest,body,headers={},path='gaming-profile/gta6'){
-        const res=await fetch(base+'/api/v1/agent/'+pc.id+'/'+path,{
+        const res=await send(base+'/api/v1/agent/'+pc.id+'/'+path,{
             method:body?'PUT':'GET',body,signal:AbortSignal.timeout(10000),
             headers:{Authorization:'Bearer '+pc.token,...(guest?{'X-F5-Guest-Session':guest.token}:{}),
                 ...(body?{'Content-Type':'application/zip','X-F5-Confirmed':'true'}:{}),...headers}
@@ -66,7 +86,7 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     }
     const admin=async (headers,expected,body)=>{
         const zip=Buffer.isBuffer(body),lan=body&&!zip;
-        const res=await fetch(base+'/api/v1/admin/gta6'+(lan?'/lan':''),{
+        const res=await send(base+'/api/v1/admin/gta6'+(lan?'/lan':''),{
             method:body?'POST':'GET',headers:{...headers,...(body?{'Content-Type':zip?'application/zip':'application/json'}:{})},
             body:lan?JSON.stringify(body):body,signal:AbortSignal.timeout(10000)
         });
