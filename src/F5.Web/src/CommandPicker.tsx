@@ -43,7 +43,7 @@ export function commandDescription(key:string){
  if(key==='network-stop-zapret')return 'Остановить Zapret, отключить WARP или выполнить оба действия';
  if(key==='network-stop-warp')return 'Отключить соединение WARP';
  if(key==='network-stop-both')return 'Отключить соединение WARP и остановить Zapret';
- if(key==='fix-apex-network'||key==='fix-apex-network-restart')return (key==='fix-apex-network'?'Запустить':'Перезапустить')+' Zapret без открытия приложений. На одном профиле проверить API и сервер обновлений Discord, главную страницу YouTube. Только для разрешённых сервисов.';
+ if(key==='fix-apex-network'||key==='fix-apex-network-restart')return (key==='fix-apex-network'?'Запустить':'Перезапустить')+' Zapret без открытия приложений. С версии 1.1.34 служба проверяет разрешённые Discord и YouTube на одном профиле.';
  if(key==='fix-apex-warp')return 'Сначала Zapret, затем проверка WARP';
  if(key==='browser-overrides')return 'Индивидуальный режим браузеров';
  if(key.startsWith('update-launcher-'))return 'Один ПК · обслуживание клиента';
@@ -55,7 +55,7 @@ export function commandDescription(key:string){
  if(key==='fix-storage-health')return 'Проверить состояние накопителей';
  if(key==='fix-boot-diagnose')return 'Проверить загрузку Windows и среду восстановления';
  if(key==='fix-apex-diagnose')return 'Проверить установку и состояние Apex';
- if(key==='fix-game-network-diagnose')return 'Проверить сетевое состояние игр';
+ if(key==='fix-game-network-diagnose')return 'Проверить сайты пяти игр без изменения сети. Обновлённая служба также проверит Discord и YouTube.';
  if(key==='device-test-local')return 'Один ПК · локальная проверка устройств';
  if(key==='inventory')return 'Обновить информацию об оборудовании';
  if(key==='device-test')return 'Проверить подключённые устройства';

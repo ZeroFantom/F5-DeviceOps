@@ -11,6 +11,8 @@ namespace F5.AgentInternal.Automation;
 
 internal static partial class Program {
     static bool IsActionProgress(string text){
+        if(text is "FlaUI: Драйвер и NVIDIA App" or "FlaUI: Экспресс" or "FlaUI: Прокрутка условий до конца"
+            or "FlaUI: Условия комплекта подтверждены в панели")return true;
         if(text.StartsWith("FlaUI: шаг ",StringComparison.Ordinal)||text is "FlaUI: Распаковка" or "FlaUI: Только графический драйвер" or "FlaUI: Перезагрузить позже"
            or "FlaUI: Снять создание ярлыка NVIDIA App" or "FlaUI: Снять запуск NVIDIA App")return true;
         return new[]{"update-nvidia-app","update-nvidia-driver","update-ghub"}.SelectMany(Steps)
@@ -123,6 +125,7 @@ internal static partial class Program {
     }
 
     static int WorkerLoop(Func<bool> stop,Action<string> display,WorkerDemand? demand){
+        var nvidiaReady=Path.Combine(Queue,"nv-client-ready.json");
         var ghubReady=Path.Combine(Queue,"ghub-client-ready.json");
         var ready=Path.Combine(Queue,"ready.json");var launcherReady=Path.Combine(Queue,"launcher-workflow-ready.json");
         ComponentEventSpool.Add(Root,"worker","worker-started");
@@ -148,13 +151,13 @@ internal static partial class Program {
                 continue;
             }
             var stamp=DateTimeOffset.UtcNow;
-            InstallerProtocol.Write(ghubReady,stamp);InstallerProtocol.Write(launcherReady,stamp);InstallerProtocol.Write(ready,stamp);display("Готов к заданиям сервера");
+            InstallerProtocol.Write(nvidiaReady,stamp);InstallerProtocol.Write(ghubReady,stamp);InstallerProtocol.Write(launcherReady,stamp);InstallerProtocol.Write(ready,stamp);display("Готов к заданиям сервера");
             foreach(var request in Directory.EnumerateFiles(Queue,"*.request.json")){
                 if(stop())break;
                 var id=Path.GetFileName(request).Split('.')[0];if(!Guid.TryParseExact(id,"N",out _))continue;
                 if(demand!=null&&(id!=demand.Id||ReadDemand(id)!=demand))continue;
                 var claim=Path.Combine(Queue,id+".claimed.json");try{File.Move(request,claim);}catch(IOException){continue;}
-                File.Delete(ready);File.Delete(launcherReady);File.Delete(ghubReady);var status=Path.Combine(Queue,id+".progress.json");
+                File.Delete(ready);File.Delete(launcherReady);File.Delete(ghubReady);File.Delete(nvidiaReady);var status=Path.Combine(Queue,id+".progress.json");
                 void Progress(string s){display(s);InstallerProtocol.Write(status,s);}
                 ComponentEventSpool.Add(Root,"worker","worker-job-started",id);
                 InstallerReply result;bool release=false;
@@ -168,8 +171,17 @@ internal static partial class Program {
                         int stepNo=0;bool usedMsaa=false;
                         void StepProgress(string message){Progress(message);if(message.StartsWith("MSAA: ",StringComparison.Ordinal))usedMsaa=true;if(IsActionProgress(message)&&++stepNo<=40)ComponentEventSpool.Add(Root,"worker","worker-step-"+stepNo,id);}
                         string? nativeCode=null;
-                        var outcome=IsolatedInstall(id,StepProgress,InstallerProtocol.GHubClient(r)?code=>nativeCode=code:null);
-                        result=nativeCode!=null?new(true,nativeCode):new(outcome,(usedMsaa?"MSAA: ":"FlaUI: ")+(outcome?"окна установщика закрылись, служба проверяет версию.":"не подтверждено завершение. Требуется ручная проверка."));release=outcome;
+                        string? clientResult=null;
+                        var outcome=IsolatedInstall(id,StepProgress,InstallerProtocol.GHubClient(r)?code=>nativeCode=code:null,
+                            r.ConfirmNvidiaBundle?code=>clientResult=code:null);
+                        release=outcome||clientResult==GameReadyClient.NoChange;
+                        result=clientResult switch{
+                            GameReadyClient.Verified=>new(true,"NVIDIA App · установленный Game Ready подтверждён в разделе «Драйверы»."),
+                            GameReadyClient.NoChange=>new(false,"NVIDIA App · обновление не началось. Проверьте окно «Драйверы» и версию клиента."),
+                            GameReadyClient.Unverified when outcome=>new(true,"Раздел «Драйверы» в NVIDIA App не подтверждён. Версии проверены отдельно в Windows."),
+                            GameReadyClient.Unverified=>new(false,"Новая версия в разделе «Драйверы» не подтверждена. Проверьте установку перед повтором."),
+                            _=>nativeCode!=null?new(true,nativeCode):new(outcome,(usedMsaa?"MSAA: ":"FlaUI: ")+(outcome?"окна установщика закрылись, служба проверяет версию.":"не подтверждено завершение. Требуется ручная проверка."))
+                        };
                     }
                 }catch(InstallerCancellation.ReviewRequired e){result=new(false,e.Message);}
                 catch(UiaSupport.UnsupportedOperation e){result=new(false,e.Message);}
@@ -183,7 +195,7 @@ internal static partial class Program {
                 break;
             }
             Thread.Sleep(1000);
-        }return 0;}finally{File.Delete(ready);File.Delete(launcherReady);File.Delete(ghubReady);ComponentEventSpool.Add(Root,"worker","worker-stopped");}
+        }return 0;}finally{File.Delete(ready);File.Delete(launcherReady);File.Delete(ghubReady);File.Delete(nvidiaReady);ComponentEventSpool.Add(Root,"worker","worker-stopped");}
     }
     internal static bool DesktopReady(){using var self=Process.GetCurrentProcess();if((uint)self.SessionId!=WTSGetActiveConsoleSessionId())return false;var desktop=OpenInputDesktop(0,false,1);if(desktop==IntPtr.Zero)return false;try{var b=new byte[256];return GetUserObjectInformation(desktop,2,b,b.Length,out _)&&System.Text.Encoding.Unicode.GetString(b).TrimEnd('\0').Equals("Default",StringComparison.OrdinalIgnoreCase);}finally{CloseDesktop(desktop);}}
     [DllImport("kernel32.dll")]static extern uint WTSGetActiveConsoleSessionId();
@@ -219,7 +231,7 @@ internal static partial class Program {
         return false;
     }
     const string ConsentMessage="FlaUI: ожидание решения по лицензии. Ознакомьтесь с условиями в окне установщика на ПК.";
-    static bool RunInstaller(string file,string kind,Action<string> progress,Action pulse,Action beforeStep){
+    static bool RunInstaller(string file,string kind,Action<string> progress,Action pulse,Action beforeStep,string digest,bool bundle){
         pulse();
         using var automation=new UIA3Automation();
         _=automation.GetDesktop();
@@ -304,7 +316,7 @@ internal static partial class Program {
                 !driverWindow.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button)).Any(b=>
                     b.Properties.IsOffscreen.TryGetValue(out var off)&&!off&&b.Properties.Name.ValueOrDefault?.Trim() is "OK" or "ОК")){
                 var count=done.Count;
-                var status=GameReadyWizard.Advance(automation,driverWindow,tracked,done,driverSession,()=>{pulse();beforeStep();},VerifiedDriver);
+                var status=GameReadyWizard.Advance(automation,driverWindow,tracked,done,driverSession,()=>{pulse();beforeStep();},VerifiedDriver,digest,bundle);
                 if(driverStatus!=status){progress(status);driverStatus=status;}
                 Thread.Sleep(done.Count!=count?1700:750);
                 continue;

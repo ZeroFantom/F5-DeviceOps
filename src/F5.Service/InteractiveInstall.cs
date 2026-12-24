@@ -11,11 +11,12 @@ static class InteractiveInstall {
         var at=System.Text.Json.JsonSerializer.Deserialize<DateTimeOffset>(data);
         return at>=now.AddSeconds(-maxAgeSeconds)&&at<=now.AddSeconds(5);
     }
-    static bool NativeWorker(string dir,DateTimeOffset now){
+    const string GHubMarker="ghub-client-ready.json",NvidiaMarker="nv-client-ready.json";
+    static bool NativeWorker(string dir,DateTimeOffset now,string capability=GHubMarker){
         // The same worker cycle must have advertised both readiness and native support.
         // Old Workers reject a native request after claiming it, blocking the whole queue.
         try{
-            var marker=Path.Combine(dir,"ghub-client-ready.json");
+            var marker=Path.Combine(dir,capability);
             var ready=Path.Combine(dir,"ready.json");
             return FreshMarker(marker,now)&&FreshMarker(ready,now)&&
                 InstallerProtocol.Read<DateTimeOffset>(marker)==InstallerProtocol.Read<DateTimeOffset>(ready);
@@ -59,9 +60,32 @@ static class InteractiveInstall {
         try{
             Check("missing");
             WorkerLaunch.SelfTest(dir).GetAwaiter().GetResult();
+            LocalAgentBridge.NvidiaClientSelfTest(dir);
             JobCancellation.SelfTest().GetAwaiter().GetResult();
             CentralClient.DownloadSelfTest(dir).GetAwaiter().GetResult();
             CancellationSelfTest(dir).GetAwaiter().GetResult();
+            var request=Path.Combine(dir,"nvidia.json");
+            var driver=new InstallerRequest(Guid.NewGuid().ToString("N"),"update-nvidia-driver",InstallerProtocol.GameReady62147,now.AddMinutes(2));
+            InstallerProtocol.Write(request,driver);
+            if(File.ReadAllText(request).Contains(nameof(InstallerRequest.ConfirmNvidiaBundle))||
+                InstallerProtocol.Read<InstallerRequest>(request).ConfirmNvidiaBundle)
+                throw new Exception("Legacy installer request unexpectedly confirmed a bundle");
+            var bundle=driver with{ConfirmNvidiaBundle=true};
+            InstallerProtocol.Write(request,bundle);
+            if(InstallerProtocol.Read<InstallerRequest>(request)!=bundle||!InstallerProtocol.Valid(bundle)||
+                InstallerProtocol.Valid(bundle with{Kind="update-nvidia-app"})||InstallerProtocol.Valid(bundle with{Kind="update-ghub"}))
+                throw new Exception("NVIDIA confirmation not scoped to the driver request");
+            var client=bundle with{NvidiaTarget="621.04",Sha256=new string('C',64)};
+            if(File.ReadAllText(request).Contains(nameof(InstallerRequest.NvidiaTarget))||InstallerProtocol.NvidiaClient(bundle))
+                throw new Exception("Package and native NVIDIA request confused");
+            InstallerProtocol.Write(request,client);
+            if(InstallerProtocol.Read<InstallerRequest>(request)!=client||!InstallerProtocol.NvidiaClient(client)||!InstallerProtocol.Valid(client)||
+                InstallerProtocol.Valid(client with{ConfirmNvidiaBundle=false})||InstallerProtocol.Valid(client with{ProfileSha256=client.Sha256})||
+                InstallerProtocol.Valid(client with{BeforeVersion="11.0.9.603"})||InstallerProtocol.Valid(client with{Sha256="bad"})||
+                InstallerProtocol.Valid(client with{Kind="update-nvidia-app"})||InstallerProtocol.Valid(client with{Kind="update-steam",ConfirmNvidiaBundle=false})||
+                InstallerProtocol.Valid(client with{Kind="update-ghub",BeforeVersion="2026.8.1.0",ConfirmNvidiaBundle=false})||
+                new[]{"","621.4","621.047","621.47\n","621-47","621.４７","62x.47"," 21.47"}.Any(v=>InstallerProtocol.Valid(client with{NvidiaTarget=v})))
+                throw new Exception("Native NVIDIA request validation");
             var fault=Path.Combine(dir,"provider-error.json");
             InstallerProtocol.Write(fault,now);Check("provider-failed");
             InstallerProtocol.Write(fault,now.AddSeconds(-121));Check("missing");
@@ -76,26 +100,34 @@ static class InteractiveInstall {
             if(NativeWorker(dir,now))throw new Exception("Previous worker accepted");
             InstallerProtocol.Write(support,now);
             if(!NativeWorker(dir,now))throw new Exception("Native client unavailable");
+            var nv=Path.Combine(dir,NvidiaMarker);
+            if(NativeWorker(dir,now,NvidiaMarker))throw new Exception("G HUB marker granted native NVIDIA support");
+            InstallerProtocol.Write(nv,now.AddSeconds(-1));
+            if(NativeWorker(dir,now,NvidiaMarker))throw new Exception("Previous NVIDIA worker accepted");
+            InstallerProtocol.Write(nv,now);
+            if(!NativeWorker(dir,now,NvidiaMarker)||NativeWorker(dir,now.AddSeconds(16),NvidiaMarker))
+                throw new Exception("NVIDIA worker readiness lifetime");
             foreach(var (name,state) in new[]{("studio.claim","studio"),("a.claimed.json","claimed"),("a.request.json","pending")}){
                 var path=Path.Combine(dir,name);File.WriteAllText(path,"");Check(state);File.Delete(path);Check("ready");
             }
         }finally{Directory.Delete(dir,true);}
         Console.WriteLine("PASS: FlaUI worker marker, freshness and queue ownership");
     }
-    internal static async Task<string> Run(string kind,string id,string sha,Action<string> progress,string? profileSha256=null,string? beforeVersion=null,CancellationToken cancel=default){
+    internal static async Task<string> Run(string kind,string id,string sha,Action<string> progress,string? profileSha256=null,string? beforeVersion=null,CancellationToken cancel=default,bool confirmNvidiaBundle=false,string? nvidiaTarget=null){
         cancel.ThrowIfCancellationRequested();
         RequireReady();
         if(File.Exists(Path.Combine(Queue,id+".demand.json"))&&!WorkerLaunch.Available)
             throw new InvalidOperationException("Agent больше не подтверждает доступ к рабочему столу. Установщик не запущен.");
         var deadline=DateTimeOffset.UtcNow.AddMinutes(2);
-        var message=new InstallerRequest(id,kind,sha,deadline,profileSha256,beforeVersion);
+        var message=new InstallerRequest(id,kind,sha,deadline,profileSha256,beforeVersion,confirmNvidiaBundle,nvidiaTarget);
         if(!InstallerProtocol.Valid(message))throw new InvalidDataException("Проверьте тип пакета и SHA-256 перед установкой.");
-        if(InstallerProtocol.GHubClient(message)&&!NativeWorker(Queue,DateTimeOffset.UtcNow)){
+        var capability=InstallerProtocol.NvidiaClient(message)?NvidiaMarker:InstallerProtocol.GHubClient(message)?GHubMarker:null;
+        if(capability!=null&&!NativeWorker(Queue,DateTimeOffset.UtcNow,capability)){
             // Markers are replaced independently. Allow the worker to finish its next pass.
             await Task.Delay(750,cancel);
             RequireReady();
-            if(!NativeWorker(Queue,DateTimeOffset.UtcNow))
-                throw new IOException("FlaUI не подтвердил поддержку обновления внутри G HUB. Обновите Agent и Service на станции.");
+            if(!NativeWorker(Queue,DateTimeOffset.UtcNow,capability))
+                throw new IOException($"FlaUI не подтвердил поддержку обновления внутри {(capability==NvidiaMarker?"NVIDIA App":"G HUB")}. Обновите Agent и Service на станции.");
         }
         return await Exchange(Queue,message,progress,cancel);
     }

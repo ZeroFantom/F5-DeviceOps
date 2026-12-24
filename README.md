@@ -6,7 +6,7 @@
 
 **Управляй парком. Не отвлекай игроков.**
 
-![Version](https://img.shields.io/badge/version-1.1.34--rc.1-B3A0FF?style=flat-square&labelColor=171622)
+![Version](https://img.shields.io/badge/version-1.1.35--rc.1-B3A0FF?style=flat-square&labelColor=171622)
 ![Windows](https://img.shields.io/badge/Windows-x64-FF654F?style=flat-square&labelColor=171622)
 ![.NET](https://img.shields.io/badge/.NET-10-7864D8?style=flat-square&labelColor=171622)
 ![Avalonia](https://img.shields.io/badge/UI-Avalonia-B3A0FF?style=flat-square&labelColor=171622)
@@ -18,6 +18,12 @@
 </div>
 
 ---
+
+## [Предварительный выпуск 1.1.35-rc.1 для Windows x64](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.35-rc.1)
+
+В панели можно выбрать установку Game Ready вместе с NVIDIA App. Драйвер и приложение проверяются раздельно. Диагностика сети показывает результаты для Discord и YouTube, а Setup различает обычный агент и занятый Worker.
+
+Сначала обновите сервер и одну свободную станцию. Пройдите [проверку Game Ready](examples/scenarios/GameReady.md) с доступом к её экрану. Установка без участия оператора ещё требует проверки.
 
 ## [Предварительный выпуск 1.1.34-rc.1 для Windows x64](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.34-rc.1)
 
@@ -459,14 +465,14 @@ flowchart TD
 
 ### 1. Выбрать файлы для своей системы
 
-Для пилота скачайте установщик и контрольную сумму из [выпуска 1.1.34-rc.1](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.34-rc.1). Предыдущая стабильная версия доступна [отдельно](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.33).
+Для пилота скачайте установщик и контрольную сумму из [выпуска 1.1.35-rc.1](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.35-rc.1). Предыдущая стабильная версия доступна [отдельно](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.33).
 
 | Файл | Назначение |
 | :--- | :--- |
-| `F5-DeviceOps-1.1.34-win-x64-Server.exe` | Административный ПК |
+| `F5-DeviceOps-1.1.35-win-x64-Server.exe` | Административный ПК |
 | `SHA256SUMS.txt` | Контрольные суммы выпуска |
 
-**Выпуск 1.1.34 предназначен для Windows x64.** Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.34-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
+**Выпуск 1.1.35 предназначен для Windows x64.** Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.35-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
 
 ### 2. Установить сервер на административном ПК с Windows
 
@@ -589,7 +595,7 @@ CI включает архитектурные проверки, публика�
 
 **F5 DeviceOps** · Разработка: [ZeroFantom](https://github.com/ZeroFantom)
 
-F5 DeviceOps · Windows x64 · 1.1.34-rc.1 · [PolyForm Noncommercial](LICENSE)
+F5 DeviceOps · Windows x64 · 1.1.35-rc.1 · [PolyForm Noncommercial](LICENSE)
 
 </div>
 

@@ -5,10 +5,10 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 record ReleaseAssignment(string Version,string[] AgentIds);
-record ReleaseReport(string Version,string State,string Detail,string? RepairId=null);
+record ReleaseReport(string Version,string State,string Detail,string? RepairId=null,RolloutIdleCheck? IdleCheck=null);
 record ReleaseRepairRequest(string Version,bool Confirm,bool AcceptOriginalRollback,bool AllowOffline=false);
 record ReleaseTarget(string Id,string Version,string State,string Detail,DateTimeOffset Updated,string? RepairId=null,DateTimeOffset? RepairExpires=null);
-sealed class Releases {
+sealed partial class Releases {
     // Read once at startup, before the first station can poll. Invalid configuration holds distribution.
     internal static string? ReadPilot(){
         var path=Path.Combine(AppContext.BaseDirectory,"update-pilot.txt");
@@ -162,6 +162,7 @@ sealed class Releases {
             // File presence fixture only. No package is downloaded, signed or executed.
             foreach(var name in new[]{"manifest.json","manifest.sig","bundle.zip"})File.WriteAllText(Path.Combine(folder,name),"fixture");
             var rollout=new Releases(data);var id=Guid.NewGuid().ToString("N");var other=Guid.NewGuid().ToString("N");
+            ReconciliationSelfTest(data,version);
             rollout.Assign(version,[id]);
             rollout.QueueAutomatic(id);
             if(!rollout.Cancel(id))throw new Exception("Cannot cancel automatic assignment");

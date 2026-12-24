@@ -288,7 +288,8 @@ internal static class StationSshTrust {
         var conflict=row==null?null:Explain(c,t,row);
         var state=row==null?"not-observed":conflict!=null?"conflict":row.State;
         var console=ConsoleFor(c,t,id,policy,DateTimeOffset.UtcNow);
-        return new{state,console,conflict,evidenceIssue=row?.EvidenceIssue,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,lastEvidenceAt=row?.LastEvidenceAt,recoveryAttempt=row?.RecoveryAttempt,recoveryOutcome=row?.RecoveryOutcome,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
+        var maintenance=SshMaintenance.Read(c,t,id);
+        return new{state,console,conflict,maintenance,evidenceIssue=row?.EvidenceIssue,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,lastEvidenceAt=row?.LastEvidenceAt,recoveryAttempt=row?.RecoveryAttempt,recoveryOutcome=row?.RecoveryOutcome,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
     }
     internal static void SelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-ssh-candidate-"+Guid.NewGuid().ToString("N"));
@@ -298,6 +299,7 @@ internal static class StationSshTrust {
             var policy=new SshProfile("admin",KeyMaterial(1));var host=new SshHostObservation("PC-01",KeyMaterial(2),policy.PublicKey,policy.AdminUser);
             var report=new StationPreparationReport(1,id,now,"configured","running",null,null,"unknown","unknown",SshHost:host);
             using var c=db.Open();using var t=c.BeginTransaction();
+            SshMaintenance.SelfTest(c,t,report,policy);
             void Put(string station,string ip,StationPreparationReport r,SshProfile? p)=>Observe(c,t,station,ip,r,p,now);
             Candidate? Read(string station)=>EquipmentHistory.Read<Candidate>(c,t,Key(station));
             Put(id,"192.168.10.2",report,null);Put(id,"8.8.8.8",report,policy);Put(id,"192.168.10.2",report with{At=now.AddHours(-1)},policy);

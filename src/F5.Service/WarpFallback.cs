@@ -52,7 +52,12 @@ internal static class WarpFallback {
         try{
             var output=p.StandardOutput.ReadToEndAsync(timeout.Token);var errors=p.StandardError.ReadToEndAsync(timeout.Token);
             await p.WaitForExitAsync(timeout.Token);var text=await output;_ = await errors;
-            if(p.ExitCode!=0||text.Length>65536)throw new IOException("WARP не подтвердил команду. При первом запуске откройте Cloudflare WARP на ПК, завершите регистрацию и проверьте режим туннеля.");
+            if(text.Length>65536)throw new DiagnosticFailure("WARP · ответ клиента слишком длинный. Результат не подтверждён.");
+            if(p.ExitCode!=0)throw new DiagnosticFailure(arg switch{
+                "settings"=>"WARP · клиент не предоставил настройки. Проверьте регистрацию и доступ к клиенту.",
+                "status"=>"WARP · клиент не предоставил состояние подключения.",
+                _=>"WARP · клиент не подтвердил выполнение команды. Проверьте его состояние на ПК."
+            });
             return text;
         }catch{try{if(!p.HasExited)p.Kill();}catch{}ct.ThrowIfCancellationRequested();throw;}
     }
@@ -66,20 +71,55 @@ internal static class WarpFallback {
         _=await Task.Run(()=>ApexNetwork.Run(false,ct,zapretAllowed),ct);
         return await ConnectPrepared(ct);
     }
+    // The caller may show these diagnostics alongside the completed first stage.
+    // Never copy CLI output, identifiers or local policy contents into the result.
+    internal sealed class DiagnosticFailure(string message):InvalidOperationException(message);
+    static DiagnosticFailure Unconfirmed(string reason,bool sent)=>new("WARP · "+reason+
+        (sent?" Запрос уже отправлен. Подключение в режиме туннеля не подтверждено.":
+              " Режим не изменён. Команда подключения не отправлена."));
+    static void RequireTunnel(string settings,bool sent){
+        if(!WarpConnectionPolicy.TunnelMode(settings,out var reason))throw Unconfirmed(reason!,sent);
+    }
+    static string RequireState(string status,bool sent){
+        var state=WarpConnectionPolicy.State(status,out var reason);
+        if(state==null)throw Unconfirmed(reason!,sent);
+        if(!sent&&state=="connecting")throw Unconfirmed("Клиент уже устанавливает соединение.",false);
+        return state;
+    }
+    internal static async Task<bool> ObserveTunnel(string? verifiedCli,CancellationToken ct){
+        if(WarpConnectionPolicy.State(await QueryOrDisconnect(false,verifiedCli,ct))!="connected")return false;
+        return WarpConnectionPolicy.TunnelMode(await Call("settings",ct));
+    }
     internal static async Task<string> ConnectPrepared(CancellationToken ct,string? verifiedCli=null){
         Verify(verifiedCli);
-        if(!WarpConnectionPolicy.TunnelMode(await Call("settings",ct)))throw new InvalidOperationException("WARP не находится в подтверждаемом туннельном режиме. Режим не изменён; обратитесь к администратору.");
-        var state=WarpConnectionPolicy.State(await Call("status",ct));
+        RequireTunnel(await Call("settings",ct),false);
+        var state=RequireState(await Call("status",ct),false);
         if(state=="connected")return "WARP уже подключён в туннельном режиме. Вход в Apex не проверен.";
         if(state!="disconnected")throw new InvalidOperationException("Состояние WARP не позволяет безопасно начать подключение. Повторите после проверки администратором.");
         ct.ThrowIfCancellationRequested();Verify(verifiedCli);_ = await Call("connect",ct);
         for(var i=0;i<6;i++){
             await Task.Delay(TimeSpan.FromSeconds(2),ct);
-            if(WarpConnectionPolicy.State(await Call("status",ct))=="connected"){
-                if(!WarpConnectionPolicy.TunnelMode(await Call("settings",ct)))throw new IOException("WARP подключился, но туннельный режим не подтверждён.");
+            if(RequireState(await Call("status",ct),true)=="connected"){
+                RequireTunnel(await Call("settings",ct),true);
                 return "WARP сообщает о подключении в туннельном режиме. Проверьте лобби и матч Apex. Доступность игры не подтверждена автоматически.";
             }
         }
-        throw new IOException("WARP принял запрос, но подключение не подтверждено. Проверьте состояние клиента; повторный запуск и отключение автоматически не выполняются.");
+        throw new DiagnosticFailure("WARP принял запрос, но подключение не подтверждено. Проверьте состояние клиента на ПК. Автоматический повтор и отключение не выполняются.");
+    }
+    internal static void DiagnosticSelfTest(){
+        if(!WarpConnectionPolicy.SelfTest())throw new InvalidOperationException("WARP field validation");
+        static void Reject(Action action,string reason,bool sent=false){
+            try{action();}
+            catch(DiagnosticFailure e) when(e.Message.Contains(reason)&&!e.Message.Contains("PRIVATE")&&
+                e.Message.Contains(sent?"Запрос уже отправлен":"Команда подключения не отправлена")){return;}
+            throw new InvalidOperationException("Missing or unsafe WARP diagnostic");
+        }
+        Reject(()=>RequireTunnel("Mode: PRIVATE",false),"распознать");
+        Reject(()=>RequireTunnel("Mode: DnsOverHttps",false),"DNS");
+        Reject(()=>RequireTunnel("Mode: WarpProxy",false),"прокси");
+        Reject(()=>RequireTunnel("Mode: TunnelOnly\nMode: PRIVATE",true),"несколько",true);
+        Reject(()=>RequireState("Connecting",false),"устанавливает");
+        Reject(()=>RequireState("Status: Disconnected\nStatus: PRIVATE",false),"несколько");
+        Reject(()=>RequireState("Status: PRIVATE",true),"распознать",true);
     }
 }

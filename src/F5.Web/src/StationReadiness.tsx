@@ -35,10 +35,10 @@ export function WorkerStatus({pc}:{pc:Station}){
 
 export type LightingCheck={at:string;state:string};
 const hubStates:Record<string,string>={
- waiting:'Ожидается фоновая проверка',ready:'Проверено',applied:'Применено',
- 'not-running':'Агент запустит G HUB по команде',unverified:'Не удалось проверить подпись Logitech',
- hidden:'Агент покажет окно по команде',unsupported:'Проверьте параметры в G HUB',
- blocked:'Нужен обычный сеанс Windows без игры',uncertain:'Проверка не завершена'
+ waiting:'Настройки пока не подтверждены',ready:'Проверено',applied:'Применено',
+ 'not-running':'G HUB не запущен',unverified:'Не удалось проверить подпись Logitech',
+ hidden:'Не удалось подтвердить оба параметра подсветки',unsupported:'Проверьте параметры в G HUB',
+ blocked:'Нужен обычный сеанс Windows без игры',uncertain:'Не удалось проверить настройки подсветки'
 };
 export function LightingDefaults({check,live,reference}:{check?:LightingCheck|null;live:boolean;reference:number}){
  const age=reference-Date.parse(check?.at||'');

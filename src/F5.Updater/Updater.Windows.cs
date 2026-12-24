@@ -14,15 +14,23 @@ using F5.Shared;
 // Взаимодействие с SCM, Task Scheduler, Agent и ACL; проверка heartbeat.
 sealed partial class Updater {
     static bool Running(string name){var processes=Process.GetProcessesByName(name);try{return processes.Length>0;}finally{foreach(var p in processes)p.Dispose();}}
-    static bool AutomationBusy()=>Running("F5.Automation")||Directory.Exists(Path.Combine(Root,"automation"))&&Directory.EnumerateFiles(Path.Combine(Root,"automation")).Any(f=>f.EndsWith(".request.json")||f.EndsWith(".claimed.json")||Path.GetFileName(f)=="studio.claim");
-    static bool Busy()=>Running("F5.Agent")||AutomationBusy();
+    static bool AutomationBusy()=>AutomationWait()!=null;
+    static bool Busy()=>InteractiveWait()!=null;
     static string PausePath=>Path.Combine(Agent,UpdatePause.FileName);
     static dynamic? AgentTask(){try{var cls=Type.GetTypeFromProgID("Schedule.Service");if(cls==null)return null;dynamic svc=Activator.CreateInstance(cls)!;svc.Connect();dynamic task=svc.GetFolder("\\").GetTask("F5DeviceOpsAgent");dynamic def=task.Definition;if((int)def.Actions.Count!=1||(int)def.Principal.LogonType!=3||(int)def.Principal.RunLevel!=0)return null;dynamic action=def.Actions.Item(1);return ((string)action.Path).Equals(Path.Combine(Agent,"F5.Agent.exe"),StringComparison.OrdinalIgnoreCase)&&(string)action.Arguments=="--tray --managed"?task:null;}catch{return null;}}
     static void ResumeAgent(){if(File.Exists(PausePath))File.Delete(PausePath);if(!File.Exists(Tx)&&!Busy()){try{dynamic? task=AgentTask();if(task!=null)task.Run(null);}catch(Exception e){ComponentEventSpool.Add(Root,"updater","updater-agent-resume-failed");Console.Error.WriteLine("Agent resume not confirmed: "+e.GetType().Name);}}}
-    static async Task<bool> PauseAgent(){if(!Busy())return true;if(AutomationBusy()||AgentTask()==null)return false;
+    // A null result is the only signal to proceed. No timeout permits a forced stop.
+    static async Task<string?> PauseAgent(){
+        if(!Busy())return null;
+        if(AutomationWait() is {} blocked)return blocked;
+        if(AgentTask()==null)return UnverifiedAgentTask;
         var marker=new UpdatePause(Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow.AddMinutes(2));Atomic(PausePath,JsonSerializer.Serialize(marker));
-        for(int i=0;i<30;i++){await Task.Delay(2000);if(!Busy())return true;if(AutomationBusy())return false;}
-        return false;
+        for(int i=0;i<30;i++){
+            await Task.Delay(2000);
+            if(!Busy())return null;
+            if(AutomationWait() is {} reason)return reason;
+        }
+        return AgentTimeoutDetail();
     }
     // Never recreate or rewrite SCM registration from a repair package.
     static void RequireServiceIdentity(){

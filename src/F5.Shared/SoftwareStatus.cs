@@ -22,6 +22,7 @@ public static class SoftwareStatus {
         return suffix.Length is >0 and <=40&&suffix.All(c=>c is >= '0' and <= '9'||c=='.')&&Version.TryParse(suffix,out _);
     }
     // Vendor catalogue supplies the minimum build of a G HUB release family, not a single exact build.
+    public static bool GHubUpdateAvailable(Version? installed,Version? minimum)=>GHubFamily(installed?.ToString(),minimum?.ToString())<0;
     static int? GHubFamily(string? installed,string? minimum){
         if(!Version.TryParse(installed,out var a)||!Version.TryParse(minimum,out var b)||a.Build<0||b.Build<0||a.Major<2000||b.Major<2000||a.Minor is <1 or >12||b.Minor is <1 or >12)return null;
         var family=a.Major.CompareTo(b.Major);if(family==0)family=a.Minor.CompareTo(b.Minor);

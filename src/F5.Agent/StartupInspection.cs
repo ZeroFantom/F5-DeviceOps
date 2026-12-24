@@ -28,6 +28,14 @@ internal static class StartupInspection {
     internal static void SelfTest(){
         LightingRestore.SelfTest().GetAwaiter().GetResult();
         const string app="9426MICRO-STARINTERNATION.MSICenter_kzh8wxbdkxb8p!App";
+        const string local=@"C:\Users\Pilot\AppData\Local", mirror=@"D:\metadata\C\Users\Pilot\AppData\Local\Epic Games\Launcher\EpicGamesLauncher.exe";
+        bool Epic(string command,string profile=local)=>Verified("run","Epic Games Launcher",command,
+            (path,kind,quoted)=>path==mirror&&kind=="epic"&&quoted==command.StartsWith('"'),profile);
+        if(!Epic(mirror+" --autostart")||!Epic("\""+mirror+"\" --autostart")||
+           Epic(mirror+" --autostart --extra")||Epic(mirror+" --autostart",local.Replace("Pilot","Another"))||
+           Epic(mirror+" --autostart",@"\\server\share")||Epic(mirror+" --autostart",local+@"\..")||
+           Verified("run","Epic Games Launcher",mirror+" --autostart",(_,_,_)=>false,local))
+            throw new InvalidDataException("Epic startup must match this user's verified profile mirror");
         if(Enabled(State(true))!=true||Enabled(State(false))!=false||Enabled(null)!=true||
            Enabled(new byte[12])!=null||Enabled(new byte[]{3})!=null||Enabled("2")!=null||
            !LightingSetup.ValidAppId(app)||LightingSetup.ValidAppId(app+" /other")||
@@ -67,7 +75,7 @@ internal static class StartupInspection {
     }
     // Match the whole existing command against fixed local products. Never parse an
     // arbitrary path from a Run value, follow shortcuts or accept extra arguments.
-    static bool Verified(string source,string name,string command,Func<string,string,bool,bool> verify){
+    static bool Verified(string source,string name,string command,Func<string,string,bool,bool> verify,string? local=null){
         if(!StartupItem.AllowedName(source,name))return false;
         (string kind,string[] files,string option) product=name.ToUpperInvariant() switch{
             "STEAM"=>("steam",[@"Steam\steam.exe"]," -silent"),
@@ -78,6 +86,22 @@ internal static class StartupInspection {
             "MSI CENTER"=>("msi",[@"MSI\MSI Center\MSI Center.exe"],""),
             _=>("ghub",[@"LGHUB\lghub.exe"]," --background")
         };
+        // The club image can mirror the active user's LocalAppData on D:. Build
+        // both candidates locally, never take the profile or path from Run.
+        if(source=="run"&&product.kind=="epic"){
+            local??=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if(System.Text.RegularExpressions.Regex.IsMatch(local,@"\A[Cc]:\\Users\\[^\\/:*?""<>|\x00-\x1F]+\\AppData\\Local\z",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase|System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+                &&Path.GetFullPath(local).Equals(local,StringComparison.OrdinalIgnoreCase)){
+                foreach(var root in new[]{local,@"D:\metadata\C"+local[2..]}){
+                    var candidate=Path.Combine(root,@"Epic Games\Launcher\EpicGamesLauncher.exe");
+                    if(command.Equals("\""+candidate+"\""+product.option,StringComparison.OrdinalIgnoreCase))
+                        return verify(candidate,product.kind,true);
+                    if(command.Equals(candidate+product.option,StringComparison.OrdinalIgnoreCase))
+                        return verify(candidate,product.kind,false);
+                }
+            }
+        }
         foreach(var drive in new[]{@"C:\",@"D:\"})
         foreach(var prefix in new[]{@"Program Files\",@"Program Files (x86)\",""})
         foreach(var file in product.files){

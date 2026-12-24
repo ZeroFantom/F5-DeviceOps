@@ -8,11 +8,11 @@ namespace F5.AgentInternal;
 // G HUB's store isn't a public configuration API. Recognize only the two known JSON
 // fields, never migrate a vendor schema and never write while its owner is running.
 internal static class GHubPreferences {
-    internal enum State { Unknown, Matches, Different, Applied }
+    internal enum State { Unknown, Matches, Different, Applied, LedOnProfileUnknown, LedOffProfileUnknown }
     const int MaxBytes=16*1024*1024;
     static readonly byte[] Bom=[0xef,0xbb,0xbf];
 
-    static State Inspect(byte[] raw,out byte[]? updated){
+    static State Inspect(byte[] raw,out byte[]? updated,bool prepareUpdate=false){
         updated=null;
         if(raw.Length is 0 or >MaxBytes)return State.Unknown;
         var start=raw.AsSpan().StartsWith(Bom)?3:0;
@@ -48,8 +48,15 @@ internal static class GHubPreferences {
                 changes.Add((at+start,(int)json.BytesConsumed-at,"{}"u8.ToArray()));
             }else json.Skip();
         }
-        if(!led||!persistent||json.TokenType!=JsonTokenType.EndObject||json.Read())return State.Unknown;
+        if(!led||json.TokenType!=JsonTokenType.EndObject||json.Read())return State.Unknown;
+        // Some clients omit persistent when the user selects None. The missing
+        // field alone cannot prove that state. Preserve the explicit SDK flag
+        // and require a UI readback for the profile. Never synthesize this field.
+        if(!persistent)return changes.Count==0?State.LedOnProfileUnknown:State.LedOffProfileUnknown;
         if(changes.Count==0)return State.Matches;
+        // The background monitor and every mouse colour request are read-only.
+        // Do not copy the entire vendor profile to prepare an unused replacement.
+        if(!prepareUpdate)return State.Different;
         using var buffer=new MemoryStream(raw.Length);
         int offset=0;
         foreach(var edit in changes){
@@ -64,7 +71,7 @@ internal static class GHubPreferences {
 
     // Only the most recent data row is active. Preserve the original storage class,
     // BOM, whitespace and every byte outside the two settings, including account data.
-    static State Read(SqliteConnection db,SqliteTransaction? tx,out long id,out bool blob,out byte[]? bytes){
+    static State Read(SqliteConnection db,SqliteTransaction? tx,out long id,out bool blob,out byte[]? bytes,bool prepareUpdate=false){
         id=0;blob=false;bytes=null;
         using var command=db.CreateCommand();
         command.Transaction=tx;
@@ -76,7 +83,7 @@ internal static class GHubPreferences {
         using var row=command.ExecuteReader();
         if(!row.Read()||row.IsDBNull(2)||row.GetString(1) is not ("blob" or "text"))return State.Unknown;
         id=row.GetInt64(0);blob=row.GetString(1)=="blob";
-        return Inspect((byte[])row[2],out bytes);
+        return Inspect((byte[])row[2],out bytes,prepareUpdate);
     }
     static State Sync(SqliteConnection db,Func<bool>? mayWrite){
         using var cmd=db.CreateCommand();
@@ -88,7 +95,7 @@ internal static class GHubPreferences {
         cmd.Transaction=tx;
         cmd.CommandText="SELECT count(*) FROM sqlite_schema WHERE tbl_name='data' AND type='trigger'";
         if((long)cmd.ExecuteScalar()! !=0)return State.Unknown;
-        state=Read(db,tx,out long id,out bool blob,out var bytes);
+        state=Read(db,tx,out long id,out bool blob,out var bytes,prepareUpdate:true);
         if(state!=State.Different||bytes==null||!mayWrite())return state;
         cmd.CommandText="UPDATE data SET file=$file WHERE rowid=$id";
         cmd.Parameters.AddWithValue("$file",blob?bytes:Encoding.UTF8.GetString(bytes));
@@ -134,6 +141,14 @@ internal static class GHubPreferences {
             var input=(blob?"\uFEFF":"")+example;
             cmd.Parameters.AddWithValue("$original",blob?Encoding.UTF8.GetBytes(input):input);
             cmd.ExecuteNonQuery();
+            cmd.Parameters.Clear();
+            cmd.CommandText="PRAGMA query_only=ON";
+            cmd.ExecuteNonQuery();
+            if(Inspect(Encoding.UTF8.GetBytes(input),out var pending)!=State.Different||pending!=null||
+               Sync(db,null)!=State.Different)
+                throw new InvalidOperationException("Mouse preference checks must remain read-only");
+            cmd.CommandText="PRAGMA query_only=OFF";
+            cmd.ExecuteNonQuery();
             int checks=0;
             if(Sync(db,null)!=State.Different||Sync(db,()=>++checks<3)!=State.Different||
                Sync(db,null)!=State.Different||Sync(db,()=>true)!=State.Applied||Sync(db,()=>true)!=State.Matches)
@@ -146,6 +161,11 @@ internal static class GHubPreferences {
         foreach(var value in new[]{example.Replace("false","1"),example.Replace("allowLedSdk","other"),
             example.Replace("\"id\":","\"extra\":1,\"id\":"),example.Replace("false","true,\"allowLedSdk\":false"),"{}"}){
             if(Inspect(Encoding.UTF8.GetBytes(value),out _)!=State.Unknown)throw new InvalidOperationException("Unknown G HUB schema");
+        }
+        var omitted=example.Replace("\"persistent\":{\"id\":\"fixture\"}, ","");
+        foreach(var (raw,state) in new[]{(omitted,State.LedOffProfileUnknown),(omitted.Replace("false","true"),State.LedOnProfileUnknown)}){
+            if(Inspect(Encoding.UTF8.GetBytes(raw),out var patch,prepareUpdate:true)!=state||patch!=null)
+                throw new InvalidOperationException("An omitted persistent profile must be verified by G HUB");
         }
         Console.WriteLine("PASS: G HUB RGB preferences, TEXT/BLOB, cancellation rollback, unrelated profiles and unknown layouts");
     }

@@ -345,6 +345,7 @@ if($r.mode -eq 'refresh'){
     if(-not (TrustedPath $r.root) -or -not (TrustedPath $marker) -or (Get-Item -LiteralPath $marker).Length -gt 4096){exit 0}
     $m=Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
     if($m.machine -ine $env:COMPUTERNAME -or $m.schema -ne 1){throw 'Invalid ownership marker'}
+    if($r.profile -and ($m.profile.adminUser -ine $r.profile.adminUser -or $m.profile.publicKey -cne $r.profile.publicKey)){throw 'Policy changed'}
     $srv=Get-Service sshd
     if($srv.StartType -ne 'Automatic'){exit 0}
     if($m.ip -eq $ip){
@@ -365,6 +366,8 @@ $p=$r.profile
 if(-not (ValidProfile $p)){throw 'Invalid SSH profile'}
 try{if(-not (LocalAdmin $p.adminUser)){exit 27}}catch{exit 27}
 if(Get-Service sshd -ErrorAction SilentlyContinue){
+    # The scheduled repair must never upgrade or adopt an existing installation.
+    if($r.missingOnly -eq $true){exit 28}
     try{$result=UpdatePackage $p}
     catch{exit $failure}
     finally{ClearStaging}

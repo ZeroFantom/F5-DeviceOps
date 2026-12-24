@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.34",
-    "description": "REST API 1.1.34: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.35",
+    "description": "REST API 1.1.35: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -545,10 +545,41 @@
                     "urgentRestart": {"const": false},
                     "confirmRestart": {"type": "boolean"},
                     "confirmInstallation": {"type": "boolean"},
+                    "confirmNvidiaBundle": {"const": false},
+                    "confirmGHubBeforeMouse": {"const": false},
                     "confirmNetwork": {"type": "boolean"}
                   },
                   "additionalProperties": false
                 },
+                "allOf": [
+                  {
+                    "if": {
+                      "required": ["confirmGHubBeforeMouse"],
+                      "properties": {"confirmGHubBeforeMouse": {"const": true}}
+                    },
+                    "then": {
+                      "required": ["confirmInstallation", "color"],
+                      "properties": {
+                        "kind": {"const": "rgb-mouse"},
+                        "confirmInstallation": {"const": true},
+                        "color": {"type": "string"}
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "required": ["confirmNvidiaBundle"],
+                      "properties": {"confirmNvidiaBundle": {"const": true}}
+                    },
+                    "then": {
+                      "required": ["confirmInstallation"],
+                      "properties": {
+                        "kind": {"const": "update-nvidia-driver"},
+                        "confirmInstallation": {"const": true}
+                      }
+                    }
+                  }
+                ],
                 "properties": {
                   "agentIds": {
                     "type": "array",
@@ -573,6 +604,16 @@
                   "confirmInstallation": {
                     "type": "boolean",
                     "default": false
+                  },
+                  "confirmGHubBeforeMouse": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Только для rgb-mouse с confirmInstallation=true. Если свежая опись и каталог Logitech подтверждают новую версию, F5 повторно проверяет её на свободной станции и обновляет уже установленный G HUB через клиент. При отсутствии подтверждения сразу выполняется настройка подсветки. После ошибки начатого обновления цвет не меняется."
+                  },
+                  "confirmNvidiaBundle": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Только для update-nvidia-driver с confirmInstallation=true. Администратор подтверждает установку Game Ready 621.47 вместе с NVIDIA App, принимает лицензионные условия NVIDIA и соглашается на передачу данных NVIDIA для выбранных ПК. Обновлённый Worker применяет подтверждение только для проверенного пакета с известной контрольной суммой. Для других пакетов и отдельных установок NVIDIA App решение принимают на ПК. Повторная команда требует нового подтверждения."
                   },
                   "confirmRestart": {
                     "type": "boolean",
@@ -1349,6 +1390,7 @@
     "/api/v1/service/{id}/release": {
       "get": {
         "summary": "Получение назначенного релиза",
+        "description": "Проверка назначения. Для прерванного обычного обновления ответ может содержать applyingSince. Чтение назначения не снимает паузу обслуживания.",
         "responses": {
           "200": {
             "description": "OK",
@@ -1361,7 +1403,7 @@
             }
           },
           "204": {
-            "description": "Нет активного назначения; тело отсутствует"
+            "description": "Нет выпуска для выдачи. При зависшем обновлении прежнему Updater может быть предложено проверить собственный подписанный пакет через updater-release."
           },
           "401": {
             "description": "Unauthorized"
@@ -1378,6 +1420,13 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-F5-Rollout-Check",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "enum": ["1"] },
+            "description": "Поддержка проверки незавершённого обновления после локального восстановления."
           },
           {
             "name": "X-F5-Repair-Protocol",
@@ -1491,6 +1540,7 @@
     "/api/v1/service/{id}/release/report": {
       "post": {
         "summary": "Отчёт Updater",
+        "description": "Для idle-check нужны HTTPS, заголовок X-F5-Rollout-Check, пустой detail и поле idleCheck. Два разных запуска Updater с интервалом от 4 до 15 минут могут завершить зависшее обычное назначение как failed, если прошёл час и обе роли подтвердили прежнюю версию. Этот отчёт не заменяет отчёт установки или отката.",
         "responses": {
           "204": {
             "description": "Отчёт принят; тело отсутствует"
@@ -1525,6 +1575,13 @@
               ]
             },
             "description": "Обязательно для нетерминального repair отчёта."
+          },
+          {
+            "name": "X-F5-Rollout-Check",
+            "in": "header",
+            "required": false,
+            "schema": { "type": "string", "enum": ["1"] },
+            "description": "Обязательно для idle-check."
           }
         ],
         "requestBody": {
@@ -4148,8 +4205,24 @@
     },
     "/api/v1/service/{id}/ssh-observation": {
       "post": {
-        "summary": "Свежее наблюдение SSH после смены адреса или ручной проверки",
+        "summary": "Наблюдение SSH после смены адреса, по расписанию или по запросу",
         "responses": {
+          "200": {
+            "description": "Одноразовое поручение для отправителя отчёта. Служба повторно проверит политику клуба и локальное состояние.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["stationId", "action", "observedAt"],
+                  "properties": {
+                    "stationId": {"type": "string"},
+                    "action": {"type": "string", "enum": ["provision", "resume"]},
+                    "observedAt": {"type": "string", "format": "date-time"}
+                  }
+                }
+              }
+            }
+          },
           "204": {
             "description": "Принято"
           },
@@ -4166,13 +4239,19 @@
             "description": "Нужна прямая связь с сервером клуба"
           }
         },
-        "description": "Только Service по локальному HTTPS в клубе станции. IP берётся из соединения. Отчёт не заменяет закреплённый ключ и не запускает вход.",
+        "description": "Только Service по локальному HTTPS в клубе станции. IP берётся из соединения. Отчёт не заменяет закреплённый ключ и не запускает вход. При maintenance=1 сервер может выдать команду для отсутствующего или остановленного SSH. Команду выполняет только служба свободной станции.",
         "security": [
           {
             "bearerAuth": []
           }
         ],
         "parameters": [
+          {
+            "name": "maintenance",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string", "enum": ["1"]}
+          },
           {
             "name": "id",
             "in": "path",
@@ -30243,6 +30322,20 @@
             "type": "boolean",
             "default": false,
             "description": "Запрошена остановка выданного задания. Сам запрос не гарантирует остановку."
+          },
+          "mouseAfterGHub": {
+            "type": "object",
+            "description": "Для подтверждённой команды подсветки с предварительным обновлением G HUB. Идентификатор задания подсветки зарезервирован до успешного завершения первого шага.",
+            "required": ["jobId", "color"],
+            "properties": {
+              "jobId": {"type": "string", "pattern": "^[a-fA-F0-9]{32}$"},
+              "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
+            }
+          },
+          "confirmNvidiaBundle": {
+            "type": "boolean",
+            "default": false,
+            "description": "Администратор подтвердил условия и передачу данных NVIDIA для комплекта Game Ready 621.47 с NVIDIA App в этом задании. Поле отсутствует без явного подтверждения. Результат установки проверяется отдельно."
           }
         },
         "required": [
@@ -32906,6 +32999,11 @@
       "ReleasePoll": {
         "type": "object",
         "properties": {
+          "applyingSince": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Метка зависшего обычного назначения для последующей проверки. Возвращается только при поддержке X-F5-Rollout-Check."
+          },
           "version": {
             "type": "string",
             "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
@@ -32948,6 +33046,17 @@
       "ReleaseReport": {
         "type": "object",
         "properties": {
+          "idleCheck": {
+            "type": "object",
+            "description": "Только для idle-check после проверки локальных журналов и версий под обеими блокировками Updater.",
+            "properties": {
+              "installed": { "type": "string" },
+              "updater": { "type": "string" },
+              "applyingSince": { "type": "string", "format": "date-time" },
+              "runId": { "type": "string", "pattern": "^[a-fA-F0-9]{32}$" }
+            },
+            "required": ["installed", "updater", "applyingSince", "runId"]
+          },
           "version": {
             "type": "string",
             "pattern": "^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"
@@ -32958,6 +33067,7 @@
               "waiting",
               "downloading",
               "applying",
+              "idle-check",
               "completed",
               "failed",
               "rolled-back"

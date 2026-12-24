@@ -58,7 +58,7 @@ try{
   const jobs='admin/agents/'+pc.id+'/jobs/';
   const cancel=(id,status=200,token=key,query='?active=true')=>call(jobs+id+'/cancel'+query,'POST',token,undefined,status);
   const pollAgent=()=>call(a+'/heartbeat','POST',pc.token,{snapshot});
-  const pollService=(extra={})=>call(s+'/heartbeat','POST',pc.serviceToken,{version:'1.1.34',...extra});
+  const pollService=(extra={})=>call(s+'/heartbeat','POST',pc.serviceToken,{version:'1.1.35',...extra});
   const finish=(channel,id,body,status=200)=>call(channel+'/jobs/'+id+'/result','POST',channel===a?pc.token:pc.serviceToken,body,status);
   const lookup=async id=>(await call('admin/agents')).find(row=>row.id===pc.id).jobs.find(row=>row.id===id);
   const stopped={state:'cancelled',summary:'Fixture stopped before changes'};
@@ -279,7 +279,7 @@ try{
  assert.equal(op.job.id,oj.id);assert.equal(op.job.kind,'rgb-openrgb-device');assert.equal(op.job.color,target+':#112233');
  await call(a+'/jobs/'+oj.id+'/result','POST',pc.token,{state:'completed',summary:'Fixture OpenRGB only'});
  await call('admin/jobs/batch','POST',key,{...batch('rgb-openrgb-device'),color:target+':#112233'},400);
- const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.34',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
+ const rgbHeartbeat={snapshot:{...snapshot,agentVersion:'1.1.35',maintenanceAllowed:false},remoteCommands:true,pinProtection:true};
  await call(a+'/heartbeat','POST',pc.token,rgbHeartbeat);
  for(const [kind,color,state] of [['rgb-pc','#123456','completed'],['rgb-mouse','#654321','completed'],['rgb-mouse','#010203','failed'],['rgb-pc','#FFFFFF','failed']]){
   const [entry]=await call('admin/jobs/batch','POST',key,batch(kind,{color}));assert.equal(entry.status,'queued');
@@ -347,7 +347,7 @@ try{
  assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,warpFallbackReady:true});
  assert.equal((await enqueue('fix-apex-warp',{confirmNetwork:true})).status,'warp-profile-not-ready');
- const combined={version:'1.1.34',fixesReady:true,warpFallbackReady:true,combinedNetworkReady:true,apexNetworkReady:true};
+ const combined={version:'1.1.35',fixesReady:true,warpFallbackReady:true,combinedNetworkReady:true,apexNetworkReady:true};
  await call(s+'/heartbeat','POST',pc.serviceToken,combined);
  const warp=await enqueue('fix-apex-warp',{confirmNetwork:true});
  assert.equal(warp.status,'region-blocked');assert.equal(warp.jobId,null);
@@ -383,17 +383,17 @@ try{
     await call('admin/jobs/batch','POST',key,{...request,...extra},400);
    await poll('1.1.33');
    assert.equal((await enqueue(kind,approved)).status,'old-service');
-   await poll('1.1.34');
+   await poll('1.1.35');
    const stale=await enqueue(kind,approved);
    assert.equal(stale.status,'queued');
    assert.equal((await poll('1.1.33')).job,null);
    assert.equal(await state(stale.jobId),'declined');
-   await poll('1.1.34');
+   await poll('1.1.35');
    const job=await enqueue(kind,approved);
    assert.equal(job.status,'queued');
    assert.equal((await enqueue(kind,approved)).status,'busy');
    assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot:null})).job,null);
-   const {job:usb}=await poll('1.1.34');
+   const {job:usb}=await poll('1.1.35');
    assert.equal(usb.id,job.jobId);
    assert.equal(usb.kind,kind);
    assert.equal(usb.origin,'admin-api');
@@ -401,7 +401,7 @@ try{
    assert.equal(usb.color,null);
    assert.equal((await poll('1.1.33')).job,null);
    assert.equal(await state(job.jobId),'delivered');
-   assert.equal((await poll('1.1.34')).job.id,job.jobId);
+   assert.equal((await poll('1.1.35')).job.id,job.jobId);
    const result={state:'completed',summary:'Fixture USB only'};
    await call(a+'/jobs/'+job.jobId+'/result','POST',pc.token,result,404);
    await call(s+'/jobs/'+job.jobId+'/result','POST',pc.serviceToken,result);

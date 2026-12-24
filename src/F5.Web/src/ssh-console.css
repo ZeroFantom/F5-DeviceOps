@@ -7,3 +7,10 @@
 .station-ssh summary{display:list-item;cursor:pointer;color:var(--good)}
 .station-ssh code{display:block;font-size:12px;overflow-wrap:anywhere;margin:6px 0}
 .station-ssh small[role=status]{color:var(--accent)}
+
+.ssh-maintenance{display:grid;gap:5px;min-width:0;padding:11px 13px;margin-bottom:9px;background:var(--inset);border:1px solid var(--line);border-left:3px solid var(--muted);border-radius:10px;font-size:13px}
+.ssh-maintenance>div{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline;justify-content:space-between}
+.ssh-maintenance[data-tone=ok]{border-left-color:var(--good)}
+.ssh-maintenance[data-tone=warn]{border-left-color:#f6b865}
+.ssh-maintenance[data-tone=waiting]{border-left-color:var(--accent)}
+.ssh-maintenance small{color:var(--muted)}

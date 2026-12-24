@@ -18,7 +18,45 @@ sealed partial class Updater {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)=>
             Task.FromResult(responses[Calls++]);
     }
+    static void WaitingSelfTest(){
+        var folder=Directory.CreateTempSubdirectory("f5-wait-test-");
+        try{
+            string? Observe()=>AutomationWait(false,folder.FullName);
+            foreach(var name in new[]{"ready.json","private.reply.json","private.request.json.expired","private.studio.claim"})
+                File.WriteAllText(Path.Combine(folder.FullName,name),"");
+            if(Observe()!=null||RepairWait(0)!=null)throw new Exception("Unexpected rollout blocker");
+            var details=new HashSet<string>();
+            void Expect(string? detail,string text){
+                if(detail==null||!detail.Contains(text)||detail.Length>1000||detail.Contains("private")||
+                    detail.Contains(folder.Name)||!details.Add(detail))
+                    throw new Exception("Missing, duplicate or unsafe rollout waiting detail");
+                var report=new Report("1.1.34","waiting",detail);
+                if(JsonSerializer.Deserialize<Report>(JsonSerializer.Serialize(report,Package.Json),Package.Json)!=report)
+                    throw new Exception("Waiting reason was lost in the release report");
+            }
+            Expect(BeforeDownloadWait(true),"На сервере");
+            Expect(RepairWait(4),"пользовательский сеанс");
+            Expect(RepairWait(5),"WTS");
+            Expect(UnverifiedAgentTask,"F5DeviceOpsAgent");
+            Expect(AutomationWait(true,folder.FullName),"F5.Automation");
+            foreach(var (name,text) in new[]{("private.request.json","приёма"),("private.claimed.json","принял"),("studio.claim","Studio")}){
+                var path=Path.Combine(folder.FullName,name);
+                File.WriteAllText(path,"");
+                Expect(Observe(),text);
+                if(!File.Exists(path))throw new Exception("A waiting check consumed a marker");
+                File.Delete(path);
+                if(Observe()!=null)throw new Exception("Stale automation blocker");
+            }
+            Expect(AgentTimeout(1,true,false,false),"вне каталога");
+            Expect(AgentTimeout(2,false,false,false),"несколько экземпляров");
+            Expect(AgentTimeout(1,false,true,false),"консольного сеанса");
+            Expect(AgentTimeout(1,false,false,true),"игровой процесс");
+            Expect(AgentTimeout(1,false,false,false),"блокировку");
+            Expect(AgentTimeout(0,false,false,false),"не удалось");
+        }finally{folder.Delete(true);}
+    }
     internal static async Task DownloadSelfTest(){
+        WaitingSelfTest();
         var requested=new Target("1.1.4","queued",false);
         var current=requested with{State="downloading"};
         if(!StillAssigned(requested,current)||StillAssigned(requested,requested)||
@@ -199,7 +237,29 @@ sealed partial class Updater {
             var metadata=Path.Combine(root,"target.json");
             Atomic(metadata,"{\"version\":\""+target+"\",\"state\":\"queued\",\"busy\":false}");
             if(Package.ReadTarget(metadata)!=new Target(target,"queued",false))throw new Exception("Valid target rejected");
+            var interrupted=new Target(target,"applying",true,ApplyingSince:now.AddHours(-2));
+            Save(metadata,interrupted);
+            if(Package.ReadTarget(metadata)!=interrupted||!CanCheckInterrupted(interrupted,previous)||
+               CanCheckInterrupted(interrupted,target)||CanCheckInterrupted(interrupted with{ApplyingSince=null},previous)||
+               CanCheckInterrupted(interrupted with{RepairId=Guid.NewGuid().ToString("N")},previous)||
+               CanCheckInterrupted(interrupted with{State="waiting"},previous))
+                throw new Exception("Interrupted rollout generation or repair gate");
+            var idleRoot=Path.Combine(root,"idle-station");var idleAgent=Path.Combine(root,"idle-agent");
+            Directory.CreateDirectory(Path.Combine(idleRoot,"updater","self-stage"));Directory.CreateDirectory(idleAgent);
+            foreach(var path in new[]{"updater/transaction.json","updater/result.json","updater/self-repair.json",
+                       "updater/self-stage/pending","migration.json",ManagedInstallChannel.PendingFile}){
+                var markerPath=Path.Combine(idleRoot,path);
+                File.WriteAllText(markerPath,"pending");
+                if(JournalsClear(idleRoot,idleAgent))throw new Exception("Pending maintenance accepted as idle");
+                File.Delete(markerPath);
+            }
+            if(!JournalsClear(idleRoot,idleAgent))throw new Exception("Empty transaction directory rejected");
+            File.WriteAllText(Path.Combine(idleAgent,UpdatePause.FileName),"paused");
+            if(JournalsClear(idleRoot,idleAgent))throw new Exception("Paused agent accepted as idle");
             foreach(var bad in new[]{
+                JsonSerializer.Serialize(interrupted with{State="queued"},Package.Json),
+                JsonSerializer.Serialize(interrupted with{RepairId=Guid.NewGuid().ToString("N")},Package.Json),
+                JsonSerializer.Serialize(interrupted with{ApplyingSince=DateTimeOffset.UnixEpoch},Package.Json),
                 "{\"version\":\""+target+"\",\"state\":\"queued\"}",
                 "{\"version\":\""+target+"\",\"state\":\"completed\",\"busy\":false}",
                 "{\"version\":\""+target+"\",\"state\":\"queued\",\"busy\":false,\"Busy\":true}",

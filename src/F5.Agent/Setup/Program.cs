@@ -390,9 +390,12 @@ sealed partial class SetupForm : F5Dialog {
         Say(enabled?"Центральные сценарии установщиков отключены.":"Центральные сценарии установщиков разрешены.");
     }
     async Task ReviewAutomation(){RequireAdmin();var q=Path.Combine(Root,"automation");if(!Directory.Exists(q))throw new IOException("Worker не установлен");CheckTree(q);var claims=Directory.EnumerateFiles(q,"*.claimed.json").Concat(File.Exists(Path.Combine(q,"studio.claim"))?new[]{Path.Combine(q,"studio.claim")}:Array.Empty<string>()).ToArray();if(claims.Length==0){Say("Незавершённых записей нет.");return;}
-        if(Process.GetProcessesByName("F5.Agent").Any(p=>p.Id!=Environment.ProcessId))throw new IOException("Сначала завершите Worker и Studio.");
+        await Task.Run(StationAgent.CheckReviewClients);
         if(!await Confirm("Проверьте, что все установщики полностью завершены, версии ПО проверены. Перенести незавершённые отметки в архив? Это не подтверждает успешную установку и не повторяет команду."))return;
         using var worker=new FileStream(Path.Combine(q,"worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);using var gate=new FileStream(Path.Combine(Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+        await Task.Run(StationAgent.CheckReviewClients);
+        RequireAdmin();
+        CheckTree(q);
         if(Directory.EnumerateFiles(q,"*.request.json").Any())throw new IOException("Есть ожидающее задание. Дождитесь его завершения.");var archive=Path.Combine(q,"reviewed",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(archive);foreach(var path in claims)if(File.Exists(path))File.Move(path,Path.Combine(archive,Path.GetFileName(path)));File.Delete(Path.Combine(q,"ready.json"));Say("Отметки перенесены в архив. Запустите Worker вручную для нового задания.");return;
     }
     static async Task ConfigureServiceRecovery(){

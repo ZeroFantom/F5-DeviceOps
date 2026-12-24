@@ -4,7 +4,29 @@ import {ApiError,readAdmin} from './api';
 import {date,useResource,type PageProps} from './TelemetryUi';
 import './ssh-console.css';
 
+interface SshMaintenance {at:string;decision:string;attempts:string[];service:string}
+export function MaintenanceState({check,conflict}:{check:SshMaintenance;conflict:boolean}){
+ const labels:Record<string,string>={
+  observed:'Служба работает, ключ станции совпадает. Вход проверяется отдельно.',
+  unmanaged:'Служба работает. Подтвердить управление через F5 не удалось.',
+  review:'Нужно сверить привязку станции. Автоматическая замена ключа запрещена.',
+  busy:'Проверка отложена до освобождения ПК.',
+  cooldown:'Повторная проверка по расписанию. F5 не получил подтверждения восстановления.',
+  provision:'Выдана команда установки OpenSSH. Ожидаем подтверждение от станции.',
+  resume:'Выдана команда запуска службы SSH. Ожидаем подтверждение от станции.',
+  unknown:'Состояние службы определить не удалось.'
+ };
+ const decision=conflict?'review':check.decision;
+ const stale=!Number.isFinite(Date.parse(check.at))||Date.now()-Date.parse(check.at)>25*60000;
+ return <div className="ssh-maintenance" data-tone={stale?'muted':decision==='observed'?'ok':['busy','provision','resume'].includes(decision)?'waiting':'warn'}>
+  <div><strong>Автопроверка SSH</strong><small>{date(check.at)}</small></div>
+  <span>{stale?'Отчёт устарел. Следующая проверка пройдёт при доступном рабочем столе.':labels[decision]||labels.unknown}</span>
+  {!!check.attempts.length&&<small>Команд за 24 ч на момент проверки · {check.attempts.length} из 3</small>}
+ </div>;
+}
+
 export interface SshEvidence {
+ maintenance?:SshMaintenance|null;
  state:string;ip?:string|null;machine?:string|null;at?:string|null;probeState?:string|null;
  lastProbe?:string|null;fingerprint?:string|null;conflictObservation?:{ip:string;machine:string;fingerprint:string;at:string}|null;
  conflict?:{reason:string;otherMachine?:string|null;blocked:boolean}|null;evidenceIssue?:string|null;
@@ -36,6 +58,16 @@ export function sshEvidenceIssue(r:SshEvidence){
  };
  return issues[r.evidenceIssue||'']||'Нужный ключ и вход пока не подтверждены.';
 }
+export function sshRefresh(data:SshEvidence,now:number){
+ if(data.state!=='candidate'||data.evidenceIssue||data.conflict||data.conflictObservation||
+    data.probeState==='checking'||data.probeState==='unconfirmed')return null;
+ const stale=(value?:string|null)=>{
+  const at=Date.parse(value||'');
+  return !Number.isFinite(at)||now-at>=600000||at-now>120000;
+ };
+ if(stale(data.at))return 'station';
+ return data.probeState==='verified'&&stale(data.lastProbe)?'login':null;
+}
 function privateIp(ip:string){
  if(!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip))return false;
  const bytes=ip.split('.').map(Number),[a,b]=bytes;
@@ -55,7 +87,8 @@ function command(r:SshEvidence|null,props:Props,now:number){
 const path=(id:string)=>'/agents/'+encodeURIComponent(id)+'/ssh-candidate';
 export function StationConsole(props:Props){
  const result=useResource<SshEvidence>(path(props.stationId),props,15000);
- return <SshConsole {...props} data={result.data} unavailable={props.unavailable||(result.error?'Нет свежих данных SSH':'')}/>;
+ return <>{!result.error&&result.data?.maintenance&&<MaintenanceState check={result.data.maintenance} conflict={result.data.state==='conflict'}/>}
+ <SshConsole {...props} data={result.data} unavailable={props.unavailable||(result.error?'Нет свежих данных SSH':'')}/></>;
 }
 
 export function SshConsole({data,...props}:Props&{data:SshEvidence|null}){
@@ -69,8 +102,11 @@ export function SshConsole({data,...props}:Props&{data:SshEvidence|null}){
   return()=>window.clearInterval(timer);
  },[data]);
  const line=revoked?null:command(data,props,now);
+ const refresh=data&&sshRefresh(data,now);
  const reason=props.unavailable||(revoked?'Сведения изменились. Дождитесь обновления.':!data?'Получаем сведения…':
   data.state==='conflict'?sshConflict(data):data.state==='not-observed'?'Нет привязки ключа станции':
+  refresh==='station'?'Сведения о станции устарели. В разделе «Подготовка» нажмите «Перепроверить конфигурацию», затем «Проверить SSH-подключение».':
+  refresh==='login'?'Проверка входа устарела. В разделе «Подготовка» нажмите «Проверить SSH-подключение».':
   data.probeState==='unconfirmed'?sshEvidenceIssue(data):data.probeState==='checking'?'Идёт проверка входа':data.probeState!=='verified'?'Вход не подтверждён':
   'Нужны действующая политика SSH и свежая проверка станции');
  async function copy(){

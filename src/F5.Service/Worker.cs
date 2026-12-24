@@ -69,6 +69,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         try{repairPending=u.Scheme=="https"&&!cfg.AllowInsecureLab&&repair.Observe();}
         catch(Exception e){log.LogWarning("SSH update marker: {Type}",e.GetType().Name);journal.Add("ssh-repair-failed");}
         Task? sshRepair=null;
+        long nextSshInspection=Environment.TickCount64+Random.Shared.Next(60_000,150_000);
         var sshRefresh=ServiceBackgroundTasks.RefreshSsh(u,cfg,log,stoppingToken,()=>Volatile.Read(ref maintenanceActive)==0);
         WebsitePolicyReport? webReport=null;DateTimeOffset webChecked=DateTimeOffset.MinValue;
         Task<StationCompatibilityObservation>? compatibilityProbe=null;StationCompatibilityObservation? compatibility=null;long nextCompatibility=0;
@@ -145,7 +146,11 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                         if((repairPending||repair.SetupCommitted())&&repair.Claim()){
                             repairPending=false;
                             Volatile.Write(ref maintenanceActive,1);
-                            sshRepair=Task.Run(async()=>{try{await repair.Run(u,cfg,journal,log,stoppingToken);}finally{Wake();}});
+                            sshRepair=Task.Run(async()=>{try{await repair.Run(u,cfg,journal,log,stoppingToken);await addressReports.SendRecheck();}finally{Wake();}});
+                        }else if(!repairPending&&Environment.TickCount64>=nextSshInspection&&automationStatus is "ready" or "on-demand"){
+                            nextSshInspection=Environment.TickCount64+Random.Shared.Next(840_000,960_000);
+                            Volatile.Write(ref maintenanceActive,1);
+                            sshRepair=Task.Run(async()=>{try{await repair.Inspect(u,cfg,Post,journal,log,stoppingToken);}finally{Wake();}});
                         }
                     }catch(Exception e){
                         repairPending=false;log.LogWarning("SSH update commit: {Type}",e.GetType().Name);journal.Add("ssh-repair-failed");

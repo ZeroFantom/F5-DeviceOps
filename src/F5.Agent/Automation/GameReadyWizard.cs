@@ -9,13 +9,13 @@ namespace F5.AgentInternal.Automation;
 internal static partial class Program {
     // Desktop Game Ready WHQL. Model selection, package verification and final
     // version verification belong to VendorUpdates. Never infer success from Close.
-    static class GameReadyWizard {
+    static partial class GameReadyWizard {
         const string Kind="update-nvidia-driver";
         internal const string Failed="nv-driver-failure", Package="nv-driver-package", Cpp="nv-driver-cpp", Reboot="nv-driver-reboot";
         internal const string Only="Только графический драйвер", Next="Далее", Later="Перезагрузить позже", Close="Закрыть";
         internal sealed class Review(string code):Exception { internal string Code=>code; }
         internal static string Detail(string code)=>code switch{
-            Reboot=>"Game Ready · для продолжения установки NVIDIA требуется перезагрузка. Она выполняется только по отдельной подтверждённой команде. После неё повторите проверку NVIDIA.",
+            Reboot=>"Game Ready · для продолжения установки NVIDIA требуется перезагрузка. F5 перезагружает ПК только по отдельной подтверждённой команде. Затем повторите проверку NVIDIA и выберите в F5 Setup «Проверить незавершённую автоматизацию».",
             Failed=>"Game Ready · установщик сообщил об ошибке. Проверьте список компонентов и совместимость драйвера на ПК.",
             Cpp=>"Game Ready · ошибка пакета 0xe06d7363. Проверьте установщик и версию на ПК.",
             Package=>"Game Ready · ошибка пакета NVIDIA. Проверьте окно установки и версию на ПК.",
@@ -31,7 +31,7 @@ internal static partial class Program {
         static string Caption(string? s)=>(s??"").Replace("&","").Trim().ToUpperInvariant();
         sealed record Item(string Name,ControlType Type,bool Enabled,bool? Selected=false,bool Consent=false);
         readonly record struct Plan(string? Action,string Status,int Index=-1,bool Installing=false);
-        static Plan Decide(Item[] items,HashSet<string> done){
+        static Plan Decide(Item[] items,HashSet<string> done,bool bundle=false){
             bool Has(params string[] labels)=>items.Any(i=>labels.Contains(Caption(i.Name)));
             int[] Find(ControlType type,params string[] labels)=>Enumerable.Range(0,items.Length)
                 .Where(n=>items[n].Type==type&&items[n].Enabled&&labels.Contains(Caption(items[n].Name))).ToArray();
@@ -55,6 +55,7 @@ internal static partial class Program {
                 !(i.Type==ControlType.Text&&Caption(i.Name) is "ЛИЦЕНЗИЯ" or "LICENSE")&&
                 InstallerConsent.Required(i.Name,null));
             if(only.Length!=0||both.Length!=0){
+                if(bundle)return Wait("проверьте выбор Game Ready и NVIDIA App и условия на ПК");
                 if(only.Length!=1||both.Length!=1||radios!=2)return Wait("проверьте выбранные компоненты на ПК");
                 if(items[only[0]].Selected==false&&items[both[0]].Selected==true&&!done.Contains(Only)&&!done.Contains(Next))
                     return new(Only,"",only[0]);
@@ -64,9 +65,9 @@ internal static partial class Program {
             var decisions=items.Where(i=>i.Type==ControlType.Button&&Caption(i.Name) is
                 "ПРИНИМАЮ. ПРОДОЛЖИТЬ" or "AGREE AND CONTINUE").ToArray();
             if(decisions is [{Enabled:false}])
-                return Wait("кнопка согласия пока недоступна. Прочитайте условия на ПК и прокрутите текст до конца. Убедитесь, что выбран только драйвер.");
+                return Wait("кнопка согласия пока недоступна. Прочитайте условия на ПК и прокрутите текст до конца.");
             if(decisions is [{Enabled:true}])return Wait("найдена доступная кнопка «Принимаю. Продолжить». Ожидается решение на ПК.");
-            if(consent)return Wait("ожидается решение по лицензии на ПК. Выберите только графический драйвер NVIDIA.");
+            if(consent)return Wait("ожидается решение по лицензии на ПК. Проверьте выбранные компоненты.");
             if(Has("ПОДГОТОВКА К УСТАНОВКЕ","PREPARING FOR INSTALL","PREPARING FOR INSTALLATION","ВЫПОЛНЯЕТСЯ УСТАНОВКА","INSTALLATION IN PROGRESS"))
                 return new(null,"Game Ready · установка выполняется. Дождитесь завершения мастера NVIDIA",Installing:true);
             if(Has("ПАРАМЕТРЫ ВЫБОРОЧНОЙ УСТАНОВКИ","CUSTOM INSTALLATION OPTIONS","ВЫПОЛНИТЬ ЧИСТУЮ УСТАНОВКУ","PERFORM A CLEAN INSTALLATION"))
@@ -113,7 +114,7 @@ internal static partial class Program {
             var legacy=control.Patterns.LegacyIAccessible.Pattern;
             return legacy.Role.TryGetValue(out var role)&&legacy.State.TryGetValue(out var state)?LegacySelection(role,state):null;
         }
-        static (Plan Plan,AutomationElement? Control) Observe(AutomationElement window,int pid,HashSet<string> done){
+        static (Plan Plan,AutomationElement? Control) Observe(AutomationElement window,int pid,HashSet<string> done,bool bundle){
             var controls=window.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(ControlType.Text)
                 .Or(cf.ByControlType(ControlType.Button)).Or(cf.ByControlType(ControlType.RadioButton))
                 .Or(cf.ByControlType(ControlType.CheckBox))));
@@ -135,7 +136,7 @@ internal static partial class Program {
                     type!=ControlType.Text&&InstallerConsent.Required(name,UiaSupport.OptionalId(control))));
                 elements.Add(control);
             }
-            var plan=Decide(items.ToArray(),done);
+            var plan=Decide(items.ToArray(),done,bundle);
             return (plan,plan.Index<0?null:elements[plan.Index]);
         }
         internal static void CheckPackage(UIA3Automation automation,HashSet<int> living){
@@ -150,13 +151,15 @@ internal static partial class Program {
             }
         }
         internal static string Advance(UIA3Automation automation,AutomationElement window,Dictionary<int,DateTime> tracked,
-            HashSet<string> done,Session session,Action beforeStep,Action<int> checkSignature){
+            HashSet<string> done,Session session,Action beforeStep,Action<int> checkSignature,string digest,bool bundle){
             const string changed="Game Ready · окно изменилось, повторная проверка";
             int pid=window.Properties.ProcessId.ValueOrDefault;
             if(!NvidiaDriver.Contains(window.Name,StringComparer.OrdinalIgnoreCase)||pid<=0)return changed;
             checkSignature(pid);
             if(!tracked.TryGetValue(pid,out var start)||!session.Same(pid,start))return changed;
-            var first=Observe(window,pid,done);
+            if(PackageHash.Equals(digest,StringComparison.OrdinalIgnoreCase)&&
+               Advance62147(automation,window,tracked,done,session,beforeStep,pid,start,bundle) is {} result)return result;
+            var first=Observe(window,pid,done,bundle);
             if(first.Plan.Installing){
                 session.Remember(pid,start);
                 done.Add(ProgressSeen);
@@ -168,7 +171,7 @@ internal static partial class Program {
                 visible.Pid!=pid||visible.Title!=window.Name||!MsaaInstallerWorker.Valid(visible))return changed;
             var fresh=automation.FromHandle(visible.Window);
             if(!automation.Compare(fresh,window))return changed;
-            var second=Observe(fresh,pid,done);
+            var second=Observe(fresh,pid,done,bundle);
             if(second.Control is not {} button||second.Plan!=first.Plan||!automation.Compare(first.Control,button)||
                 button.Properties.ProcessId.ValueOrDefault!=pid||button.IsOffscreen||!button.IsEnabled||
                 InstallerConsent.Required(button.Name,UiaSupport.OptionalId(button)))return changed;
@@ -191,6 +194,7 @@ internal static partial class Program {
             return "FlaUI: "+action;
         }
         internal static void SelfTest(){
+            Contract62147();
             Item Radio(string label,bool active)=>new(label,ControlType.RadioButton,true,active);
             Item Text(string label)=>new(label,ControlType.Text,true);
             Item Button(string label)=>new(label,ControlType.Button,true);

@@ -106,6 +106,8 @@ internal static class GuestAudio {
         }catch(OperationCanceledException){throw;}catch{return new(false,"Не удалось получить список аудиоустройств.");}
     }
     internal record MeterReading(bool Muted,int Volume,float? Peak);
+    // The meter and the guest command readback must agree at half-percent steps.
+    static int Percent(float scalar)=>(int)Math.Round(scalar*100,MidpointRounding.AwayFromZero);
     [ComImport,Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMeter { [PreserveSig]int GetPeakValue(out float peak); }
     // Read endpoint controls and meter only: no capture stream or PCM samples.
@@ -119,7 +121,7 @@ internal static class GuestAudio {
             if(!float.IsFinite(scalar)||scalar<0||scalar>1)return null;
             float? peak=null;
             if(readPeak)try{iid=typeof(IMeter).GUID;Check(device.Activate(ref iid,23,IntPtr.Zero,out var m));meter=(IMeter)m;Check(meter.GetPeakValue(out var p));if(float.IsFinite(p)&&p>=0&&p<=1)peak=p;}catch{}
-            return new(mute,(int)Math.Round(scalar*100),peak);
+            return new(mute,Percent(scalar),peak);
         }catch{return null;}finally{Release(meter);Release(volume);Release(device);Release(en);}
     }
     [StructLayout(LayoutKind.Sequential)]struct PropertyKey{public Guid Format;public uint Id;}
@@ -183,7 +185,7 @@ internal static class GuestAudio {
             var v=volume??throw new ObjectDisposedException(nameof(Endpoint));
             Check(v.GetMasterVolumeLevelScalar(out var scalar));Check(v.GetMute(out var mute));
             if(!float.IsFinite(scalar)||scalar<0||scalar>1||string.IsNullOrEmpty(id))throw new InvalidDataException("Invalid audio endpoint");
-            return new(id,(int)Math.Round(scalar*100,MidpointRounding.AwayFromZero),mute);
+            return new(id,Percent(scalar),mute);
         }
         public void Set(int percent){
             if(capture||percent is <0 or >100)throw new InvalidOperationException("Only bounded rendering volume is writable");
@@ -196,6 +198,7 @@ internal static class GuestAudio {
     }
     internal static void SelfTest(){
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest audio contract failed");}
+        Assert(Percent(0)==0&&Percent(.464f)==46&&Percent(.465f)==47&&Percent(.725f)==73&&Percent(1)==100);
         // mmdeviceapi.h, IID_IMMDeviceCollection. CI machines need no audio hardware.
         Assert(typeof(IDeviceCollection).GUID==new Guid("0bd7a1be-7a1a-44db-8397-cc5392387b5e"));
         GuestAction up=new(GuestPlanner.VolumeUp,null,""),down=new(GuestPlanner.VolumeDown,null,""),set=new(GuestPlanner.VolumeSet,"35",""),read=new(GuestPlanner.AudioCheck,null,"");

@@ -68,6 +68,28 @@ sealed partial class SetupForm {
             return running.Count>0;
         }
 
+        static bool ReviewClient(string? image,int pid,Func<bool> isClient)=>OurImage(image,pid)&&isClient();
+        public static void CheckReviewClients(){
+            // Unlike Installed(), review must also block other copies and unidentified modes.
+            var candidates=Process.GetProcessesByName("F5.Agent");
+            try{
+                foreach(var process in candidates){
+                    if(process.Id==Environment.ProcessId)continue;
+                    bool client;
+                    try{
+                        _=process.SafeHandle;
+                        if(process.HasExited)continue;
+                        client=ReviewClient(process.MainModule?.FileName,process.Id,()=>IsClient(process));
+                        if(process.HasExited)continue;
+                    }catch(InvalidOperationException) when(process.HasExited){continue;}
+                    catch(Exception e) when(e is not OutOfMemoryException){
+                        throw new IOException("Не удалось проверить режим F5.Agent. Проверьте запущенные процессы и повторите проверку.");
+                    }
+                    if(!client)throw new IOException("Завершите Worker, Studio и другие режимы обслуживания F5.Agent. Обычный агент можно оставить открытым.");
+                }
+            }finally{foreach(var process in candidates)process.Dispose();}
+        }
+
         static void CheckSessions(List<Process> clients){
             if(WorkerBusy())throw new InstallationFailure("Дождитесь завершения заданий F5 и закройте Worker.");
             var sessions=clients.Where(p=>!p.HasExited).Select(p=>p.SessionId).ToHashSet();
@@ -180,6 +202,14 @@ sealed partial class SetupForm {
                 if(!ClientCommand(prefix)||!ClientCommand(prefix+" --tray --managed")||ClientCommand(prefix+" --worker")||
                     ClientCommand(prefix+" --managed --setup")||ClientCommand(prefix+" \"--tray --managed\""))
                     throw new Exception("Agent command line mode detection");
+                bool Allowed(string? image,string? command)=>ReviewClient(image,otherPid,()=>ClientCommand(command));
+                if(!Allowed(Image,prefix)||!Allowed(Image,prefix+" --tray")||!Allowed(Image,prefix+" --managed")||
+                   !Allowed(Image,prefix+" --managed --tray")||!Allowed(Image,prefix+" --tray --managed")||
+                   Allowed(null,prefix)||Allowed(Path.Combine(Agent,"other","F5.Agent.exe"),prefix+" --tray")||
+                   Allowed(Image,null)||Allowed(Image,"")||Allowed(Image,prefix+" --unknown")||
+                   Allowed(Image,prefix+" --worker")||Allowed(Image,prefix+" --studio")||
+                   Allowed(Image,prefix+" --worker-job "+Guid.NewGuid().ToString("N"))||Allowed(Image,prefix+" --setup"))
+                    throw new Exception("Automation review must allow only verified installed clients");
             }
             Console.WriteLine("PASS: station client identity, manual and tray roles, installer and worker isolation");
         }
