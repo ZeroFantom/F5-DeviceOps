@@ -255,12 +255,36 @@ static partial class VendorUpdates {
     // substitute the executable for a missing uninstall entry in this check.
     static (Version? Registry,Version? Product) ReadStandaloneApp(){
         var path=NvidiaClientPath;
-        if(!File.Exists(path))return (AppVersion(false,registryOnly:true),null);
+        // File.Exists also returns false on access errors. Only an absent
+        // file and an absent registration may authorize a fresh install.
+        try{_ = File.GetAttributes(path);}
+        catch(Exception e) when(e is FileNotFoundException or DirectoryNotFoundException){
+            return (AppVersion(false,registryOnly:true),null);
+        }
         LauncherWorkflow.RequireOrdinaryFile(path);
         using var pin=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
         var file=pin.Length is >0 and <=1024L*1024*1024
             ?ParseAppVersion(FileVersionInfo.GetVersionInfo(path).ProductVersion):null;
+        if(file==null)throw new InvalidDataException("Версия файла NVIDIA App не подтверждена.");
         return (AppVersion(false,registryOnly:true),file);
+    }
+    static Version? StandaloneBeforeInstall(Func<(Version? Registry,Version? Product)> read){
+        (Version? Registry,Version? Product) seen;
+        try{seen=read();}
+        catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or
+            System.Security.SecurityException or System.ComponentModel.Win32Exception){
+            throw new InvalidDataException("Не удалось проверить реестр и файл NVIDIA App. Установка не запущена.");
+        }
+        if(seen.Registry!=seen.Product)
+            throw new InvalidDataException($"Версии NVIDIA App не совпадают. Реестр · {seen.Registry?.ToString()??"нет данных"}. "+
+                $"Файл приложения · {seen.Product?.ToString()??"нет данных"}. Установка не запущена.");
+        return seen.Registry;
+    }
+    static bool StandaloneUpdatedDuringDownload(Version? before,Version expected,Func<(Version? Registry,Version? Product)> read){
+        var current=StandaloneBeforeInstall(read);
+        if(current>=expected)return true;
+        if(current!=before)throw new InvalidDataException("Состояние NVIDIA App изменилось во время загрузки. Установка не запущена.");
+        return false;
     }
     static async Task<string> VerifyStandaloneApp(Version? before,Version expected,
         Func<(Version? Registry,Version? Product)> read,TimeSpan delay){
@@ -312,7 +336,7 @@ static partial class VendorUpdates {
         }else if(logi||kind=="update-nvidia-app"){
             var product=logi?"Logitech G HUB":"NVIDIA App";
             progress(product+" · проверка установленной версии и каталога производителя");
-            before=AppVersion(logi);
+            before=logi?AppVersion(true):StandaloneBeforeInstall(ReadStandaloneApp);
             VendorReleases.Release release;
             try{release=await Lookup(logi,cancel);}
             catch(Exception e) when(logi&&before!=null&&!cancel.IsCancellationRequested&&e is HttpRequestException or IOException or InvalidDataException or TaskCanceledException or RegexMatchTimeoutException){
@@ -340,7 +364,8 @@ static partial class VendorUpdates {
             if(driver!=null){
                 driver=AfterDownload(driver,await Detect());
                 if(driver==null)return "Драйвер уже обновлён во время загрузки. "+ObserveNvidiaApp(InstalledNvidiaApp).Detail;
-            }else if(AppVersion(logi)>=expected)return "Приложение уже обновлено во время загрузки.";
+            }else if(logi?AppVersion(true)>=expected:StandaloneUpdatedDuringDownload(before,expected!,ReadStandaloneApp))
+                return "Приложение уже обновлено во время загрузки.";
             using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
             progress("Проверка Authenticode и запуск подписанного установщика");
             string result;
@@ -408,6 +433,30 @@ static partial class VendorUpdates {
            KnownStandaloneApp("update-nvidia-driver",sha)||KnownStandaloneApp("update-ghub",sha))
             throw new Exception("Standalone NVIDIA App package boundary");
         var old=new Version(11,0,9,585);var expected=new Version(11,0,9,603);
+        var newer=new Version(11,0,9,604);
+        foreach(var version in new[]{null,old,expected,newer}){
+            if(StandaloneBeforeInstall(()=>(version,version))!=version||
+               StandaloneUpdatedDuringDownload(version,expected,()=>(version,version))!=(version>=expected))
+                throw new Exception("Standalone NVIDIA App initial or repeated observation");
+        }
+        if(!StandaloneUpdatedDuringDownload(old,expected,()=>(newer,newer))||
+           !StandaloneUpdatedDuringDownload(null,expected,()=>(expected,expected)))
+            throw new Exception("Standalone NVIDIA App concurrent upgrade");
+        static void Block(Action probe,string reason){
+            try{probe();}
+            catch(InvalidDataException e) when(e.Message.Contains(reason)&&!e.Message.Contains("private path")){return;}
+            throw new Exception("Unsafe standalone NVIDIA App preflight");
+        }
+        foreach(var (registry,product) in new (Version?,Version?)[]{(null,expected),(expected,null),(expected,old),
+            (old,expected),(newer,expected),(old,null),(null,old)}){
+            var detail=$"Реестр · {registry?.ToString()??"нет данных"}. Файл приложения · {product?.ToString()??"нет данных"}.";
+            Block(()=>StandaloneBeforeInstall(()=>(registry,product)),detail);
+            Block(()=>StandaloneUpdatedDuringDownload(old,expected,()=>(registry,product)),detail);
+        }
+        Block(()=>StandaloneUpdatedDuringDownload(old,expected,()=>(null,null)),"изменилось");
+        Block(()=>StandaloneUpdatedDuringDownload(null,expected,()=>(old,old)),"изменилось");
+        Block(()=>StandaloneBeforeInstall(()=>throw new UnauthorizedAccessException("private path")),"не запущена");
+        Block(()=>StandaloneBeforeInstall(()=>throw new InvalidDataException("private path")),"не запущена");
         string Verify(Version? before,Version target,Func<(Version?,Version?)> read)=>
             VerifyStandaloneApp(before,target,read,TimeSpan.Zero).GetAwaiter().GetResult();
         int reads=0;

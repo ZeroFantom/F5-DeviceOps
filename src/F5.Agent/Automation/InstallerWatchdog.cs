@@ -86,7 +86,8 @@ internal static partial class Program
                 if (child.ExitCode == 0 && !message.Finished && message.Text == UiaSupport.Code)
                     throw new UiaSupport.UnsupportedOperation();
                 if(child.ExitCode==0&&!message.Finished&&message.Text is NvidiaAppWorker.ErrorCode or NvidiaAppWorker.CppCode or NvidiaAppWorker.DecisionCode
-                    or NvidiaAppWorker.FailedCode or NvidiaAppWorker.RebootCode or NvidiaAppWorker.IoCode or NvidiaAppWorker.MissingCode)
+                    or NvidiaAppWorker.FailedCode or NvidiaAppWorker.RebootCode or NvidiaAppWorker.IoCode or NvidiaAppWorker.MissingCode
+                    or NvidiaAppWorker.IntegrityCode)
                     throw new InstallerWorkerFailure(NvidiaAppWorker.Detail(message.Text),vendor:true);
                 if(child.ExitCode==0&&!message.Finished&&message.Text is GameReadyWizard.Failed or GameReadyWizard.Package or GameReadyWizard.Cpp or GameReadyWizard.Reboot)
                     throw new InstallerWorkerFailure(GameReadyWizard.Detail(message.Text),vendor:true);
@@ -190,7 +191,10 @@ internal static partial class Program
                 if(r.Expires<DateTimeOffset.UtcNow||!DesktopReady())return 4;
                 Pulse();
                 ComponentEventSpool.Add(Root,"worker","worker-verified",id);
-                var scenario=LoadScenario(r.Kind,r.Sha256,id,out var fromCentral);
+                bool fromCentral=false;
+                // The operator approved this exact built-in screen, never an arbitrary recording.
+                var scenario=r.ConfirmNvidiaAppTerms&&NvidiaAppPayload.Known(r.Kind,r.Sha256)
+                    ?null:LoadScenario(r.Kind,r.Sha256,id,out fromCentral);
                 if(r.Kind=="update-steam"&&scenario==null)return 4;
                 Progress(scenario==null?"FlaUI: встроенный сценарий":fromCentral?"FlaUI: центральный сценарий SHA-256":"FlaUI: локально утверждённый сценарий SHA-256");
                 // Pulse is issued from the actual executor loop, not an independent heartbeat thread.

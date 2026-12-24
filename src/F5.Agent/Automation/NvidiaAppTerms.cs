@@ -43,7 +43,7 @@ internal static partial class Program {
                 if(!e.Properties.IsOffscreen.TryGetValue(out var hidden))return null;
                 if(hidden)continue;
                 if(e.Properties.ProcessId.ValueOrDefault!=pid)return null;
-                if(type==ControlType.Button&&e.Parent?.ControlType==ControlType.TitleBar)continue;
+                if(TitleButton(e))continue;
                 var name=e.Properties.Name.ValueOrDefault??"";
                 var label=Caption(name);
                 if(type==ControlType.Button){
@@ -77,7 +77,10 @@ internal static partial class Program {
             if(plan==Action603.Review)return null;
             if(plan==Action603.Wait)return "NVIDIA App · условия прокручены до конца, ожидаем доступности кнопки";
             beforeStep();
-            if(!authorized()||!NvidiaAppPayload.TermsMatch(target.Pid,start,approvedSetup))return null;
+            if(!authorized())return null;
+            try{
+                if(!NvidiaAppPayload.TermsMatch(target.Pid,start,approvedSetup))return null;
+            }catch(InvalidDataException){throw new Review(IntegrityCode);}
             var current=automation.FromHandle(target.Window);
             if(!automation.Compare(window,current)||Read603(current,target.Pid) is not {} next||
                !automation.Compare(first.Pane,next.Pane)||!automation.Compare(first.Button,next.Button)||

@@ -14,9 +14,11 @@ internal static partial class Program
     {
         const string Kind="update-nvidia-app";
         internal const string ErrorCode="nv-package-error", CppCode="nv-package-cpp", DecisionCode="nv-decision",
-            FailedCode="nv-app-failed", RebootCode="nv-app-reboot", IoCode="nv-app-io", MissingCode="nv-app-missing";
+            FailedCode="nv-app-failed", RebootCode="nv-app-reboot", IoCode="nv-app-io", MissingCode="nv-app-missing",
+            IntegrityCode="nv-app-terms-mismatch";
         internal sealed class Review(string reason):Exception { internal string Reason=>reason; }
         internal static string Detail(string reason)=>reason switch{
+            IntegrityCode=>"NVIDIA App · изменился установщик или файл условий. Автоматизация остановлена. Проверьте содержимое пакета.",
             CppCode=>"NVIDIA App · ошибка Package 0xe06d7363. Если мастер NVIDIA открыт, завершите его до закрытия Package. Затем проверьте версию на ПК.",
             MissingCode=>"NVIDIA App · ошибка 0x80070002. Проверьте журнал NVIDIA на отсутствие файлов. После выхода из обоих окон повторно распакуйте проверенный пакет.",
             ErrorCode=>"NVIDIA App · ошибка пакета. Проверьте установщик и версию на ПК. Автоматического повтора не было.",
@@ -57,6 +59,7 @@ internal static partial class Program
             label.Contains("ПЕРЕЗАГРУЗИТЕ СИСТЕМУ И ПОВТОРИТЕ ПОПЫТКУ",StringComparison.Ordinal)||
             label.Contains("A SYSTEM RESTART IS REQUIRED",StringComparison.Ordinal)||
             label.Contains("RESTART THE SYSTEM AND TRY AGAIN",StringComparison.Ordinal);
+        static bool TitleButton(AutomationElement item)=>item.ControlType==ControlType.Button&&item.Parent?.ControlType==ControlType.TitleBar;
         static Screen Inspect(AutomationElement window,int pid,bool eligible){
             var controls=window.FindAllDescendants(cf=>cf.ByProcessId(pid).And(cf.ByControlType(ControlType.Text)
                 .Or(cf.ByControlType(ControlType.Button)).Or(cf.ByControlType(ControlType.RadioButton))
@@ -65,6 +68,7 @@ internal static partial class Program
             List<string> labels=[],buttons=[];
             bool uncertain=false;
             foreach(var item in controls){
+                if(TitleButton(item))continue;
                 if(!item.Properties.IsOffscreen.TryGetValue(out var hidden)){uncertain=true;continue;}
                 if(hidden)continue;
                 if(item.ControlType==ControlType.Text)labels.Add(item.Properties.Name.ValueOrDefault??"");
@@ -186,8 +190,14 @@ internal static partial class Program
                     return;
                 }
                 if(window!=null&&target.Pid==packagePid&&presented==(packagePid,start)){
-                    var result=AdvanceTerms(automation,window,target,start,Authorized,beforeStep);
-                    if(result!=null){AwaitingDecision=!accepted;Status(result);return;}
+                    if(accepted){Status("NVIDIA App · действие уже отправлено, ожидаем перехода к установке");return;}
+                    try{
+                        var result=AdvanceTerms(automation,window,target,start,Authorized,beforeStep);
+                        if(result!=null){AwaitingDecision=!accepted;Status(result);return;}
+                    }catch(Exception e) when(UiaSupport.Unsupported(e)){
+                        Status("NVIDIA App · мастер не предоставил доступ к элементу. Проверьте окно на ПК.");
+                        return;
+                    }
                 }
                 Status("NVIDIA App · не удалось подтвердить окно, условия или прокрутку. Проверьте мастер на ПК.");
             }
@@ -221,7 +231,7 @@ internal static partial class Program
                     if(useMsaa&&!finish&&done.Count>0){TryMsaa();return;}
                     string? Choose(string name)=>Next(done,name,finish);
                     AutomationElement[] Buttons(AutomationElement w)=>w.FindAllDescendants(cf=>cf.ByProcessId(target.Pid)
-                        .And(cf.ByControlType(ControlType.Button))).Where(b=>b.Properties.IsEnabled.ValueOrDefault&&
+                        .And(cf.ByControlType(ControlType.Button))).Where(b=>!TitleButton(b)&&b.Properties.IsEnabled.ValueOrDefault&&
                             b.Properties.IsOffscreen.TryGetValue(out var hidden)&&!hidden&&
                             Choose(b.Properties.Name.ValueOrDefault??"")!=null).ToArray();
                     var candidates=Buttons(window);
