@@ -420,7 +420,11 @@ with tempfile.TemporaryDirectory() as temp:
                         assert payload['confirmInstallation'] is True and payload['confirmNvidiaBundle'] is True
                     else:
                         assert 'confirmNvidiaBundle' not in payload
-                    if payload['kind']=='update-nvidia-app': assert payload['confirmInstallation'] is True
+                    if payload['kind']=='update-nvidia-app':
+                        assert set(payload)=={'agentIds','kind','confirmInstallation','confirmNvidiaAppTerms'}
+                        assert payload['confirmInstallation'] is True and type(payload['confirmNvidiaAppTerms']) is bool
+                    else:
+                        assert 'confirmNvidiaAppTerms' not in payload
                     if payload['kind'] in ('app-open-vodka','app-open-gta6'):
                         assert set(payload)=={'agentIds','kind','confirmInstallation'} and payload['confirmInstallation'] is False
                     if payload['kind'] in ('rgb-pc','rgb-msi-board','rgb-openrgb-pc'): assert payload['color']=='#38d6ff'
@@ -1534,11 +1538,70 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
             component.click()
             page.get_by_role('option',name='NVIDIA App',exact=True).click()
-            expect(page.locator('.operations-inspector')).to_contain_text('Лицензию и передачу данных подтверждают на ПК')
+            terms=page.get_by_role('region',name='Условия NVIDIA App')
+            accept_app=terms.get_by_role('checkbox')
+            expect(accept_app).not_to_be_checked()
+            expect(terms).to_contain_text('NVIDIA получит сведения')
+            expect(terms.get_by_role('link',name='Лицензия NVIDIA App')).to_have_attribute('href','https://www.nvidia.com/en-us/software/nvidia-app/terms/')
+            expect(terms.get_by_role('link',name='Политика конфиденциальности')).to_have_attribute('href','https://www.nvidia.com/ru-ru/about-nvidia/privacy-policy/')
+            expect(accept_app).to_be_disabled()
+            expect(run_app).to_be_disabled()
+            release=page.locator('html').get_attribute('data-release')
+            prior_version=station['snapshot']['agentVersion']
+            prior_service=station['serviceVersion']
+            station['snapshot']['agentVersion']=release
+            station['serviceVersion']=release
+            fixtures['admin/agents']=[station]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(accept_app).to_be_enabled()
+            accept_app.check()
+            component.click()
+            page.get_by_role('option',name='Драйвер NVIDIA',exact=True).click()
+            component.click()
+            page.get_by_role('option',name='NVIDIA App',exact=True).click()
+            expect(accept_app).not_to_be_checked()
+            accept_app.check()
+            page.locator('.compact-station-picker summary').click()
+            app_station=page.locator('.compact-station-picker').get_by_role('checkbox',name=re.compile('LAB-01'))
+            app_station.uncheck()
+            expect(accept_app).to_be_disabled()
+            app_station.check()
+            page.locator('.compact-station-picker summary').click()
+            expect(accept_app).not_to_be_checked()
+            accept_app.check()
+            page.evaluate('window.reviewAction=true')
+            run_app.click()
+            expect(approval).to_contain_text('принимаете условия лицензии NVIDIA App')
+            approval.get_by_role('button',name='Отмена',exact=True).click()
+            expect(accept_app).not_to_be_checked()
+            assert len(commands)==before_driver+1
+            # Becoming ineligible while the confirmation is open invalidates this request.
+            accept_app.check()
+            run_app.click()
+            expect(approval).to_contain_text('принимаете условия лицензии NVIDIA App')
+            fixtures['admin/agents']=[{**station,'serviceVersion':'1.1.2'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(accept_app).to_be_disabled()
+            approval.get_by_role('button',name='Подтвердить',exact=True).click()
+            expect(page.get_by_text('Состояние ПК изменилось. Проверьте выбор и повторите подтверждение.',exact=True)).to_be_visible()
+            assert len(commands)==before_driver+1
+            fixtures['admin/agents']=[station]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(accept_app).to_be_enabled()
+            expect(accept_app).not_to_be_checked()
+            accept_app.check()
             with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
-                review_action(run_app.click,'LAB-01','Обновление NVIDIA App')
-            assert len(commands)==before_driver+2 and commands[-1]['kind']=='update-nvidia-app'
+                review_action(run_app.click,'LAB-01','NVIDIA App 11.0.9.603','передачу данных NVIDIA','только для этой установки')
+            assert commands[-1]['confirmNvidiaAppTerms'] is True
+            expect(accept_app).to_be_enabled()
+            expect(accept_app).not_to_be_checked()
+            with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                review_action(run_app.click,'LAB-01','Обновление NVIDIA App','решение по лицензии и передаче данных принимают на ПК')
+            assert len(commands)==before_driver+3 and commands[-1]['kind']=='update-nvidia-app'
+            assert commands[-1]['confirmNvidiaAppTerms'] is False
             page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
+            station['snapshot']['agentVersion']=prior_version
+            station['serviceVersion']=prior_service
             station['jobs']=prior_jobs
             station['automationStatus']='missing'
             # The policy editor snapshots selected stations. LAB-04 is outside the mapped zone.

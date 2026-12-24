@@ -140,7 +140,7 @@ static partial class VendorUpdates {
         if(!match.Success||!Version.TryParse(match.Value,out var version))return null;
         return new(version.Major,version.Minor,version.Build,Math.Max(0,version.Revision));
     }
-    static Version? AppVersion(bool logi){
+    static Version? AppVersion(bool logi,bool registryOnly=false){
         var names=logi?new[]{"Logitech G HUB","LGHUB","Logitech GHub","Logitech G Hub Software"}:new[]{"NVIDIA App"};
         var found=new HashSet<Version>();
         bool detected=false;
@@ -153,10 +153,11 @@ static partial class VendorUpdates {
                 if(entry?.GetValue("DisplayName") is not string name||!names.Any(n=>SoftwareStatus.MatchesRegistryName(name,n)))continue;
                 detected=true;
                 if(ParseAppVersion(entry.GetValue("DisplayVersion") as string) is {} version)found.Add(version);
+                else if(registryOnly)throw new InvalidDataException("Версия в реестре не подтверждена.");
             }
         }
         // Some installations omit DisplayVersion. Only use the product executable, never an installer or helper.
-        if(found.Count==0){
+        if(!registryOnly&&found.Count==0){
             foreach(var folder in new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86}){
                 string root=Environment.GetFolderPath(folder);if(string.IsNullOrEmpty(root))continue;
                 var file=logi?Path.Combine(root,"LGHUB","lghub.exe"):Path.Combine(root,"NVIDIA Corporation","NVIDIA App","CEF","NVIDIA app.exe");
@@ -246,6 +247,37 @@ static partial class VendorUpdates {
         }
         return $"Windows · не удалось подтвердить версию на той же видеокарте. Ожидалась {Display(driver.Latest)}.";
     }
+    static readonly Version StandaloneApp603=new(11,0,9,603);
+    static bool KnownStandaloneApp(string kind,string sha)=>kind=="update-nvidia-app"&&
+        InstallerProtocol.NvidiaApp1109603.Equals(sha,StringComparison.OrdinalIgnoreCase);
+
+    // The signed client and HKLM are independent evidence. Never let AppVersion
+    // substitute the executable for a missing uninstall entry in this check.
+    static (Version? Registry,Version? Product) ReadStandaloneApp(){
+        var path=NvidiaClientPath;
+        if(!File.Exists(path))return (AppVersion(false,registryOnly:true),null);
+        LauncherWorkflow.RequireOrdinaryFile(path);
+        using var pin=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        var file=pin.Length is >0 and <=1024L*1024*1024
+            ?ParseAppVersion(FileVersionInfo.GetVersionInfo(path).ProductVersion):null;
+        return (AppVersion(false,registryOnly:true),file);
+    }
+    static async Task<string> VerifyStandaloneApp(Version? before,Version expected,
+        Func<(Version? Registry,Version? Product)> read,TimeSpan delay){
+        if(expected!=StandaloneApp603||before>=expected)
+            throw new InvalidDataException("Версия пакета NVIDIA App не соответствует ожидаемому обновлению.");
+        (Version? Registry,Version? Product) seen=default;
+        for(int i=0;i<20;i++){
+            if(i!=0)await Task.Delay(delay);
+            try{seen=read();}
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException or System.ComponentModel.Win32Exception){
+                seen=default;
+            }
+            if(seen.Registry==expected&&seen.Product==expected)
+                return $"NVIDIA App · {before?.ToString()??"не установлена"} → {expected}. Версия подтверждена в реестре и файле приложения.";
+        }
+        throw new IOException($"Не подтверждена NVIDIA App {expected}. Реестр · {seen.Registry?.ToString()??"нет данных"}. Файл приложения · {seen.Product?.ToString()??"нет данных"}.");
+    }
     static async Task<string> VerifyApp(bool logi,Version? before,Version expected){
         Version? after=null;
         for(int i=0;i<20;i++){
@@ -259,6 +291,8 @@ static partial class VendorUpdates {
     internal static async Task<string> Run(Job job,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware,CancellationToken cancel){
         cancel.ThrowIfCancellationRequested();
         var kind=job.Kind;var jobId=job.Id;
+        if(job.ConfirmNvidiaAppTerms&&(job.State!="delivered"||job.CancelRequested||!MaintenanceJobs.AuthorizedNvidiaAppTerms(job)))
+            throw new InvalidDataException("Подтверждение условий NVIDIA App не соответствует заданию администратора.");
         if(!Guid.TryParseExact(jobId,"N",out _))throw new InvalidDataException("Некорректный номер задания.");
         if(RuntimeInformation.OSArchitecture!=Architecture.X64||!OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))throw new PlatformNotSupportedException("Поддерживаются Windows 10/11 x64");
         if(job.MouseAfterGHub!=null)
@@ -310,7 +344,8 @@ static partial class VendorUpdates {
             using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
             progress("Проверка Authenticode и запуск подписанного установщика");
             string result;
-            try{result=await InteractiveInstall.Run(kind,jobId,sha,progress,cancel:cancel,confirmNvidiaBundle:job.ConfirmNvidiaBundle);}
+            try{result=await InteractiveInstall.Run(kind,jobId,sha,progress,cancel:cancel,confirmNvidiaBundle:job.ConfirmNvidiaBundle,
+                confirmNvidiaAppTerms:job.ConfirmNvidiaAppTerms);}
             catch(Exception error) when(driver!=null&&error is (IOException or TimeoutException)&&InteractiveInstall.HasPending(jobId)){
                 progress("Мастер не подтвердил завершение. Проверяем видеокарту в Windows");
                 var observed=await DriverAfterInterruption(driver,Detect,TimeSpan.FromSeconds(3));
@@ -325,6 +360,8 @@ static partial class VendorUpdates {
             try{
                 var check=driver!=null
                     ?await VerifyDriverPackage(driver,sha,job.ConfirmNvidiaBundle,VerifyDriver,InstalledNvidiaApp,TimeSpan.FromSeconds(3))
+                    :KnownStandaloneApp(kind,sha)
+                    ?await VerifyStandaloneApp(before,expected!,ReadStandaloneApp,TimeSpan.FromSeconds(3))
                     :await VerifyApp(logi,before,expected!);
                 return check+" "+result+" SHA-256: "+sha;
             }catch(Exception e) when(e is not OutOfMemoryException){
@@ -364,7 +401,37 @@ static partial class VendorUpdates {
         }catch(IOException e) when(e.Message.Contains("driver failed")&&e.Message.Contains("11.0.9.603")){}
         Console.WriteLine("PASS: Game Ready bundle, incomplete App, independent driver and App verification");
     }
+    static void StandaloneAppSelfTest(){
+        const string app="update-nvidia-app";
+        var sha=InstallerProtocol.NvidiaApp1109603;
+        if(!KnownStandaloneApp(app,sha.ToLowerInvariant())||KnownStandaloneApp(app,new string('0',64))||
+           KnownStandaloneApp("update-nvidia-driver",sha)||KnownStandaloneApp("update-ghub",sha))
+            throw new Exception("Standalone NVIDIA App package boundary");
+        var old=new Version(11,0,9,585);var expected=new Version(11,0,9,603);
+        string Verify(Version? before,Version target,Func<(Version?,Version?)> read)=>
+            VerifyStandaloneApp(before,target,read,TimeSpan.Zero).GetAwaiter().GetResult();
+        int reads=0;
+        var upgraded=Verify(old,expected,()=>++reads switch{
+            1=>throw new IOException("busy"),2=>(expected,old),3=>(null,expected),_=>(expected,expected)});
+        if(reads!=4||!upgraded.Contains("11.0.9.585 → 11.0.9.603")||
+            !Verify(null,expected,()=>(expected,expected)).Contains("11.0.9.603"))
+            throw new Exception("Standalone NVIDIA App registration delay");
+        void Reject(Version? before,Version target,Version? registry,Version? product){
+            try{Verify(before,target,()=>(registry,product));}
+            catch(Exception e)when(e is IOException or InvalidDataException){return;}
+            throw new Exception("Unconfirmed standalone NVIDIA App accepted");
+        }
+        Reject(old,expected,null,expected);
+        Reject(old,expected,expected,null);
+        Reject(old,expected,old,expected);
+        Reject(old,expected,expected,old);
+        Reject(expected,expected,expected,expected);
+        Reject(null,old,old,old);
+        Reject(old,expected,new(11,0,9,604),new(11,0,9,604));
+        Console.WriteLine("PASS: standalone NVIDIA App archive, separate registry and client versions");
+    }
     internal static void SelfTest(){
+        StandaloneAppSelfTest();
         CatalogNetworkSelfTest().GetAwaiter().GetResult();
         GHubSelfTest();
         MouseHubSelfTest().GetAwaiter().GetResult();

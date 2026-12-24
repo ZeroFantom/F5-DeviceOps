@@ -35,7 +35,7 @@ import {PowerPanel,restartIssue,restartModes,restartWarning} from './PowerPanel'
 import {ClubCompatibilityPanel} from './ClubCompatibilityPanel';
 import {StationOverview,StationFeatures,stationFromHash} from './StationWorkspace';
 import {CommandPicker,CommandColorPicker,commandDescription} from './CommandPicker';
-import {useState,useRef,useEffect} from 'react';
+import {useState,useRef,useEffect,useLayoutEffect} from 'react';
 import {BrowserSection,BrowserNavigation} from './BrowserSection';
 
 import {GroupsPanel} from './GroupsPanel';
@@ -100,6 +100,22 @@ const servicing=new Set(['fix-windows-chkdsk-read','fix-windows-sfc-verify','fix
 const preparationNotice='Проверка подготовки назначена. Результат появится в карточке ПК на вкладке «История команд».';
 const networkFix=new Set(['fix-apex-network','fix-apex-network-restart','fix-apex-warp']);
 const vendorUpdates=new Set(['update-ghub','update-nvidia-app','update-nvidia-driver']);
+const appData='NVIDIA получит сведения о конфигурации ПК, установленных играх и приложениях, настройках, производительности, регионе и использовании NVIDIA App.';
+const appManual='Без разрешения в панели решение по лицензии и передаче данных принимают на ПК.';
+function NvidiaAppTerms({name,checked,change}:{name?:string;checked:boolean;change:(value:boolean)=>void}){
+ return <section className="nvidia-app-terms" aria-label="Условия NVIDIA App">
+  <strong>NVIDIA App 11.0.9.603 · без драйвера</strong>
+  <span>{appData}</span>
+  <div>
+   <a href="https://www.nvidia.com/en-us/software/nvidia-app/terms/" target="_blank" rel="noopener noreferrer">Лицензия NVIDIA App</a>
+   <a href="https://www.nvidia.com/ru-ru/about-nvidia/privacy-policy/" target="_blank" rel="noopener noreferrer">Политика конфиденциальности</a>
+  </div>
+  <label><input type="checkbox" autoComplete="off" checked={checked} disabled={!name} onChange={e=>change(e.target.checked)}/>
+   <span>Принимаю условия лицензии и разрешаю передачу данных NVIDIA для этой установки{name?' на '+name:''}.</span>
+  </label>
+  <small>{checked?'Worker подтвердит согласие в проверенном установщике один раз. Другие версии и условия подтвердите на ПК.':appManual}</small>
+ </section>;
+}
 const nvidiaBundleScope='Если драйвер актуален, установка не запускается. При наличии актуальной NVIDIA App F5 проверит «Драйверы» и попробует обновить указанную версию Game Ready через приложение. После начала обновления второй установщик не запускается. Для проверенного пакета Game Ready 621.47 Worker выберет драйвер и NVIDIA App, прокрутит соглашение и примет условия. Другие версии и новые условия подтвердите на ПК. При первом запуске F5 выберет Game Ready, отключит автооптимизацию игр и пропустит вход. Старый Worker может запросить подтверждение на ПК.';
 async function approveCommand(kind:string,message:string,windowsMouse=false):Promise<{confirmNvidiaBundle?:true;confirmGHubBeforeMouse?:true}|null>{
  if(kind==='rgb-mouse'&&windowsMouse)return await askConfirm(message+'\n\n'+mouseApproval+'\n\n'+mouseHelp)?{confirmGHubBeforeMouse:true}:null;
@@ -280,7 +296,8 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const processClose=kind==='process-close';
  const usbReconnect=usbKinds.has(kind);
  const usbRisk=kind==='usb-reconnect-headset'?'Звук и микрофон временно отключатся. Windows может изменить громкость и устройство по умолчанию. Проверьте их после подключения.':'Ввод с переподключаемого устройства может ненадолго прерваться.';
- const targets=rows.filter(p=>ids.includes(p.id)),single=processClose||kind==='fix-faceit-ac'||usbReconnect||kind==='rgb-setup-ghub'||kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
+ const nvidiaApp=kind==='update-nvidia-app';
+ const targets=rows.filter(p=>ids.includes(p.id)),single=processClose||kind==='fix-faceit-ac'||usbReconnect||nvidiaApp||kind==='rgb-setup-ghub'||kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
  const linuxOnly=targets.length>0&&targets.every(p=>linuxMode(p));
  const zapretCheck=kind==='fix-apex-network'||kind==='fix-apex-network-restart';
  const olderZapret=zapretCheck?targets.filter(p=>{
@@ -357,6 +374,12 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   const unsupported=linuxIssue(p,kind);
   if(unsupported)return unsupported;
   if(serviceCommand&&!p.serviceOnline)return 'Служба не в сети';
+  if(nvidiaApp){
+   const release=document.documentElement.dataset.release;
+   if(!p.online)return 'Агент не в сети';
+   if(!release||p.serviceVersion!==release||p.snapshot?.agentVersion!==release)
+    return 'Обновите агент и службу Windows до версии панели'+(release?' '+release:'');
+  }
   if(usbReconnect&&(!p.serviceVersion||p.serviceVersion!==document.documentElement.dataset.release))return 'Обновите службу Windows до версии '+document.documentElement.dataset.release;
   if((!serviceCommand||desktopApp)&&!p.online)return 'Агент не в сети';
   if(kind.startsWith('chrome-check')){
@@ -435,6 +458,15 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const hiddenCount=targets.filter(p=>!visible.some(row=>row.id===p.id)).length;
  const counts={full:rows.filter(p=>connection(p)==='full').length,service:rows.filter(p=>connection(p)==='service').length,agent:rows.filter(p=>connection(p)==='agent').length,offline:rows.filter(p=>connection(p)==='offline').length};
  const fresh=!fleet.error&&fleet.data!=null;
+ const appTarget=nvidiaApp&&view==='commands'&&!notice&&fresh&&allReady&&ids.length===1?ids[0]:null;
+ const [termsFor,setTermsFor]=useState<string|null>(null);
+ const appScope=useRef(0);
+ // Lose the choice when leaving the action, even if we return to the same PC.
+ // Invalidate an open dialog if the station disappears or loses readiness.
+ useLayoutEffect(()=>{
+  setTermsFor(null);
+  return ()=>{appScope.current++;};
+ },[appTarget,props.session]);
  const hiddenFilters=Number(!!search)+Number(!!groupId)+Number(sort!=='name'&&sort!=='custom')+networkFilter.length+Number(filter!=='all');
  const clearFilters=()=>{setFilter('all');setSearch('');setGroupId('');setSort('name');setNetworkFilter([]);};
  const summaries=[{key:'all',label:'Все станции',value:rows.length},{key:'full',label:'В сети',value:counts.full},{key:'agent-offline',label:'Только Service',value:counts.service},{key:'agent-only',label:'Только Agent',value:counts.agent},{key:'offline',label:'Офлайн',value:counts.offline},{key:'busy',label:'Задания',value:rows.filter(active).length},...(disconnected.length||filter==='disconnected'?[{key:'disconnected',label:'Отключения',value:disconnected.length}]:[])];
@@ -461,9 +493,18 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if((urgent||silent)&&(!kind.startsWith('restart-')||ids.length!==1))return;
   const reason=urgent||silent?(await askText('Причина срочной перезагрузки (до 200 символов). Не включайте личные данные гостя.',200))?.trim():null;
   if((urgent||silent)&&(!reason||reason.length>200))return;
-  const approval=await approveCommand(kind,'Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(kind.startsWith('restart-')?'\n'+restartWarning(restartMode):needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special,targets.some(p=>!linuxMode(p)));
+  if(nvidiaApp&&!appTarget)return;
+  const review=appScope.current,confirmNvidiaAppTerms=!!appTarget&&termsFor===appTarget;
+  const appMessage=!nvidiaApp?'':confirmNvidiaAppTerms?
+   '\n\nВы принимаете условия лицензии NVIDIA App 11.0.9.603 и разрешаете передачу данных NVIDIA. '+appData+' Worker подтвердит согласие только для этой установки на '+targets[0].name+'.':
+   '\n\n'+appManual;
+  if(nvidiaApp)setTermsFor(null);
+  const approval=await approveCommand(kind,'Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(kind.startsWith('restart-')?'\n'+restartWarning(restartMode):needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special+appMessage,targets.some(p=>!linuxMode(p)));
   if(!approval)return;
-  await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind,...approval,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:!!approval.confirmGHubBeforeMouse||kind==='fix-faceit-ac'||kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind)||kind.startsWith('network-stop-'),confirmServicing:usbReconnect||servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
+  if(nvidiaApp&&review!==appScope.current){m.setError('Состояние ПК изменилось. Проверьте выбор и повторите подтверждение.');return;}
+  await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,
+   nvidiaApp?{agentIds:ids,kind,confirmInstallation:true,confirmNvidiaAppTerms}:
+   {agentIds:ids,kind,...approval,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:!!approval.confirmGHubBeforeMouse||kind==='fix-faceit-ac'||kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind)||kind.startsWith('network-stop-'),confirmServicing:usbReconnect||servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
    if(!Array.isArray(r)||r.length!==ids.length||new Set(r.map(x=>x?.id)).size!==ids.length||
       r.some(x=>!x||!ids.includes(x.id)||typeof x.status!=='string'))
     throw new Error('Ответ неполный. Проверьте историю заданий перед повтором.');
@@ -573,7 +614,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
     if(command==='commands'){chooseKind('inventory');setNotice(null);}
     openView(command);
   }}/>}
- {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel">{!simple&&<div className="section-heading"><h2>Команды для выбранных ПК</h2></div>}<details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length?ids.length+' выбрано':'Выберите станции'}</small></summary><StationPicker max={!notice&&(processClose||usbReconnect)?1:100} stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy}
+ {view==='commands'&&<div className="settings-stack"><section className="panel settings-form operations-panel">{!simple&&<div className="section-heading"><h2>Команды для выбранных ПК</h2></div>}<details className="compact-station-picker"><summary><span>Выбор ПК</span><small>{ids.length?ids.length+' выбрано':'Выберите станции'}</small></summary><StationPicker max={!notice&&(processClose||usbReconnect||nvidiaApp)?1:100} stations={rows} selected={ids} onChange={setSelected} disabled={!fresh||m.busy}
   available={p=>notice?p.online&&!linuxIssue(p,notice):!channelIssue(p)} busyState={notice?undefined:commandState}
   blockedReason={p=>notice?linuxIssue(p,notice)||'Агент не в сети':'Команда · '+channelIssue(p)}/></details>
  <StationNotices value={notice} change={next=>{m.setError('');m.setNotice('');setNotice(next);}} session={props.session}
@@ -592,7 +633,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   onChange={value=>chooseKind((value==='club'?'update-launcher-':'app-refresh-')+launcherSelection)}/>}
 {kind==='update-ghub'&&<small>Для установленного G HUB агент откроет окно, проверит обновления и нажмёт «Загрузить» и «Установить сейчас», если они доступны.</small>}
 {kind==='update-nvidia-driver'&&<small>GeForce Game Ready WHQL · первичная установка или обновление без автоматической перезагрузки. {nvidiaBundleScope} Перед отправкой подтвердите лицензию и передачу данных NVIDIA.</small>}
-{kind==='update-nvidia-app'&&<small>Эта команда устанавливает NVIDIA App отдельно от драйвера. Лицензию и передачу данных подтверждают на ПК. При ошибке пакета установка не повторяется.</small>}
+{nvidiaApp&&<NvidiaAppTerms name={appTarget&&!m.busy?targets[0].name:undefined} checked={!!appTarget&&termsFor===appTarget} change={checked=>setTermsFor(checked?appTarget:null)}/>}
 {kind==='app-open-gta6'&&<small>При первом запуске F5 подготовит шейдеры на этом ПК. Подготовка может занять до 60 минут. При ошибке игра не запустится.</small>}
 {needsWorker&&targets.length===1&&<WorkerStatus pc={targets[0]}/>}
 {privacy&&<div className="browser-exceptions">

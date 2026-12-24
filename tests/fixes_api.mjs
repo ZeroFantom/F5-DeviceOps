@@ -336,6 +336,60 @@ try{
  console.log('PASS: SignalRGB and selected OpenRGB command, unique target and PIN gate');
  await call('admin/jobs/batch','POST',key,batch('fix-apex-network'),400);
  const enqueue=async(kind,extra={})=>(await call('admin/jobs/batch','POST',key,batch(kind,extra)))[0];
+ {
+  // Synthetic heartbeats only. No installer runs, and a retry must not inherit an earlier decision.
+  const app='update-nvidia-app', approved={confirmInstallation:true,confirmNvidiaAppTerms:true};
+  const request=batch(app,approved), current=rgbHeartbeat.snapshot.agentVersion;
+  const appService=(version=current)=>call(s+'/heartbeat','POST',pc.serviceToken,{version,automationStatus:'ready',automationReady:true});
+  const appAgent=(agentVersion=current)=>call(a+'/heartbeat','POST',pc.token,{
+    ...peripheralBeat,snapshot:{...peripheralBeat.snapshot,agentVersion}
+  });
+  const saved=async id=>(await call('admin/agents')).find(x=>x.id===pc.id).jobs.find(j=>j.id===id);
+  for(const token of [pc.token,pc.serviceToken])await call('admin/jobs/batch','POST',token,request,401);
+  const foreign=await fetch(base+'/api/v1/admin/jobs/batch',{method:'POST',headers:{
+    Authorization:'Bearer '+key,'Content-Type':'application/json',Origin:'https://other.invalid'
+  },body:JSON.stringify(request)});
+  assert.equal(foreign.status,401);
+  for(const extra of [
+    {confirmInstallation:false},{confirmInstallation:undefined},{agentIds:[pc.id,pc.id]},
+    {kind:'update-nvidia-driver'},{kind:'update-nvidia-check'},{kind:'update-ghub'},
+    {confirmNvidiaBundle:true},{confirmGHubBeforeMouse:true},{confirmRestart:true},{confirmNetwork:true},
+    {confirmServicing:true},{urgentRestart:true},{silentRestart:true},{restartReason:'fixture'},
+    {color:'#112233'},{browserChanges:[{key:'chrome',state:'forced'}]},{unrecognized:true}
+  ])await call('admin/jobs/batch','POST',key,{...request,...extra},400);
+  await appAgent('1.1.36');await appService();
+  assert.equal((await enqueue(app,approved)).status,'old-agent');
+  await appAgent();await appService('1.1.36');
+  assert.equal((await enqueue(app,approved)).status,'old-service');
+  await appService();
+  const stale=await enqueue(app,approved);
+  assert.equal(stale.status,'queued');
+  await appAgent('1.1.36');
+  assert.equal((await appService()).job,null);
+  assert.equal((await saved(stale.jobId)).state,'declined');
+  await appAgent();
+  for(const [kind,options] of [[app,approved],[app,{confirmInstallation:true}],
+      [app,{confirmInstallation:true,confirmNvidiaAppTerms:false}],
+      ['update-nvidia-driver',{confirmInstallation:true,confirmNvidiaBundle:true}]]){
+    const entry=await enqueue(kind,options);
+    assert.equal(entry.status,'queued');
+    assert.equal((await appAgent()).job,null);
+    const {job}=await appService();
+    assert.equal(job.id,entry.jobId);
+    assert.equal(job.kind,kind);
+    assert.equal(job.confirmNvidiaBundle??false,!!options.confirmNvidiaBundle);
+    if(options.confirmNvidiaAppTerms){
+      assert.equal(job.confirmNvidiaAppTerms,true);
+      assert.equal(job.origin,'admin-api');
+      assert.equal(job.actor,'server-key');
+    }else assert(!Object.hasOwn(job,'confirmNvidiaAppTerms'));
+    await call(s+'/jobs/'+job.id+'/result','POST',pc.serviceToken,{state:'failed',summary:'Fixture only. No installer.'});
+    const completed=await saved(job.id);
+    assert.equal(completed.state,'failed');
+    assert.equal(completed.confirmNvidiaAppTerms,job.confirmNvidiaAppTerms);
+  }
+  console.log('PASS: separate NVIDIA App terms, admin origin, current clients and no consent reuse');
+ }
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9'});
  assert.equal((await enqueue('fix-apex-network',{confirmNetwork:true})).status,'old-service');
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true});

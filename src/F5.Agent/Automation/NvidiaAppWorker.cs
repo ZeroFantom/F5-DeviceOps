@@ -10,7 +10,7 @@ internal static partial class Program
 {
     // Only the built-in NVIDIA App profile has a second backend. A failed Invoke
     // is never retried: the first backend may already have completed the action.
-    sealed class NvidiaAppWorker
+    sealed partial class NvidiaAppWorker(string? approvedSetup=null)
     {
         const string Kind="update-nvidia-app";
         internal const string ErrorCode="nv-package-error", CppCode="nv-package-cpp", DecisionCode="nv-decision",
@@ -126,7 +126,9 @@ internal static partial class Program
             int packagePid,Func<int,bool> verifiedSetup,HashSet<string> done,Action<string> progress,Action beforeStep){
             void Status(string text){if(lastStatus!=text){progress(text);lastStatus=text;}}
             bool Trusted(int pid)=>pid==packagePid||verifiedSetup(pid);
-            var visible=MsaaInstallerWorker.Visible(living);
+            List<MsaaInstallerWorker.Target> Windows(HashSet<int> ids)=>MsaaInstallerWorker.Visible(ids)
+                .Where(w=>approvedSetup==null||!GameReadyWizard.IsHiddenHelper(automation,w,packagePid)).ToList();
+            var visible=Windows(living);
             foreach(var dialog in visible){
                 if(!PackageError(dialog.Title)||!Trusted(dialog.Pid))continue;
                 if(dialog.Pid!=packagePid)throw new Review(PackageCode(automation,dialog));
@@ -171,15 +173,23 @@ internal static partial class Program
             bool Authorized(){
                 if(!DesktopReady())return false;
                 var current=ProcessTree.Update(tracked);
-                return current.Contains(target.Pid)&&MsaaInstallerWorker.Visible(current) is [var only]&&
+                return current.Contains(target.Pid)&&Windows(current) is [var only]&&
                     only==target&&MsaaInstallerWorker.Valid(target)&&Trusted(target.Pid);
             }
-            void Consent(){
+            void Consent(AutomationElement? window=null){
                 waitingSince=null;
                 AwaitingDecision=true;
                 // Evidence of a displayed decision, never of acceptance.
                 if(tracked.TryGetValue(target.Pid,out var start))presented=(target.Pid,start);
-                Status("NVIDIA App · ожидается решение на ПК о лицензии и передаче данных. Автоматическое принятие отключено.");
+                if(approvedSetup==null){
+                    Status("NVIDIA App · ожидается решение на ПК о лицензии и передаче данных. Автоматическое принятие отключено.");
+                    return;
+                }
+                if(window!=null&&target.Pid==packagePid&&presented==(packagePid,start)){
+                    var result=AdvanceTerms(automation,window,target,start,Authorized,beforeStep);
+                    if(result!=null){AwaitingDecision=!accepted;Status(result);return;}
+                }
+                Status("NVIDIA App · не удалось подтвердить окно, условия или прокрутку. Проверьте мастер на ПК.");
             }
             string? Select(string name)=>Next(done,name);
             void Commit(string backend,string action,bool verifiedFinish=false){
@@ -203,9 +213,8 @@ internal static partial class Program
                 try{
                     var window=automation.FromHandle(target.Window);
                     if(window.Properties.ProcessId.ValueOrDefault!=target.Pid||window.Name!=target.Title)return;
-                    if(ManualDecision([window],living)){Consent();return;}
                     var screen=Inspect(window,target.Pid,eligible);
-                    if(screen==Screen.Consent){Consent();return;}
+                    if(screen==Screen.Consent||ManualDecision([window],living)){Consent(window);return;}
                     if(screen==Screen.Review){Status("NVIDIA App · проверьте результат установки и дополнительные действия на ПК");return;}
                     bool finish=screen==Screen.Finish;
                     // MSAA may recognize consent, but cannot attest a successful final page.
@@ -250,6 +259,7 @@ internal static partial class Program
         }
 
         internal static void SelfTest(){
+            TermsSelfTest();
             if(!Detail(RebootCode).Contains("Проверить незавершённую автоматизацию"))
                 throw new InvalidOperationException("Missing NVIDIA App restart recovery guidance");
             if(!PackageError("Package: ошибка")||!PackageError("Package: Error")||PackageError("Package")||

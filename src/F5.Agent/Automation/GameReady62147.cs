@@ -14,11 +14,11 @@ internal static partial class Program {
         const string SetupHash="4049326349CB220F9E3C261D6437B0CE928AC96ABF1999458E271BC006E78E0C";
         const string Express="Экспресс",Both="Драйвер и NVIDIA App",Scrolled="Прокрутка условий до конца",
             Accepted="Условия комплекта подтверждены в панели";
-        const string ConsentDigest="CAD1E61B70B74B52304696B86CF1E943B1715A10780E2B97BD3CA27231A93D59";
+        internal const string ConsentDigest="CAD1E61B70B74B52304696B86CF1E943B1715A10780E2B97BD3CA27231A93D59";
         const string LicenseLink="лицензионного соглашения с конечным пользователем";
         const string PrivacyLink="политики конфиденциальности NVIDIA";
         sealed record Control(string Id,ControlType Type,string Label,bool Enabled,double? Scroll=null);
-        static string TextDigest(string text)=>Convert.ToHexString(SHA256.HashData(
+        internal static string TextDigest(string text)=>Convert.ToHexString(SHA256.HashData(
             Encoding.UTF8.GetBytes(Regex.Replace(text.Trim(),@"\s+"," "))));
         static bool KnownTerms(int pid){
             using var p=Process.GetProcessById(pid);
@@ -145,7 +145,7 @@ internal static partial class Program {
             Console.WriteLine("PASS: 621.47 RU bundle, terms identity, scroll readback, express and completion");
         }
         // NVI2 creates an empty, zero-area Trident helper with WS_VISIBLE set.
-        static bool IsHiddenHelper(UIA3Automation automation,MsaaInstallerWorker.Target target,int pid){
+        internal static bool IsHiddenHelper(UIA3Automation automation,MsaaInstallerWorker.Target target,int pid){
             if(target.Pid!=pid||target.Title!="")return false;
             var pane=automation.FromHandle(target.Window);
             return pane.ClassName=="Internet Explorer_Hidden"&&pane.ControlType==ControlType.Pane&&

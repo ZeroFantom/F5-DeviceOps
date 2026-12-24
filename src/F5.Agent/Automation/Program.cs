@@ -12,7 +12,7 @@ namespace F5.AgentInternal.Automation;
 internal static partial class Program {
     static bool IsActionProgress(string text){
         if(text is "FlaUI: Драйвер и NVIDIA App" or "FlaUI: Экспресс" or "FlaUI: Прокрутка условий до конца"
-            or "FlaUI: Условия комплекта подтверждены в панели")return true;
+            or "FlaUI: Условия комплекта подтверждены в панели" or NvidiaAppWorker.Scrolled or NvidiaAppWorker.Accepted)return true;
         if(text.StartsWith("FlaUI: шаг ",StringComparison.Ordinal)||text is "FlaUI: Распаковка" or "FlaUI: Только графический драйвер" or "FlaUI: Перезагрузить позже"
            or "FlaUI: Снять создание ярлыка NVIDIA App" or "FlaUI: Снять запуск NVIDIA App")return true;
         return new[]{"update-nvidia-app","update-nvidia-driver","update-ghub"}.SelectMany(Steps)
@@ -231,16 +231,18 @@ internal static partial class Program {
         return false;
     }
     const string ConsentMessage="FlaUI: ожидание решения по лицензии. Ознакомьтесь с условиями в окне установщика на ПК.";
-    static bool RunInstaller(string file,string kind,Action<string> progress,Action pulse,Action beforeStep,string digest,bool bundle){
+    static bool RunInstaller(string file,string kind,Action<string> progress,Action pulse,Action beforeStep,string digest,bool bundle,bool appTerms){
         pulse();
         using var automation=new UIA3Automation();
         _=automation.GetDesktop();
         if(!DesktopReady())throw new InvalidOperationException("Сеанс Windows заблокирован.");
         beforeStep();
+        bool prepared=NvidiaAppPayload.Prepared(kind,digest,file);
+        bool alreadyInstalled=prepared&&NvidiaAppPayload.MatchesClient();
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
         var startedUtc=root.StartTime.ToUniversalTime();
         var tracked=new Dictionary<int,DateTime>{{root.Id,startedUtc}};
-        NvidiaAppWorker? app=kind=="update-nvidia-app"?new():null;
+        NvidiaAppWorker? app=kind=="update-nvidia-app"?new(prepared&&appTerms?file:null):null;
         GHubInstaller? ghub=kind=="update-ghub"?new():null;
         var driverSession=new GameReadyWizard.Session();
         var verifiedSetup=new Dictionary<int,DateTime>();
@@ -277,7 +279,11 @@ internal static partial class Program {
                 if(app!=null){
                     if(app.PackageFailure is {} failure)throw new NvidiaAppWorker.Review(failure);
                     if(root.ExitCode==3010)throw new NvidiaAppWorker.Review(NvidiaAppWorker.RebootCode);
-                    return root.ExitCode==0&&NvidiaAppWorker.Completed(done);
+                    if(root.ExitCode!=0)return false;
+                    if(NvidiaAppWorker.Completed(done))return true;
+                    if(!prepared||!NvidiaAppPayload.VerifiedChange(alreadyInstalled,pulse))return false;
+                    progress("NVIDIA App · мастер завершился без итогового окна. Файл 11.0.9.603 и подпись проверены, сверяем версию в Windows.");
+                    return true;
                 }
                 return (root.ExitCode is 0 or 3010)&&(kind=="update-nvidia-driver"?GameReadyWizard.Completed(done):done.Contains("Обновление"));
             }

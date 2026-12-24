@@ -197,7 +197,7 @@ internal static partial class Program
                 bool BuiltIn(){
                     var launcher=NvidiaAppPayload.Known(r.Kind,r.Sha256)?
                         NvidiaAppPayload.Prepare(file,r.Sha256,Progress,Pulse,BeforeStep):file;
-                    return RunInstaller(launcher,r.Kind,Progress,Pulse,BeforeStep,r.Sha256,r.ConfirmNvidiaBundle);
+                    return RunInstaller(launcher,r.Kind,Progress,Pulse,BeforeStep,r.Sha256,r.ConfirmNvidiaBundle,r.ConfirmNvidiaAppTerms);
                 }
                 var outcome=scenario!=null?Replay(file,scenario,Progress,Pulse,BeforeStep):
                     r.Kind=="update-nvidia-app"?RunNvidiaApp(BuiltIn):BuiltIn();
