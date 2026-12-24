@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.34",
-    "description": "REST API 1.1.34: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.35",
+    "description": "REST API 1.1.35: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -545,10 +545,26 @@
                     "urgentRestart": {"const": false},
                     "confirmRestart": {"type": "boolean"},
                     "confirmInstallation": {"type": "boolean"},
+                    "confirmNvidiaBundle": {"const": false},
                     "confirmNetwork": {"type": "boolean"}
                   },
                   "additionalProperties": false
                 },
+                "allOf": [
+                  {
+                    "if": {
+                      "required": ["confirmNvidiaBundle"],
+                      "properties": {"confirmNvidiaBundle": {"const": true}}
+                    },
+                    "then": {
+                      "required": ["confirmInstallation"],
+                      "properties": {
+                        "kind": {"const": "update-nvidia-driver"},
+                        "confirmInstallation": {"const": true}
+                      }
+                    }
+                  }
+                ],
                 "properties": {
                   "agentIds": {
                     "type": "array",
@@ -573,6 +589,11 @@
                   "confirmInstallation": {
                     "type": "boolean",
                     "default": false
+                  },
+                  "confirmNvidiaBundle": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Только для update-nvidia-driver с confirmInstallation=true. Администратор подтверждает установку Game Ready 621.47 вместе с NVIDIA App, принимает лицензионные условия NVIDIA и соглашается на передачу данных NVIDIA для выбранных ПК. Обновлённый Worker применяет подтверждение только для проверенного пакета с известной контрольной суммой. Для других пакетов и отдельных установок NVIDIA App решение принимают на ПК. Повторная команда требует нового подтверждения."
                   },
                   "confirmRestart": {
                     "type": "boolean",
@@ -30243,6 +30264,11 @@
             "type": "boolean",
             "default": false,
             "description": "Запрошена остановка выданного задания. Сам запрос не гарантирует остановку."
+          },
+          "confirmNvidiaBundle": {
+            "type": "boolean",
+            "default": false,
+            "description": "Администратор подтвердил условия и передачу данных NVIDIA для комплекта Game Ready 621.47 с NVIDIA App в этом задании. Поле отсутствует без явного подтверждения. Результат установки проверяется отдельно."
           }
         },
         "required": [

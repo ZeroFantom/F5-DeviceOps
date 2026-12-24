@@ -184,7 +184,7 @@ internal static class NetworkSetup {
             digest=Convert.ToHexString(await SHA256.HashDataAsync(locked,ct));
             if(!await CloudflareInstaller.IsCompatibleCli(digest,ct))return false;
         }
-        return WarpConnectionPolicy.State(await WarpFallback.QueryOrDisconnect(false,digest,ct))=="connected";
+        return await WarpFallback.ObserveTunnel(digest,ct);
     }
     // No installation, repair, local BAT, service restart or fallback CLI approval for a guest.
     static async Task<string> Guest(Job job,Action<string> progress,Func<bool> allowed,CancellationToken cancel,AltPlan plan){
@@ -262,11 +262,17 @@ internal static class NetworkSetup {
         if(kind!="fix-apex-warp")return status;
         await prepare(true,progress);
         progress("Проверка подключения WARP");
-        return status+" "+await connect();
+        try{return status+" "+await connect();}
+        catch(WarpFallback.DiagnosticFailure error){
+            // The first stage already completed. Preserve its result while
+            // leaving the overall operation failed and the CLI output private.
+            throw new InvalidOperationException(status+" "+error.Message,error);
+        }
     }
     internal static async Task SelfTest(){
         await CloudflareInstaller.SelfTest();
         await NetworkStop.SelfTest();
+        WarpFallback.DiagnosticSelfTest();
         Operations.NetworkPermissionSelfTest();
         var calls=new List<string>();
         Task Stage(bool warp,Action<string> log){calls.Add(warp?"warp":"zapret");return Task.CompletedTask;}
@@ -274,6 +280,12 @@ internal static class NetworkSetup {
         Task<string> Start(bool restart){calls.Add(restart?"restart":"start");return Task.FromResult("ready");}
         await Execute("fix-apex-warp",_=>{},Stage,Start,Connect);
         if(!calls.SequenceEqual(["zapret","start","warp","connect"]))throw new Exception("WARP order");
+        calls.Clear();
+        try{
+            await Execute("fix-apex-warp",_=>{},Stage,Start,()=>throw new WarpFallback.DiagnosticFailure("WARP · Mode"));
+            throw new Exception("Unverified WARP accepted");
+        }catch(InvalidOperationException e) when(e.Message=="ready WARP · Mode"){}
+        if(!calls.SequenceEqual(["zapret","start","warp"]))throw new Exception("WARP diagnostic retry");
         calls.Clear();
         await Execute("fix-apex-network-restart",_=>{},Stage,Start,Connect);
         if(!calls.SequenceEqual(["zapret","restart"]))throw new Exception("Profile restart");

@@ -32,6 +32,12 @@ export function ReleasesPanel(props:PageProps){
  const stale=!!data.error||!!fleet.error||!data.data||!fleet.data;
  const canAssign=!m.busy&&!stale&&!!v&&ids.length>0&&ids.length<=100&&!blocked.length&&ids.length===selected.length;
  function hint(x:Target){
+  if(x.state==='waiting'&&x.detail==='Agent is active, a game or local maintenance is running'){
+   const station=stations.find(s=>s.id===x.id);
+   return station?.serviceOnline&&!station.online
+    ?'Служба на связи, но агент не отвечает. Updater ждёт завершения процесса F5, игры или обслуживания. Проверьте окна Setup и Worker и другие сеансы Windows.'
+    :'Updater ожидает завершения процесса F5, игры или локального обслуживания. Проверьте открытые окна Setup, Worker и Studio.';
+  }
   if(x.state==='queued'&&Date.now()-Date.parse(x.updated)>10*60*1000)
    return 'Нет ответа более 10 минут. Проверьте задачу SYSTEM, версию Updater в Setup и HTTPS до Local.';
   if(x.state==='waiting')return 'Проверьте активные задания, приложения и пользовательские сеансы. Повторять назначение не нужно.';

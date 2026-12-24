@@ -69,7 +69,7 @@ function msiIssue(p:Pc,key:string){
   return '';
  }
  if(!key.startsWith('rgb-msi-'))return '';
- if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+ if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34','1.1.35'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
  if(!managed&&key!=='rgb-msi-board'&&liveLighting(p)&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
  return '';
 }
@@ -99,6 +99,13 @@ const servicing=new Set(['fix-windows-chkdsk-read','fix-windows-sfc-verify','fix
 const preparationNotice='Проверка подготовки назначена. Результат появится в карточке ПК на вкладке «История команд».';
 const networkFix=new Set(['fix-apex-network','fix-apex-network-restart','fix-apex-warp']);
 const vendorUpdates=new Set(['update-ghub','update-nvidia-app','update-nvidia-driver']);
+const nvidiaBundleScope='Если драйвер актуален, установка не запускается. При наличии актуальной NVIDIA App F5 проверит «Драйверы» и попробует обновить указанную версию Game Ready через приложение. После начала обновления второй установщик не запускается. Для проверенного пакета Game Ready 621.47 Worker выберет драйвер и NVIDIA App, прокрутит соглашение и примет условия. Другие версии и новые условия подтвердите на ПК. При первом запуске F5 выберет Game Ready, отключит автооптимизацию игр и пропустит вход. Старый Worker может запросить подтверждение на ПК.';
+async function approveCommand(kind:string,message:string):Promise<{confirmNvidiaBundle?:true}|null>{
+ if(kind!=='update-nvidia-driver')return await askConfirm(message)?{}:null;
+ const consent='Нажимая «Подтвердить» для Game Ready 621.47 и NVIDIA App, вы разрешаете установку на выбранных ПК, принимаете условия лицензии NVIDIA и соглашаетесь передавать NVIDIA данные о конфигурации ПК, приложениях, производительности, регионе и использовании NVIDIA App.';
+ if(!(await askConfirm(consent+'\n\n'+message+'\n\n'+nvidiaBundleScope)))return null;
+ return {confirmNvidiaBundle:true};
+}
 const representative=(key:string)=>usbKinds.has(key)?usbOptions[0].value:key.startsWith('rgb-msi-')||key.startsWith('rgb-openrgb-')?'rgb-pc':key.startsWith('network-stop-')?'network-stop-zapret':key.startsWith('app-')?appGroup(key):networkFix.has(key)?'fix-apex-network':key.startsWith('update-launcher-')?'app-refresh-steam':vendorUpdates.has(key)?'update-ghub':key==='restart-firmware'?'restart-pc':key;
 const groupTitles:Record<string,string>={...appGroups,[usbOptions[0].value]:usbTitle,'network-stop-zapret':'Отключение Zapret и WARP','fix-apex-network':'Zapret и WARP','update-ghub':'G HUB и NVIDIA'};
 const commandCards=commands.filter(([,key])=>key!=='fix-network-stage-zapret'&&representative(key)===key).map(([label,key])=>[groupTitles[key]||label,key] as const);
@@ -446,8 +453,9 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if((urgent||silent)&&(!kind.startsWith('restart-')||ids.length!==1))return;
   const reason=urgent||silent?(await askText('Причина срочной перезагрузки (до 200 символов). Не включайте личные данные гостя.',200))?.trim():null;
   if((urgent||silent)&&(!reason||reason.length>200))return;
-  if(!(await askConfirm('Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(kind.startsWith('restart-')?'\n'+restartWarning(restartMode):needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special)))return;
-  await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:kind==='fix-faceit-ac'||kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind)||kind.startsWith('network-stop-'),confirmServicing:usbReconnect||servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
+  const approval=await approveCommand(kind,'Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(kind.startsWith('restart-')?'\n'+restartWarning(restartMode):needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special);
+  if(!approval)return;
+  await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind,...approval,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:kind==='fix-faceit-ac'||kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind)||kind.startsWith('network-stop-'),confirmServicing:usbReconnect||servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
    if(!Array.isArray(r)||r.length!==ids.length||new Set(r.map(x=>x?.id)).size!==ids.length||
       r.some(x=>!x||!ids.includes(x.id)||typeof x.status!=='string'))
     throw new Error('Ответ неполный. Проверьте историю заданий перед повтором.');
@@ -575,8 +583,8 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   options={[{label:'Издатель · автоматически',value:'vendor'},{label:'Профиль клуба · пилот',value:'club'}]}
   onChange={value=>chooseKind((value==='club'?'update-launcher-':'app-refresh-')+launcherSelection)}/>}
 {kind==='update-ghub'&&<small>Для установленного G HUB агент откроет окно, проверит обновления и нажмёт «Загрузить» и «Установить сейчас», если они доступны.</small>}
-{kind==='update-nvidia-driver'&&<small>GeForce Game Ready WHQL · первичная установка или обновление. Агент сверит модель карты и версию, откроет установщик драйвера и проверит результат в Windows. Лицензию подтверждает оператор на ПК. Перезагрузка не запускается.</small>}
-{kind==='update-nvidia-app'&&<small>NVIDIA App устанавливается отдельно от драйвера. Решение о лицензии и передаче данных принимается на ПК. При ошибке пакета установка не повторяется.</small>}
+{kind==='update-nvidia-driver'&&<small>GeForce Game Ready WHQL · первичная установка или обновление без автоматической перезагрузки. {nvidiaBundleScope} Перед отправкой подтвердите лицензию и передачу данных NVIDIA.</small>}
+{kind==='update-nvidia-app'&&<small>Эта команда устанавливает NVIDIA App отдельно от драйвера. Лицензию и передачу данных подтверждают на ПК. При ошибке пакета установка не повторяется.</small>}
 {kind==='app-open-gta6'&&<small>При первом запуске F5 подготовит шейдеры на этом ПК. Подготовка может занять до 60 минут. При ошибке игра не запустится.</small>}
 {needsWorker&&targets.length===1&&<WorkerStatus pc={targets[0]}/>}
 {privacy&&<div className="browser-exceptions">
@@ -742,11 +750,13 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  const agent=pc.snapshot?.agentVersion||'';
  const legacyFury=running('fury-ctrl')&&!(/^1\.1\.\d+$/.test(agent)&&Number(agent.split('.')[2])>=16);
  async function send(kind:string,label:string,params?:object){
-  if(busy||kind==='update-ghub'&&!!workerReason(pc)||!(await askConfirm(label+' · '+pc.name+'?')))return;
+  if(busy||kind==='update-ghub'&&!!workerReason(pc))return;
+  const approval=await approveCommand(kind,label+' · '+pc.name+'?');
+  if(!approval)return;
   await m.run(async()=>{
    if(params)await writeAdmin('/agents/'+pc.id+'/'+kind,props.session,{...params,confirm:true});
    else{
-    const rows=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmInstallation:kind.startsWith('app-refresh-')||kind.startsWith('update-')});
+    const rows=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,...approval,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmInstallation:kind.startsWith('app-refresh-')||kind.startsWith('update-')});
     if(rows[0]?.status!=='queued')throw Error('Команда не поставлена в очередь · '+(jobStates[rows[0]?.status]||rows[0]?.status||'нет ответа'));
     if(kind==='update-software-scan'){
      if(!rows[0].jobId)throw Error('Сервер не вернул номер проверки.');

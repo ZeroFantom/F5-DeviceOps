@@ -18,7 +18,45 @@ sealed partial class Updater {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)=>
             Task.FromResult(responses[Calls++]);
     }
+    static void WaitingSelfTest(){
+        var folder=Directory.CreateTempSubdirectory("f5-wait-test-");
+        try{
+            string? Observe()=>AutomationWait(false,folder.FullName);
+            foreach(var name in new[]{"ready.json","private.reply.json","private.request.json.expired","private.studio.claim"})
+                File.WriteAllText(Path.Combine(folder.FullName,name),"");
+            if(Observe()!=null||RepairWait(0)!=null)throw new Exception("Unexpected rollout blocker");
+            var details=new HashSet<string>();
+            void Expect(string? detail,string text){
+                if(detail==null||!detail.Contains(text)||detail.Length>1000||detail.Contains("private")||
+                    detail.Contains(folder.Name)||!details.Add(detail))
+                    throw new Exception("Missing, duplicate or unsafe rollout waiting detail");
+                var report=new Report("1.1.34","waiting",detail);
+                if(JsonSerializer.Deserialize<Report>(JsonSerializer.Serialize(report,Package.Json),Package.Json)!=report)
+                    throw new Exception("Waiting reason was lost in the release report");
+            }
+            Expect(BeforeDownloadWait(true),"На сервере");
+            Expect(RepairWait(4),"пользовательский сеанс");
+            Expect(RepairWait(5),"WTS");
+            Expect(UnverifiedAgentTask,"F5DeviceOpsAgent");
+            Expect(AutomationWait(true,folder.FullName),"F5.Automation");
+            foreach(var (name,text) in new[]{("private.request.json","приёма"),("private.claimed.json","принял"),("studio.claim","Studio")}){
+                var path=Path.Combine(folder.FullName,name);
+                File.WriteAllText(path,"");
+                Expect(Observe(),text);
+                if(!File.Exists(path))throw new Exception("A waiting check consumed a marker");
+                File.Delete(path);
+                if(Observe()!=null)throw new Exception("Stale automation blocker");
+            }
+            Expect(AgentTimeout(1,true,false,false),"вне каталога");
+            Expect(AgentTimeout(2,false,false,false),"несколько экземпляров");
+            Expect(AgentTimeout(1,false,true,false),"консольного сеанса");
+            Expect(AgentTimeout(1,false,false,true),"игровой процесс");
+            Expect(AgentTimeout(1,false,false,false),"блокировку");
+            Expect(AgentTimeout(0,false,false,false),"не удалось");
+        }finally{folder.Delete(true);}
+    }
     internal static async Task DownloadSelfTest(){
+        WaitingSelfTest();
         var requested=new Target("1.1.4","queued",false);
         var current=requested with{State="downloading"};
         if(!StillAssigned(requested,current)||StillAssigned(requested,requested)||

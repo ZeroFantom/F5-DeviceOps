@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Json;
 using F5.Shared;
 // The only server connection belongs to the service. Agent tokens are scoped to this PC.
 // Local interactive Windows users can use the relay, never receive the service token.
@@ -13,6 +14,83 @@ internal sealed class LocalWake {
 }
 /// <summary>Передаёт разрешённые запросы Agent на сервер, не раскрывая токен службы.</summary>
 internal static class LocalAgentBridge {
+    const string NvidiaOpen="NVIDIA App · открываем клиент для проверки Game Ready";
+    sealed record NvidiaPoll(Job? ServiceJob,string? CancelJobId);
+    sealed record Execution(string Id,DateTimeOffset Started);
+    static readonly JsonSerializerOptions WebJson=new(JsonSerializerDefaults.Web);
+    // Only the service can read the protected queue. Return a single opaque
+    // AppJob ID to the installed tray, never a path, command line or file data.
+    static string? NvidiaClientOffer(string body,string queue,DateTimeOffset now){
+        if(!body.Contains("update-nvidia-driver",StringComparison.Ordinal))return null;
+        try{
+            var poll=JsonSerializer.Deserialize<NvidiaPoll>(body,WebJson);
+            if(poll?.ServiceJob is not {Kind:"update-nvidia-driver",Origin:"admin-api",State:"delivered",
+                CancelRequested:false,ConfirmNvidiaBundle:true,Progress:NvidiaOpen} job||
+                poll.CancelJobId==job.Id||!Guid.TryParseExact(job.Id,"N",out _))return null;
+            var prefix=Path.Combine(queue,job.Id);
+            if(File.Exists(prefix+".nv-client-open.json"))return null;
+            T Read<T>(string suffix) where T:class {
+                var file=prefix+suffix;
+                LauncherWorkflow.RequireOrdinaryFile(file);
+                using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+                if(stream.Length is <=0 or >4096)throw new InvalidDataException();
+                return JsonSerializer.Deserialize<T>(stream)??throw new InvalidDataException();
+            }
+            var claim=Read<InstallerRequest>(".claimed.json");
+            if(!InstallerProtocol.Valid(claim)||!InstallerProtocol.NvidiaClient(claim)||claim.Id!=job.Id||
+                claim.Expires<=now||claim.Expires>now.AddMinutes(3)||Read<string>(".progress.json")!=NvidiaOpen)
+                return null;
+            var execution=Read<Execution>(".execution.json");
+            if(execution.Id!=job.Id||execution.Started>now||execution.Started<now.AddMinutes(-3))return null;
+            if(File.Exists(prefix+".cancel.json")||File.Exists(prefix+".reply.json"))return null;
+            // Consume before delivery, even on IPC failure or a tray restart.
+            using var mark=new FileStream(prefix+".nv-client-open.json",FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            JsonSerializer.Serialize(mark,now);
+            mark.Flush(true);
+            return job.Id;
+        }catch(Exception e) when(e is not OutOfMemoryException){return null;}
+    }
+    internal static void NvidiaClientSelfTest(string folder){
+        // The caller supplies its private scratch directory. No real queue, CLI or UI.
+        var queue=Directory.CreateDirectory(Path.Combine(folder,"nv-client-offer")).FullName;
+        var id=Guid.NewGuid().ToString("N");
+        var other=Guid.NewGuid().ToString("N");
+        var now=DateTimeOffset.UtcNow;
+        var prefix=Path.Combine(queue,id);
+        var job=new Job(id,"update-nvidia-driver",now,State:"delivered",Progress:NvidiaOpen,
+            Origin:"admin-api",ConfirmNvidiaBundle:true);
+        var claim=new InstallerRequest(id,job.Kind,new string('A',64),now.AddMinutes(2),
+            ConfirmNvidiaBundle:true,NvidiaTarget:"621.47");
+        string? Offer(Job j,string? cancelled=null)=>NvidiaClientOffer(
+            JsonSerializer.Serialize(new NvidiaPoll(j,cancelled),WebJson),queue,now);
+        void Deny(){
+            if(Offer(job)!=null||File.Exists(prefix+".nv-client-open.json"))throw new Exception("Unverified native NVIDIA offer");
+        }
+        Deny();
+        InstallerProtocol.Write(prefix+".claimed.json",claim);
+        InstallerProtocol.Write(prefix+".progress.json",NvidiaOpen);
+        Deny();
+        InstallerProtocol.Write(prefix+".execution.json",new Execution(other,now));
+        Deny();
+        InstallerProtocol.Write(prefix+".execution.json",new Execution(id,now));
+        foreach(var invalid in new[]{claim with{Id=other},claim with{Expires=now},claim with{NvidiaTarget=null},
+            claim with{ConfirmNvidiaBundle=false},claim with{Sha256="bad"}}){
+            InstallerProtocol.Write(prefix+".claimed.json",invalid);
+            Deny();
+        }
+        InstallerProtocol.Write(prefix+".claimed.json",claim);
+        InstallerProtocol.Write(prefix+".progress.json","other");
+        Deny();
+        InstallerProtocol.Write(prefix+".progress.json",NvidiaOpen);
+        foreach(var suffix in new[]{".cancel.json",".reply.json"}){
+            File.WriteAllText(prefix+suffix,"{}");Deny();File.Delete(prefix+suffix);
+        }
+        if(Offer(job,id)!=null||Offer(job with{Origin="guest"})!=null||Offer(job with{State="queued"})!=null||
+           Offer(job with{CancelRequested=true})!=null||Offer(job with{ConfirmNvidiaBundle=false})!=null||
+           Offer(job with{Progress="other"})!=null||Offer(job)!=id||Offer(job)!=null)
+            throw new Exception("Native NVIDIA acknowledgement scope or replay");
+        Console.WriteLine("PASS: NVIDIA app handoff bound to one protected claim and authenticated job");
+    }
     [System.Runtime.InteropServices.DllImport("kernel32.dll",SetLastError=true)]
     static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe,out uint id);
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
@@ -94,6 +172,8 @@ internal static class LocalAgentBridge {
             }
             var launch=trusted?WorkerLaunch.Observe(request.WorkerAvailable==true,request.WorkerDeclined,request.WorkerStart):null;
             var app=trusted?AppDispatch.Observe(request.AppsSupported,request.AppResult,request.AppsStatus,request.GameStatus):null;
+            if(trusted&&request.WorkerAvailable==true&&app==null&&launch==null)
+                app=NvidiaClientOffer(body,Path.Combine(Operations.Root,"automation"),DateTimeOffset.UtcNow);
             await LocalTransport.Write(pipe,new LocalAgentReply((int)response.StatusCode,body,confirmed,launch,app),ct);
         }catch(OperationCanceledException) when(stop.IsCancellationRequested){break;}catch(Exception e){Warn(e switch{OperationCanceledException=>"IPC_TIMEOUT",InvalidDataException=>"IPC_INVALID_FRAME",EndOfStreamException=>"IPC_TRUNCATED_FRAME",HttpRequestException=>"IPC_UPSTREAM_FAILED",IOException=>"IPC_IO_FAILED",_=>"IPC_UNEXPECTED_FAILURE"});try{await Task.Delay(500,stop);}catch(OperationCanceledException){break;}}}}
         await Task.WhenAll(Listen(),Listen(),Listen(),Listen());

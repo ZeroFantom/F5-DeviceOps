@@ -37,12 +37,12 @@ internal static partial class Program
 
     /// <summary>Запускает один изолированный исполнитель для уже захваченного задания.</summary>
     /// <remarks>Не повторяет установку. При отказе внешний claim сохраняется; дерево установщика не завершается.</remarks>
-    private static bool IsolatedInstall(string id, Action<string> progress, Action<string>? nativeResult) =>
+    private static bool IsolatedInstall(string id, Action<string> progress, Action<string>? nativeResult,Action<string>? nvidiaResult=null) =>
         RunInstallerChild(id, progress, nativeResult==null ? InstallerBudget : TimeSpan.FromMinutes(6),
-            TimeSpan.FromSeconds(80), nativeResult==null ? InstallerSilence : TimeSpan.FromSeconds(85),nativeResult).GetAwaiter().GetResult();
+            TimeSpan.FromSeconds(80), nativeResult==null ? InstallerSilence : TimeSpan.FromSeconds(85),nativeResult,nvidiaResult).GetAwaiter().GetResult();
 
     private static async Task<bool> RunInstallerChild(string id, Action<string> progress, TimeSpan budget,
-        TimeSpan startup, TimeSpan silence, Action<string>? nativeResult=null)
+        TimeSpan startup, TimeSpan silence, Action<string>? nativeResult=null,Action<string>? nvidiaResult=null)
     {
         if (!Guid.TryParseExact(id, "N", out _) && id is not ("test-hang" or "test-result" or "test-fail" or "test-unsupported" or "test-stop" or "test-nv-io" or "test-ui-interrupted"))
             throw new InvalidDataException("Invalid worker job");
@@ -90,6 +90,11 @@ internal static partial class Program
                     throw new InstallerWorkerFailure(NvidiaAppWorker.Detail(message.Text),vendor:true);
                 if(child.ExitCode==0&&!message.Finished&&message.Text is GameReadyWizard.Failed or GameReadyWizard.Package or GameReadyWizard.Cpp or GameReadyWizard.Reboot)
                     throw new InstallerWorkerFailure(GameReadyWizard.Detail(message.Text),vendor:true);
+                if(child.ExitCode==0&&nvidiaResult!=null&&message.Text is GameReadyClient.Verified or GameReadyClient.NoChange or GameReadyClient.Unverified){
+                    if(message.Finished&&message.Text==GameReadyClient.NoChange||!message.Finished&&message.Text==GameReadyClient.Verified)
+                        throw new InvalidDataException("Invalid NVIDIA App result");
+                    nvidiaResult(message.Text);
+                }
                 if(nativeResult!=null){
                     if(child.ExitCode!=0||!message.Finished||!InstallerProtocol.GHubResult(message.Text))return false;
                     nativeResult(message.Text!);
@@ -155,6 +160,19 @@ internal static partial class Program
                 // Do not allow a second child for the same claimed ID, even after the first child exits.
                 using(var mark=new FileStream(Path.Combine(Queue,id+".execution.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
                 {JsonSerializer.Serialize(mark,new{Id=id,Started=DateTimeOffset.UtcNow});mark.Flush(true);}
+                void ClientCheck(){Pulse();BeforeStep();CheckLauncherDesktop();}
+                if(InstallerProtocol.NvidiaClient(r)){
+                    var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                        "NVIDIA Corporation","NVIDIA App","CEF","NVIDIA App.exe");
+                    LauncherWorkflow.RequireOrdinaryFile(exe);
+                    using var pin=File.OpenRead(exe);
+                    VerifyLauncherFile(exe,["NVIDIA Corporation"],r.Sha256,ClientCheck);
+                    ClientCheck();
+                    Progress("NVIDIA App · открываем клиент для проверки Game Ready");
+                    var code=GameReadyClient.Verify(r.NvidiaTarget!,ClientCheck,Progress,allowUpdate:true);
+                    Send(new("result",code,code==GameReadyClient.Verified));
+                    return 0;
+                }
                 if(InstallerProtocol.GHubClient(r)){
                     Progress("G HUB · проверка подписи приложения и поиск обновления в окне G HUB");
                     watchdog.Change(TimeSpan.FromSeconds(85),Timeout.InfiniteTimeSpan);
@@ -179,11 +197,18 @@ internal static partial class Program
                 bool BuiltIn(){
                     var launcher=NvidiaAppPayload.Known(r.Kind,r.Sha256)?
                         NvidiaAppPayload.Prepare(file,r.Sha256,Progress,Pulse,BeforeStep):file;
-                    return RunInstaller(launcher,r.Kind,Progress,Pulse,BeforeStep);
+                    return RunInstaller(launcher,r.Kind,Progress,Pulse,BeforeStep,r.Sha256,r.ConfirmNvidiaBundle);
                 }
                 var outcome=scenario!=null?Replay(file,scenario,Progress,Pulse,BeforeStep):
                     r.Kind=="update-nvidia-app"?RunNvidiaApp(BuiltIn):BuiltIn();
-                Send(new("result",Finished:outcome));
+                string? client=null;
+                if(outcome&&r.ConfirmNvidiaBundle&&r.Kind=="update-nvidia-driver"&&
+                   InstallerProtocol.GameReady62147.Equals(r.Sha256,StringComparison.OrdinalIgnoreCase)){
+                    Progress("NVIDIA App · сверяем Game Ready в разделе «Драйверы»");
+                    client=GameReadyClient.Verify("621.47",ClientCheck,Progress)==GameReadyClient.Verified?
+                        GameReadyClient.Verified:GameReadyClient.Unverified;
+                }
+                Send(new("result",client,outcome));
                 return 0;
             }
             catch(NvidiaAppWorker.Review failure){
@@ -218,6 +243,8 @@ internal static partial class Program
         NvidiaAppWorker.SelfTest();
         NvidiaAppPayload.SelfTest();
         GameReadyWizard.SelfTest();
+        GameReadyClient.SelfTest();
+        NvidiaClientLaunch.SelfTest();
         GHubInstaller.SelfTest();
         if(IsActionProgress(InstallerProgress(1,1,[]))||IsActionProgress(ConsentMessage)||
            !IsActionProgress("MSAA: Установка")||!IsActionProgress("FlaUI: шаг 2/3"))

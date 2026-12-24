@@ -173,6 +173,12 @@ internal sealed partial class LocalWindow {
     }
     void LaunchRequestedAutomation(PollResponse? data){
         if(data==null)return;
+        if(appRequested is {} nativeId&&NvidiaClientLaunch.Matches(data.ServiceJob,nativeId)&&
+            data.CancelJobId!=nativeId&&nativeId!=lastNvidiaOpen){
+            // The service consumes its offer once, including a failed launch.
+            lastNvidiaOpen=nativeId;
+            if(data.Recording==null&&CanPrepareNvidia(nativeId))_=PrepareNvidia(nativeId);
+        }
         if(data.ServiceJob is {State:"delivered",Kind:"update-ghub",CancelRequested:false} hub&&
             hub.Id!=hubLaunchId&&!AgentJobControl.Matches(hub,data)&&CanPrepareHub(hub.Id)){
             hubLaunchId=hub.Id;

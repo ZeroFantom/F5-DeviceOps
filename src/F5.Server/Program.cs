@@ -859,6 +859,11 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(MaintenanceJobs.SignalRgb(req.Kind))return Results.BadRequest(new {error="Используйте отдельную подтверждаемую операцию SignalRGB."});
     if (!MaintenanceJobs.Valid(req.Kind, req.Color) || req.AgentIds is null || req.AgentIds.Length is < 1 or > 100 || req.AgentIds.Any(id => !Guid.TryParseExact(id,"N",out _))) return Results.BadRequest(new { error="Некорректная команда или список ПК (1–100)." });
     if(req.Kind==BrowserModes.OverrideCommand?!BrowserModes.ValidChanges(req.BrowserChanges):req.BrowserChanges!=null)return Results.BadRequest(new {error="Некорректные режимы браузеров"});
+    if(req.ConfirmNvidiaBundle){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(req.Kind!="update-nvidia-driver"||!req.ConfirmInstallation)
+            return Results.BadRequest(new {error="Подтверждение комплекта NVIDIA требует команды установки драйвера и подтверждения установки."});
+    }
     var descriptor=MaintenanceCommandCatalog.Find(req.Kind)!;
     if(req.AgentIds.Length>descriptor.MaxTargets)return Results.BadRequest(new{error="Превышено допустимое число ПК для команды."});
     if(MaintenanceJobs.UsbReconnect(req.Kind)){

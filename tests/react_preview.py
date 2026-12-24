@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.34','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.35','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.34','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.35','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -401,7 +401,12 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-open-vodka','app-open-gta6','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','update-rgb-sdk','update-software-scan','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-open-vodka','app-open-gta6','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','update-rgb-sdk','update-software-scan','update-nvidia-driver','update-nvidia-app','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    if payload['kind']=='update-nvidia-driver':
+                        assert payload['confirmInstallation'] is True and payload['confirmNvidiaBundle'] is True
+                    else:
+                        assert 'confirmNvidiaBundle' not in payload
+                    if payload['kind']=='update-nvidia-app': assert payload['confirmInstallation'] is True
                     if payload['kind'] in ('app-open-vodka','app-open-gta6'):
                         assert set(payload)=={'agentIds','kind','confirmInstallation'} and payload['confirmInstallation'] is False
                     if payload['kind'] in ('rgb-pc','rgb-msi-board','rgb-openrgb-pc'): assert payload['color']=='#38d6ff'
@@ -754,7 +759,17 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
             defaults=commands.pop()
             assert defaults['kind']=='rgb-setup-ghub' and defaults['color'] is None
-            page.get_by_role('button',name='Загрузить SDK',exact=True).click()
+            # The station's lighting shortcut also submits batches. It cannot approve a driver bundle.
+            sdk_button=page.get_by_role('button',name='Загрузить SDK',exact=True)
+            page.evaluate('window.reviewAction=true')
+            sdk_button.click()
+            expect(approval).not_to_contain_text('Game Ready 621.47')
+            approval.get_by_role('button',name='Отмена',exact=True).click()
+            expect(approval).to_have_count(0)
+            expect(sdk_button).to_be_focused()
+            assert not commands
+            with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                review_action(sdk_button.click,'LAB-01')
             page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
             assert commands.pop()['kind']=='update-rgb-sdk'
             page.get_by_text('Нет сигнала Worker',exact=True).wait_for()
@@ -1056,7 +1071,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.34'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.35'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1473,6 +1488,40 @@ with tempfile.TemporaryDirectory() as temp:
                 run_app.click()
             assert commands[-1]['kind']=='app-discord' and commands[-1]['confirmNetwork'] and commands[-1]['color'] is None
             page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
+            # This is a fixture. No installer runs. Inspect the actual consent prompt and request body.
+            prior_jobs=station['jobs']
+            station['automationStatus']='on-demand'
+            fixtures['admin/agents']=[station]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            picker.get_by_role('searchbox').fill('NVIDIA')
+            picker.get_by_role('button',name='G HUB и NVIDIA',exact=True).click()
+            component.click()
+            page.get_by_role('option',name='Драйвер NVIDIA',exact=True).click()
+            expect(page.locator('.operations-inspector')).to_contain_text('подтвердите лицензию и передачу данных NVIDIA')
+            expect(run_app).to_be_enabled()
+            before_driver=len(commands)
+            page.evaluate('window.reviewAction=true')
+            run_app.click()
+            expect(approval).to_contain_text('принимаете условия лицензии NVIDIA')
+            expect(approval.get_by_role('button',name='Отмена',exact=True)).to_be_focused()
+            approval.get_by_role('button',name='Отмена',exact=True).click()
+            expect(approval).to_have_count(0)
+            expect(run_app).to_be_focused()
+            assert len(commands)==before_driver
+            with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                review_action(run_app.click,'LAB-01','Game Ready 621.47 и NVIDIA App','принимаете условия лицензии NVIDIA',
+                              'соглашаетесь передавать NVIDIA данные','прокрутит соглашение','Другие версии и новые условия подтвердите на ПК')
+            assert len(commands)==before_driver+1 and commands[-1]['kind']=='update-nvidia-driver'
+            page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
+            component.click()
+            page.get_by_role('option',name='NVIDIA App',exact=True).click()
+            expect(page.locator('.operations-inspector')).to_contain_text('Лицензию и передачу данных подтверждают на ПК')
+            with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                review_action(run_app.click,'LAB-01','Обновление NVIDIA App')
+            assert len(commands)==before_driver+2 and commands[-1]['kind']=='update-nvidia-app'
+            page.get_by_text('LAB-01 · Завершено',exact=True).wait_for()
+            station['jobs']=prior_jobs
+            station['automationStatus']='missing'
             # The policy editor snapshots selected stations. LAB-04 is outside the mapped zone.
             policy_pc={**station,'policyBrowsers':['edge','yandex','firefox','chrome'],'policyRgbReady':True,
                        'remoteCommands':True,'stationToolsReady':True,'desktopAppsReady':True,

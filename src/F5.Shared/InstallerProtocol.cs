@@ -1,20 +1,29 @@
 using System.Text.Json;
 namespace F5.Shared;
-public record InstallerRequest(string Id,string Kind,string Sha256,DateTimeOffset Expires,string? ProfileSha256=null,string? BeforeVersion=null);
+public record InstallerRequest(string Id,string Kind,string Sha256,DateTimeOffset Expires,string? ProfileSha256=null,string? BeforeVersion=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool ConfirmNvidiaBundle=false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? NvidiaTarget=null);
 public record WorkerDemand(string Id,string Kind,DateTimeOffset Expires){
     public bool Matches(string jobId,DateTimeOffset now)=>Guid.TryParseExact(jobId,"N",out _)&&Id==jobId&&
         Kind!=null&&MaintenanceJobs.NeedsAutomation(Kind)&&Expires>now&&Expires<=now.AddMinutes(50);
 }
 public record InstallerReply(bool Finished,string Detail);
 public static class InstallerProtocol {
+    public const string GameReady62147="8B85D8D1B3012B98B153FA7709E807656C44FDCCF7EA470F68B02399CD8D7CD5";
     // A native G HUB check is bound to the installed, signed executable instead of a downloaded installer.
     public static bool GHubClient(InstallerRequest r)=>r.Kind=="update-ghub"&&r.BeforeVersion!=null;
+    public static bool NvidiaClient(InstallerRequest r)=>r.Kind=="update-nvidia-driver"&&r.NvidiaTarget!=null;
     public static bool GHubResult(string? code)=>code is "download" or "install" or "current" or "checked" or
         "navigation" or "updates-tab" or "updates-page" or "check-timeout" or "not-running" or
         "unverified" or "hidden" or "blocked" or "locked" or "game" or "windows" or "changed" or "ambiguous" or "timeout" or "unsupported" or "uncertain";
     public static bool Valid(InstallerRequest? r){
         if(r==null||!Guid.TryParseExact(r.Id,"N",out _)||r.Kind==null||!CentralAssets.KindValid(r.Kind)||
             r.Sha256 is not {Length:64}||!r.Sha256.All(Uri.IsHexDigit))return false;
+        if(r.ConfirmNvidiaBundle&&r.Kind!="update-nvidia-driver")return false;
+        if(r.NvidiaTarget is {} target)
+            return NvidiaClient(r)&&r.ConfirmNvidiaBundle&&r.ProfileSha256==null&&r.BeforeVersion==null&&
+                target.Length==6&&target[3]=='.'&&char.IsAsciiDigit(target[0])&&char.IsAsciiDigit(target[1])&&
+                char.IsAsciiDigit(target[2])&&char.IsAsciiDigit(target[4])&&char.IsAsciiDigit(target[5]);
         if(GHubClient(r))return r.ProfileSha256==null&&r.BeforeVersion is {Length:>0 and <=45}&&
             Version.TryParse(r.BeforeVersion,out var v)&&v.Revision>=0&&v.ToString()==r.BeforeVersion;
         return LauncherWorkflow.FromKind(r.Kind)==null ? r.ProfileSha256==null&&r.BeforeVersion==null :

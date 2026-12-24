@@ -184,12 +184,55 @@ static partial class VendorUpdates {
                        :VendorReleases.Nvidia(await Text(VendorReleases.NvidiaPage,NvidiaHosts,cancel));
         return result??throw new InvalidDataException("Не удалось подтвердить актуальную версию на сайте производителя. Установка отменена.");
     }
-    static async Task<string> VerifyDriver(Driver driver){
+    // Display.NvApp in this desktop package has continueOnFailure="true".
+    // Its bundled version differs from the newer standalone App catalogue.
+    static readonly Version BundledApp62147=new(11,0,9,585);
+    static Version? InstalledNvidiaApp(){
+        // Do not count a leftover uninstall entry as a working installation.
+        var path=NvidiaClientPath;
+        if(!File.Exists(path))return null;
+        LauncherWorkflow.RequireOrdinaryFile(path);
+        if(new FileInfo(path).Length==0)throw new InvalidDataException();
+        var installed=AppVersion(false)??throw new InvalidDataException();
+        if(ParseAppVersion(FileVersionInfo.GetVersionInfo(path).ProductVersion) is {Major:11} fileVersion&&fileVersion!=installed)
+            throw new InvalidDataException("Версии файла и записи установки NVIDIA App различаются.");
+        return installed;
+    }
+    static (Version? Version,string Detail) ObserveNvidiaApp(Func<Version?> read){
+        try{
+            var version=read();
+            return (version,version==null?"NVIDIA App · клиент не обнаружен.":$"NVIDIA App · установлена версия {version}.");
+        }catch(Exception e) when(e is not OutOfMemoryException){
+            return (null,"NVIDIA App · версию подтвердить не удалось.");
+        }
+    }
+    static async Task<string> VerifyDriverPackage(Driver driver,string sha,bool bundle,Func<Driver,Task<string>> verify,
+        Func<Version?> readApp,TimeSpan retry){
+        if(!bundle)return await verify(driver);
+        string binding;
+        try{binding=await verify(driver);}
+        catch(Exception e) when(e is IOException or InvalidDataException or InvalidOperationException or DriverRestartRequired){
+            throw new IOException(e.Message+" "+ObserveNvidiaApp(readApp).Detail,e);
+        }
+        // Other packages may contain a different App version or be selected
+        // manually. Never impose the 621.47 manifest on an unrelated package.
+        if(driver.Latest!=new Version(621,47)||!InstallerProtocol.GameReady62147.Equals(sha,StringComparison.OrdinalIgnoreCase))
+            return binding+" "+ObserveNvidiaApp(readApp).Detail;
+        var app=ObserveNvidiaApp(readApp);
+        for(int attempt=1;attempt<20&&!(app.Version>=BundledApp62147);attempt++){
+            await Task.Delay(retry);
+            app=ObserveNvidiaApp(readApp);
+        }
+        if(app.Version>=BundledApp62147)return binding+" "+app.Detail;
+        throw new IOException($"{binding} {app.Detail} Установка комплекта не подтверждена. Ожидалась NVIDIA App {BundledApp62147} или новее.");
+    }
+    static Task<string> VerifyDriver(Driver driver)=>VerifyDriver(driver,Detect,TimeSpan.FromSeconds(3));
+    static async Task<string> VerifyDriver(Driver driver,Func<Task<Gpu>> detect,TimeSpan retry){
         for(int i=0;i<20;i++){
-            if(i!=0)await Task.Delay(TimeSpan.FromSeconds(3));
+            if(i!=0)await Task.Delay(retry);
             Gpu gpu;
-            try{gpu=await Detect();}catch(Exception e) when(i<19&&e is (IOException or InvalidOperationException or InvalidDataException)){continue;}
-            if(Confirmed(driver,gpu))return $"{driver.Model}: {(driver.Current==null?"первичная установка":Display(driver.Current))} → {Display(gpu.Current!)}.";
+            try{gpu=await detect();}catch(Exception e) when(i<19&&e is (IOException or InvalidOperationException or InvalidDataException)){continue;}
+            if(Confirmed(driver,gpu))return $"{driver.Model} · драйвер NVIDIA · {(driver.Current==null?"первичная установка":Display(driver.Current))} → {Display(gpu.Current!)}.";
         }
         throw new IOException($"Драйвер {Display(driver.Latest)} не подтверждён. Проверьте устройство и необходимость плановой перезагрузки.");
     }
@@ -233,8 +276,11 @@ static partial class VendorUpdates {
         if(kind is "update-nvidia-driver" or "update-nvidia-check"){
             driver=await Resolve(progress,cancel);
             var info=$"{driver.Model} · {CurrentStatus(driver.Current)} · доступен {Display(driver.Latest)}";
-            if(kind=="update-nvidia-check")return info+" · "+driver.Url;
-            if(driver.Current!=null&&driver.Current>=driver.Latest)return info+". Обновление не требуется.";
+            if(kind=="update-nvidia-check")return info+". "+ObserveNvidiaApp(InstalledNvidiaApp).Detail+" "+driver.Url;
+            if(driver.Current!=null&&driver.Current>=driver.Latest)
+                return info+". Обновление драйвера не требуется. "+ObserveNvidiaApp(InstalledNvidiaApp).Detail;
+            if(UseNvidiaClient(job,driver)&&await FindNvidiaClient(InstalledNvidiaApp,Lookup,NvidiaClientDigest,progress,cancel) is {} client)
+                return await NativeNvidia(job,driver,client,progress,refreshSoftware,cancel);
             url=driver.Url;
         }else if(logi||kind=="update-nvidia-app"){
             var product=logi?"Logitech G HUB":"NVIDIA App";
@@ -259,15 +305,16 @@ static partial class VendorUpdates {
             // Downloads can take longer than the interactive Worker lease. Start it only once the package is ready.
             if(driver!=null){
                 driver=AfterDownload(driver,await Detect());
-                if(driver==null)return "Драйвер уже обновлён во время загрузки.";
+                if(driver==null)return "Драйвер уже обновлён во время загрузки. "+ObserveNvidiaApp(InstalledNvidiaApp).Detail;
             }else if(AppVersion(logi)>=expected)return "Приложение уже обновлено во время загрузки.";
             using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
             progress("Проверка Authenticode и запуск подписанного установщика");
             string result;
-            try{result=await InteractiveInstall.Run(kind,jobId,sha,progress,cancel:cancel);}
+            try{result=await InteractiveInstall.Run(kind,jobId,sha,progress,cancel:cancel,confirmNvidiaBundle:job.ConfirmNvidiaBundle);}
             catch(Exception error) when(driver!=null&&error is (IOException or TimeoutException)&&InteractiveInstall.HasPending(jobId)){
                 progress("Мастер не подтвердил завершение. Проверяем видеокарту в Windows");
                 var observed=await DriverAfterInterruption(driver,Detect,TimeSpan.FromSeconds(3));
+                if(job.ConfirmNvidiaBundle)observed+=" "+ObserveNvidiaApp(InstalledNvidiaApp).Detail;
                 progress(observed+" Обновляем опись ПО.");
                 try{await refreshSoftware();}catch(Exception failure) when(failure is not OutOfMemoryException){}
                 // Keep the original failure and the queue claim, even when the
@@ -276,7 +323,9 @@ static partial class VendorUpdates {
             }
             progress("Проверка установленной версии");
             try{
-                var check=driver!=null?await VerifyDriver(driver):await VerifyApp(logi,before,expected!);
+                var check=driver!=null
+                    ?await VerifyDriverPackage(driver,sha,job.ConfirmNvidiaBundle,VerifyDriver,InstalledNvidiaApp,TimeSpan.FromSeconds(3))
+                    :await VerifyApp(logi,before,expected!);
                 return check+" "+result+" SHA-256: "+sha;
             }catch(Exception e) when(e is not OutOfMemoryException){
                 // Worker refreshes successful jobs. A partial installation must also replace stale inventory.
@@ -285,6 +334,35 @@ static partial class VendorUpdates {
                 throw;
             }
         }finally{if(!InteractiveInstall.HasPending(jobId)){try{Directory.Delete(dir,true);}catch{}}}
+    }
+    static void DriverPackageSelfTest(Driver target){
+        const string binding="Драйвер NVIDIA 621.47.";
+        var newer=new Version(11,0,9,603);
+        string Verify(Func<Version?> read,string sha=InstallerProtocol.GameReady62147,bool bundle=true,Driver? selected=null)=>
+            VerifyDriverPackage(selected??target,sha,bundle,_=>Task.FromResult(binding),read,TimeSpan.Zero).GetAwaiter().GetResult();
+        int reads=0;
+        var delayed=Verify(()=>++reads==1?null:newer,InstallerProtocol.GameReady62147.ToLowerInvariant());
+        if(reads!=2||!delayed.Contains(binding)||!delayed.Contains("NVIDIA App")||!delayed.Contains("11.0.9.603")||
+           !Verify(()=>new Version(11,0,9,585)).Contains("11.0.9.585")||
+           Verify(()=>throw new Exception("Driver-only must not require the App"),bundle:false)!=binding||
+           !Verify(()=>null,new string('A',64)).Contains("не обнаружен")||
+           !Verify(()=>new Version(11,0,8,0),selected:target with{Latest=new Version(621,48)}).Contains("11.0.8.0"))
+            throw new InvalidOperationException("Game Ready package selection or delayed App registration");
+        void Incomplete(Func<Version?> read,string reason){
+            try{Verify(read);}
+            catch(IOException e) when(e.Message.Contains(binding)&&e.Message.Contains("комплекта не подтверждена")&&
+                e.Message.Contains(reason)&&!e.Message.Contains("private details")){return;}
+            throw new InvalidOperationException("Game Ready driver-only result accepted as a complete bundle");
+        }
+        Incomplete(()=>null,"не обнаружен");
+        Incomplete(()=>new Version(11,0,9,584),"11.0.9.584");
+        Incomplete(()=>throw new InvalidDataException("private details"),"версию подтвердить не удалось");
+        try{
+            VerifyDriverPackage(target,InstallerProtocol.GameReady62147,true,_=>Task.FromException<string>(new IOException("driver failed")),
+                ()=>newer,TimeSpan.Zero).GetAwaiter().GetResult();
+            throw new InvalidOperationException("App installation masked failed driver verification");
+        }catch(IOException e) when(e.Message.Contains("driver failed")&&e.Message.Contains("11.0.9.603")){}
+        Console.WriteLine("PASS: Game Ready bundle, incomplete App, independent driver and App verification");
     }
     internal static void SelfTest(){
         GHubSelfTest();
@@ -333,6 +411,8 @@ static partial class VendorUpdates {
         try{Confirmed(target,Identify([nv with{PNPDeviceID=pci+"2"}]));throw new InvalidOperationException("GPU replacement accepted");}
         catch(IOException){}
         var update=target with{Current=target.Latest,Latest=new Version(621,47)};
+        DriverPackageSelfTest(update);
+        NvidiaClientSelfTest(update).GetAwaiter().GetResult();
         var installed=Identify([nv with{DriverVersion="32.0.16.2147"}]);
         string Observe(Func<Task<Gpu>> read)=>DriverAfterInterruption(update,read,TimeSpan.Zero).GetAwaiter().GetResult();
         var initial=update with{Current=null};
