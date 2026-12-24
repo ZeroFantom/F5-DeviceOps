@@ -5,7 +5,7 @@ const workerStates:Record<string,[string,string]>={
  'on-demand':['Автозапуск','FlaUI откроется при запуске обновления или сценария. Windows может запросить права администратора.'],
  starting:['Запускается','Ожидаем доступ к UI Automation в сеансе Windows.'],
  recording:['Идёт запись','Завершите запись действий перед обновлением.'],
- occupied:['Станция занята','Завершите игру или активную операцию и разблокируйте рабочий стол.'],
+ occupied:['Станция занята','Дождитесь окончания активной операции и убедитесь, что рабочий стол разблокирован.'],
  offline:['Служба вне сети','Проверьте подключение службы F5 на компьютере.'],
  missing:['Нет сигнала Worker','Проверьте, что установленный Agent работает в локальном сеансе Windows. Для автозапуска обновите Agent и службу.'],
  'provider-failed':['Ошибка запуска UI Automation','Worker не смог открыть UI Automation. Проверьте установку Agent и локальный сеанс Windows. Установщик не запущен.'],
@@ -52,7 +52,7 @@ const hubStates:Record<string,string>={
  waiting:'Настройки пока не подтверждены',ready:'Проверено',applied:'Применено',
  'not-running':'G HUB не запущен',unverified:'Не удалось проверить подпись Logitech',
  hidden:'Не удалось подтвердить оба параметра подсветки',unsupported:'Проверьте параметры в G HUB',
- blocked:'Нужен обычный сеанс Windows без игры',uncertain:'Не удалось проверить настройки подсветки'
+ blocked:'Нужен обычный сеанс Windows с разблокированным рабочим столом',uncertain:'Не удалось проверить настройки подсветки'
 };
 export function LightingDefaults({check,live,reference}:{check?:LightingCheck|null;live:boolean;reference:number}){
  const age=reference-Date.parse(check?.at||'');

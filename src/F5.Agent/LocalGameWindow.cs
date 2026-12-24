@@ -39,6 +39,33 @@ internal static class LocalGameWindow {
         return found;
     }
 
+    // --play leaves the launcher open. Track only a new engine below this exact
+    // launcher, in its Windows session and from the verified installation.
+    internal static async Task<Process?> Runner(Process launcher,string engine,CancellationToken cancel){
+        var since=Stopwatch.StartNew();
+        var started=launcher.StartTime.ToUniversalTime();
+        var tree=new Dictionary<int,DateTime>{{launcher.Id,started}};
+        while(since.Elapsed<TimeSpan.FromSeconds(90)&&!launcher.HasExited){
+            cancel.ThrowIfCancellationRequested();
+            var children=Process.GetProcessesByName("vodka");
+            Process? found=null;
+            try{
+                if(children.Length!=0){
+                    var living=Automation.ProcessTree.Update(tree);
+                    foreach(var proc in children){
+                        if(!living.Contains(proc.Id)||proc.HasExited||proc.SessionId!=launcher.SessionId||
+                            proc.StartTime.ToUniversalTime()!=tree[proc.Id]||
+                            !string.Equals(proc.MainModule?.FileName,engine,StringComparison.OrdinalIgnoreCase))continue;
+                        found=proc;
+                        return proc;
+                    }
+                }
+            }catch(Exception e) when(e is InvalidOperationException or IOException or System.ComponentModel.Win32Exception){}
+            finally{foreach(var proc in children)if(proc!=found)proc.Dispose();}
+            await Task.Delay(250,cancel).ConfigureAwait(false);
+        }
+        return null;
+    }
     static bool Stable(nint previous,nint current)=>current!=0&&current==previous;
     internal static async Task<string?> Wait(Process child,CancellationToken ct){
         // Observe the original process only. Disposing its Process wrapper on timeout

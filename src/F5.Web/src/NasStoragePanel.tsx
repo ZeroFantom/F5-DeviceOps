@@ -3,7 +3,7 @@ import {useEffect,useState,useRef} from 'react';
 import type {FormEvent} from 'react';
 import {readAdmin,writeAdmin,deleteAdmin,ApiError,messageOf} from './api';
 import type {Session} from './api';
-import {HardDrive,Server,Settings2} from 'lucide-react';
+import {HardDrive,Server,Settings2,ShieldCheck} from 'lucide-react';
 import {NasFiles} from './NasFiles';
 import {uncRootError,smbUserError,fieldError,clearCustomErrors} from './FormValidation';
 
@@ -85,7 +85,7 @@ export function NasStoragePanel({session,onExpire}:Props){
   }
   async function useLocal(){
     if(busy||filesBusy||!club?.name||club.conflict||!saved||saved.local)return;
-    if(!(await askConfirm('Перейти на диск сервера? Сервер удалит настройки подключения. Файлы останутся на NAS.')))return;
+    if(!(await askConfirm('Перейти на диск сервера? Сервер удалит настройки подключения. Файлы и личные сохранения гостей останутся на NAS.')))return;
     const query=new URLSearchParams({club:club.name});
     void changeStorage(()=>deleteAdmin('/storage?'+query,session),'Выбран диск сервера. Файлы остались на NAS.');
   }
@@ -108,9 +108,16 @@ export function NasStoragePanel({session,onExpire}:Props){
       <button className="secondary" disabled={busy||filesBusy} aria-expanded={expanded} onClick={toggleSettings}><Settings2 size={16}/>{expanded?'Отмена':saved&&!saved.local?'Изменить подключение':'Подключить NAS'}</button>
      </div>}
     </div>
-    {!expanded&&saved?.local&&<p>Служебная папка находится на этом сервере. NAS можно подключить в любой момент.</p>}
+    {!loading&&!busy&&saved&&club?.name&&!club.conflict&&<aside className="nas-saves" aria-label="Сохранения GTA 6">
+      <ShieldCheck size={18} aria-hidden="true"/>
+      <div>
+        <div className="nas-saves-title"><strong>Личные сохранения GTA 6</strong><span>{saved.local?'Диск сервера':'NAS'}</span></div>
+        <p>После расширенного запуска гость решает, сохранить ли прогресс. При первом согласии F5 автоматически создаёт защищённый архив профиля.</p>
+        <p>Стартовый слот <code>gta6-base.zip</code> входит в установку сервера. Файловый менеджер скрывает его и личные архивы гостей.</p>
+      </div>
+    </aside>}
     {loading||defaultsLoading?<p role="status">Загрузка настроек…</p>:expanded&&<form onSubmit={save} onInput={e=>clearCustomErrors(e.currentTarget)} onChange={e=>clearCustomErrors(e.currentTarget)} className="nas-form">
-      <p>Клуб {club?.name} · При смене хранилища файлы останутся на прежнем месте.</p>
+      <p>Клуб {club?.name} · При смене хранилища файлы и личные сохранения гостей останутся на прежнем месте.</p>
       <label>Сетевая папка<input name="root" maxLength={260} value={root} onChange={e=>{setRetry(0);setRoot(e.target.value);}} placeholder="\\truenas\SMBAdmin" required disabled={busy}/></label>
       <div className="nas-detection" aria-live="polite">
         {search.kind==='searching'&&<p role="status">Определяем адрес NAS через LAN…</p>}

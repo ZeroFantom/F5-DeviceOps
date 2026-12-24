@@ -73,7 +73,6 @@ internal sealed partial class LocalWindow {
         if(peripheralTest!=null||localBusy||serviceJob!=null||guest.ActionRunning||(job==null?active!=null:active?.Id!=job.Id))
             return new("declined","Дождитесь завершения текущего задания на ПК.");
         if(job!=null&&!RemoteReady)return new("declined","Для проверки требуется связь с сервером и открытый сеанс Windows.");
-        if(job==null&&GuestResources.GameRunning())return new("declined","Закройте игру на ПК и повторите проверку.");
         if(job==null)Navigate("Периферия");
         else{
             LockAdmin();

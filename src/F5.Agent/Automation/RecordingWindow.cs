@@ -87,7 +87,7 @@ internal static partial class Program {
             begin.IsEnabled=pause.IsEnabled=refresh.IsEnabled=stop.IsEnabled=windows.IsEnabled=false;
             status.Text="Завершаем сеанс…";
         }
-        bool CanStart()=>!stopping&&!finished&&Presented()&&Environment.TickCount64-lastContact<5_000&&DesktopReady()&&!GuestResources.GameRunning();
+        bool CanStart()=>!stopping&&!finished&&Presented()&&Environment.TickCount64-lastContact<5_000&&DesktopReady();
         static string TitleFor(string kind)=>kind switch{
             "free"=>RecordingProtocol.MultiWindow,"application"=>"Одно окно",
             "update-ghub"=>"Logitech G HUB","update-nvidia-app"=>"NVIDIA App","update-nvidia-driver"=>"Драйвер NVIDIA",
@@ -308,7 +308,7 @@ internal static partial class Program {
             var until=Environment.TickCount64+RecordingProtocol.Minutes*60_000;
             try{
                 while(true){
-                    if(!Presented()||!DesktopReady()||GuestResources.GameRunning())Stop("busy");
+                    if(!Presented()||!DesktopReady())Stop("busy");
                     if(Environment.TickCount64>=until)Stop("expired");
                     if(capture?.Problem is {} error)Stop(error);
                     if(capture?.Stalled==true)Stop("unavailable");

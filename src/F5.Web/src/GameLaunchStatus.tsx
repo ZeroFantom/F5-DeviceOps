@@ -1,8 +1,9 @@
 import {useEffect,useState} from 'react';
 import {Clock3,HardDrive,Layers3} from 'lucide-react';
+import {gtaPlus} from './DesktopApps';
 import './GameLaunchStatus.css';
 
-interface LaunchJob {created:string;state:string;progress?:string|null;cancelRequested?:boolean}
+interface LaunchJob {kind:string;created:string;state:string;progress?:string|null;cancelRequested?:boolean}
 
 // Before the first timed service report, show only time since submission.
 function QueueClock({created}:{created:string}){
@@ -18,15 +19,15 @@ function QueueClock({created}:{created:string}){
 }
 
 export function GameLaunchStatus({job}:{job:LaunchJob}){
- const queued=job.state==='queued',stopping=job.cancelRequested;
+ const queued=job.state==='queued',stopping=job.cancelRequested,enhanced=job.kind===gtaPlus;
  const report=queued?'':job.progress?.trim().replace(/^VODKA\s*·\s*/i,'')||'';
  // Never convert elapsed time or disk I/O into a completion percentage.
  const timed=report.match(/^(.+?)\s*·\s*((?:\d+:)?\d{2}:[0-5]\d)(?:\s*·\s*(.+))?$/);
  const phase=stopping?'Отмена запрошена':queued?'В очереди':timed?.[1]||report||'Ожидаем ответ агента';
- return <section className="game-launch" aria-label="Запуск GTA 6 через VODKA" data-waiting={queued||stopping}>
+ return <section className="game-launch" aria-label={enhanced?'Расширенный запуск GTA 6 через VODKA':'Запуск GTA 6 через VODKA'} data-waiting={queued||stopping}>
   <div className="game-launch-title">
    <span className="game-launch-icon" aria-hidden><Layers3 size={21}/></span>
-   <div><span>GTA 6 · VODKA</span><strong role="status">{phase}</strong></div>
+   <div><span>GTA 6 · {enhanced?'Расширенный запуск':'VODKA'}</span><strong role="status">{phase}</strong></div>
   </div>
   {!stopping&&<div className="game-launch-metrics">
    {timed?<span role="timer"><Clock3 aria-hidden size={15}/>Прошло <b>{timed[2]}</b></span>:<QueueClock created={job.created}/>}

@@ -83,6 +83,8 @@ internal sealed partial class LocalWindow : Window {
         useTimer.Tick+=async(_,_)=>await SampleDeviceUse();
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1210;Height=796;MinWidth=640;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(SendGuest,folder,()=>!exiting&&connected&&!PinValid&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
+        guest.PlayGta=PlayGuestGta;
+        guest.PrepareViceLink=PrepareGuestLan;
         guest.MouseLightingFailed+=()=>journal.Add(EventCodes.MouseLightingFailed);
         var root=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto")};shell=new Border{Background=Portal.Background,CornerRadius=new CornerRadius(18),BorderBrush=Brush.Parse("#292A32"),BorderThickness=new Thickness(1),ClipToBounds=true,Child=root};Content=shell;
         var head=new Grid{ColumnDefinitions=new("Auto,*,Auto"),RowDefinitions=new("54,Auto"),Margin=new(12,0),Background=Brushes.Transparent};

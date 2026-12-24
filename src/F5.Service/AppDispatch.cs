@@ -6,7 +6,7 @@ using F5.Network;
 internal static class AppDispatch {
     // State is private to a single delivered GTA 6 job. A late heartbeat cannot
     // rewind a stage, invent a cache hit after preparation or reset counters.
-    sealed class GameUpdates {
+    sealed class GameUpdates(bool enhanced=false) {
         GameStage? stage;
         int seconds;
         long? read,written;
@@ -24,13 +24,13 @@ internal static class AppDispatch {
             seconds=value.Seconds;
             read=value.ReadBytes??read;
             written=value.WrittenBytes??written;
-            return value.Format()+(reused?" · кэш шейдеров уже подготовлен":"");
+            return value.Format(enhanced)+(reused?" · кэш шейдеров уже подготовлен":"");
         }
     }
-    sealed class Request(string id,CancellationToken cancel,bool openOnly,Action<string>? gameProgress){
+    sealed class Request(string id,CancellationToken cancel,bool openOnly,Action<string>? gameProgress,bool enhanced){
         internal bool CanUseShell=>openOnly;
         internal readonly TaskCompletionSource<string> Completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        readonly GameUpdates? updates=gameProgress==null?null:new();
+        readonly GameUpdates? updates=gameProgress==null?null:new(enhanced);
         bool delivered,closed;
         internal void Close(){lock(this)closed=true;}
 
@@ -80,9 +80,9 @@ internal static class AppDispatch {
         return request?.Offer(receipt,supported||state=="shell"&&request.CanUseShell,report);
     }
 
-    static async Task<string> RequestOpen(string id,TimeSpan timeout,CancellationToken cancel=default,bool openOnly=false,Action<string>? gameProgress=null){
+    static async Task<string> RequestOpen(string id,TimeSpan timeout,CancellationToken cancel=default,bool openOnly=false,Action<string>? gameProgress=null,bool enhanced=false){
         cancel.ThrowIfCancellationRequested();
-        var request=new Request(id,cancel,openOnly,gameProgress);
+        var request=new Request(id,cancel,openOnly,gameProgress,enhanced);
         if(Interlocked.CompareExchange(ref pending,request,null)!=null)throw new InvalidOperationException("Уже выполняется запуск.");
         using var stop=cancel.Register(request.Withdraw);
         try{return await request.Completion.Task.WaitAsync(timeout);}
@@ -111,6 +111,7 @@ internal static class AppDispatch {
            updates.Accept(cached,6200)!=null||updates.Accept(launching with{Cached=true},6300)!=null||
            updates.Accept(launching,6400)!="VODKA · Запуск GTA 6"||updates.Accept(warm,12000)!=null)
             throw new Exception("Warm-up throttle or stage order");
+        if(new GameUpdates(true).Accept(launching,0)!="VODKA · GTA 6 · Расширенный запуск")throw new Exception("Enhanced launch progress");
         var hit=new GameUpdates();
         var skipped=new GameUpdates();
         if(hit.Accept(cached,0)==null||hit.Accept(warm,1)!=null||
@@ -145,15 +146,22 @@ internal static class AppDispatch {
     // "opened" covers both Process.Start and a handoff to Explorer. Neither can
     // confirm that the launcher loaded its profile or even reached its main view.
     static string? ReceiptText(string kind,string code){
-        if(kind==DesktopApps.Gta6&&code.StartsWith("session-",StringComparison.Ordinal))
+        if(DesktopApps.IsGta(kind)&&code.StartsWith("session-",StringComparison.Ordinal))
             return DesktopApps.GameInterruption(code["session-".Length..])??DesktopApps.Explain("declined");
         if(code=="opened"&&DesktopApps.LocalGame(kind))
-            return (kind==DesktopApps.Vodka?"VODKA":"GTA 6 через VODKA")+" · Комплект проверен по SHA-256. Процесс работает. Загрузка главного меню не проверена.";
+            return (kind==DesktopApps.Vodka?"VODKA":kind==DesktopApps.Gta6Plus?"GTA 6 · Расширенный запуск":"GTA 6 через VODKA")+" · Комплект проверен по SHA-256. Процесс работает. Загрузка главного меню не проверена.";
         if(code!="opened"||!kind.StartsWith("app-open-",StringComparison.Ordinal)||DesktopApps.Product(kind) is not {} product)
             return DesktopApps.Explain(code);
         var hint=product.Key=="tlauncher"?" При ошибке доступа проверьте права пользователя на папку .tlauncher\\starter.":"";
         return $"{product.Name} · подпись проверена, запрос запуска передан Windows. Готовность программы не проверена.{hint}";
     }
+
+    static bool ConfirmedLaunch(string kind,string code)=>code switch{
+        "plus-first" or "plus-repeat"=>kind==DesktopApps.Gta6Plus,
+        "game-first" or "game-repeat"=>kind==DesktopApps.Gta6,
+        "game-no-record"=>DesktopApps.IsGta(kind),
+        _=>false
+    };
 
     internal static async Task<string> Run(Job job,Action<string> progress,Func<Task<string>> refresh,CancellationToken cancel,Func<bool> zapretAllowed,AltPlan plan){
         cancel.ThrowIfCancellationRequested();
@@ -169,10 +177,10 @@ internal static class AppDispatch {
         var upgrade=DesktopApps.Upgrade(job.Kind);
         var product=DesktopApps.Product(job.Kind);
         var before=upgrade?LauncherInventory.Collect().Single(x=>x.Key==product!.Key):null;
-        var game=job.Kind==DesktopApps.Gta6;
+        var game=DesktopApps.IsGta(job.Kind);
         progress(network+(game?"VODKA · Ожидание проверки файлов":
             upgrade?"Проверка обновления. Если нужен вход, выполните его в официальном окне на ПК.":"Ожидание запуска в сеансе Windows."));
-        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(game?62:upgrade?16:2),cancel,DesktopApps.OpenOnly(job.Kind),game?progress:null);
+        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(game?72:upgrade?16:2),cancel,DesktopApps.OpenOnly(job.Kind),game?progress:null,job.Kind==DesktopApps.Gta6Plus);
         if(upgrade){
             progress("Повторная инвентаризация лаунчеров");
             var after=LauncherInventory.Collect().Single(x=>x.Key==product!.Key);
@@ -184,13 +192,18 @@ internal static class AppDispatch {
             if(code is "updated" or "opened" or "site" or "youtube" or "browser")code="unverified";
         }
         var summary=network+ReceiptText(job.Kind,code);
-        if(game&&code is "game-first" or "game-repeat" or "game-no-record")return summary;
+        if(ConfirmedLaunch(job.Kind,code))return summary;
         if(code is "opened" or "site" or "youtube" or "browser" or "updated")return summary;
         throw new InvalidOperationException(summary);
     }
 
     internal static async Task SelfTest(){
         await GameProgressSelfTest();
+        foreach(var code in new[]{"plus-first","plus-repeat","game-account","game-setup"}){
+            if(ReceiptText(DesktopApps.Gta6Plus,code)==null||ConfirmedLaunch(DesktopApps.Gta6,code)||
+               ConfirmedLaunch(DesktopApps.Gta6Plus,code)!=code.StartsWith("plus-",StringComparison.Ordinal))
+                throw new Exception("Enhanced launch receipt scope");
+        }
         if(ReceiptText("app-open-tlauncher","opened")?.Contains(".tlauncher\\starter")!=true||
            ReceiptText("app-open-steam","opened")?.Contains("Готовность программы не проверена")!=true||
            ReceiptText("app-open-steam","failed")!=DesktopApps.Explain("failed")||
@@ -204,8 +217,11 @@ internal static class AppDispatch {
             !Confirmed(before,newer)||Confirmed(newer,before)||Confirmed(before,before)||
             Confirmed(before,newer with{InstallPath=@"C:\Other\steam.exe"})||Confirmed(before,newer with{InstallDrive="ambiguous"}))
             throw new Exception("Launcher receipt verification");
-        if(DesktopApps.Kinds.Distinct().Count()!=29||DesktopApps.Valid("app-open-../steam")||
+        if(DesktopApps.Kinds.Distinct().Count()!=30||DesktopApps.Valid("app-open-../steam")||
+            !DesktopApps.IsGta(DesktopApps.Gta6)||!DesktopApps.IsGta(DesktopApps.Gta6Plus)||DesktopApps.IsGta(DesktopApps.Vodka)||
+            DesktopApps.Valid("app-refresh-gta6-plus")||DesktopApps.Valid("app-site-gta6-plus")||
             DesktopApps.Valid("app-site-gta6")||DesktopApps.Valid("app-refresh-vodka")||
+            ReceiptText(DesktopApps.Gta6Plus,"opened")?.Contains("Расширенный запуск")!=true||
             ReceiptText(DesktopApps.Gta6,"opened")?.Contains("VODKA")!=true||
             DesktopApps.Valid("app-open-")||DesktopApps.Kinds.Any(id=>!MaintenanceJobs.Privileged(id)||
             !MaintenanceJobs.Valid(id,null)||MaintenanceJobs.Valid(id,"url")||MaintenanceCommandCatalog.Find(id)?.MaxTargets!=1))

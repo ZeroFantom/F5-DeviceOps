@@ -33,7 +33,7 @@ internal static class LauncherGameVerification {
         var rule=Get(kind);if(rule==null)return new(false,"Лаунчер не поддерживается.");
         using var identity=WindowsIdentity.GetCurrent();if(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!Automation.Program.DesktopReady())return new(false,"Требуется обычный разблокированный локальный сеанс.");
         using var self=Process.GetCurrentProcess();int session=self.SessionId;
-        if(GameRunning(rule,session)||GuestResources.GameRunning())return new(false,"Обнаружен известный игровой процесс. Закройте игру штатно.");
+        if(GameRunning(rule,session))return new(false,"Выбранная игра запущена. Закройте её перед проверкой файлов.");
         var candidates=new Dictionary<int,DateTime>();
         foreach(var name in rule.Launchers){var ps=Process.GetProcessesByName(name);try{foreach(var p in ps)if(p.SessionId==session)candidates[p.Id]=p.StartTime.ToUniversalTime();}finally{foreach(var p in ps)p.Dispose();}}
         ct.ThrowIfCancellationRequested();using var automation=new UIA3Automation();
@@ -44,9 +44,9 @@ internal static class LauncherGameVerification {
         var scope=scopes[0];var actions=Actions(rule,scope,pid);
         if(actions.Length!=1)return new(false,"Элемент проверки не распознан однозначно. Продолжите вручную.");
         ct.ThrowIfCancellationRequested();using var current=Process.GetProcessById(pid);
-        if(current.SessionId!=session||current.StartTime.ToUniversalTime()!=candidates[pid]||!Automation.Program.DesktopReady()||GameRunning(rule,session)||GuestResources.GameRunning()||window.IsOffscreen||!(Exact(rule.Titles,window.Name)||Exact(rule.Scopes,window.Name))||!Scope(rule,scope,pid)||!Action(rule,actions[0],pid))return new(false,"Окно, игра или сеанс изменились. Вызов отменён.");
+        if(current.SessionId!=session||current.StartTime.ToUniversalTime()!=candidates[pid]||!Automation.Program.DesktopReady()||GameRunning(rule,session)||window.IsOffscreen||!(Exact(rule.Titles,window.Name)||Exact(rule.Scopes,window.Name))||!Scope(rule,scope,pid)||!Action(rule,actions[0],pid))return new(false,"Окно, игра или сеанс изменились. Вызов отменён.");
         ct.ThrowIfCancellationRequested();var pattern=actions[0].Patterns.Invoke.Pattern;
-        if(!Automation.Program.DesktopReady()||GameRunning(rule,session)||GuestResources.GameRunning()||!allowed())return new(false,"Разрешение отозвано. Нажатие не выполнено.");
+        if(!Automation.Program.DesktopReady()||GameRunning(rule,session)||!allowed())return new(false,"Разрешение отозвано. Нажатие не выполнено.");
         ct.ThrowIfCancellationRequested();pattern.Invoke();
         return new(true,rule.Menu?"FlaUI: вызван Scan and Repair. Проверьте окно Battle.net и подтвердите начало проверки вручную.":"FlaUI: вызвана кнопка Verify. Дождитесь окончания в Epic Games Launcher и проверьте запуск вручную.");
     }

@@ -289,7 +289,6 @@ internal static partial class GHubSettings
         try{
             token.ThrowIfCancellationRequested();
             if(!Automation.Program.DesktopReady())return "locked";
-            if(GuestResources.GameRunning())return "game";
             using var self=Process.GetCurrentProcess();
             bool unsplit=desktop&&!GuestUiAutomation.GuestDesktop();
             if(desktop&&(unsplit?!UnsplitConsole.Agent():!OrdinarySession(self.SessionId)))return "hub-session";
@@ -326,7 +325,6 @@ internal static partial class GHubSettings
             // This fixed update flow is bound to the exact Logitech client, signed and
             // digest-checked above. Free recordings still require a non-elevated target.
             if(!Ready())return Automation.Program.DesktopReady()?"changed":"locked";
-            if(GuestResources.GameRunning())return "game";
             const int Restore=9,MinimizeNoActivate=7,Hide=0;
             bool hidden=!IsWindowVisible(hwnd),minimized=IsIconic(hwnd);
             beforeStep();
@@ -341,7 +339,7 @@ internal static partial class GHubSettings
                 using var automation=new UIA3Automation();
                 var notice=new WhatsNew(automation,pid,hwnd,()=>{
                     beforeStep();
-                    if(!Ready()||!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid)||GuestResources.GameRunning())
+                    if(!Ready()||!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))
                         throw new WhatsNew.Blocked();
                 });
                 bool settings=false,updates=false,checkedOnce=false;
@@ -372,7 +370,6 @@ internal static partial class GHubSettings
                         continue;
                     }
                     if(target==null)return sent??"ambiguous";
-                    if(GuestResources.GameRunning())return sent??"game";
                     // A downloaded update may already have replaced the client. Never retarget
                     // a restarted process, even if its window looks identical.
                     if(sent!=null)LauncherWorkflow.RequireOrdinaryFile(App);
@@ -438,7 +435,7 @@ internal static partial class GHubSettings
             }
         }catch(WhatsNew.Blocked notice){return notice.Code;}
         catch(Automation.InstallerCancellation.ReviewRequired){throw;}
-        catch(OperationCanceledException){return sent??(!Automation.Program.DesktopReady()?"locked":GuestResources.GameRunning()?"game":"timeout");}
+        catch(OperationCanceledException){return sent??(!Automation.Program.DesktopReady()?"locked":"timeout");}
         catch{return sent??failure;}
     }
 

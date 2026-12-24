@@ -27,7 +27,7 @@ internal static class GuestUiaIsolation
     private static bool LightingOperation(Mode mode,string operation)=>
         mode==Mode.Recovery&&operation is "msi-color" or "msi-settings" or "ghub-settings";
     private static bool OperationAllowed(Mode mode, string operation) =>
-        mode == Mode.Recovery ? operation is "verify-game" or "update-pilot" or "ghub-settings" or "msi-settings" or "msi-color" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
+        mode == Mode.Recovery ? operation is "verify-game" or "update-pilot" or "vodka-setup" or "ghub-settings" or "msi-settings" or "msi-color" : operation is "inspect" or "invoke" || mode == Mode.Guest && operation == "select";
     internal sealed class UncertainException(string message,bool unsupported=false) : IOException(message){
         internal bool Unsupported {get;}=unsupported;
     }
@@ -128,6 +128,13 @@ internal static class GuestUiaIsolation
         }catch(UncertainException e){return e.Unsupported?"unsupported":"uncertain";}
     }
 
+    internal static async Task<bool> ConfigureVodka(Process child,string plan,Func<bool> allowed,CancellationToken ct){
+        if(!VodkaSetup.ValidPlan(plan))return false;
+        var response=await Exchange(new("vodka-setup",child.Id,child.StartTime.ToUniversalTime().Ticks,plan),
+            allowed,ct,TimeSpan.FromSeconds(35),Mode.Recovery);
+        return response.Result?.Ok==true;
+    }
+
     private static async Task<Message> Exchange(Request request, Func<bool> allowed, CancellationToken ct, TimeSpan budget, Mode mode = Mode.Guest)
     {
         ct.ThrowIfCancellationRequested();
@@ -143,7 +150,7 @@ internal static class GuestUiaIsolation
         info.ArgumentList.Add(owner.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
         info.ArgumentList.Add(owner.StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
         // Independent child deadline also protects against a parent that freezes or dies.
-        var milliseconds = (int)Math.Clamp(budget.TotalMilliseconds, 1, request.Operation is "ghub-settings" or "msi-color" or "msi-settings" ? 60000 : 12000);
+        var milliseconds = (int)Math.Clamp(budget.TotalMilliseconds, 1, request.Operation is "ghub-settings" or "msi-color" or "msi-settings" ? 60000 : request.Operation=="vodka-setup"?35000:12000);
         info.ArgumentList.Add(milliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(milliseconds);
@@ -211,7 +218,7 @@ internal static class GuestUiaIsolation
     /// <summary>Вход дочернего процесса. Только закрытый протокол родителя, одна операция за запуск.</summary>
     /// <param name="ownerId">PID родителя.</param>
     /// <param name="ownerStarted">Время запуска родителя UTC в ticks.</param>
-    /// <param name="budget">Дедлайн в миллисекундах, до 60000 для настройки подсветки, иначе до 12000.</param>
+    /// <param name="budget">Дедлайн в миллисекундах, до 60000 для подсветки, до 35000 для VODKA, иначе до 12000.</param>
     /// <param name="recorder">Режим административного Recorder.</param>
     /// <param name="recovery">Режим проверки файлов игры в обычном сеансе.</param>
     /// <returns>Ноль при корректном ответе, ненулевой код при отказе или ошибке.</returns>
@@ -280,9 +287,17 @@ internal static class GuestUiaIsolation
                 if (!OperationAllowed(mode, request.Operation) ||
                     !(LightingOperation(mode,request.Operation)?Automation.Program.DesktopReady():
                         ModeAllowed(mode, GuestUiAutomation.GuestDesktop(), GuestWindowExplorer.RecorderDesktop())) || !Guard()) return 4;
-                if(ms>12000&&request.Operation is not ("ghub-settings" or "msi-color" or "msi-settings"))return 4;
+                if(ms>12000&&request.Operation is not ("ghub-settings" or "msi-color" or "msi-settings" or "vodka-setup"))return 4;
                 if(mode==Mode.Recovery)
                 {
+                    if(request.Operation=="vodka-setup"){
+                        if(ms>35000||request.Snapshot!=null||request.Candidate!=null||request.Color!=null||request.MsiTarget!=null||
+                           request.Pid<=0||request.Started<=0||!VodkaSetup.ValidPlan(request.Kind)||
+                           !Automation.ProcessTree.HasParent(self.Id,parent.Id)||!Automation.ProcessTree.HasParent(request.Pid,parent.Id))return 4;
+                        var invoked=VodkaSetup.Invoke(request.Pid,request.Started,request.Kind,Guard,ct);
+                        LocalTransport.Write(output,new Message("result",Result:new(invoked,"vodka-setup")),ct).GetAwaiter().GetResult();
+                        return 0;
+                    }
                     if(LightingOperation(mode,request.Operation)){
                         if(request.Snapshot!=null||request.Candidate!=null||request.Pid<=0||request.Started<=0||
                             !long.TryParse(request.Kind,System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out long handle)||handle<=0||
@@ -358,6 +373,7 @@ internal static class GuestUiaIsolation
         if(!OperationAllowed(Mode.Recovery,"ghub-settings")||OperationAllowed(Mode.Guest,"ghub-settings")||
            OperationAllowed(Mode.Recorder,"ghub-settings"))throw new InvalidOperationException("G HUB isolation failed");
         SteamUpdatePilot.SelfTest();
+        if(!OperationAllowed(Mode.Recovery,"vodka-setup")||OperationAllowed(Mode.Guest,"vodka-setup")||OperationAllowed(Mode.Recorder,"vodka-setup"))throw new InvalidOperationException("VODKA isolation failed");
         if(!OperationAllowed(Mode.Recovery,"update-pilot")||OperationAllowed(Mode.Guest,"update-pilot")||OperationAllowed(Mode.Recorder,"update-pilot"))throw new InvalidOperationException("Pilot isolation failed");
         if(!OperationAllowed(Mode.Recovery,"verify-game")||OperationAllowed(Mode.Recovery,"inspect")||
             OperationAllowed(Mode.Guest,"verify-game")||OperationAllowed(Mode.Recorder,"verify-game")||

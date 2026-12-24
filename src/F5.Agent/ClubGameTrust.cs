@@ -80,9 +80,15 @@ internal static class ClubGameTrust {
            !hashes.ContainsKey(app.Engine))return null;
         var client=Path.Combine(root,"Launcher","Vodka");
         var game=Path.Combine(root,"Game");
+        if(Path.GetFileName(root)==LocalGameFiles.SiblingGame&&Path.GetDirectoryName(root) is {} parent&&
+           app.Launcher==Path.Combine(parent,"Vodka","vodka-launcher.exe")){
+            root=parent;
+            client=Path.Combine(parent,"Vodka");
+        }
         if(app.Launcher!=Path.Combine(client,"vodka-launcher.exe")||app.Engine!=Path.Combine(client,"vodka.exe")||
            app.Game!=Path.Combine(game,"game_scarlett_master.exe"))return null;
-        string[] dirs=[client,game,Path.Combine(client,"D3D12"),Path.Combine(client,"dlss")];
+        var dirs=LocalGameLaunch.VerifiedFiles.RuntimeFolders(client).Append(game)
+            .Concat(LocalGameLaunch.VerifiedFiles.RuntimeFolders(Path.Combine(game,"bin"))).ToArray();
         var names=new SortedDictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         foreach(var (file,hash) in hashes){
             if(hash.Length!=32||!dirs.Contains(Path.GetDirectoryName(file))||!DesktopContentRules.Segment(Path.GetFileName(file))||
@@ -138,6 +144,18 @@ internal static class ClubGameTrust {
                 }
                 return app;
             }
+            var split=Path.Combine(temp.FullName,"split");
+            var client=Path.Combine(split,"Vodka");
+            var paired=new LocalGameFiles.Installation(Path.Combine(client,"vodka-launcher.exe"),
+                Path.Combine(client,"vodka.exe"),Path.Combine(split,LocalGameFiles.SiblingGame,"Game","game_scarlett_master.exe"));
+            string? Separate()=>Inspect(()=>[paired]);
+            var library=Path.Combine(client,"streamline","sample.dll");
+            foreach(var file in new[]{paired.Launcher,paired.Engine,paired.Game!,library}){
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,"fixture");
+            }
+            var reference=Separate();
+            File.AppendAllText(library,"changed");
+            if(reference==null||Separate()==reference)throw new Exception("Sibling trust or runtime change");
             var a=Fixture("first");var b=Fixture("other");
             string? Read()=>Inspect(()=>[b]);
             var expected=Inspect(()=>[a]);

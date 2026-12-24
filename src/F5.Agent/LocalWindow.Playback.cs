@@ -126,7 +126,7 @@ internal sealed partial class LocalWindow {
                         if(hits.Length==0)return false;
                         if(hits.Length!=1||step.Kind=="shortcut"&&!Automation.Program.DesktopLink(hwnd,step.Name))throw new InvalidOperationException();
                         var element=hits[0];
-                        if(!Active()||!Match(element)||!GuestUiAutomation.GuestDesktop()||GuestResources.GameRunning()||
+                        if(!Active()||!Match(element)||!GuestUiAutomation.GuestDesktop()||
                            free&&!Automation.FreeWindowPolicy.SafeRoot(root,pid)||!Active())throw new OperationCanceledException();
                         if(step.Kind=="button")element.Patterns.Invoke.Pattern.Invoke();
                         else element.Patterns.SelectionItem.Pattern.Select();

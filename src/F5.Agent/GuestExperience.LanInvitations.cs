@@ -11,10 +11,16 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience {
     GuestLanWindow? lanWindow;
+    GuestViceLinkRoom? viceLinkRoom;
     Window? lanInvitationNotice;
     readonly Dictionary<string,DateTimeOffset> lanShown=new(StringComparer.Ordinal);
     DateTimeOffset nextLanCheck;
     bool lanChecking;
+
+    internal void OpenGtaLan(){
+        OpenLan();
+        if(LanAvailable)lanWindow?.SelectGta();
+    }
 
     // Guest-only surface; no administrative window or PIN grant is opened.
     internal void OpenLan(string? inviteId=null,bool launchOnAccept=false){
@@ -27,7 +33,10 @@ internal sealed partial class GuestExperience {
             bool Current()=>LanAvailable&&guestAccount?.Token==token;
             Task<HttpResponseMessage> SendCurrent(HttpMethod method,string path,object? body)=>
                 Current()?send(method,path,body):Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized));
-            lanWindow=new GuestLanWindow(SendCurrent,Current,inviteId,launchOnAccept,OpenGuestAccount,AccountLabel,OpenGameHub,OpenAssistant);
+            Task Play()=>Current()&&PlayGta is {} play?play(true):throw new InvalidDataException("Запуск GTA 6 сейчас недоступен.");
+            viceLinkRoom??=new GuestViceLinkRoom(send,()=>GuestSignedIn&&GuestLeaseAvailable&&guestAccount?.Token==token,
+                ()=>PrepareViceLink?.Invoke()??Task.FromResult(false));
+            lanWindow=new GuestLanWindow(SendCurrent,Current,viceLinkRoom,Play,inviteId,launchOnAccept,OpenGuestAccount,AccountLabel,OpenGameHub,OpenAssistant);
             GuestHost.Children.Add(lanWindow);
         }else if(inviteId!=null)lanWindow.SelectInvitation(inviteId,launchOnAccept);
         UpdateGuestHost();
@@ -39,6 +48,7 @@ internal sealed partial class GuestExperience {
     }
     void CloseLanSurfaces(){
         lanInvitationNotice?.Close();CloseLanPage();lanShown.Clear();
+        if(!GuestSignedIn||!GuestLeaseAvailable){viceLinkRoom?.Dispose();viceLinkRoom=null;}
     }
 
     void CheckLanInvitations(){
@@ -61,7 +71,7 @@ internal sealed partial class GuestExperience {
             if(!response.IsSuccessStatusCode)return;
             var lobby=await response.Content.ReadFromJsonAsync<GuestLanLobby>();if(lobby==null)return;var pending=lobby.Invitations;
             if(!Current()||!DesktopForeground()||lanWindow!=null||notice!=null||lanInvitationNotice!=null)return;
-            if(lobby.Preparation is {} plan&&plan.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(plan.Id)){
+            if(lobby.Preparation is {} plan&&plan.Game!="gta6"&&plan.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(plan.Id)){
                 if(plan.AutoStart&&plan.Game=="cs2"){
                     using var claim=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,"claim"));
                     if(claim.IsSuccessStatusCode&&Current()){
@@ -109,13 +119,16 @@ internal sealed partial class GuestExperience {
     }
     void ShowLanInvitation(GuestLanInvitation invitation){
         if(!Guid.TryParseExact(invitation.Id,"N",out _))return;
-        var window=WindowBase(380,225,true);
+        bool direct=invitation.Game=="gta6"&&invitation.ViceLinkFriend;
+        var window=WindowBase(390,direct?270:235,true);
         var title=Text("LAN PLAY  ·  ПРИГЛАШЕНИЕ",13);title.Foreground=Violet;
         var heading=Text(invitation.RoomName??GuestLanGames.Label(invitation.Game),22);
         var from=Text(invitation.HostName+" приглашает вас · "+GuestLanGames.Label(invitation.Game)+(invitation.Team==null?"":" · "+GuestLanTeams.Label(invitation.Game,invitation.Team)),14);
-        var expiry=Text("Действует до "+invitation.Expires.ToLocalTime().ToString("HH:mm"),12);
+        var expiry=Text("Действует до "+invitation.Expires.ToLocalTime().ToString("HH:mm")+
+            (direct?" · Друг поделился доступом. После принятия вы увидите адрес и пароль Vice Link.":
+             invitation.Game=="gta6"?" · Пароль выдаёт хост. В игре нажмите F11.":""),12);
         var launch=invitation.Game=="cs2"&&!invitation.Locked;
-        var join=Btn(invitation.Locked?"Открыть комнату":launch?"Принять и запустить CS2":"Принять",()=>{window.Close();OpenLan(invitation.Id,launch);});
+        var join=Btn(direct?"Принять приглашение":invitation.Locked?"Открыть комнату":launch?"Принять и запустить CS2":"Принять",()=>{window.Close();OpenLan(invitation.Id,launch);});
         var decline=Btn("Отклонить",()=>{window.Close();_ = DeclineLanInvitation(invitation);});
         var dismiss=Btn("Позже",()=>window.Close());
         window.Content=Card(new StackPanel{Spacing=8,Children={title,heading,from,expiry,new WrapPanel{Children={join,decline,dismiss}}}},20);

@@ -3,8 +3,9 @@ namespace F5.Shared;
 // The station receives only a closed command and a job ID. No URL, path, input or credentials.
 public static class DesktopApps {
     public const string Discord="app-discord", Youtube="app-youtube", Stop="app-stop-media";
-    public const string Vodka="app-open-vodka", Gta6="app-open-gta6";
-    public static bool LocalGame(string? id)=>id is Vodka or Gta6;
+    public const string Vodka="app-open-vodka", Gta6="app-open-gta6", Gta6Plus="app-open-gta6-plus";
+    public static bool IsGta(string? id)=>id is Gta6 or Gta6Plus;
+    public static bool LocalGame(string? id)=>id==Vodka||IsGta(id);
     public static bool Media(string? id)=>id is Discord or Youtube;
     public static bool Network(string? id)=>Media(id)||id==Stop;
     public static bool Upgrade(string? id)=>Product(id)!=null&&id!.StartsWith("app-refresh-",StringComparison.Ordinal);
@@ -15,7 +16,7 @@ public static class DesktopApps {
     public static string? KnownStatus(string? value)=>value is "ready" or "shell" or "locked" or "busy" or "game" or "stale" or "paused" or "unavailable"?value:null;
     public static bool Valid(string? id)=>LocalGame(id)||Network(id)||Product(id)!=null;
     public static IEnumerable<string> Kinds=>LauncherWorkflow.Products.SelectMany(p=>new[]{"app-open-"+p.Key,"app-site-"+p.Key,"app-refresh-"+p.Key})
-        .Concat([Discord,Youtube,Stop,Vodka,Gta6]);
+        .Concat([Discord,Youtube,Stop,Vodka,Gta6,Gta6Plus]);
     public static bool Allowed(Job j)=>Valid(j.Kind)&&j.Origin=="admin-api"&&j.Color==null&&Guid.TryParseExact(j.Id,"N",out _);
     public static string Website(string key)=>key switch{
         "steam"=>"https://store.steampowered.com/about/",
@@ -31,6 +32,17 @@ public static class DesktopApps {
     public static string? Explain(string? code)=>code switch{
         "game-untrusted"=>"Запуск VODKA не разрешён. Нет действующего клубного эталона или локального разрешения. Проверьте эталон клуба либо откройте «Доверие к VODKA и GTA 6» в Setup Center на ПК.",
         "game-mismatch"=>"Файлы VODKA или GTA 6 не совпадают с разрешённым комплектом. Проверьте версии, расположение файлов и набор DLL. Запуск отменён.",
+        "game-lan"=>"Не удалось подготовить Vice Link. Проверьте HTTPS, доступ к релизу и права записи в локальную папку Vice Link. При изменении файлов мода запуск остановлен.",
+        "game-account"=>"GTA 6 · Расширенный запуск отменён. Вход в гостевой аккаунт не завершён или сеанс недоступен.",
+        "game-setup"=>"GTA 6 · Для личного прогресса нужен защищённый канал HTTPS между агентом и сервером. Проверьте подключение станции.",
+        "plus-first"=>"GTA 6 · Расширенный запуск · Первый запуск сборки. Настройки проверены, игровое окно подтверждено.",
+        "plus-repeat"=>"GTA 6 · Расширенный запуск · Повторный запуск. Настройки проверены, игровое окно подтверждено.",
+        "game-profile"=>"VODKA · не удалось безопасно применить профиль. Проверьте launcher-config.json, путь к данным и права записи в settings.ini.",
+        "game-saves"=>"GTA 6 · не удалось подготовить сохранения. Проверьте клубный архив, хранилище, гостевой сеанс и доступ к папке игры.",
+        "vodka-version"=>"Клиент открыт. Версию VODKA подтвердить не удалось. Проверьте обновления в окне лаунчера.",
+        "vodka-update"=>"Доступна новая версия VODKA. Завершите обновление в лаунчере и проверьте изменённую сборку.",
+        "vodka-updating"=>"Запрошено обновление в VODKA. После завершения сверьте сборку и подтвердите новый эталон перед игрой.",
+        "vodka-components"=>"VODKA · проверьте установку компонентов NVIDIA в разделе «Система → Компоненты». После изменения DLL заново подтвердите сборку.",
         "game-exited"=>"Процесс завершился при запуске. Проверьте приложение на ПК.",
         "game-active"=>"VODKA уже запущена. Завершите текущий сеанс перед повтором.",
         "game-first"=>"GTA 6 · первый запуск этой сборки через F5. Агент подтвердил игровое окно VODKA. Вход в меню не проверен.",

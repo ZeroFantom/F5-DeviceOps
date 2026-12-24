@@ -29,7 +29,7 @@ internal sealed partial class LocalWindow {
             active==null&&work==null&&serviceJob==null&&!guest.ActionRunning&&!guest.HasGuestSession&&
             !testing&&!InteractionOpen&&!automationOpen&&!desktopJobPending&&!transferPending&&!remoteJobPending&&
             lastHeartbeatSuccess is {} last&&DateTimeOffset.UtcNow-last<TimeSpan.FromSeconds(20))&&
-            Automation.Program.DesktopReady()&&!GuestResources.GameRunning();
+            Automation.Program.DesktopReady();
         if(!Ready())return;
         localBusy=true;
         try{
@@ -111,7 +111,7 @@ internal sealed partial class LocalWindow {
             try{
                 var profile=CurrentKeyboardProfile()??throw new InvalidOperationException("Не подтверждена регистрация станции.");
                 bool Allowed()=>ReadPermission(()=>Current()&&cfg?.Id==profile.Station&&desktopAvailable,ct)&&
-                    Automation.Program.DesktopReady()&&(restore||!GuestResources.GameRunning());
+                    Automation.Program.DesktopReady();
                 var result=await profile.Change(restore?null:hex,!restore,Allowed,ct);
                 journal.Add("local-rgb-applied");
                 ShowResult(result,false);

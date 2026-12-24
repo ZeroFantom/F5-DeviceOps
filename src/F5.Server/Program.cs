@@ -181,9 +181,8 @@ string? GameWindow(string id){
         var now=DateTimeOffset.UtcNow;
         var policy=compatibilityPolicy.Read(id);
         // Explicit legacy approvals remain valid. Current agents report desktop access independently of recent input.
-        if(policy.Policy.Mode=="ordinary"&&policy.Maintenance is {} window&&window.Until>now&&analytics.GameActivity(id,now)=="no-known-game")
-            return window.Id;
-        return analytics.RecoveryWindow(id,now);
+        var approval=policy.Policy.Mode=="ordinary"&&policy.Maintenance is {} window&&window.Until>now?window.Id:null;
+        return analytics.RecoveryWindow(id,now,approval);
     }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or InvalidDataException or System.Text.Json.JsonException){return null;}
 }
 store.GameMaintenanceWindow=id=>GameWindow(id);
@@ -422,6 +421,24 @@ admin.MapPost("/accounts",(HttpContext ctx,AdminAccounts.Credentials req)=>{
 bootstrap.Map(app,admin);
 admin.MapGet("/network-setup",(HttpContext ctx,Microsoft.AspNetCore.Hosting.Server.IServer server)=>Results.Ok(SetupNetwork.Read(ctx,server,advertisedOrigin)));
 var clubStorage=new ClubStorage(dataDir,app.Services.GetRequiredService<IDataProtectionProvider>(),dependencyDiagnostics);
+guestLanRooms.SetViceLink(clubStorage.LoadGtaLan());
+try{await clubStorage.InstallStarter(app.Lifetime.ApplicationStopping);}
+catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException){
+    app.Logger.LogWarning("Не удалось установить стартовое сохранение GTA 6 на сервере.");
+}
+// Setup and storage changes already prepare the selected volume. Provision existing
+// installations after listening so an offline NAS cannot delay startup.
+app.Lifetime.ApplicationStarted.Register(()=>{_=Task.Run(async ()=>{
+    var ct=app.Lifetime.ApplicationStopping;
+    try{
+        if(initializationGate.Ready&&initialization.Read()?.Club is {} club)
+            await clubStorage.PrepareGuestStorage(club,ct);
+    }catch(OperationCanceledException) when(ct.IsCancellationRequested){}
+    catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException or
+        System.Security.Cryptography.CryptographicException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException){
+        app.Logger.LogWarning("Не удалось подготовить хранилище для гостевых сохранений GTA 6.");
+    }
+});});
 assets.Nas=clubStorage;assets.Audit=events.Audit;
 ClubStorage.Map(admin,clubStorage,operations,store,discovery);
 var powerControl=new PowerControl(database,app.Logger,store.UniqueStation);
@@ -795,7 +812,7 @@ admin.MapPost("/agents/{id}/launcher-maintenance/{launcher}/{action}",(HttpConte
     if(!store.Exists(id))return Results.NotFound();
     if(LauncherWorkflow.Find(launcher)==null||action is not ("start" or "finish" or "cancel")||!req.Confirm)return Results.BadRequest(new{error="Подтвердите допустимое действие."});
     if(action=="start"&&(GameWindow(id)==null||store.PcBusy(id)||store.GameReviewPending(id)||releases.Target(id)?.State=="applying"))
-        return Results.Conflict(new{error="Закройте игру и проверьте доступность рабочего стола и текущие задания."});
+        return Results.Conflict(new{error="Проверьте доступность рабочего стола, подключение станции и текущие задания."});
     try{
         var actor=adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key";
         return Results.Ok(new{entry=launcherMaintenance.Change(id,launcher,action,req,actor,DateTimeOffset.UtcNow)});
@@ -809,7 +826,7 @@ admin.MapGet("/agents/{id}/game-maintenance",(string id)=>{
     var station=store.Views().FirstOrDefault(a=>a.Id==id);
     var reason=station?.ServiceOnline!=true?"service":!station.Online?"agent":reviewPending?"review":
         station.Snapshot?.GameRecoveryReady!=true||!(station.RemoteCommands||station.AdminPinReady)?"unsupported":
-        store.PcBusy(id)?"busy":activity=="game-observed"?"game":activity=="unknown"?"unknown":
+        store.PcBusy(id)?"busy":activity=="unknown"?"unknown":
         GameWindow(id)==null?"idle":null;
     return Results.Ok(new{mode=policy.Policy.Mode,windowUntil=policy.Maintenance?.Until,activity,ready=reason==null,reason,reviewPending,sessionState=policy.SessionState});
 });
@@ -827,7 +844,7 @@ admin.MapPost("/agents/{id}/game-recovery/{game}",(HttpContext ctx,string id,str
     if(req.Action is not (null or "repair" or "update"))return Results.BadRequest(new{error="Неизвестная операция."});
     var kind=(req.Action=="update"?"game-update-":"game-recovery-")+game;
     if(!req.Confirm||GameRecovery.Guide(kind)==null)return Results.BadRequest(new {error="Требуется подтверждение и поддерживаемая игра."});
-    return store.Queue(id,kind,origin:"admin-api",actor:adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key") switch {null=>Results.NotFound(),{State:"not-ready"}=>Results.Conflict(new{error="Пилот обновления игры не допущен: проверьте новую версию агента и свежий однозначный манифест."}),{State:"busy"}=>Results.Conflict(new {error="ПК занят"}),{State:"offline"}=>Results.Conflict(new {error="Агент не в сети"}),{State:"old-agent"}=>Results.Conflict(new {error="Обновите Agent для удалённого обслуживания"}),{State:"review-required"}=>Results.Conflict(new {error="Сначала зафиксируйте фактический итог предыдущего восстановления."}),{State:"maintenance-blocked"}=>Results.Conflict(new {error="Требуется действующее окно обслуживания обычной станции и свежий отчёт без обнаруженных игр. Свободную станцию подтверждает сотрудник."}),var j=>Results.Ok(j)};
+    return store.Queue(id,kind,origin:"admin-api",actor:adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key") switch {null=>Results.NotFound(),{State:"not-ready"}=>Results.Conflict(new{error="Пилот обновления игры не допущен: проверьте новую версию агента и свежий однозначный манифест."}),{State:"busy"}=>Results.Conflict(new {error="ПК занят"}),{State:"offline"}=>Results.Conflict(new {error="Агент не в сети"}),{State:"old-agent"}=>Results.Conflict(new {error="Обновите Agent для удалённого обслуживания"}),{State:"review-required"}=>Results.Conflict(new {error="Сначала зафиксируйте фактический итог предыдущего восстановления."}),{State:"maintenance-blocked"}=>Results.Conflict(new {error="Для обслуживания нужен свежий отчёт от агента о доступности рабочего стола."}),var j=>Results.Ok(j)};
 });
 admin.MapPost("/agents/{id}/launcher-review/{launcher}",(string id,string launcher)=>{
     var kind="launcher-review-"+launcher;if(!LauncherReview.Valid(kind))return Results.BadRequest(new {error="Неизвестный лаунчер"});
@@ -997,6 +1014,7 @@ app.MapGet("/api/v1/faceit/callback",async (HttpContext ctx)=>{
 });
 guestLanRooms.Map(admin,agent,Bearer);
 new GuestGamingTransfers().Map(agent,store,guestSupport,Bearer);
+new GuestGtaSaves(clubStorage,guestLanRooms).Map(admin,agent,store,guestSupport,guestAccounts,Bearer,StaffOwner);
 var inferencePool=new GuestInferencePool(database);
 RegisterOperational("station-pool-cleanup",inferencePool.Cleanup);
 bool PoolSourceLive(string id,string session,string club)=>guestSupport.State(id).Enabled&&guestAccounts.BrowserRequestSession(id)==session&&store.ClubOf(id)==club;

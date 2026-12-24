@@ -1,0 +1,187 @@
+using Avalonia.Threading;
+using F5.Shared;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+
+namespace F5.AgentInternal;
+
+internal sealed record GtaLaunchHooks(Func<Task<string?>> Begin,Func<Task<bool>> Lan,
+    Func<ProcessStartInfo,Task<GtaPlaySession?>> Prepare);
+
+internal sealed partial class LocalWindow {
+    int gtaSession;
+    sealed record GtaOptions(bool ViceLink,string? BaseSha256);
+    async Task<bool> GtaLanEnabled(CancellationToken stop){
+        var station=await Dispatcher.UIThread.InvokeAsync(()=>cfg);
+        if(!GameChannel(station))return false;
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(TimeSpan.FromSeconds(10));
+        var origin=new Uri(station!.Server);
+        using var pin=ModelCacheReceiver.PinnedClient(origin,station.TlsPin);
+        using var request=new HttpRequestMessage(HttpMethod.Get,new Uri(origin,"/api/v1/agent/"+station.Id+"/gta6-settings"));
+        request.Headers.Authorization=new("Bearer",station.Token);
+        using var response=await (pin??ModelCacheReceiver.Http).SendAsync(request,HttpCompletionOption.ResponseHeadersRead,limit.Token);
+        if(response.StatusCode==HttpStatusCode.NotFound)return false;
+        response.EnsureSuccessStatusCode();
+        await response.Content.LoadIntoBufferAsync(4096,limit.Token);
+        var settings=await response.Content.ReadFromJsonAsync<GtaOptions>(limit.Token);
+        return settings?.ViceLink==true&&await Dispatcher.UIThread.InvokeAsync(()=>cfg==station&&RemoteReady);
+    }
+
+    // Each run captures its own grant before the warm-up. Never read a different
+    // profile after a long shader compilation or a station hand-off.
+    GtaLaunchHooks GameHooks(string kind,Func<bool> job,CancellationToken stop){
+        GuestAccountGrant? owner=null;
+        async Task<string?> Begin(){
+            if(kind==DesktopApps.Gta6Plus){
+                if(!await Dispatcher.UIThread.InvokeAsync(()=>GameChannel(cfg)))return "game-setup";
+                owner=await Dispatcher.UIThread.InvokeAsync(()=>guest.GtaPlayer(job));
+                if(owner==null)return "game-account";
+            }
+            return null;
+        }
+        return new(Begin,()=>GtaLanEnabled(stop),start=>PrepareGta(start,job,owner,stop));
+    }
+
+    async Task<bool> PrepareGuestLan(){
+        if(!guest.LanAvailable||!GameChannel(cfg))return false;
+        var station=cfg;
+        try{
+            if(!await GtaLanEnabled(lifetime.Token))return false;
+            return await Task.Run(async()=>{
+                if(LocalGameFiles.Find() is not [{Game:not null} app])return false;
+                bool Allowed()=>Dispatcher.UIThread.InvokeAsync(()=>RemoteReady&&guest.LanAvailable&&cfg==station)
+                    .GetTask().WaitAsync(TimeSpan.FromSeconds(4)).GetAwaiter().GetResult();
+                if(!Allowed())return false;
+                await ViceLinkPackage.Ensure(app,Allowed,lifetime.Token);
+                return Allowed();
+            });
+        }catch(Exception e) when(e is not OutOfMemoryException){WriteLog("GTA 6 · LAN · "+e.GetType().Name);return false;}
+    }
+
+    // Only the two fixed local game actions are available from the guest portal.
+    // They never mint an administrator job or bypass the game trust checks.
+    async Task PlayGuestGta(bool advanced){
+        if(!guest.GuestEntryAvailable||guest.ActionRunning||!CanOpenClient()||InteractionOpen||
+            automationOpen||appTask is {IsCompleted:false}||Volatile.Read(ref gtaSession)!=0){
+            guest.GtaMessage("Сейчас запуск недоступен. Дождитесь окончания игры или активного задания.");
+            return;
+        }
+        var stop=lifetime.Token;
+        var station=cfg;
+        var kind=advanced?DesktopApps.Gta6Plus:DesktopApps.Gta6;
+        localBusy=true;
+        bool Current()=>!stop.IsCancellationRequested&&RemoteReady&&cfg==station&&guest.GtaAvailable&&
+            !PinValid&&!checkingPin&&!automationOpen&&!InteractionOpen&&active==null&&serviceJob==null;
+        bool Guard(){
+            try{return Dispatcher.UIThread.InvokeAsync(Current).GetTask().WaitAsync(TimeSpan.FromSeconds(5),stop)
+                .GetAwaiter().GetResult()&&Automation.Program.DesktopReady();}
+            catch{return false;}
+        }
+        var hooks=GameHooks(kind,Current,stop);
+        void Report(GameProgress value)=>Dispatcher.UIThread.Post(()=>{if(localBusy&&!exiting)ShowGameProgress(value);});
+        try{
+            var result=await Task.Run(()=>LocalGameLaunch.Open(kind,Guard,stop,Report,hooks),stop);
+            if(result is "plus-first" or "plus-repeat" or "game-first" or "game-repeat" or "game-no-record"){
+                // Keep the LAN page and its private invitation visible on Alt+Tab.
+                if(!exiting)guest.GtaMessage("Игра запущена. F9 — показатели, F10 — графика."+
+                    (advanced?" Для подключения к комнате откройте F11.":""));
+            }else if(!exiting)guest.GtaMessage(DesktopApps.Explain(result)??"Запуск не подтверждён.");
+        }catch(Exception e) when(e is not OutOfMemoryException){
+            WriteLog("GTA 6 · guest · "+e.GetType().Name);
+            if(!exiting)guest.GtaMessage("Не удалось запустить GTA 6. Попросите администратора проверить станцию.");
+        }finally{localBusy=false;ShowGameProgress(null);RefreshActivity();}
+    }
+
+    // Called after shader preparation, from the application worker. Credentials
+    // are read on the UI thread, never forwarded to VODKA or included in a job.
+    async Task<GtaPlaySession?> PrepareGta(ProcessStartInfo start,Func<bool> job,GuestAccountGrant? owner,CancellationToken stop){
+        var station=await Dispatcher.UIThread.InvokeAsync(()=>cfg);
+        if(station==null||owner!=null&&!GameChannel(station))return null;
+        if(Interlocked.CompareExchange(ref gtaSession,1,0)!=0)throw new IOException();
+        GtaSaveSlots? slots=null;
+        void Release()=>Interlocked.Exchange(ref gtaSession,0);
+        bool Available()=>!stop.IsCancellationRequested&&RemoteReady&&station==cfg&&!PinValid&&!checkingPin;
+        bool Job()=>!stop.IsCancellationRequested&&RemoteReady&&station==cfg&&job();
+        void Notice(string text)=>Dispatcher.UIThread.Post(()=>{if(Available())guest.GtaMessage(text);});
+        try{
+            var client=new GtaProgressClient(station);
+            // The starter is built in. Only a protected server may override it.
+            // Never send a station credential over plaintext to obtain a save.
+            var baseline=GameChannel(station)?await client.Base(stop):null;
+            async Task<bool> Current()=>await Dispatcher.UIThread.InvokeAsync(()=>
+                Available()&&owner!=null&&guest.OwnsGta(owner));
+            if(owner!=null&&!await Current())throw new OperationCanceledException();
+            var personal=owner!=null?await client.Load(owner,stop):null;
+            if(owner!=null&&!await Current())throw new OperationCanceledException();
+            if(start.Environment["LARP_DATA_DIR"] is not {} data)throw new InvalidDataException();
+            slots=new GtaSaveSlots(baseline?.Bytes??GtaProgressClient.Starter(),GtaSaveSlots.SaveDirectory(data));
+            slots.Prepare(personal?.Bytes);
+            if(!await Dispatcher.UIThread.InvokeAsync(Job)||owner!=null&&!await Current())throw new OperationCanceledException();
+            Notice(personal==null?"Клубный слот готов. В меню игры выберите «Игра → Загрузить игру → Конец пути».":
+                "Ваши сохранения восстановлены. После выхода из игры можно будет обновить их в профиле.");
+            async Task Save(byte[] snapshot){
+                if(owner==null)return;
+                for(int attempt=0;attempt<2;attempt++){
+                    async Task<bool> Ask()=>await Dispatcher.UIThread.InvokeAsync(()=>guest.GtaConsent(owner,Available,attempt>0));
+                    try{
+                        bool stored=await client.Offer(owner,snapshot,personal?.Tag,Current,Ask,stop);
+                        if(stored)Dispatcher.UIThread.Post(()=>{if(Available()&&guest.OwnsGta(owner))guest.RefreshGtaStatus();});
+                        if(await Current())Notice(stored?"Прогресс сохранён. Продолжайте игру с любого ПК клуба.":
+                            (attempt==0?"Прогресс не отправлен.":"Повторная отправка отменена.")+" На ПК восстановлен клубный слот.");
+                        return;
+                    }catch(HttpRequestException e) when(e.StatusCode==HttpStatusCode.PreconditionFailed){
+                        Notice("На сервере уже есть другая версия. Она сохранена без изменений.");
+                        return;
+                    }catch(Exception e) when(!stop.IsCancellationRequested&&e is IOException or HttpRequestException or TaskCanceledException){
+                        WriteLog("GTA 6 · upload · "+e.GetType().Name);
+                        if(attempt==1)Notice("Запись на сервер не подтверждена. На ПК восстановлен клубный слот.");
+                    }
+                }
+            }
+            return new(slots,Current,Save,Release,e=>{
+                WriteLog("GTA 6 · progress · "+e.GetType().Name);
+                Notice("Не удалось обработать слоты GTA 6. Попросите администратора проверить станцию.");
+            });
+        }catch(Exception e){
+            WriteLog("GTA 6 · prepare · "+e.GetType().Name);
+            try{slots?.Dispose();}finally{Release();}
+            throw;
+        }
+    }
+}
+
+// The job may finish minutes or hours before the game. Keep the actual process
+// handle (never a PID lookup) and only the slot lease, not the launcher DLL locks.
+internal sealed class GtaPlaySession(GtaSaveSlots slots,Func<Task<bool>> current,Func<byte[],Task> save,
+    Action release,Action<Exception> error) : IDisposable {
+    bool watching;
+    internal void Follow(Process process,bool confirmed){
+        watching=true;
+        _=Finish(process,confirmed);
+    }
+    async Task Finish(Process process,bool confirmed){
+        byte[]? snapshot=null;
+        try{
+            using(process){
+                await process.WaitForExitAsync().ConfigureAwait(false);
+                if(confirmed&&await current())snapshot=slots.SnapshotIfChanged();
+            }
+            // Do not leave personal files on a shared machine during consent or a network retry.
+            slots.Reset();
+            if(snapshot!=null)await save(snapshot);
+        }catch(Exception e) when(e is not OutOfMemoryException){error(e);}
+        finally{
+            if(snapshot!=null)CryptographicOperations.ZeroMemory(snapshot);
+            Close();
+        }
+    }
+    void Close(){
+        try{slots.Dispose();}
+        catch(Exception e) when(e is not OutOfMemoryException){error(e);}
+        finally{release();}
+    }
+    public void Dispose(){if(!watching)Close();}
+}

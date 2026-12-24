@@ -77,7 +77,7 @@ internal sealed partial class LocalWindow {
                 var keyboard=CurrentKeyboardProfile();
                 bool Allowed()=>ReadPermission(()=>keyboard!=null&&cfg?.Id==keyboard.Station&&RemoteJob(job)&&!localBusy&&!testing&&
                     !desktopJobPending&&!InteractionOpen&&!automationOpen&&!transferPending,control.Token)&&
-                    Automation.Program.DesktopReady()&&(job.Kind=="rgb-keyboard-restore"||!GuestResources.GameRunning());
+                    Automation.Program.DesktopReady();
                 return await Task.Run(()=>Maintenance.Run(job,Allowed,()=>control.Requested,ct:control.Token,keyboard:keyboard));
             }
             if(BrowserAutomation.Command(job.Kind)){

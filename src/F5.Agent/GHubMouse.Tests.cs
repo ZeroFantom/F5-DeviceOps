@@ -82,7 +82,7 @@ internal static partial class GHubMouse {
         await CheckCorrection([Preference.Different,Preference.Matches],1,"исправлены и проверены",rejected:2);
         await CheckCorrection([Preference.Different,Preference.Different,Preference.Matches],1,"попытка 3/3",restore:true);
         await CheckCorrection([Preference.Different,Preference.Different,Preference.Different],1,"Предупреждение",fail:true,rejected:2);
-        await CheckCorrection([Preference.Different,Preference.Different,Preference.Different],0,"без игры",allowed:false);
+        await CheckCorrection([Preference.Different,Preference.Different,Preference.Different],0,"разрешение на обслуживание",allowed:false);
         await CheckCorrection([Preference.Unknown,Preference.Unknown],1,"проверены в окне G HUB");
         await CheckCorrection([Preference.LedOnProfileUnknown],1,"проверены в окне G HUB");
         await CheckCorrection([Preference.LedOffProfileUnknown,Preference.LedOnProfileUnknown],1,"проверены в окне G HUB");

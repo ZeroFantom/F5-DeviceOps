@@ -131,6 +131,7 @@ sealed class GuestAccounts(Database db){
         try{return await next();}finally{requestScope.Value=previous;}
     }
     bool ScopeAllows(string station,DateTimeOffset now)=>requestScope.Value is not {} scope||scope.Station!=station||ValidSession(station,scope.Token,now,out _);
+    internal GuestAccountView? RequestProfile(string station)=>requestScope.Value?.Station==station?Current(station):null;
     internal GuestAccountView? Current(string station){
         lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);return ScopeAllows(station,now)?active.GetValueOrDefault(station)?.Profile:null;}
     }
@@ -267,6 +268,7 @@ sealed class GuestAccounts(Database db){
                 throw new InvalidOperationException("Guest account rate limit or reset failed");
             for(var i=0;i<5;i++)if(!limiter.Attempt("rate-station",now.AddMinutes(1)))throw new InvalidOperationException("Guest station budget exhausted early");
             if(limiter.Attempt("rate-station",now.AddMinutes(1)))throw new InvalidOperationException("Guest station limit failed");
+            GuestLanRooms.GtaSelfTest(db,dir,a,(station,nick)=>Grant(a.SignIn(station,new(nick,"test-password"),true)));
             Console.WriteLine("PASS: guest profile registration, login, station migration, logout, persistence, route separation and login rate limits");
         }finally{SqliteConnection.ClearAllPools();Directory.Delete(dir,true);}
     }

@@ -109,6 +109,12 @@ sealed partial class NetworkTrafficStore {
                     throw new Exception("Blocked redelivery or missing prior result");
             }
             traffic.latest[id]=report;
+            // The standalone network command has no interactive desktop dependency.
+            var playing=ready with{AppsStatus="game",LauncherOpenReady=false,DesktopAppsReady=false};
+            store.Poll(id,null,true,playing);
+            if(Status("fix-apex-network")!="queued"||store.Poll(id,null,true,playing) is not {Kind:"fix-apex-network"} active||
+                !store.Complete(id,active.Id,new("completed","Fixture"),true))throw new Exception("Game blocked standalone Zapret");
+            Poll();
             foreach(string goal in new[]{"discord","youtube","warp"}){
                 var access=new GuestNetworkAccess();
                 if((access.Request(store,id,"login",new(goal)) as IValueHttpResult)?.Value is not GuestConnectionStatus queued||

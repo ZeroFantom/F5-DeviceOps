@@ -114,7 +114,7 @@ internal static class GuestAiBenchmark {
         using var total=new CancellationTokenSource(TimeSpan.FromMinutes(30));
         using var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=Endpoint,Timeout=TimeSpan.FromSeconds(45)};
         try{
-            if(!OperatingSystem.IsWindows()||GuestResources.GameRunning()){Emit(new{kind="error",code="lab-desktop-required"});return 3;}
+            if(!OperatingSystem.IsWindows()){Emit(new{kind="error",code="lab-desktop-required"});return 3;}
             var config=await Observe(client,context,output,total.Token);
             if(config==null){Emit(new{kind="error",code="unverified-lab-model"});return 3;}
             var before=GuestResources.FreeRamMiB();var vramBefore=await GuestResources.FreeVramMiB(total.Token);
@@ -130,7 +130,6 @@ internal static class GuestAiBenchmark {
             var rows=new List<CaseMetric>();
             async Task Test(string id,string variant,string system,string input,int maxTokens,double temperature,string? expected,string? criterion){
                 total.Token.ThrowIfCancellationRequested();
-                if(GuestResources.GameRunning())throw new IOException("Game detected");
                 if(await Observe(client,context,output,total.Token)!=config)throw new IOException("Lab configuration changed");
                 var inputBytes=Encoding.UTF8.GetByteCount(system)+Encoding.UTF8.GetByteCount(input);
                 // Raw prompt-quality comparison; do not silently omit fixtures that exceed production byte guard.

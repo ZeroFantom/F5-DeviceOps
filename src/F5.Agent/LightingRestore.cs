@@ -165,7 +165,7 @@ internal sealed partial class LocalWindow {
     int controllerTries;
     async Task RestoreLighting(RgbTargets? colors){
         bool Ready()=>LightingPermission(()=>RemoteReady&&active==null&&serviceJob==null&&!guest.ActionRunning&&!testing&&!InteractionOpen&&
-            !automationOpen&&!desktopJobPending)&&Automation.Program.DesktopReady()&&!GuestResources.GameRunning();
+            !automationOpen&&!desktopJobPending)&&Automation.Program.DesktopReady();
         if(!Ready())return;
         localBusy=true;
         try{

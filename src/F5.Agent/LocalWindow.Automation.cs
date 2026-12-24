@@ -200,7 +200,7 @@ internal sealed partial class LocalWindow {
         }
         var stop=lifetime.Token;
         void Check(){
-            if(!ReadPermission(()=>HubDesktopReady(offer),stop)||!GHubSettings.UpdateDesktop()||GuestResources.GameRunning())
+            if(!ReadPermission(()=>HubDesktopReady(offer),stop)||!GHubSettings.UpdateDesktop())
                 throw new OperationCanceledException();
         }
         // Do not expose a general Worker or accept a filename from the pipe.

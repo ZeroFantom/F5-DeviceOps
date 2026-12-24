@@ -78,7 +78,7 @@ internal static partial class GHubMouse {
         }
         GHubPreferences.State ReadPreferences()=>GHubPreferences.Check(()=>{Check();return true;});
         bool CanConfigure()=>!ct.IsCancellationRequested&&permitted?.Invoke()==true&&allowSettingsUi?.Invoke()==true&&
-            GuestUiAutomation.GuestDesktop()&&DesktopShell.ReadyWithoutGame();
+            GuestUiAutomation.GuestDesktop()&&DesktopShell.CommandReady();
         async Task<GHubSettings.Result> Configure(){
             using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(TimeSpan.FromSeconds(35));
@@ -116,7 +116,7 @@ internal static partial class GHubMouse {
             if((state!=GHubPreferences.State.Unknown||i>1)&&adjusted==null&&correction!=null){
                 try{
                     adjusted=correction.Allowed()?await correction.Apply():
-                        new(false,"blocked","Для автонастройки нужен свободный рабочий стол без игры и разрешение на обслуживание.");
+                        new(false,"blocked","Для автонастройки нужны разблокированный рабочий стол и разрешение на обслуживание.");
                 }catch(Exception e) when(e is not (OperationCanceledException or OutOfMemoryException)){
                     adjusted=new(false,"uncertain","Не удалось подтвердить автонастройку G HUB.");
                 }

@@ -25,16 +25,16 @@ internal sealed partial class LocalWindow {
             HubStatus(null,TimeSpan.FromSeconds(15));return;
         }
         // Keep the UIA helper separate from command execution. A successful heartbeat
-        // and an unlocked interactive session without an active game are required for every change.
+        // and an unlocked interactive session are required for every change.
         using var cancel=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         cancel.CancelAfter(TimeSpan.FromSeconds(25));
         bool Allowed()=>!cancel.IsCancellationRequested&&RemoteReady&&active==null&&serviceJob==null&&
             !guest.HasGuestSession&&!guest.ActionRunning&&!testing&&!desktopJobPending&&!remoteJobPending;
         localBusy=true;
         try{
-            if(!Allowed()||!DesktopShell.ReadyWithoutGame()){HubStatus("waiting",TimeSpan.FromSeconds(15));return;}
+            if(!Allowed()||!DesktopShell.CommandReady()){HubStatus("waiting",TimeSpan.FromSeconds(15));return;}
             if(!GuestUiAutomation.GuestDesktop()){HubStatus("blocked",TimeSpan.FromSeconds(15));return;}
-            var state=await Task.Run(()=>GHubPreferences.Check(()=>Allowed()&&DesktopShell.ReadyWithoutGame()),cancel.Token);
+            var state=await Task.Run(()=>GHubPreferences.Check(()=>Allowed()&&DesktopShell.CommandReady()),cancel.Token);
             if(!Allowed())return;
             string result;
             if(state==GHubPreferences.State.Matches)result="ready";

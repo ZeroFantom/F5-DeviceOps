@@ -110,12 +110,13 @@ sealed partial class ClubStorage {
             }
         }finally{configWrites.Release();}
     }
-    static Task<bool> ProbeStorage(Saved cfg,CancellationToken ct){
+    static async Task<bool> ProbeStorage(Saved cfg,CancellationToken ct){
         var root=Resolve(cfg,"");
         using(var e=Directory.EnumerateFileSystemEntries(root).GetEnumerator())e.MoveNext();
         var folder=Resolve(cfg,"F5-DeviceOps/clubs/"+Slug(cfg.Club)+"/exports");
         ProbeReadWrite(Path.Combine(folder,".f5-upload-"+Guid.NewGuid().ToString("N")+".part"),ct);
-        return Task.FromResult(true);
+        await PrepareGuestStorage(cfg,ct);
+        return true;
     }
 
     // An empty local cache must not disable the agent's regular download path.

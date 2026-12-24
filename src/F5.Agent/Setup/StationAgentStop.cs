@@ -90,18 +90,8 @@ sealed partial class SetupForm {
             }finally{foreach(var process in candidates)process.Dispose();}
         }
 
-        static void CheckSessions(List<Process> clients){
+        static void CheckWorker(){
             if(WorkerBusy())throw new InstallationFailure("Дождитесь завершения заданий F5 и закройте Worker.");
-            var sessions=clients.Where(p=>!p.HasExited).Select(p=>p.SessionId).ToHashSet();
-            var processes=Process.GetProcesses();
-            try{
-                foreach(var p in processes){
-                    try{
-                        if(UpdateSessionGuard.IsGame(p.ProcessName)&&sessions.Contains(p.SessionId))
-                            throw new InstallationFailure("На станции запущена игра. Закройте её перед установкой.");
-                    }catch(InvalidOperationException) when(p.HasExited){}
-                }
-            }finally{foreach(var p in processes)p.Dispose();}
         }
 
         static bool Drained(List<Process> clients)=>clients.All(p=>p.HasExited);
@@ -112,7 +102,7 @@ sealed partial class SetupForm {
         }
 
         static async Task StopLegacy(List<Process> clients,Action<string> notify){
-            CheckSessions(clients);
+            CheckWorker();
             // Verify every remaining instance before stopping even the managed task.
             // A running Studio/Worker from the installation directory blocks the swap.
             foreach(var client in clients){
@@ -131,7 +121,7 @@ sealed partial class SetupForm {
                 task.Stop(0);
                 if(await WaitForExit(clients,4))return;
             }
-            CheckSessions(clients);
+            CheckWorker();
             foreach(var client in clients){
                 if(client.HasExited)continue;
                 try{
@@ -167,7 +157,7 @@ sealed partial class SetupForm {
                 if(assembly.Name!="F5.Agent"||assembly.Version==null)
                     throw new InstallationFailure("Не удалось подтвердить версию установленного Agent.");
                 var legacy=assembly.Version<new Version(1,1,21);
-                CheckSessions(clients);
+                CheckWorker();
                 ClientReplacement.CheckTasks();
                 var marker=Path.Combine(Agent,UpdatePause.FileName);
                 CheckPauseMarker(marker,DateTimeOffset.UtcNow);
@@ -178,7 +168,7 @@ sealed partial class SetupForm {
                 try{
                     if(!await WaitForExit(clients,legacy?6:25)&&legacy)await StopLegacy(clients,notify);
                     if(!await WaitForExit(clients,5)||Running())
-                        throw new InstallationFailure("Agent не завершился. Проверьте незавершённые задания, игры и окна обслуживания.");
+                        throw new InstallationFailure("Agent не завершился. Проверьте незавершённые задания, передачу сохранений и окна обслуживания.");
                     dynamic? task=ExistingTask(AgentTask);
                     if(task is not null){
                         for(int i=0;i<20&&(int)task.GetInstances(0).Count!=0;i++)await Task.Delay(200);

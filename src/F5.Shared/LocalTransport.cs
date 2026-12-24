@@ -15,12 +15,12 @@ public sealed record GameProgress(GameStage Stage,int Seconds=0,long? ReadBytes=
         GameStage.Checking or GameStage.Cached or GameStage.Launching=>Seconds==0&&ReadBytes==null&&WrittenBytes==null,
         _=>false
     };
-    public string Format(){
+    public string Format(bool enhanced=false){
         if(!Valid())throw new InvalidDataException("Invalid game progress");
         return Stage switch{
             GameStage.Checking=>"VODKA · Проверка файлов",
             GameStage.Cached=>"VODKA · Кэш шейдеров уже подготовлен",
-            GameStage.Launching=>"VODKA · Запуск GTA 6",
+            GameStage.Launching=>enhanced?"VODKA · GTA 6 · Расширенный запуск":"VODKA · Запуск GTA 6",
             _=>FormattableString.Invariant($"VODKA · Подготовка шейдеров · {Seconds/60:00}:{Seconds%60:00}")+
                 (ReadBytes is {} bytes?" · прочитано "+(bytes/1_000_000_000m).ToString("0.0",CultureInfo.InvariantCulture).Replace('.',',')+" ГБ":"")
         };
@@ -78,7 +78,7 @@ public static class LocalTransport {
         (r.WorkerStart==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable==true&&r.WorkerDeclined==null&&r.WorkerStart.Valid())&&
         (r.GameStatus==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable!=null&&r.AppResult==null&&r.GameStatus.Valid())&&
         (r.GuestToken==null||RequiresGuestSession(r.Path)&&ValidGuestToken(r.GuestToken))&&(r.Method switch {
-        "GET"=>(r.Path is "guest-club" or "download-rules" or "software" or "guest-knowledge" or "desktop/work" or "desktop/work?shortcuts=1" or DesktopImagesWorkPath or DesktopWorkPath or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "game-rooms/lobby" or "guest-friends" or "guest-scenario-library" or "guest-graph-library"||ChatPath(r.Path))&&r.Body==null,
+        "GET"=>(r.Path is "gaming-profile/gta6/status" or "guest-club" or "download-rules" or "software" or "guest-knowledge" or "desktop/work" or "desktop/work?shortcuts=1" or DesktopImagesWorkPath or DesktopWorkPath or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "game-rooms/lobby" or "guest-friends" or "guest-scenario-library" or "guest-graph-library"||ChatPath(r.Path))&&r.Body==null,
         "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
         "POST"=>r.Body!=null&&r.Body.Length<=(r.Path=="desktop/result"?DesktopResultLimit:512*1024)&&(r.Path is "download-alert" or "device-use/record" or "guest-club" or "guest-faceit" or "guest-network" or "guest-pool/submit" or "guest-pool/read" or "guest-pool/cancel" or "pool-worker/poll" or "pool-worker/result" or "pool-worker/minecraft" or "game-rooms/minecraft-host" or "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "guest-browser-request/claim" or "guest-browser-request/decision" or "guest-ticket" or "guest-account/register" or "guest-account/login" or "guest-account/renew" or "guest-account/logout" or "guest-ideas" or "guest-bonus-estimate" or "game-rooms/open" or "game-rooms/launch" or "game-rooms/extend" or "game-rooms/close" or "game-rooms/invite" or "game-rooms/invite-peers" or "game-rooms/invite-friend" or "guest-friends/request" or "guest-friends/decision" or "game-rooms/join" or "game-rooms/attendance" or "gaming-profile/issue" or "gaming-profile/redeem" or "ai-download/claim" or "ai-download/finish" or "admin-pin/local-operation" or "admin-pin/verify" or "admin-pin/logout" or "admin-pin/software" or "admin-pin/peripheral-report" or "recording/play" or "desktop/result" or "desktop/archive/upload" or "desktop/archive/read" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)||GamePermitPath(r.Path)|| InvitationPath(r.Path)||ChatPath(r.Path)),
         _=>false});
@@ -124,6 +124,7 @@ public static class LocalTransport {
            Valid(update with{WorkerAvailable=null})||Valid(update with{AppResult=new(report.Id,"game-first")})||
            Valid(update with{GameStatus=report with{Id="invalid"}})||Valid(update with{GameStatus=report with{Value=null!}})||
            Valid(update with{GameStatus=report with{Cached=true}})||OpenRgbMachine.IsSwitch(new("","","RGB","msi",null,GameStatus:report))||
+           new GameProgress(GameStage.Launching).Format(true)!="VODKA · GTA 6 · Расширенный запуск"||
            warm.Format()!="VODKA · Подготовка шейдеров · 02:13 · прочитано 15,2 ГБ"||
            new GameProgress(GameStage.Preparing,3600).Format()!="VODKA · Подготовка шейдеров · 60:00")
             throw new InvalidOperationException("Game progress IPC scope or formatting");

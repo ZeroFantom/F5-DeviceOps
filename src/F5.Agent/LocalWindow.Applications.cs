@@ -6,13 +6,12 @@ using Avalonia.Threading;
 namespace F5.AgentInternal;
 
 internal sealed partial class LocalWindow {
-    bool CanOpenClient()=>desktopAvailable&&!exiting&&active==null&&!localBusy&&!guest.ActionRunning&&!GuestResources.GameRunning();
+    bool CanOpenClient()=>desktopAvailable&&!exiting&&active==null&&!localBusy&&!guest.ActionRunning;
     // The shell can open fixed sites and verified applications, including Discord.
     // The updater needs the ordinary interactive Agent.
     string DesktopAppStatus(){
         if(!desktopAvailable||!Automation.Program.DesktopReady())return "locked";
         if(exiting||active!=null||localBusy||guest.ActionRunning||automationOpen||InteractionOpen)return "busy";
-        if(GuestResources.GameRunning())return DesktopShell.Available?"shell":"game";
         if(GuestUiAutomation.GuestDesktop())return "ready";
         return GuestWindowExplorer.RecorderDesktop()&&DesktopShell.Available?"shell":"unavailable";
     }
@@ -32,7 +31,7 @@ internal sealed partial class LocalWindow {
     // the distinction between an existing cache and an actual warm-up.
     GameProgressReport? GameHeartbeat(){
         if(currentGameProgress is not {} value||appRequested is not {} id||lastApp!=id||
-           serviceJob is not {Kind:DesktopApps.Gta6,State:"delivered",CancelRequested:false} job||job.Id!=id)return null;
+           serviceJob is not {Kind:DesktopApps.Gta6 or DesktopApps.Gta6Plus,State:"delivered",CancelRequested:false} job||job.Id!=id)return null;
         return new(id,value,gameCacheHit&&value.Stage==GameStage.Launching);
     }
     void SetGameProgress(GameProgress? value){
@@ -89,7 +88,8 @@ internal sealed partial class LocalWindow {
         appReceipt=null;
         SetGameProgress(null);
         if(AgentJobControl.Matches(job,data)){appReceipt=new(id,"cancelled-before-start");return;}
-        var game=job.Kind==DesktopApps.Gta6;
+        var game=DesktopApps.IsGta(job.Kind);
+        if(DesktopApps.LocalGame(job.Kind)&&Volatile.Read(ref gtaSession)!=0){appReceipt=new(id,"game-active");return;}
         if(automationOpen||InteractionOpen||!AppAvailable(job)||data.Recording!=null){
             appReceipt=new(id,"declined",game?(!desktopAvailable||!GuestUiAutomation.GuestDesktop()?"desktop":"occupied"):null);return;
         }
@@ -100,7 +100,7 @@ internal sealed partial class LocalWindow {
             lastUpdate=value;
             Dispatcher.UIThread.Post(()=>{
                 if(!exiting&&lastApp==id&&appRequested==id&&appReceipt==null&&
-                   serviceJob is {Kind:DesktopApps.Gta6,State:"delivered",CancelRequested:false} current&&current.Id==id)
+                   serviceJob is {Kind:DesktopApps.Gta6 or DesktopApps.Gta6Plus,State:"delivered",CancelRequested:false} current&&current.Id==id)
                     SetGameProgress(value);
             });
         }
@@ -131,7 +131,8 @@ internal sealed partial class LocalWindow {
         }
         appTask=Task.Run(async()=>{
             var code="failed";
-            try{code=await Automation.Program.RunDesktopApp(job,Guard,()=>WaitForVendor(job,stop),stop,game?Report:null);}
+            try{code=await Automation.Program.RunDesktopApp(job,Guard,()=>WaitForVendor(job,stop),stop,game?Report:null,
+                game?GameHooks(job.Kind,()=>CheckSession()==null,stop):null);}
             catch(OperationCanceledException){code="declined";}
             catch(Exception e){WriteLog("Applications "+e.GetType().Name);}
             finally{

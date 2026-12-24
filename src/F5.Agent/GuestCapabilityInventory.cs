@@ -5,12 +5,12 @@ namespace F5.AgentInternal;
 /// <summary>Статический инженерный инвентарь; не список фактически разрешённых действий.</summary>
 internal static class GuestCapabilityInventory {
     // Snapshot of eligibility to propose an action, never a permission token.
-    internal readonly record struct Availability(bool SessionReady,bool Gaming,bool NetworkTools,bool UiReady,bool DisplayChanges,bool PeripheralChanges,bool BrowserPilot=false,bool RegionReady=false) {
+    internal readonly record struct Availability(bool SessionReady,bool NetworkTools,bool UiReady,bool DisplayChanges,bool PeripheralChanges,bool BrowserPilot=false,bool RegionReady=false) {
         internal bool CanOffer(string name){
             if(!SessionReady||!RegionReady&&GuestMcp.RequiresRegion(name))return false;
-            if(F5.Shared.GuestBrowserCommands.Pilot(name))return UiReady&&!Gaming&&BrowserPilot;
-            if(GuestMcp.IsCatalogTool(name))return !GuestMcp.Network(name)||NetworkTools&&!Gaming;
-            return GuestPlanner.IsPlanned(name)&&UiReady&&!Gaming&&
+            if(F5.Shared.GuestBrowserCommands.Pilot(name))return UiReady&&BrowserPilot;
+            if(GuestMcp.IsCatalogTool(name))return !GuestMcp.Network(name)||NetworkTools;
+            return GuestPlanner.IsPlanned(name)&&UiReady&&
                 (name!=GuestPlanner.DisplayPreview||DisplayChanges)&&
                 (!GuestPlanner.IsPeripheral(name)||PeripheralChanges);
         }
@@ -23,18 +23,17 @@ internal static class GuestCapabilityInventory {
     };
     internal static void Export(TextWriter output)=>output.WriteLine(JsonSerializer.Serialize(Snapshot()));
     internal static void SelfTest(){
-        var all=new Availability(true,false,true,true,true,true,RegionReady:true);
-        var restricted=new Availability(true,false,false,true,false,false);
-        var gaming=all with{Gaming=true};
+        var all=new Availability(true,true,true,true,true,RegionReady:true);
+        var restricted=new Availability(true,false,true,false,false,RegionReady:true);
         var unavailable=all with{SessionReady=false};
         var noUi=all with{UiReady=false};
         if(!all.CanOffer("warp_connect")||!all.CanOffer(GuestPlanner.DisplayPreview)||
             !all.CanOffer(GuestPlanner.RgbBrightness)||!restricted.CanOffer("open_browser")||
             restricted.CanOffer("warp_connect")||restricted.CanOffer(GuestPlanner.DisplayPreview)||
-            restricted.CanOffer(GuestPlanner.PointerCheck)||gaming.CanOffer("warp_connect")||
-            gaming.CanOffer(GuestPlanner.AudioCheck)||!gaming.CanOffer("open_browser")||
+            restricted.CanOffer(GuestPlanner.PointerCheck)||!all.CanOffer(GuestPlanner.AudioCheck)||
             unavailable.CanOffer("open_browser")||noUi.CanOffer(GuestPlanner.AudioCheck)||
-            all.CanOffer("browser_wiki_search")||!(all with{BrowserPilot=true}).CanOffer("browser_wiki_search")||(gaming with{BrowserPilot=true}).CanOffer("browser_wiki_search")||
+            all.CanOffer("browser_wiki_search")||!(all with{BrowserPilot=true}).CanOffer("browser_wiki_search")||
+            (noUi with{BrowserPilot=true}).CanOffer("browser_wiki_search")||
             all.CanOffer("restart-pc")||all.CanOffer("unknown"))
             throw new InvalidOperationException("Guest capability availability policy");
         var limited=GuestPlanner.AllowedSystem(restricted);
@@ -46,7 +45,8 @@ internal static class GuestCapabilityInventory {
             !full.Contains("browser_wiki_search")||!full.Contains("warp_connect")||
             GuestPlanner.AllowedSystem(all with{RegionReady=false}).Contains("warp_connect")||
             GuestPlanner.AllowedSystem(unavailable).Contains("open_browser")||
-            !GuestProfile.Desktop.Fits(full,"Проверь микрофон",64,192))
+            !GuestProfile.Desktop.Fits(full,"Проверь микрофон",64,192)||
+            !GuestProfile.Game.Fits(full,"Проверь микрофон",64,192))
             throw new InvalidOperationException("Guest planner permissions");
         using var buffer=new StringWriter();
         Export(buffer);

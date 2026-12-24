@@ -6,7 +6,7 @@
 
 **Управляй парком. Не отвлекай игроков.**
 
-![Version](https://img.shields.io/badge/version-1.1.40-B3A0FF?style=flat-square&labelColor=171622)
+![Version](https://img.shields.io/badge/version-1.1.41-B3A0FF?style=flat-square&labelColor=171622)
 ![Windows](https://img.shields.io/badge/Windows-x64-FF654F?style=flat-square&labelColor=171622)
 ![.NET](https://img.shields.io/badge/.NET-10-7864D8?style=flat-square&labelColor=171622)
 ![Avalonia](https://img.shields.io/badge/UI-Avalonia-B3A0FF?style=flat-square&labelColor=171622)
@@ -18,6 +18,14 @@
 </div>
 
 ---
+
+## [Выпуск 1.1.41 для Windows x64](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.41)
+
+В карточке **GTA 6** доступны два запуска. Обычный открывает игру со встроенным слотом «Конец пути». Расширенный восстанавливает прогресс по гостевому аккаунту F5. После выхода виджет предлагает отправить изменения в выбранное хранилище клуба. Без согласия гостя копия на сервере останется прежней.
+
+Владельцу доступны замена стартового слота и включение закрытых комнат Vice Link. Агент проверяет профиль VODKA и кэш шейдеров перед обоими запусками. [Инструкция для администратора и проверка на двух или трёх ПК](examples/scenarios/GTA6.md).
+
+Ручные команды можно отправлять во время игры. Например, можно запустить Zapret или изменить подсветку. Проверки доступа, защита занятого файла и явно выбранный режим «Выполнить после игры» сохраняются.
 
 ## [Выпуск 1.1.40 для Windows x64](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.40)
 
@@ -475,14 +483,14 @@ flowchart TD
 
 ### 1. Выбрать файлы для своей системы
 
-Скачайте установщик и контрольную сумму из [выпуска 1.1.40](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.40). Предыдущая стабильная версия доступна [отдельно](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.39).
+Скачайте установщик и контрольную сумму из [выпуска 1.1.41](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.41). Предыдущая стабильная версия доступна [отдельно](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.40).
 
 | Файл | Назначение |
 | :--- | :--- |
-| `F5-DeviceOps-1.1.40-win-x64-Server.exe` | Административный ПК |
+| `F5-DeviceOps-1.1.41-win-x64-Server.exe` | Административный ПК |
 | `SHA256SUMS.txt` | Контрольные суммы выпуска |
 
-**Выпуск 1.1.40 предназначен для Windows x64.** Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.40-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
+**Выпуск 1.1.41 предназначен для Windows x64.** Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.41-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
 
 ### 2. Установить сервер на административном ПК с Windows
 
@@ -605,7 +613,7 @@ CI включает архитектурные проверки, публика�
 
 **F5 DeviceOps** · Разработка: [ZeroFantom](https://github.com/ZeroFantom)
 
-F5 DeviceOps · Windows x64 · 1.1.40 · [PolyForm Noncommercial](LICENSE)
+F5 DeviceOps · Windows x64 · 1.1.41 · [PolyForm Noncommercial](LICENSE)
 
 </div>
 

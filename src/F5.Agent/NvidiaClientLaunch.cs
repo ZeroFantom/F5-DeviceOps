@@ -52,7 +52,7 @@ internal static class NvidiaClientLaunch {
     // Only the normal interactive tray may start the signed application. Never
     // ask the elevated installer to create a process under another identity.
     internal static void Open(Func<bool> allowed,CancellationToken ct){
-        bool Ready()=>!ct.IsCancellationRequested&&allowed()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
+        bool Ready()=>!ct.IsCancellationRequested&&allowed()&&GuestUiAutomation.GuestDesktop();
         if(!Ready())return;
         var root=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         if(!Path.IsPathFullyQualified(root))return;

@@ -14,7 +14,7 @@ sealed class GamePresetLibrary(Database db){
     }
     public SavedGamePreset[] List(){lock(gate){using var c=db.Open();return Load(c,null).OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ToArray();}}
     public IResult Save(SaveGamePreset req){
-        if(!req.Confirmed||!GuestGamePresets.SafeName(req.Name,48)||!GuestGamePresets.Valid(req.Game,req.Preset)||
+        if(req.Game=="gta6"||!req.Confirmed||!GuestGamePresets.SafeName(req.Name,48)||!GuestGamePresets.Valid(req.Game,req.Preset)||
             !GuestLanGames.Valid(req.Game,req.Port)||!GuestLanGames.ValidDuration(req.DurationMinutes))return Results.BadRequest(new{error="Проверьте название и параметры пресета."});
         lock(gate){using var c=db.Open();using var t=c.BeginTransaction();var rows=Load(c,t);
             if(rows.Any(x=>x.Game==req.Game&&string.Equals(x.Name,req.Name,StringComparison.OrdinalIgnoreCase)))return Results.Conflict(new{error="Пресет с таким именем уже существует."});

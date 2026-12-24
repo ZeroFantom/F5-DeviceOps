@@ -17,7 +17,7 @@ sealed class GuestFriends(Database db,GuestAccounts accounts){
     internal bool AreFriends(string a,string b){
         lock(gate){using var c=db.Open();return Load(c,null).Any(l=>l.Accepted&&Pair(l,a,b));}
     }
-    IResult Request(GuestAccountView me,GuestFriendRequest req){
+    internal IResult Request(GuestAccountView me,GuestFriendRequest req){
         var target=accounts.FindNick(req.Nick);
         if(target==null||target.Id==me.Id)return Results.BadRequest(new{error="Проверьте ник друга."});
         lock(gate){using var c=db.Open();using var t=c.BeginTransaction();var links=Load(c,t);
@@ -26,7 +26,7 @@ sealed class GuestFriends(Database db,GuestAccounts accounts){
             Database.Put(c,t,"settings",Key,Database.Json(links.Append(new Link(me,target,false)).ToArray()));t.Commit();return Results.NoContent();
         }
     }
-    IResult Decide(GuestAccountView me,GuestFriendDecision req){
+    internal IResult Decide(GuestAccountView me,GuestFriendDecision req){
         if(!Guid.TryParseExact(req.ProfileId,"N",out _)||req.ProfileId==me.Id||req.Action is not ("accept" or "decline" or "remove"))return Results.BadRequest();
         lock(gate){using var c=db.Open();using var t=c.BeginTransaction();var links=Load(c,t);var link=links.FirstOrDefault(l=>Pair(l,me.Id,req.ProfileId));
             if(link==null)return Results.NotFound();

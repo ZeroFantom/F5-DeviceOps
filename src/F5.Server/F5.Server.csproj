@@ -14,6 +14,7 @@
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.3" />
     <ProjectReference Include="../F5.Shared/F5.Shared.csproj" />
     <Content Remove="wwwroot/telegram/**" />
+    <EmbeddedResource Include="../F5.Agent/Gta6Starter.zip" LogicalName="F5.Server.Gta6Starter.zip" />
   </ItemGroup>
   <!-- The Linux release carries the same built React UI and Windows payload as Server.exe.
        Keep the payload digests in the assembly, independent of extracted asset paths. -->

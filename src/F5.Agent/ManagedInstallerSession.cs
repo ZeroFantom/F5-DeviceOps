@@ -41,7 +41,7 @@ internal static class ManagedInstallerSession {
         while(!exited()){
             try{
                 var offer=Pending(service,child,previous);
-                if(offer==null||!Automation.Program.DesktopReady()||GuestResources.GameRunning()||
+                if(offer==null||!Automation.Program.DesktopReady()||
                    File.Exists(Path.Combine(service,"migration.json")))continue;
                 if(exited())return;
                 if(Pending(service,child,previous)!=offer)continue;

@@ -31,6 +31,9 @@ internal sealed partial class GuestLanWindow {
         roomsEmpty.IsVisible=allRooms.Length==0&&inviteRows.Length==0&&string.IsNullOrEmpty(guide.Text);
         results.IsVisible=!roomsEmpty.IsVisible;
     }
+    readonly TextBox friendCode=new(){IsReadOnly=true,IsUndoEnabled=false};
+    Control friendAccess=null!,friendInvites=null!,playGuest=null!;
+    readonly StackPanel onlineFriends=new(){Spacing=6};
     Control BuildRooms(){
         filters=Row("*,168,Auto",search,filter,publicOnly);
         var worldButton=Button("Найти мир Minecraft Java",FindMinecraftWorld);
@@ -50,7 +53,17 @@ internal sealed partial class GuestLanWindow {
         var copy=Button("Копировать адрес",async()=>{
             if(Clipboard is {} clipboard&&copyValue!=null){await clipboard.SetTextAsync(copyValue);status.Text="Адрес скопирован.";}
         });
-        guidePanel=Card(Stack(10,Heading("Подключение"),guide,Actions(copy,launchButton),attendanceActions));
+        var copyGuestPassword=Button("Копировать пароль",async()=>{
+            if(Clipboard is {} clipboard&&HasGtaRoom()&&friendCode.Text is {Length:>0} secret){
+                await clipboard.SetTextAsync(secret);
+                status.Text="Пароль скопирован. Вставьте его в поле Password в Vice Link.";
+            }
+        });
+        friendAccess=Stack(7,Hint("Друг открыл вам доступ к комнате. Пароль для Vice Link"),friendCode,copyGuestPassword);
+        friendAccess.IsVisible=false;
+        playGuest=Button("Запустить GTA 6",()=>PlayViceLink(false));
+        playGuest.IsVisible=false;
+        guidePanel=Card(Stack(10,Heading("Подключение"),guide,Actions(copy,launchButton),friendAccess,playGuest,attendanceActions));
         guidePanel.IsVisible=false;
         guide.TextChanged+=(_,_)=>{guidePanel.IsVisible=!string.IsNullOrEmpty(guide.Text);ShowRoomResults();};
         results=Stack(14,filters,invitationPanel,rooms,roomsFiltered,joinPanel,guidePanel,Actions(NewRoom(),worldButton));
@@ -61,14 +74,37 @@ internal sealed partial class GuestLanWindow {
         ShowRoomResults();
         return Fill(results,roomsEmpty);
     }
+    readonly TextBox hostCode=new(){IsReadOnly=true,IsUndoEnabled=false};
+    Control hostConnection=null!;
     Control BuildHosting(){
+        var copyPassword=Button("Копировать пароль",async()=>{
+            if(Clipboard is {} clipboard&&viceLink.Password is {} code){
+                await clipboard.SetTextAsync(code);
+                status.Text="Пароль скопирован. Передайте его только участникам комнаты.";
+            }
+        });
+        var copyHost=Button("Копировать адрес",async()=>{
+            if(Clipboard is {} clipboard&&viceLink.Active){
+                await clipboard.SetTextAsync(GuestLanGames.ViceLinkLocalAddress);
+                status.Text="Скопирован адрес для этого ПК. Друзьям отправьте приглашение через F5.";
+            }
+        });
+        hostConnection=Stack(8,Heading("Ваш вход в GTA 6",16),Button("Запустить GTA 6",()=>PlayViceLink(true)),
+            Hint(GuestLanGames.ViceLinkHostInstruction),
+            copyHost,Hint("Пароль для всех участников"),hostCode,copyPassword,
+            Hint("Друзья получат адрес через F5. Закрытие комнаты остановит сервер."));
+        hostConnection.IsVisible=false;
         inviteButton=Button("Пригласить друзей",Invite);inviteButton.IsEnabled=false;
         peerSearch.TextChanged+=(_,_)=>RenderPeers();
         extendDuration.SelectedIndex=2;
         hostingEmpty=Empty("host","У вас пока нет комнаты","Создайте свою игру или присоединитесь к друзьям.",NewRoom(),FindRooms());
-        var details=Card(Stack(14,Heading("Комната открыта"),ownRoom,Hint("Продление, мин"),Row("*,Auto",extendDuration,Button("Продлить",Extend)),
+        var details=Card(Stack(14,Heading("Комната открыта"),ownRoom,hostConnection,Hint("Продление, мин"),Row("*,Auto",extendDuration,Button("Продлить",Extend)),
             Button("Закрыть комнату",CloseRoom),Heading("Приглашения",16),outgoingPanel));
-        var invite=Card(Stack(12,Heading("Пригласить игроков"),peerSearch,new ScrollViewer{Content=peerList,MaxHeight=280},Row("*,Auto",selectedCount,inviteButton)));
+        friendInvites=Stack(8,Heading("Друзья в GTA 6",16),
+            Hint("Друг получит пароль Vice Link, когда примет приглашение. Остальным игрокам передайте пароль лично."),
+            new ScrollViewer{Content=onlineFriends,MaxHeight=180},Local("Мои друзья",()=>Navigate(Friends)));
+        friendInvites.IsVisible=false;
+        var invite=Card(Stack(12,friendInvites,Heading("Пригласить по ПК"),peerSearch,new ScrollViewer{Content=peerList,MaxHeight=280},Row("*,Auto",selectedCount,inviteButton)));
         hostingPanel=NeonUi.AdaptiveGrid(340,details,invite);
         return Fill(hostingPanel,hostingEmpty);
     }
@@ -94,7 +130,7 @@ internal sealed partial class GuestLanWindow {
     }
     static StackPanel Field(string title,Control control)=>Stack(5,Hint(title),control);
     Control BuildCreate(){
-        foreach(var key in new[]{"cs2","minecraft","dota2"}){
+        foreach(var key in Games){
             var b=Local(GuestLanGames.Label(key),()=>game.SelectedItem=key);
             b.HorizontalAlignment=HorizontalAlignment.Stretch;
             gameCards[key]=b;
@@ -104,7 +140,7 @@ internal sealed partial class GuestLanWindow {
         var passwordHint=Hint("Пароль F5 закрывает доступ к адресу. Пароль самой игры задаётся в игре.");
         passwordHint.IsVisible=false;
         locked.IsCheckedChanged+=(_,_)=>{
-            password.IsVisible=passwordHint.IsVisible=locked.IsChecked==true;
+            password.IsVisible=passwordHint.IsVisible=locked.IsChecked==true&&Selected(game)!="gta6";
             if(!password.IsVisible)password.Text="";
         };
         cs.Children.Add(Field("Режим CS2",csMode));cs.Children.Add(Hint("Карты"));
@@ -142,19 +178,36 @@ internal sealed partial class GuestLanWindow {
         });
         hostGuide.IsVisible=false;hostGuide.TextChanged+=(_,_)=>hostGuide.IsVisible=!string.IsNullOrEmpty(hostGuide.Text);
         mc.IsVisible=false;dota.IsVisible=false;
+        var exchange=Stack(8,Hint("Без адреса и пароля"),presetText,Actions(Button("Экспорт пресета",ExportPreset),Button("Импорт пресета",ImportPreset)));
+        var sharing=new Expander{Header="Поделиться настройками",Content=exchange,HorizontalAlignment=HorizontalAlignment.Stretch};
+        var publish=Button("Опубликовать комнату",Open);
+        var startGta=Button("Запустить сервер и открыть комнату",Open);
+        startGta.IsVisible=false;
+        startGta.HorizontalAlignment=HorizontalAlignment.Stretch;
+        var passwordInfo=Hint("F5 создаст пароль для комнаты и сервера. После запуска передайте его друзьям.");
+        passwordInfo.IsVisible=false;
         game.SelectionChanged+=(_,_)=>{
             cs.IsVisible=steam.IsVisible=copy.IsVisible=Selected(game)=="cs2";
             mc.IsVisible=Selected(game)=="minecraft";dota.IsVisible=Selected(game)=="dota2";
-            port.Text=mc.IsVisible?"":"27015";confirmHost.IsChecked=false;hostGuide.Text="";RenderGamePresets();
+            var gta=Selected(game)=="gta6";
+            port.Text=gta?GuestLanGames.ViceLinkPort.ToString():mc.IsVisible?"":"27015";
+            port.IsReadOnly=startGta.IsVisible=passwordInfo.IsVisible=gta;
+            sharing.IsVisible=advanced.IsVisible=help.IsVisible=confirmHost.IsVisible=publish.IsVisible=!gta;
+            if(gta||!locked.IsEnabled){
+                password.Text="";
+                locked.IsChecked=gta;
+                locked.IsEnabled=!gta;
+                password.IsVisible=passwordHint.IsVisible=false;
+            }
+            confirmHost.IsChecked=false;
+            hostGuide.Text=gta?GuestGamePresets.Guide("gta6",GuestGamePresets.Default("gta6")):"";
+            RenderGamePresets();
         };
         RenderGamePresets();
-        var exchange=Stack(8,Hint("Без адреса и пароля"),presetText,Actions(Button("Экспорт пресета",ExportPreset),Button("Импорт пресета",ImportPreset)));
-        var publish=Button("Опубликовать комнату",Open);
         publish.HorizontalAlignment=HorizontalAlignment.Stretch;
         steam.HorizontalAlignment=HorizontalAlignment.Stretch;
-        var start=Card(Stack(14,Heading("Запуск игры"),steam,Actions(help,copy),hostGuide,confirmHost,publish,
-            new Expander{Header="Поделиться настройками",Content=exchange,HorizontalAlignment=HorizontalAlignment.Stretch}));
+        var start=Card(Stack(14,Heading("Запуск игры"),steam,Actions(help,copy),hostGuide,passwordInfo,confirmHost,publish,startGta,sharing));
         defaults.VerticalAlignment=start.VerticalAlignment=VerticalAlignment.Top;
-        return Stack(16,Row("*,*,*",gameCards.Values.ToArray()),NeonUi.AdaptiveGrid(360,defaults,start));
+        return Stack(16,NeonUi.AdaptiveGrid(170,gameCards.Values.ToArray()),NeonUi.AdaptiveGrid(360,defaults,start));
     }
 }

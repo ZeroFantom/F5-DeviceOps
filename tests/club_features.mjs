@@ -1,3 +1,4 @@
+import {testGtaSaves} from './guest_gta_saves.mjs';
 import {checkResponse} from './openapi_response.mjs';
 // Real isolated HTTP/SQLite integration: no real router, PC, browser policy or external network.
 import assert from 'node:assert/strict';
@@ -165,7 +166,7 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
         const path='admin/jobs/batch';
         const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
-        const ready={version:'1.1.40',firmwareRestartReady:true,restartConsentReady:true};
+        const ready={version:'1.1.41',firmwareRestartReady:true,restartConsentReady:true};
         await call(path,'POST',pc.token,req,401);
         await call(path,'POST',key,{...req,confirmRestart:false},400);
         await call(path,'POST',key,{...req,agentIds:[pc.id,b.id]},400);
@@ -239,7 +240,7 @@ try{
     const pending=async pc=>(await agent(pc,{})).guest.notices;
     {
         const offline=await call('admin/agents','POST',key,{name:'LAB-Notice',club:'LAB'});
-        await service(offline,{version:'1.1.40'});
+        await service(offline,{version:'1.1.41'});
         assert.equal((await noticeAgent(a,'1.1.18')).guest.enabled,false);
         assert.equal((await noticeAgent(b,'1.1.17')).guest.enabled,false);
         await call(noticePath,'POST',a.token,notice,401);
@@ -614,6 +615,16 @@ try{
     const friend=await call(guestPath(b)+'guest-account/register','POST',b.token,{nick:'FriendPlayer',password:'fixture-friend-password'});
     const clubChat=pc=>guestPath(pc)+'guest-club';
     await agent(a,{});await agent(b,{});
+    // Only the station can host a private Vice Link room. Loopback cannot publish a LAN address.
+    const vice={game:'gta6',port:27460,preset:{},name:'GTA 6 Vice Link',durationMinutes:60,confirmed:true};
+    const viceHost={...vice,password:'TestRoom-6924',localAddresses:['192.168.10.11']};
+    const viceJoin={hostId:a.id,password:viceHost.password,confirmed:true};
+    await call('admin/game-rooms/prepare','POST',key,{...vice,hostId:a.id,targetIds:[b.id]},400);
+    await call('admin/game-rooms/presets','POST',key,vice,400);
+    await call(guestPath(a)+'game-rooms/open','POST',a.token,viceHost,403,null);
+    await call(guestPath(a)+'game-rooms/open','POST',a.token,viceHost,400);
+    await call(guestPath(b)+'game-rooms/join','POST',b.token,viceJoin,403,signedIn.token);
+    await call(guestPath(b)+'game-rooms/join','POST',b.token,viceJoin,404);
     await call(clubChat(a),'GET',a.token,undefined,403,null);
     await call(clubChat(b),'POST',b.token,{text:'Stale token'},403,signedIn.token);
     await call(clubChat(a),'POST',a.token,{text:'  '},400);
@@ -991,5 +1002,6 @@ try{
     console.log('PASS: independent guest widget, authentication, session preservation and restart');
     await call(pinPath(newPc),'POST',newPc.token,{pin:'765432'});
     console.log('PASS: shared club PIN, authorization, future stations, rotation and restart');
+    await testGtaSaves({base,root,call,key,a:newPc,b,restart:async()=>{await stop();await start();}});
     console.log('PASS: real API groups, optimistic revisions, website policy isolation, traffic validation, analytics, authorization and SQLite restart');
 }finally{await stop();await rm(root,{recursive:true,force:true});}

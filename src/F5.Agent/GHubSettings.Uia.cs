@@ -240,7 +240,7 @@ internal static partial class GHubSettings
             using var automation=new UIA3Automation();
             var notice=new WhatsNew(automation,pid,hwnd,()=>{
                 Guard();
-                if(GuestResources.GameRunning()||LocateWindow(self.SessionId)!=new VendorWindow(pid,hwnd))throw new WhatsNew.Blocked();
+                if(LocateWindow(self.SessionId)!=new VendorWindow(pid,hwnd))throw new WhatsNew.Blocked();
             });
             var total=Stopwatch.StartNew();
             int moves=0;

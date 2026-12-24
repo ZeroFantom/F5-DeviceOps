@@ -46,13 +46,13 @@ internal static class GuestWindowExplorer {
     internal static bool RecorderDesktop(){try{using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)&&Automation.Program.DesktopReady();}catch{return false;}}
     static bool Desktop(bool recorder)=>recorder?RecorderDesktop():GuestUiAutomation.GuestDesktop();
     internal static Process Start(string kind,bool recorder=false){
-        if(!Desktop(recorder)||GuestResources.GameRunning()||kind is not ("sound" or "mouse"))throw new InvalidOperationException("Недоступен гостевой рабочий стол.");
+        if(!Desktop(recorder)||kind is not ("sound" or "mouse"))throw new InvalidOperationException("Недоступен гостевой рабочий стол.");
         var start=new ProcessStartInfo(HostPath){UseShellExecute=false,WorkingDirectory=Environment.SystemDirectory};
         start.ArgumentList.Add("shell32.dll,Control_RunDLL");start.ArgumentList.Add(Path.Combine(Environment.SystemDirectory,kind=="sound"?"mmsys.cpl":"main.cpl"));
         return Process.Start(start)??throw new IOException("Окно не запущено.");
     }
     static bool Guard(Process process,Func<bool> allowed,CancellationToken ct,bool recorder){
-        ct.ThrowIfCancellationRequested();return allowed()&&Desktop(recorder)&&!GuestResources.GameRunning()&&Trusted(process);
+        ct.ThrowIfCancellationRequested();return allowed()&&Desktop(recorder)&&Trusted(process);
     }
     sealed record Node(AutomationElement Element,string Path,int Depth);
     static (Snapshot Snapshot,Dictionary<int,AutomationElement> Elements)? Scan(UIA3Automation automation,Process process,string kind,IntPtr handle,Func<bool> allowed,CancellationToken ct,bool recorder=false){
@@ -89,7 +89,7 @@ internal static class GuestWindowExplorer {
         var handle=GetForegroundWindow();
         bool Active()=>!ct.IsCancellationRequested&&handle!=IntPtr.Zero&&GetForegroundWindow()==handle&&
             GetWindowThreadProcessId(handle,out uint pid)!=0&&pid==process.Id&&!process.HasExited;
-        if(!Active()||!allowed()||GuestResources.GameRunning())return null;
+        if(!Active()||!allowed())return null;
         using var automation=new UIA3Automation();
         var nodes=new Queue<Node>();
         nodes.Enqueue(new(automation.FromHandle(handle),"",0));
