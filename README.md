@@ -6,7 +6,7 @@
 
 **Управляй парком. Не отвлекай игроков.**
 
-![Version](https://img.shields.io/badge/version-1.1.43-B3A0FF?style=flat-square&labelColor=171622)
+![Version](https://img.shields.io/badge/version-1.2.1-B3A0FF?style=flat-square&labelColor=171622)
 ![Windows](https://img.shields.io/badge/Windows-x64-FF654F?style=flat-square&labelColor=171622)
 ![.NET](https://img.shields.io/badge/.NET-10-7864D8?style=flat-square&labelColor=171622)
 ![Avalonia](https://img.shields.io/badge/UI-Avalonia-B3A0FF?style=flat-square&labelColor=171622)
@@ -18,6 +18,14 @@
 </div>
 
 ---
+
+## [Выпуск 1.2.1 для Windows x64](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.2.1)
+
+**Во время игры** обычные фоновые задания показывают статус в трее и внутри агента. При запуске после обновления агент подключается без показа главного окна. Для действий в окнах издателей через FlaUI и запросов Windows сохраняется интерактивный режим.
+
+**Администрирование → Документация API** открывает локальный [справочник](docs/API-DIAGNOSTICS.md) с поиском, примерами, схемами и требованиями к доступу. Просмотр не запускает команды.
+
+[Карта проекта и общие настройки](docs/ARCHITECTURE-1.2.1.md) · [Агент Avalonia](docs/AGENT-ARCHITECTURE.md) · [Веб-панель React](docs/WEB-ARCHITECTURE.md)
 
 ## [Выпуск 1.1.43 для Windows x64](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.43)
 

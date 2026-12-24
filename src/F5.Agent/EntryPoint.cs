@@ -22,7 +22,14 @@ internal static class EntryPoint {
         if(args is ["--guest-uia-self-test"]){GuestUiaIsolation.SelfTestAsync().GetAwaiter().GetResult();return 0;}
         if(args is ["--guest-display-preview",var request,var owner])return GuestDisplayPreview.Worker(request,owner);
         if(args is ["--download-self-test"]){DownloadMonitor.SelfTest().GetAwaiter().GetResult();return 0;}
-        if(args is ["--inspector-self-test"]){InspectorQuery.SelfTest();return 0;}
+        if(args is ["--inspector-self-test"]){
+            InspectorQuery.SelfTest();
+            GuestTimer.SelfTest();
+            StationOverviewTests.Run();
+            GameProfileTests.Run();
+            ViewBindingTests.Run();
+            return 0;
+        }
         if(args is ["--desktop-layout-self-test"]){
             var stage="shared desktop layout";
             try{
@@ -53,7 +60,7 @@ internal static class EntryPoint {
         if(args is ["--guest-profile-self-test"]){
                 WindowsSessionBoundary.SelfTest();ProtectedAutomation.SelfTest();GuestCapabilityInventory.SelfTest();
             try{
-                if(GuestExperience.ActivityVisible(false,true,false,false,false,false)||!GuestExperience.ActivityVisible(false,true,true,false,false,false)||!GuestExperience.ActivityVisible(false,false,false,false,false,true)||GuestExperience.ActivityVisible(true,true,true,true,true,true)||GuestExperience.ActivityVisible(false,false,true,false,false,false))throw new InvalidOperationException("Activity notice lifecycle failed");
+                ActivityPresentationTests.Run();
                 JobCancellationTests.Run();
                 GuestSteamLan.SelfTest();GuestScenarioClient.SelfTest();Setup.GuestScenarioTrust.SelfTest();GuestScenarioRecorder.SelfTest();F5.Shared.GuestPresetExchange.SelfTest();return GuestProfile.SelfTest();
             }catch(Exception e){Console.Error.WriteLine(e);return 1;}
@@ -70,7 +77,7 @@ internal static class EntryPoint {
         if(args is ["--setup"] or ["--station-upgrade"]){
             // Managed station maintenance cannot be opened directly by a guest account.
             var installed=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
-            var registered=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","settings.json");
+            var registered=Path.Combine(AgentDefaults.Files.UserFolder,AgentDefaults.Files.Settings);
             if(Directory.Exists(installed)||File.Exists(registered)){using var identity=System.Security.Principal.WindowsIdentity.GetCurrent();if(!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))return 3;}
             return Setup.Program.RunMode(args is ["--station-upgrade"]?args:[]);
         }
@@ -86,11 +93,55 @@ internal static class EntryPoint {
         finally{RevealSignal=null;}
     }
 }
-public sealed class AgentApplication : Avalonia.Application {
+/// <summary>Создаёт интерактивное окно по запросу либо подключает агента в фоне после входа и обновления.</summary>
+public sealed class AgentApplication : Avalonia.Application
+{
     RegisteredWaitHandle? revealWait;
-    public override void Initialize(){RequestedThemeVariant=ThemeVariant.Dark;Styles.Add(new FluentAvaloniaTheme{CustomAccentColor=Avalonia.Media.Color.Parse("#BCAEFF")});}
-    public override void OnFrameworkInitializationCompleted(){
-        if(ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop){if(EntryPoint.WindowFactory!=null){desktop.MainWindow=EntryPoint.WindowFactory();}else{var window=new LocalWindow(desktop);desktop.MainWindow=window;window.InitTray();if(EntryPoint.RevealSignal is {} signal){revealWait=ThreadPool.RegisterWaitForSingleObject(signal,(_,_)=>Avalonia.Threading.Dispatcher.UIThread.Post(window.Reveal),null,Timeout.Infinite,false);desktop.Exit+=(_,_)=>revealWait?.Unregister(null);}if(EntryPoint.Tray&&window.HasTray){void HideOnFirstOpen(object? sender,EventArgs args){window.Opened-=HideOnFirstOpen;window.Hide();}window.Opened+=HideOnFirstOpen;}}}
+    LocalWindow? station;
+
+    /// <summary>Применяет тему ко всем окнам, включая отложенное первое открытие из трея.</summary>
+    public override void Initialize()
+    {
+        RequestedThemeVariant = ThemeVariant.Dark;
+        Styles.Add(new FluentAvaloniaTheme { CustomAccentColor = Avalonia.Media.Color.Parse("#BCAEFF") });
+    }
+
+    /// <summary>Отделяет запуск окна установщика или студии от жизненного цикла станции.</summary>
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            if (EntryPoint.WindowFactory is { } factory)
+                desktop.MainWindow = factory();
+            else
+                StartStation(desktop);
+        }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>Подписывает агент на явное открытие, не показывая окно даже на один кадр при запуске в трее.</summary>
+    void StartStation(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        station = new LocalWindow(desktop);
+        station.InitTray();
+        if (EntryPoint.RevealSignal is { } signal)
+        {
+            revealWait = ThreadPool.RegisterWaitForSingleObject(signal, OnRevealRequested, station, Timeout.Infinite, false);
+            desktop.Exit += (_, _) => revealWait?.Unregister(null);
+        }
+
+        // ClassicDesktopStyleApplicationLifetime automatically shows MainWindow on startup.
+        // OnExplicitShutdown keeps the connection alive with no visible windows.
+        if (EntryPoint.Tray)
+            station.StartInTray();
+        else
+            desktop.MainWindow = station;
+    }
+
+    /// <summary>Обрабатывает повторный ручной запуск в UI-потоке основного экземпляра.</summary>
+    static void OnRevealRequested(object? state, bool timedOut)
+    {
+        if (!timedOut && state is LocalWindow window)
+            Avalonia.Threading.Dispatcher.UIThread.Post(window.Reveal);
     }
 }

@@ -1,3 +1,4 @@
+using StationFiles = F5.Shared.DeviceOpsDefaults.Station;
 using System.Reflection;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -74,7 +75,7 @@ sealed partial class SetupForm {
             }
         }
         static string? ReadServiceId(){
-            var file=Path.Combine(Root,"settings.json");
+            var file=Path.Combine(Root,AgentDefaults.Files.Settings);
             if(UpdaterPathAbsent(file))return null;
             try{
                 var id=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(file,16384),Json)?.Id;
@@ -94,13 +95,13 @@ sealed partial class SetupForm {
 
         static bool KnownAction(string name,string? exe,string? args,int logon,int level,string? principal){
             if(name==UpdaterTask){
-                var updater=Path.Combine(UpdaterRoot,"bin","F5.Updater.exe");
+                var updater=Path.Combine(UpdaterRoot,"bin",StationFiles.UpdaterExecutable);
                 return logon==5&&string.IsNullOrWhiteSpace(args)&&
                     (string.Equals(exe,updater,StringComparison.OrdinalIgnoreCase)||string.Equals(exe,"\""+updater+"\"",StringComparison.OrdinalIgnoreCase))&&
                     IsSystemTaskPrincipal(principal);
             }
             return logon==3&&!string.IsNullOrWhiteSpace(principal)&&
-                string.Equals(exe,Path.Combine(Agent,"F5.Agent.exe"),StringComparison.OrdinalIgnoreCase)&&
+                string.Equals(exe,Path.Combine(Agent,StationFiles.AgentExecutable),StringComparison.OrdinalIgnoreCase)&&
                 (name==AgentTask&&level==0&&args=="--tray --managed"||name==WorkerTask&&level==1&&args=="--worker");
         }
         static TaskCopy? Snapshot(string name,bool requireIdle){
@@ -258,8 +259,8 @@ sealed partial class SetupForm {
                 try{RestoreMarker(old,fresh);throw new Exception("Foreign SSH ownership accepted");}
                 catch(InstallationFailure){}
             }
-            var agent=Path.Combine(Agent,"F5.Agent.exe");
-            var updater=Path.Combine(UpdaterRoot,"bin","F5.Updater.exe");
+            var agent=Path.Combine(Agent,StationFiles.AgentExecutable);
+            var updater=Path.Combine(UpdaterRoot,"bin",StationFiles.UpdaterExecutable);
             if(!KnownAction(AgentTask,agent,"--tray --managed",3,0,"guest")||!KnownAction(WorkerTask,agent,"--worker",3,1,"admin")||
                !KnownAction(UpdaterTask,updater,"",5,1,"S-1-5-18")||KnownAction(AgentTask,agent,"--tray --managed",3,1,"guest")||
                KnownAction(WorkerTask,agent,"--setup",3,1,"admin")||KnownAction(AgentTask,updater,"--tray --managed",3,0,"guest")||

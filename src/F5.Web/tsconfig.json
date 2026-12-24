@@ -7,9 +7,11 @@
       "DOM.Iterable"
     ],
     "module": "ESNext",
+    "allowImportingTsExtensions": true,
     "moduleResolution": "Bundler",
     "jsx": "react-jsx",
     "strict": true,
+    "noUnusedLocals": true,
     "noEmit": true,
     "skipLibCheck": true,
     "allowSyntheticDefaultImports": true,

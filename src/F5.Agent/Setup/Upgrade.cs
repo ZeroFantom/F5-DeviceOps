@@ -1,3 +1,4 @@
+using StationFiles = F5.Shared.DeviceOpsDefaults.Station;
 using System.Reflection;
 using System.Diagnostics;
 using System.Text.Json;
@@ -22,7 +23,7 @@ sealed partial class SetupForm {
     static void CheckUpdaterIdle(bool allowBootstrap=false){
         var processes=Process.GetProcessesByName("F5.Updater");
         try{
-            var bootstrap=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5 DeviceOps Bootstrap","Current","updater","F5.Updater.exe");
+            var bootstrap=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5 DeviceOps Bootstrap","Current","updater",StationFiles.UpdaterExecutable);
             if(processes.Length!=0&&(!allowBootstrap||processes.Length!=1||
                 !string.Equals(processes[0].MainModule?.FileName,bootstrap,StringComparison.OrdinalIgnoreCase)))
                 throw new InstallationFailure("Дождитесь завершения Updater.");
@@ -90,13 +91,13 @@ sealed partial class SetupForm {
         }catch{return false;}
     }
     static void CheckMigrationPaths(UpgradePlan p){if(!Guid.TryParseExact(p.Id,"N",out _)||!SupportedPrevious(p.Previous)||p.Target!=ReleaseVersion.Current)throw new InvalidDataException("Неподдерживаемый журнал миграции");CheckTree(Root);if(Directory.Exists(Agent))CheckTree(Agent);if(!Directory.Exists(BackupOf(p)))throw new InstallationFailure("Резервная копия отсутствует");}
-    static bool VersionHealthy(string version){try{using var service=new System.ServiceProcess.ServiceController(ServiceName);return service.Status==System.ServiceProcess.ServiceControllerStatus.Running&&MigrationHealthMarker(Path.Combine(Root,"service-health.json"),version,DateTimeOffset.UtcNow);}catch{return false;}}
+    static bool VersionHealthy(string version){try{using var service=new System.ServiceProcess.ServiceController(ServiceName);return service.Status==System.ServiceProcess.ServiceControllerStatus.Running&&MigrationHealthMarker(Path.Combine(Root,StationFiles.ServiceHealth),version,DateTimeOffset.UtcNow);}catch{return false;}}
     static async Task WaitVersion(string version){for(int i=0;i<30;i++){await Task.Delay(2000);if(VersionHealthy(version))return;}throw new IOException("Heartbeat версии "+version+" не подтверждён.");}
     static FileStream OpenMaintenanceLock(string path)=>new(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
     static async Task<FileStream> WaitForOperationLock(){
         // A service heartbeat briefly takes this same lock. An active job retains it throughout execution.
         for(int i=0;i<60;i++){
-            try{return OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));}
+            try{return OpenMaintenanceLock(Path.Combine(Root,StationFiles.OperationLock));}
             catch(IOException ex) when((ex.HResult&0xffff)==32){await Task.Delay(250);}
         }
         throw new InstallationFailure("Служба занята. Дождитесь окончания задания и повторите установку.");
@@ -128,7 +129,7 @@ sealed partial class SetupForm {
             else if(!VerifiedUpdaterTask() && await Confirm("Включить отключённую задачу автоматического обновления?"))SetTask(UpdaterTask,true);
             Say(VerifiedUpdaterTask()?"Автоматические обновления включены.":"Задача Updater отключена.");return;
         }
-        var cfg=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+        var cfg=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,AgentDefaults.Files.Settings),16384),Json);
         if(cfg==null || !Uri.TryCreate(cfg.Server,UriKind.Absolute,out var origin) || origin.Scheme!="https" ||
            origin.UserInfo.Length!=0 || origin.PathAndQuery!="/" || origin.Fragment.Length!=0 ||
            !Guid.TryParseExact(cfg.Id,"N",out _) || cfg.Token is not {Length:64} || !cfg.Token.All(Uri.IsHexDigit)){
@@ -177,7 +178,7 @@ sealed partial class SetupForm {
             "Служба обновлена. Включите задачу F5DeviceOpsAgent в планировщике Windows.");
         // A failed task registration in 1.1.24 could leave this marker on an
         // otherwise functioning station. Clear it only after successful repair.
-        var settings=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+        var settings=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,AgentDefaults.Files.Settings),16384),Json);
         if(settings!=null&&ManagedInstallChannel.Pending(Root,settings.Id)&&File.Exists(UpdaterVersion)&&
            !File.Exists(Path.Combine(AgentEnrollmentRoot,"enrollment.json"))&&VerifiedUpdaterTask(true)){
             File.Delete(Path.Combine(Root,ManagedInstallChannel.PendingFile));
@@ -202,7 +203,7 @@ sealed partial class SetupForm {
         if(!SupportedPrevious(previous)||!OriginalComponents()||Version.Parse(previous)>Version.Parse(ReleaseVersion.Current))throw new InstallationFailure("Поддерживаются согласованные версии 0.9.4–0.9.9, совместимые версии 1.x; понижение не разрешено.");
         var hasUpdater=Directory.Exists(Path.Combine(UpdaterRoot,"bin"));var updaterEnabled=TaskEnabled(UpdaterTask);var workerEnabled=TaskEnabled(WorkerTask);
         if(updaterEnabled!=null&&!hasUpdater)throw new InstallationFailure("Обнаружен старый ненативный Updater. Сначала завершите переход на C# Updater.");
-        if(hasUpdater&&(!File.Exists(Path.Combine(UpdaterRoot,"bin","F5.Updater.exe"))||!File.Exists(UpdaterVersion)||!File.Exists(Path.Combine(UpdaterRoot,"release-public.xml"))))throw new InstallationFailure("Неполная установка Updater; требуется диагностика.");
+        if(hasUpdater&&(!File.Exists(Path.Combine(UpdaterRoot,"bin",StationFiles.UpdaterExecutable))||!File.Exists(UpdaterVersion)||!File.Exists(Path.Combine(UpdaterRoot,"release-public.xml"))))throw new InstallationFailure("Неполная установка Updater; требуется диагностика.");
         if(hasUpdater&&ReadMigrationText(UpdaterVersion,256).Trim()!=previous)throw new InstallationFailure("Маркер установленной версии не соответствует компонентам; требуется диагностика.");
         var p=new UpgradePlan(Guid.NewGuid().ToString("N"),previous,ReleaseVersion.Current,hasUpdater,updaterEnabled,workerEnabled,Directory.Exists(Path.Combine(Root,"automation-bin")),agentAbsent,TaskEnabled(AgentTask));
         var parts=UpgradeParts(p);
@@ -257,7 +258,7 @@ sealed partial class SetupForm {
             });
             await DeleteStationService();
             await CreateStationService();
-            File.Delete(Path.Combine(Root,"service-health.json"));gate.Dispose();gate=null;
+            File.Delete(Path.Combine(Root,StationFiles.ServiceHealth));gate.Dispose();gate=null;
             Step(4,"5/6. Запуск службы и проверка связи…");await StartService();await WaitVersion(p.Target);
             Step(5,"6/6. Завершение перехода…");
             if(!p.LegacyAutomation)SetTask(WorkerTask,workerEnabled);
@@ -268,7 +269,7 @@ sealed partial class SetupForm {
             // Only a committed local installation, including a same-version reinstall.
             // The new service rechecks the authenticated club policy under operation.lock.
             try{
-                var station=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+                var station=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,AgentDefaults.Files.Settings),16384),Json);
                 if(station!=null&&!station.AllowInsecureLab&&new Uri(station.Server).Scheme=="https")
                     InstallerProtocol.Write(Path.Combine(Root,"ssh-after-setup.json"),new{station=station.Id,version=p.Target});
             }catch(Exception e){Report("Не удалось запланировать проверку версии OpenSSH. "+e.GetType().Name);}
@@ -331,7 +332,7 @@ sealed partial class SetupForm {
             });
             // A failed create, or a crash after sc delete, leaves nothing for StartService to open.
             if(!StationServiceExists())await CreateStationService();
-            File.Delete(Path.Combine(Root,"service-health.json"));
+            File.Delete(Path.Combine(Root,StationFiles.ServiceHealth));
         }
         report("Проверка связи прежней версии…");await StartService();await WaitVersion(p.Previous);SetTask(WorkerTask,p.WorkerEnabled);SetTask(UpdaterTask,p.UpdaterEnabled);SetTask(AgentTask,p.AgentEnabled);File.Delete(MigrationMarker);ComponentEventSpool.Add(Root,"updater","migration-restored");report("Прежняя версия восстановлена; heartbeat подтверждён.");
     }

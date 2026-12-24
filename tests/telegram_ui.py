@@ -3,7 +3,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 import os, re, shutil, zlib
 root=Path(__file__).resolve().parents[1]
-source=(root/'src/F5.Server/TelegramWidgets.cs').read_text(encoding='utf-8')
+source=(root/'src/F5.Server/Services/Telegram/TelegramWidgets.cs').read_text(encoding='utf-8')
 html=re.search(r'internal const string Html="""\n(.*?)\n""";',source,re.S).group(1)
 assert len(html.encode('utf-8'))<=32768 and len(zlib.compress(html.encode('utf-8'),9))<=4096
 with sync_playwright() as p:

@@ -1,3 +1,4 @@
+using StationFiles = F5.Shared.DeviceOpsDefaults.Station;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -39,7 +40,7 @@ sealed partial class SetupForm : F5Dialog {
     static readonly string Local=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps");
     static readonly string Kit=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,".."));
     static readonly string Self=Environment.ProcessPath!;
-    static readonly string ServiceName="F5DeviceOpsService";
+    static readonly string ServiceName=StationFiles.ServiceName;
     static readonly JsonSerializerOptions Json=new(){PropertyNameCaseInsensitive=true};
     readonly TextBox output=new(){AcceptsReturn=true,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,MinHeight=140};
     readonly TabControl commands=new();
@@ -56,7 +57,7 @@ sealed partial class SetupForm : F5Dialog {
         Closing+=(_,e)=>{if(busy)e.Cancel=true;};
         Add("Проверить и загрузить SDK подсветки",PrepareLighting);
         Add("Импорт Logitech LED SDK (x64)",()=>ImportRgbSdk("LogitechLedEnginesWrapper.dll"));
-        Add("Открыть агент",()=>{NormalOnly();Start(Path.Combine(Agent,"F5.Agent.exe"));return Task.CompletedTask;});
+        Add("Открыть агент",()=>{NormalOnly();Start(Path.Combine(Agent,StationFiles.AgentExecutable));return Task.CompletedTask;});
         Add("Диагностика",Diagnose);
         Add("Проверить SSH и обновления",CheckReadiness);
         Add("Повторить настройку OpenSSH",RetrySsh);
@@ -64,14 +65,14 @@ sealed partial class SetupForm : F5Dialog {
         Add("Обновить или восстановить компоненты из комплекта",UpgradeInstalledStation);
         Add("Восстановить прерванную миграцию",RecoverMigration);
         Add("Автозапуск и восстановление службы",EnableServiceStartup);
-        if(!ProtectedAutomation.Bound)Add("Запустить FlaUI Worker",()=>{RequireAdmin();Start(Path.Combine(Agent,"F5.Agent.exe"),"--worker");return Task.CompletedTask;});
+        if(!ProtectedAutomation.Bound)Add("Запустить FlaUI Worker",()=>{RequireAdmin();Start(Path.Combine(Agent,StationFiles.AgentExecutable),"--worker");return Task.CompletedTask;});
         Add("Сценарии установщиков FlaUI с сервера",ManageInstallerTrust);
         Add("Проверить незавершённую автоматизацию",ReviewAutomation);
         Add("Доверие к VODKA и GTA 6",ManageLocalGame);
         Add("Настроить автозапуск Worker",()=>WorkerStartup(true));
         Add("Отключить автозапуск Worker",()=>WorkerStartup(false));
         Add("Настроить доверие FlaUI к гостевым сценариям",ConfigureGuestScenarioTrust);
-        if(!ProtectedAutomation.Bound)Add("Scenario Studio",async()=>{RequireAdmin();if(await Confirm("Остановите Worker и убедитесь, что нет активных задач. Открыть редактор?"))Start(Path.Combine(Agent,"F5.Agent.exe"),"--studio");});
+        if(!ProtectedAutomation.Bound)Add("Scenario Studio",async()=>{RequireAdmin();if(await Confirm("Остановите Worker и убедитесь, что нет активных задач. Открыть редактор?"))Start(Path.Combine(Agent,StationFiles.AgentExecutable),"--studio");});
         Add("Создать ключ выпуска",CreateReleaseKey);
         Add("Опубликовать подписанный релиз",()=>PublishRelease(false));
         Add("Включить подписанные обновления",EnableUpdater);
@@ -154,7 +155,7 @@ sealed partial class SetupForm : F5Dialog {
     public static async Task<int> ManagedInstall(string file){try{RequireAdmin();var c=ReadEnrollment(file);if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))return 2;return await InstallCore(c);}catch{return 1;}}
     /// <summary>Получает полномочия от повышенного Updater через унаследованный stdin, без временного файла.</summary>
     internal static async Task<int> ManagedInstallFromStdin(){
-        if(Environment.GetEnvironmentVariable("F5_BOOTSTRAP_LOG")=="1")InstallationLog.Begin(append:true);
+        if(Environment.GetEnvironmentVariable(F5.Shared.DeviceOpsDefaults.Variables.BootstrapLog)=="1")InstallationLog.Begin(append:true);
         try{
             InstallationLog.Write("Проверка назначения и прав установки");
             RequireAdmin();
@@ -172,7 +173,7 @@ sealed partial class SetupForm : F5Dialog {
         string? releaseKey=null;if(c.ReleasePublicKey!=null){if(c.AllowInsecureLab||!c.Server.StartsWith("https://",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Updater требует доверенного HTTPS.");releaseKey=ReleaseTrust.PublicKey(c.ReleasePublicKey);var source=Path.Combine(Kit,"updater");if(UpdaterBuild(source)!=ReleaseVersion.Current)return InstallationStatus.UpdaterSetup;}
         if(!replaceClient&&(Directory.Exists(Root)||Directory.Exists(Agent)))return InstallationStatus.StationExists;
         if(replaceClient&&RegisteredStationSettingsValid()){
-            var existing=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+            var existing=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,AgentDefaults.Files.Settings),16384),Json);
             if(existing?.Id==c.Id){
                 if(!ManagedInstallChannel.Pending(Root,c.Id))return await UpgradeUnattended();
                 if(existing.Token!=c.Token||existing.Server!=c.Server||existing.TlsPin!=c.TlsPin)
@@ -209,7 +210,7 @@ sealed partial class SetupForm : F5Dialog {
             CopyTree(Path.Combine(Kit,"agent"),Agent);
             foreach(var part in new[]{"packages","journal","automation"})Directory.CreateDirectory(Path.Combine(Root,part));
             if(replaceClient)File.WriteAllText(pendingFile,c.Id);
-            File.WriteAllText(Path.Combine(Root,"settings.json"),JsonSerializer.Serialize(new{c.Server,c.Id,c.Token,c.AllowInsecureLab,IncludeProcessNames=false,c.TlsPin}));
+            File.WriteAllText(Path.Combine(Root,AgentDefaults.Files.Settings),JsonSerializer.Serialize(new{c.Server,c.Id,c.Token,c.AllowInsecureLab,IncludeProcessNames=false,c.TlsPin}));
         });
         InstallationLog.Write("Регистрация службы F5DeviceOpsService");
         await CreateStationService();
@@ -255,7 +256,7 @@ sealed partial class SetupForm : F5Dialog {
                     TryStartManagedAgent();
                     // Interactive bootstrap always has a logged-in user. On unattended remote
                     // deployment the scheduled Agent may need to wait for the next logon.
-                    if(Environment.GetEnvironmentVariable("F5_BOOTSTRAP_LOG")=="1"){
+                    if(Environment.GetEnvironmentVariable(F5.Shared.DeviceOpsDefaults.Variables.BootstrapLog)=="1"){
                         var pending=Path.Combine(AgentEnrollmentRoot,"enrollment.json");
                         for(int attempt=0;attempt<30&&File.Exists(pending);attempt++)await Task.Delay(1000);
                         if(File.Exists(pending))return InstallationLog.Fail(InstallationStatus.AgentSetup,
@@ -313,7 +314,7 @@ sealed partial class SetupForm : F5Dialog {
         daily.Repetition.Duration="P1D";
         dynamic action=definition.Actions.Create(0);
         var bin=Path.Combine(UpdaterRoot,"bin");
-        action.Path=Path.Combine(bin,"F5.Updater.exe");
+        action.Path=Path.Combine(bin,StationFiles.UpdaterExecutable);
         action.WorkingDirectory=bin;
         return definition;
     }
@@ -328,7 +329,7 @@ sealed partial class SetupForm : F5Dialog {
         var bin=Path.Combine(UpdaterRoot,"bin");
         if(!IsSystemTaskPrincipal((string)task.Principal.UserId)||(int)task.Principal.LogonType!=5||
            (int)task.Principal.RunLevel!=1||(int)task.Actions.Count!=1||(int)action.Type!=0||
-           (string)action.Path!=Path.Combine(bin,"F5.Updater.exe")||(string)action.WorkingDirectory!=bin||
+           (string)action.Path!=Path.Combine(bin,StationFiles.UpdaterExecutable)||(string)action.WorkingDirectory!=bin||
            !string.IsNullOrWhiteSpace((string?)action.Arguments)||(string)task.Triggers.Item(1).Repetition.Interval!="PT5M")
             throw new Exception("Invalid Updater schedule");
         Console.WriteLine("PASS: Windows Updater task SID, structured executable, directory and five-minute trigger");
@@ -338,7 +339,7 @@ sealed partial class SetupForm : F5Dialog {
         dynamic registered=ExistingTask(UpdaterTask)??throw new InstallationFailure("Задача Updater не найдена.");
         dynamic definition=registered.Definition;
         dynamic action=definition.Actions.Item(1);
-        var bin=Path.Combine(UpdaterRoot,"bin");var exe=Path.Combine(bin,"F5.Updater.exe");
+        var bin=Path.Combine(UpdaterRoot,"bin");var exe=Path.Combine(bin,StationFiles.UpdaterExecutable);
         if((string)action.Path==exe&&(string)action.WorkingDirectory==bin)return;
         action.Path=exe;
         action.WorkingDirectory=bin;
@@ -346,7 +347,7 @@ sealed partial class SetupForm : F5Dialog {
         folder.RegisterTaskDefinition(UpdaterTask,definition,4,"S-1-5-18",null,5,null);
         _=VerifiedUpdaterTask(true);
     }
-    static bool Healthy(){try{using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"service-health.json")));var age=DateTimeOffset.UtcNow-d.RootElement.GetProperty("utc").GetDateTimeOffset();return d.RootElement.GetProperty("version").GetString()==ReleaseVersion.Current&&age>=TimeSpan.FromSeconds(-5)&&age<TimeSpan.FromSeconds(45);}catch{return false;}}
+    static bool Healthy(){try{using var d=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,StationFiles.ServiceHealth)));var age=DateTimeOffset.UtcNow-d.RootElement.GetProperty("utc").GetDateTimeOffset();return d.RootElement.GetProperty("version").GetString()==ReleaseVersion.Current&&age>=TimeSpan.FromSeconds(-5)&&age<TimeSpan.FromSeconds(45);}catch{return false;}}
     static void RemoveSavedGameApproval(){
         var folder=LocalGameLaunch.ApprovalRoot;
         if(!Directory.Exists(folder))return;
@@ -362,7 +363,7 @@ sealed partial class SetupForm : F5Dialog {
             NoLink(marker);
             if(!await Confirm("Отозвать локальное разрешение на VODKA и GTA 6? Файлы игры сохранятся. Эталон клуба действует отдельно, им управляет владелец в панели."))return;
             RequireAdmin();CheckNoMigration();
-            using var revoke=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
+            using var revoke=OpenMaintenanceLock(Path.Combine(Root,StationFiles.OperationLock));
             NoLink(Agent);
             if(File.Exists(LocalGameLaunch.LegacyApproval)){
                 NoLink(LocalGameLaunch.LegacyApproval);File.Delete(LocalGameLaunch.LegacyApproval);
@@ -375,7 +376,7 @@ sealed partial class SetupForm : F5Dialog {
             "Издатель не подтверждён. Разрешайте только проверенные файлы. Путь и содержимое файлов привязаны к этой установке.\n"+
             app.Launcher+"\n"+app.Game+"\nSHA-256 "+files.Digest))return;
         RequireAdmin();CheckNoMigration();NoLink(Agent);
-        using var gate=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
+        using var gate=OpenMaintenanceLock(Path.Combine(Root,StationFiles.OperationLock));
         if(File.Exists(LocalGameLaunch.LegacyApproval)||!files.Intact())throw new IOException("Комплект изменился. Повторите проверку.");
         var folder=LocalGameLaunch.ApprovalRoot;
         Directory.CreateDirectory(folder);NoLink(folder);Protect(folder,true);
@@ -392,7 +393,7 @@ sealed partial class SetupForm : F5Dialog {
             NoLink(marker);
             if(!await Confirm("Отключить получение сценариев установщиков с сервера? Локальные сценарии сохранятся."))return;
         }else{
-            var settings=Path.Combine(Root,"settings.json");
+            var settings=Path.Combine(Root,AgentDefaults.Files.Settings);
             NoLink(settings);
             var station=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(settings,65536),Json);
             if(station==null||!Uri.TryCreate(station.Server,UriKind.Absolute,out var server)||server.Scheme!=Uri.UriSchemeHttps)
@@ -400,7 +401,7 @@ sealed partial class SetupForm : F5Dialog {
             var origin=server.GetLeftPart(UriPartial.Authority);
             if(!await Confirm("Разрешить сценарии G HUB и NVIDIA с "+origin+"? Проверенные установщики запускаются с правами администратора. Шаги применяются только при совпадении SHA-256. Локальный сценарий имеет приоритет."))return;
         }
-        using var gate=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
+        using var gate=OpenMaintenanceLock(Path.Combine(Root,StationFiles.OperationLock));
         CheckNoMigration();
         if(enabled)File.Delete(marker);
         else{using var file=new FileStream(marker,FileMode.CreateNew,FileAccess.Write,FileShare.None);file.Flush(true);}
@@ -409,7 +410,7 @@ sealed partial class SetupForm : F5Dialog {
     async Task ReviewAutomation(){RequireAdmin();var q=Path.Combine(Root,"automation");if(!Directory.Exists(q))throw new IOException("Worker не установлен");CheckTree(q);var claims=Directory.EnumerateFiles(q,"*.claimed.json").Concat(File.Exists(Path.Combine(q,"studio.claim"))?new[]{Path.Combine(q,"studio.claim")}:Array.Empty<string>()).ToArray();if(claims.Length==0){Say("Незавершённых записей нет.");return;}
         await Task.Run(StationAgent.CheckReviewClients);
         if(!await Confirm("Проверьте, что все установщики полностью завершены, версии ПО проверены. Перенести незавершённые отметки в архив? Это не подтверждает успешную установку и не повторяет команду."))return;
-        using var worker=new FileStream(Path.Combine(q,"worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);using var gate=new FileStream(Path.Combine(Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+        using var worker=new FileStream(Path.Combine(q,"worker.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);using var gate=new FileStream(Path.Combine(Root,StationFiles.OperationLock),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
         await Task.Run(StationAgent.CheckReviewClients);
         RequireAdmin();
         CheckTree(q);
@@ -437,8 +438,8 @@ sealed partial class SetupForm : F5Dialog {
     static bool IsStopped(){using var sc=new System.ServiceProcess.ServiceController(ServiceName);return sc.Status==System.ServiceProcess.ServiceControllerStatus.Stopped;}
     static async Task StopService(){using var sc=new System.ServiceProcess.ServiceController(ServiceName);if(sc.Status!=System.ServiceProcess.ServiceControllerStatus.Stopped){sc.Stop();await Task.Run(()=>sc.WaitForStatus(System.ServiceProcess.ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(30)));}}
     static void CheckTree(string path){NoLink(path);foreach(var f in Directory.EnumerateFiles(path))NoLink(f);foreach(var d in Directory.EnumerateDirectories(path))CheckTree(d);}
-    async Task Remove(){RequireAdmin();RequireExternalKit();CheckNoMigration();if(ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Сначала завершите автоматическое самообновление Updater; задача восстановления ещё зарегистрирована.");if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите прерванную замену Updater.");if(!Directory.Exists(Root)||!Directory.Exists(Agent))throw new IOException("Не найдена полная установка F5; требуется диагностика.");CheckTree(Root);CheckTree(Agent);if(!File.Exists(Path.Combine(Root,"settings.json"))||!File.Exists(Path.Combine(Agent,"F5.Agent.exe")))throw new IOException("Не подтверждены каталоги F5");if(!Idle()||!await Confirm("Закройте агент и Worker, убедитесь в отсутствии заданий. Удалить службу, задачу обновления и каталоги F5 (включая настройки службы, сценарии и журналы)? MSI Center, G HUB, NVIDIA и сервер не затрагиваются."))return;var up=Path.Combine(Root,"updater");if(File.Exists(Path.Combine(up,"transaction.json")))throw new IOException("Незавершённое обновление");
-        FileStream? updaterLock=null;FileStream? gate=null;try{if(Directory.Exists(up)){await Run("schtasks.exe","/Change","/TN","F5DeviceOpsUpdater","/Disable");updaterLock=new FileStream(Path.Combine(up,"run.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}gate=new FileStream(Path.Combine(Root,"operation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);if(!Idle())throw new IOException("Обнаружены активные компоненты");await StopService();if(!IsStopped())throw new IOException("Служба не остановилась");if(Directory.Exists(up))await Run("schtasks.exe","/Delete","/TN","F5DeviceOpsUpdater","/F");RemoveManagedAgent();RemoveWorkerStartup();await Run("sc.exe","delete",ServiceName);}finally{gate?.Dispose();updaterLock?.Dispose();}CheckTree(Root);CheckTree(Agent);RemoveSavedGameApproval();Directory.Delete(Root,true);Directory.Delete(Agent,true);Say("Клиентские файлы и служба удалены. Очистите настройки в обычном пользовательском сеансе и отзовите регистрацию на сайте.");}
+    async Task Remove(){RequireAdmin();RequireExternalKit();CheckNoMigration();if(ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Сначала завершите автоматическое самообновление Updater; задача восстановления ещё зарегистрирована.");if(File.Exists(UpdaterRepairMarker))throw new IOException("Сначала восстановите прерванную замену Updater.");if(!Directory.Exists(Root)||!Directory.Exists(Agent))throw new IOException("Не найдена полная установка F5; требуется диагностика.");CheckTree(Root);CheckTree(Agent);if(!File.Exists(Path.Combine(Root,AgentDefaults.Files.Settings))||!File.Exists(Path.Combine(Agent,StationFiles.AgentExecutable)))throw new IOException("Не подтверждены каталоги F5");if(!Idle()||!await Confirm("Закройте агент и Worker, убедитесь в отсутствии заданий. Удалить службу, задачу обновления и каталоги F5 (включая настройки службы, сценарии и журналы)? MSI Center, G HUB, NVIDIA и сервер не затрагиваются."))return;var up=Path.Combine(Root,"updater");if(File.Exists(Path.Combine(up,"transaction.json")))throw new IOException("Незавершённое обновление");
+        FileStream? updaterLock=null;FileStream? gate=null;try{if(Directory.Exists(up)){await Run("schtasks.exe","/Change","/TN","F5DeviceOpsUpdater","/Disable");updaterLock=new FileStream(Path.Combine(up,"run.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}gate=new FileStream(Path.Combine(Root,StationFiles.OperationLock),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);if(!Idle())throw new IOException("Обнаружены активные компоненты");await StopService();if(!IsStopped())throw new IOException("Служба не остановилась");if(Directory.Exists(up))await Run("schtasks.exe","/Delete","/TN","F5DeviceOpsUpdater","/F");RemoveManagedAgent();RemoveWorkerStartup();await Run("sc.exe","delete",ServiceName);}finally{gate?.Dispose();updaterLock?.Dispose();}CheckTree(Root);CheckTree(Agent);RemoveSavedGameApproval();Directory.Delete(Root,true);Directory.Delete(Agent,true);Say("Клиентские файлы и служба удалены. Очистите настройки в обычном пользовательском сеансе и отзовите регистрацию на сайте.");}
     async Task RemoveUser(){NormalOnly();if(Process.GetProcessesByName("F5.Agent").Count(p=>p.Id!=Environment.ProcessId)!=0)throw new IOException("Сначала закройте агент");if(!await Confirm("Удалить настройки, токен, журнал и автозапуск агента только текущего пользователя?"))return;var path=Path.Combine(Local,"agent");if(Directory.Exists(path))CheckTree(path);using(var k=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run",true))k?.DeleteValue("F5DeviceOps",false);if(Directory.Exists(path))Directory.Delete(path,true);Say("Настройки текущего пользователя удалены.");return;}
     static string SigningFolder=>Path.Combine(Local,"release-signing");
     static string SigningKey=>Path.Combine(SigningFolder,"release-private.key");
@@ -451,7 +452,7 @@ sealed partial class SetupForm : F5Dialog {
             var size=new FileInfo(archive).Length;if(size>1073741824)throw new IOException("Архив превышает лимит");string hash;using(var f=File.OpenRead(archive))hash=Convert.ToHexString(SHA256.HashData(f));var manifest=JsonSerializer.SerializeToUtf8Bytes(new{schema=1,version,architecture="win-x64",size,sha256=hash,components=new[]{"agent","service"}});using var rsa=RSA.Create();rsa.FromXmlString(File.ReadAllText(SigningKey));if(rsa.KeySize<3072||rsa.KeySize>4096)throw new IOException("Некорректный ключ");File.WriteAllBytes(Path.Combine(stage,"manifest.json"),manifest);File.WriteAllBytes(Path.Combine(stage,"manifest.sig"),rsa.SignData(manifest,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1));
             // Publish the separate reference from the same trusted installer kit.
             var updater=Path.Combine(Kit,"updater");NoLink(updater);
-            var updaterExe=Path.Combine(updater,"F5.Updater.exe");var updaterDll=Path.Combine(updater,"F5.Updater.dll");
+            var updaterExe=Path.Combine(updater,StationFiles.UpdaterExecutable);var updaterDll=Path.Combine(updater,"F5.Updater.dll");
             NoLink(updaterExe);NoLink(updaterDll);
             var metadata=AssemblyName.GetAssemblyName(updaterDll);
             if(metadata.Name!="F5.Updater"||metadata.Version?.ToString(3)!=version)throw new IOException("Версия Updater не соответствует выпуску");
@@ -470,7 +471,7 @@ sealed partial class SetupForm : F5Dialog {
             Directory.Move(stage,dest);
         }finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}});Say("Релиз опубликован в локальном каталоге. Назначьте его выбранным ПК через сайт.");
     }
-    async Task EnableUpdater(){RequireAdmin();CheckNoMigration();if(!Healthy())throw new IOException("Сначала подтвердите связь текущей службы");var dir=Path.Combine(Root,"updater");var source=Path.Combine(Kit,"updater");if(!File.Exists(Path.Combine(source,"F5.Updater.exe"))||AssemblyName.GetAssemblyName(Path.Combine(source,"F5.Shared.dll")).Version?.ToString(3)!=ReleaseVersion.Current)throw new IOException("Неполный комплект Updater");CheckTree(source);NoLink(Root);var existing=Directory.Exists(dir);if(existing){CheckTree(dir);if(File.Exists(Path.Combine(dir,"transaction.json")))throw new IOException("Завершите прежнюю транзакцию");if(Directory.Exists(Path.Combine(dir,"bin")))throw new IOException("Нативный Updater уже установлен");if(!await Confirm("Заменить прежний Updater на C# с сохранением доверенного ключа?"))return;await Run("schtasks.exe","/Change","/TN","F5DeviceOpsUpdater","/Disable");}else{var file=await Pick("Открытый ключ RSA (*.xml)|*.xml");if(file==null)return;var raw=File.ReadAllText(file);using var rsa=RSA.Create();rsa.FromXmlString(raw);if(rsa.KeySize<3072||System.Xml.Linq.XDocument.Parse(raw).Root?.Elements().Any(x=>x.Name.LocalName is not ("Modulus" or "Exponent"))!=false)throw new InvalidDataException("Требуется открытый RSA XML ≥ 3072 бит");var fingerprint=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)));if(!await Confirm("Сверьте отпечаток ключа с доверенным источником:\n"+fingerprint+"\nРазрешить подписанные обновления?"))return;Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,"release-public.xml"),raw);File.WriteAllText(Path.Combine(dir,"version.txt"),ReleaseVersion.Current);}
-        using var runLock=new FileStream(Path.Combine(dir,"run.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);var bin=Path.Combine(dir,"bin");CopyTree(source,bin);var task="\""+Path.Combine(bin,"F5.Updater.exe")+"\"";try{await Run("schtasks.exe","/Create","/TN","F5DeviceOpsUpdater","/TR",task,"/SC","MINUTE","/MO","5","/RU","SYSTEM","/RL","HIGHEST","/F");}catch{Directory.Delete(bin,true);throw;}File.Delete(Path.Combine(dir,"Apply-Release.ps1"));Say("Нативный C# Updater настроен. Запуск через планировщик задач без BAT/PowerShell.");
+    async Task EnableUpdater(){RequireAdmin();CheckNoMigration();if(!Healthy())throw new IOException("Сначала подтвердите связь текущей службы");var dir=Path.Combine(Root,"updater");var source=Path.Combine(Kit,"updater");if(!File.Exists(Path.Combine(source,StationFiles.UpdaterExecutable))||AssemblyName.GetAssemblyName(Path.Combine(source,"F5.Shared.dll")).Version?.ToString(3)!=ReleaseVersion.Current)throw new IOException("Неполный комплект Updater");CheckTree(source);NoLink(Root);var existing=Directory.Exists(dir);if(existing){CheckTree(dir);if(File.Exists(Path.Combine(dir,"transaction.json")))throw new IOException("Завершите прежнюю транзакцию");if(Directory.Exists(Path.Combine(dir,"bin")))throw new IOException("Нативный Updater уже установлен");if(!await Confirm("Заменить прежний Updater на C# с сохранением доверенного ключа?"))return;await Run("schtasks.exe","/Change","/TN","F5DeviceOpsUpdater","/Disable");}else{var file=await Pick("Открытый ключ RSA (*.xml)|*.xml");if(file==null)return;var raw=File.ReadAllText(file);using var rsa=RSA.Create();rsa.FromXmlString(raw);if(rsa.KeySize<3072||System.Xml.Linq.XDocument.Parse(raw).Root?.Elements().Any(x=>x.Name.LocalName is not ("Modulus" or "Exponent"))!=false)throw new InvalidDataException("Требуется открытый RSA XML ≥ 3072 бит");var fingerprint=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)));if(!await Confirm("Сверьте отпечаток ключа с доверенным источником:\n"+fingerprint+"\nРазрешить подписанные обновления?"))return;Directory.CreateDirectory(dir);File.WriteAllText(Path.Combine(dir,"release-public.xml"),raw);File.WriteAllText(Path.Combine(dir,"version.txt"),ReleaseVersion.Current);}
+        using var runLock=new FileStream(Path.Combine(dir,"run.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);var bin=Path.Combine(dir,"bin");CopyTree(source,bin);var task="\""+Path.Combine(bin,StationFiles.UpdaterExecutable)+"\"";try{await Run("schtasks.exe","/Create","/TN","F5DeviceOpsUpdater","/TR",task,"/SC","MINUTE","/MO","5","/RU","SYSTEM","/RL","HIGHEST","/F");}catch{Directory.Delete(bin,true);throw;}File.Delete(Path.Combine(dir,"Apply-Release.ps1"));Say("Нативный C# Updater настроен. Запуск через планировщик задач без BAT/PowerShell.");
     }
 }

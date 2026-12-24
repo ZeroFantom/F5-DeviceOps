@@ -12,9 +12,9 @@
     <PackageReference Include="Avalonia.X11" Version="11.3.12" />
     <PackageReference Include="FluentAvaloniaUI" Version="2.5.1" />
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
-    <Compile Include="../F5.Agent/GuestWebSession.Policy.cs" Link="GuestWebSession.Policy.cs" />
-    <Compile Include="../F5.Agent/GuestPrompt.cs" Link="GuestPrompt.cs" />
-    <Compile Include="../F5.Agent/GuestGameLibrary.cs" Link="GuestGameLibrary.cs" />
-    <Compile Include="../F5.Agent/GuestNoticeInbox.cs" Link="GuestNoticeInbox.cs" />
+    <Compile Include="../F5.Agent/Guest/Browser/GuestWebSession.Policy.cs" Link="GuestWebSession.Policy.cs" />
+    <Compile Include="../F5.Agent/Guest/Assistant/GuestPrompt.cs" Link="GuestPrompt.cs" />
+    <Compile Include="../F5.Agent/Guest/Games/GuestGameLibrary.cs" Link="GuestGameLibrary.cs" />
+    <Compile Include="../F5.Agent/Presentation/Guest/Notifications/GuestNoticeInbox.cs" Link="GuestNoticeInbox.cs" />
   </ItemGroup>
 </Project>

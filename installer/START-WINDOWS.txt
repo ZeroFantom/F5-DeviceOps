@@ -1,4 +1,4 @@
-F5 DeviceOps 1.1.0 — установочный комплект Windows x64
+F5 DeviceOps — установочный комплект Windows x64
 
 Актуальная пошаговая инструкция: https://github.com/ZeroFantom/F5-DeviceOps#установка
 

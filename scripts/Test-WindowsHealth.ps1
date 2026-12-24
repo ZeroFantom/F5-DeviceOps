@@ -1,7 +1,7 @@
 # CI: only inspect Windows state; do not repair, restart or modify the runner.
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
-$source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Service/WindowsHealth.cs') -Raw
+$source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Service/Maintenance/Windows/WindowsHealth.cs') -Raw
 $m=[regex]::Match($source,'(?s)const string Probe="""\r?\n(.*?)\r?\n""";')
 if(-not $m.Success){throw 'Windows health probe missing'}
 $probe=$m.Groups[1].Value

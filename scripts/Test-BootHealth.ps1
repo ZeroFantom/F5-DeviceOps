@@ -1,7 +1,7 @@
 # Execute only the production read-only partition inventory on the CI runner.
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
-$source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Service/BootHealth.cs') -Raw
+$source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Service/Maintenance/Windows/BootHealth.cs') -Raw
 $m=[regex]::Match($source,'(?s)const string Probe="""\r?\n(.*?)\r?\n""";')
 if(-not $m.Success){throw 'Boot health probe missing'}
 $script=$m.Groups[1].Value

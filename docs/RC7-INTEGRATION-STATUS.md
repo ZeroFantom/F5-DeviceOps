@@ -12,36 +12,36 @@
 
 - [x] `.github/workflows/ci.yml` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
 - [x] `scripts/Test-WindowsUpdater.ps1` — объединены RC7 initialization/pause compatibility и DeviceOps repair/rollback tests.
-- [x] `src/F5.Agent/GuestExperience.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
-- [x] `src/F5.Agent/LocalWindow.Polling.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
-- [x] `src/F5.Agent/LocalWindow.Security.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
-- [x] `src/F5.Agent/LocalWindow.cs` — сохранены обычный гостевой вход, управляемый запуск Agent, first preparation и тесты миграции.
+- [x] `src/F5.Agent/Presentation/Guest/GuestExperience.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
+- [x] `src/F5.Agent/Presentation/Admin/Connection/LocalWindow.Polling.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
+- [x] `src/F5.Agent/Presentation/Admin/LocalWindow.Security.cs` — сохранены guest account/access, heartbeat retry, Game Hub и диагностика периферии.
+- [x] `src/F5.Agent/Presentation/Admin/LocalWindow.cs` — сохранены обычный гостевой вход, управляемый запуск Agent, first preparation и тесты миграции.
 - [x] `src/F5.Agent/Setup/Program.cs` — сохранены обычный гостевой вход, управляемый запуск Agent, first preparation и тесты миграции.
 - [x] `src/F5.Agent/Setup/Upgrade.cs` — сохранены обычный гостевой вход, управляемый запуск Agent, first preparation и тесты миграции.
-- [x] `src/F5.Server/BootstrapEnrollment.cs` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
-- [x] `src/F5.Server/HardwareStore.cs` — согласованы RC7 initialization/identity/club PIN и DeviceOps evidence/repair; Telegram Widget остаётся на RC7 до согласования TelegramClub.
+- [x] `src/F5.Server/Services/Enrollment/BootstrapEnrollment.cs` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
+- [x] `src/F5.Server/Services/Inventory/Hardware/HardwareStore.cs` — согласованы RC7 initialization/identity/club PIN и DeviceOps evidence/repair; Telegram Widget остаётся на RC7 до согласования TelegramClub.
 - [x] `src/F5.Server/Program.cs` — согласованы RC7 initialization/identity/club PIN и DeviceOps evidence/repair; Telegram Widget остаётся на RC7 до согласования TelegramClub.
-- [x] `src/F5.Server/RemoteDeployment.cs` — сохранены изменения обоих PR; требуется CI.
-- [x] `src/F5.Server/SshDeployment.cs` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
-- [x] `src/F5.Server/Store.cs` — согласованы RC7 initialization/identity/club PIN и DeviceOps evidence/repair; Telegram Widget остаётся на RC7 до согласования TelegramClub.
-- [x] `src/F5.Server/TelegramClub.cs` — сохранены Widget, локальный long polling, приглашения и активная учётная запись; добавлена read-only команда /power. Старые WebApp routes не возвращены.
-- [x] `src/F5.Server/TelemetryEndpoints.cs` — сохранены изменения обоих PR; требуется CI.
+- [x] `src/F5.Server/Services/Deployment/RemoteDeployment.cs` — сохранены изменения обоих PR; требуется CI.
+- [x] `src/F5.Server/Services/Deployment/SshDeployment.cs` — трёхстороннее объединение неперекрывающихся изменений; исходные файлы воспроизведены и сверены.
+- [x] `src/F5.Server/Persistence/Stations/Store.cs` — согласованы RC7 initialization/identity/club PIN и DeviceOps evidence/repair; Telegram Widget остаётся на RC7 до согласования TelegramClub.
+- [x] `src/F5.Server/Services/Telegram/TelegramClub.cs` — сохранены Widget, локальный long polling, приглашения и активная учётная запись; добавлена read-only команда /power. Старые WebApp routes не возвращены.
+- [x] `src/F5.Server/Endpoints/Inventory/TelemetryEndpoints.cs` — сохранены изменения обоих PR; требуется CI.
 - [x] `src/F5.Server/wwwroot/openapi.json` — структурное объединение JSON без конфликтующих значений; отключённые legacy Telegram endpoints не восстановлены.
-- [x] `src/F5.Service/HardwareMonitor.cs` — согласованы обе ветки, сохранены compatibility/retry и preparation/restart evidence.
+- [x] `src/F5.Service/Inventory/Hardware/HardwareMonitor.cs` — согласованы обе ветки, сохранены compatibility/retry и preparation/restart evidence.
 - [x] `src/F5.Service/Program.cs` — согласованы обе ветки, сохранены compatibility/retry и preparation/restart evidence.
-- [x] `src/F5.Service/Worker.cs` — согласованы обе ветки, сохранены compatibility/retry и preparation/restart evidence.
-- [x] `src/F5.Shared/BootstrapPairing.cs` — сохранены обе группы контрактов, новые optional параметры добавлены после существующих RC7.
-- [x] `src/F5.Shared/Contracts.cs` — сохранены обе группы контрактов, новые optional параметры добавлены после существующих RC7.
-- [x] `src/F5.Shared/Hardware.cs` — сохранены обе группы контрактов, новые optional параметры добавлены после существующих RC7.
-- [x] `src/F5.Shared/LocalTransport.cs` — сохранены IPC origin recovery и гостевые маршруты RC7; добавлены два типизированных POST gaming-profile.
-- [x] `src/F5.Updater/FirstRun.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
-- [x] `src/F5.Updater/Package.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
+- [x] `src/F5.Service/Runtime/Worker.cs` — согласованы обе ветки, сохранены compatibility/retry и preparation/restart evidence.
+- [x] `src/F5.Shared/Transport/BootstrapPairing.cs` — сохранены обе группы контрактов, новые optional параметры добавлены после существующих RC7.
+- [x] `src/F5.Shared/Contracts/StationContracts.cs` — сохранены обе группы контрактов, новые optional параметры добавлены после существующих RC7.
+- [x] `src/F5.Shared/Inventory/Hardware.cs` — сохранены обе группы контрактов, новые optional параметры добавлены после существующих RC7.
+- [x] `src/F5.Shared/Transport/LocalTransport.cs` — сохранены IPC origin recovery и гостевые маршруты RC7; добавлены два типизированных POST gaming-profile.
+- [x] `src/F5.Updater/Runtime/FirstRun.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
+- [x] `src/F5.Updater/Packages/Package.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
 - [x] `src/F5.Updater/Program.cs` — сохранены fileless stdin grant, SSH policy и тесты доверия/восстановления.
-- [x] `src/F5.Updater/Updater.Recovery.cs` — объединены RC7 initialization/pause compatibility и DeviceOps repair/rollback tests.
-- [x] `src/F5.Updater/Updater.Tests.cs` — объединены RC7 initialization/pause compatibility и DeviceOps repair/rollback tests.
-- [x] `src/F5.Web/src/HardwarePanel.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
-- [x] `src/F5.Web/src/StationsPanel.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
-- [x] `src/F5.Web/src/TelemetryUi.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
+- [x] `src/F5.Updater/Recovery/Updater.Recovery.cs` — объединены RC7 initialization/pause compatibility и DeviceOps repair/rollback tests.
+- [x] `src/F5.Updater/Tests/Updater.Tests.cs` — объединены RC7 initialization/pause compatibility и DeviceOps repair/rollback tests.
+- [x] `src/F5.Web/src/features/hardware/HardwarePanel.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
+- [x] `src/F5.Web/src/features/stations/StationsPanel.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
+- [x] `src/F5.Web/src/shared/stations/TelemetryUi.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
 - [x] `src/F5.Web/src/main.tsx` — сохранён интерфейс RC7, добавлены функциональные панели и команды DeviceOps без возврата старой навигации.
 - [x] `tests/admin_pin.mjs` — reconciled both test contracts.
 - [x] `tests/admin_session.mjs` — reconciled both test contracts.

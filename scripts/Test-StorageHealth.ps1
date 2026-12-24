@@ -1,7 +1,7 @@
 # Windows CI: run the exact read-only storage counter probe, never CHKDSK or repair.
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
-$source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Service/StorageHealth.cs') -Raw
+$source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Service/Maintenance/Windows/StorageHealth.cs') -Raw
 $m=[regex]::Match($source,'(?s)const string Probe="""\r?\n(.*?)\r?\n""";')
 if(-not $m.Success){throw 'Storage probe missing'}
 $script=$m.Groups[1].Value

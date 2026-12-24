@@ -1,7 +1,7 @@
 # CI-only checks: parse fixed embedded scripts and reject malformed input before network activity.
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
-foreach($item in @(@{file='src/F5.Server/DeploymentPreflight.cs';name='Bridge'},@{file='src/F5.Server/SshDeployment.cs';name='ProbeBridge'})){
+foreach($item in @(@{file='src/F5.Server/Services/Deployment/DeploymentPreflight.cs';name='Bridge'},@{file='src/F5.Server/Services/Deployment/SshDeployment.cs';name='ProbeBridge'})){
     $source=Get-Content -LiteralPath (Join-Path $root $item.file) -Raw
     $m=[regex]::Match($source,('(?s)const string '+$item.name+'="""\r?\n(.*?)\r?\n""";'))
     if(-not $m.Success){throw 'Preflight source missing'}

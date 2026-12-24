@@ -1,7 +1,7 @@
 # Windows CI: execute the exact production read-only probe, no event creation or log clearing.
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
-$source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Service/WindowsEventHealthProbe.cs') -Raw
+$source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Service/Maintenance/Windows/WindowsEventHealthProbe.cs') -Raw
 $m=[regex]::Match($source,'(?s)const string Script="""\r?\n(.*?)\r?\n""";')
 if(-not $m.Success){throw 'Event health probe missing'}
 $script=$m.Groups[1].Value

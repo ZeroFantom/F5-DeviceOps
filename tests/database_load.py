@@ -1,7 +1,7 @@
 """Synthetic SQLite-only comparison, not a C# or network benchmark."""
 import pathlib,re,sqlite3,tempfile,time,statistics,json
 root=pathlib.Path(__file__).resolve().parents[1]
-s=(root/'src/F5.Server/Database.cs').read_text(); schema=re.search(r'Schema="""(.*?)""";',s,re.S)[1]
+s=(root/'src/F5.Server/Persistence/Sqlite/Database.cs').read_text(); schema=re.search(r'Schema="""(.*?)""";',s,re.S)[1]
 def sql(prefix):
     found=[q for q in re.findall(r'"([^"\n]+)"',s) if q.startswith(prefix)]
     assert len(found)==1,(prefix,found)

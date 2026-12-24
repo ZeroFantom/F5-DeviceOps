@@ -1,0 +1,307 @@
+using CommandId = F5.Shared.DeviceOpsDefaults.Commands;
+using Pages = F5.Shared.DeviceOpsDefaults.Agent.Pages;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Layout;
+using Avalonia.Threading;
+using Avalonia.Input;
+using Avalonia.Animation;
+using Avalonia.Media;
+using System.Diagnostics;
+using System.Net.Http.Json;
+using System.Text.Json;
+using F5.Shared;
+using Portal=F5.AgentInternal.GuestPortalUi;
+using Button = Avalonia.Controls.Button;
+using TextBox = Avalonia.Controls.TextBox;
+using ComboBox = Avalonia.Controls.ComboBox;
+using ListBox = Avalonia.Controls.ListBox;
+using CheckBox = Avalonia.Controls.CheckBox;
+using Control = Avalonia.Controls.Control;
+using ProgressBar = Avalonia.Controls.ProgressBar;
+using Brush = Avalonia.Media.Brush;
+using Brushes = Avalonia.Media.Brushes;
+using Color = Avalonia.Media.Color;
+using SystemDecorations = Avalonia.Controls.SystemDecorations;
+using Orientation = Avalonia.Layout.Orientation;
+using WindowState = Avalonia.Controls.WindowState;
+using NativeMenu = Avalonia.Controls.NativeMenu;
+using NativeMenuItem = Avalonia.Controls.NativeMenuItem;
+using HorizontalAlignment = Avalonia.Layout.HorizontalAlignment;
+using VerticalAlignment = Avalonia.Layout.VerticalAlignment;
+
+namespace F5.AgentInternal;
+/// <summary>Главное окно Agent: построение интерфейса и общий жизненный цикл.</summary>
+/// <remarks>Функциональные области вынесены в partial-файлы. Состояние и порядок инициализации полей сохранены.</remarks>
+internal sealed partial class LocalWindow : Window {
+    static readonly IBrush Canvas=NeonUi.Canvas,Surface=NeonUi.Surface,Violet=NeonUi.Violet,Accent=NeonUi.Violet,Ink=NeonUi.Ink,Muted=NeonUi.Muted,Green=NeonUi.Green,Line=NeonUi.Line;
+    readonly IClassicDesktopStyleApplicationLifetime desktop;
+    readonly string folder=AgentDefaults.Files.UserFolder;
+
+    readonly CancellationTokenSource lifetime=new();Task? hintLoop,downloadLoop;
+    readonly DispatcherTimer timer=new(){Interval=AgentDefaults.Timing.Heartbeat};
+    readonly UsageCollector usageCollector=new();
+    readonly TextBlock status=Label("Ожидание подключения",12,Muted), stage=Label("Готов к работе",13,Ink), detail=Label("Нет активных заданий",14,Muted), inventory=Label("Устройства ещё не проверены",14,Ink);
+    readonly StationOverviewViewModel overview = new();
+    readonly TextBlock overviewConnection = Label("", 14, Muted);
+    readonly TextBlock overviewPin = Label("", 13, Muted);
+    DateTimeOffset? lastHeartbeatSuccess;
+    readonly ProgressBar progress=new(){Minimum=0,Maximum=100,Height=5,IsVisible=false};
+    readonly StackPanel nav=new(){Spacing=3}, page=new(){Spacing=10};
+    readonly LocalUsageChart usageChart=new(){Height=105};
+    readonly StackPanel overviewPeripheralRows=new(){Spacing=5};
+    readonly TextBlock usageLabel=Label("Нет свежих замеров игр и лаунчеров",12,Muted);
+    readonly ScrollViewer pageScroll;
+    string? currentPage;
+    readonly Dictionary<string,Control> pages=new();
+    readonly Dictionary<string,Button> navigationButtons=new();
+    readonly ComboBox[] checks=DeviceTests.Names.Select(_=>new ComboBox{ItemsSource=new[]{"Не проверено","Исправно","Неисправно"},SelectedIndex=0,MinWidth=185}).ToArray();
+    readonly TextBlock rgbWatchLabel=Label("Наблюдение RGB: ожидание данных",13,Muted);
+    RgbWatch? rgbWatch;DateTimeOffset rgbSent;
+    readonly RgbRecovery rgbRecovery=new();readonly TextBlock rgbRecoveryLabel=Label("Автовосстановление выключено",13,Muted);
+    AiRuntime? aiRuntime;DateTimeOffset aiSent,nextAiProbe;Task<AiRuntime>? aiProbe;
+    readonly Border remotePanel=new(){IsVisible=false,Background=Canvas,Padding=new Thickness(16)};
+    readonly TextBlock software=Label("Получите снимок программ и игр",14,Muted),logStatus=Label("Журнал ещё не открыт",13,Muted);
+    readonly PagedInspector<InspectorItem> softwareList=new(x=>x.Name,x=>x.Description,x=>x.Group,x=>x.Description+" "+x.State);
+    readonly PagedInspector<InspectorItem> gameList=new(x=>x.Name,x=>x.Description,x=>x.Group);
+    readonly PagedInspector<InspectorItem> deviceList=new(x=>x.Name,x=>x.Description,x=>x.Group,x=>x.Description+" "+x.State);
+    readonly PagedInspector<InspectorItem> logs=new(x=>x.Name,x=>x.Description,x=>x.Group);
+    readonly PagedInspector<LiveProcess> processesList=new(x=>x.Name,x=>$"{x.Name} · PID {x.Pid} · {x.MemoryBytes/1048576d:F0} МиБ"+(x.CanClose?" · можно закрыть":""),x=>x.CanClose?"Доступные окна":"Остальные процессы",x=>$"{x.Name} {x.Pid}",x=>x.MemoryBytes,"Память");
+    readonly CheckBox confirmClose=new(){Content="Подтверждаю закрытие выбранного окна"};
+    CancellationTokenSource adminActions=new();readonly ResultRetry resultRetry=new();
+    readonly GuestExperience guest; readonly EventJournal journal;
+    readonly AgentShutdown shutdown;
+    bool exiting=>shutdown.Requesting||shutdown.Stopping;
+    WindowsSessionBoundary? sessionBoundary;bool desktopAvailable=true; Settings? cfg; Snapshot? snapshot, sent; DateTimeOffset sentAt,lastScan; bool delta,busy,localBusy,connected,wake,testing,remoteJobPending,desktopJobPending; Job? active,serviceJob; JobResult? pending; Task<JobResult>? work; Task<Snapshot>? scanWork; TrayIcon? tray; Border shell=null!; string? localStage; int? localPercent; WindowState beforeFull;
+    readonly Button submit,decline;
+    readonly StackPanel webResults=new(){Spacing=6};
+    TransferPanel? transfers;
+    readonly Grid adminBody; readonly Border pinOverlay; readonly TextBox pinBox=new(){PasswordChar='●',MaxLength=10,Watermark="6–10 цифр"}; readonly TextBlock pinHint=Label("Единый PIN клуба задаётся в F5 Server.",13,Muted); readonly TextBlock pinConnection=Label("● Ожидание подключения",12,Muted);
+    string? adminSession; DateTimeOffset adminExpires,testResumeUntil; bool pinConfigured,checkingPin,transferPending; int lockEpoch;
+    public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
+        shutdown=new(WriteLog);
+        useTimer.Tick+=async(_,_)=>await SampleDeviceUse();
+        this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1210;Height=796;MinWidth=640;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
+        Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,AgentDefaults.Files.Journal),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(SendGuest,folder,()=>!exiting&&connected&&!PinValid&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
+        guest.PlayGta=PlayGuestGta;
+        guest.PrepareViceLink=PrepareGuestLan;
+        guest.MouseLightingFailed+=()=>journal.Add(EventCodes.MouseLightingFailed);
+        var root=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto")};shell=new Border{Background=Portal.Background,CornerRadius=new CornerRadius(18),BorderBrush=Brush.Parse("#292A32"),BorderThickness=new Thickness(1),ClipToBounds=true,Child=root};Content=shell;
+        var head=new Grid{ColumnDefinitions=new("Auto,*,Auto"),RowDefinitions=new("54,Auto"),Margin=new(12,0),Background=Brushes.Transparent};
+        var badge=Portal.Text("F5",14,Portal.Background,true);badge.HorizontalAlignment=HorizontalAlignment.Center;badge.VerticalAlignment=VerticalAlignment.Center;
+        badge.TextWrapping=TextWrapping.NoWrap;badge.Width=24;badge.Height=badge.LineHeight=20;badge.TextAlignment=TextAlignment.Center;
+        var logo=new Border{Width=28,Height=28,CornerRadius=new CornerRadius(9),Background=Portal.Accent,Child=badge};
+        var agentName=Portal.Text("Agent",15,strong:true);agentName.TextWrapping=TextWrapping.NoWrap;agentName.MinWidth=54;agentName.Height=agentName.LineHeight=20;agentName.VerticalAlignment=VerticalAlignment.Center;
+        var host=Portal.Text(Environment.MachineName,13,Portal.Muted);host.VerticalAlignment=VerticalAlignment.Center;
+        host.Height=host.LineHeight=20;host.MaxWidth=124;host.MaxLines=1;host.TextTrimming=TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(logo,"F5 Agent · "+ReleaseVersion.Current);
+        var dragRegion=new Border{Background=Brushes.Transparent,Padding=new Thickness(9,0),ClipToBounds=true,Child=new StackPanel{
+            Orientation=Orientation.Horizontal,Spacing=10,VerticalAlignment=VerticalAlignment.Center,Children={logo,agentName,host}}};
+        dragRegion.PointerPressed+=(_,e)=>{if(!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed||WindowState==WindowState.FullScreen)return;if(e.ClickCount==2){WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;e.Handled=true;return;}BeginMoveDrag(e);e.Handled=true;};
+        head.Children.Add(dragRegion);
+        UpdateNetworkBadges(null);
+        head.Children.Add(networkStrip);
+        Button Caption(string glyph,string tip,Action action){var b=new Button{Theme=AgentButtonTheme.Shared,Content=glyph,Width=32,Height=28,MinWidth=0,MinHeight=0,Padding=new Thickness(0),CornerRadius=new CornerRadius(8),FontSize=17,Background=Brushes.Transparent,Foreground=Portal.Muted,BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center};ToolTip.SetTip(b,tip);b.Click+=(_,_)=>action();return b;}
+        var chrome=new StackPanel{Orientation=Orientation.Horizontal,Spacing=5,VerticalAlignment=VerticalAlignment.Center};
+        var role=Portal.Button("Гостевой режим",quiet:true);
+        role.FontSize=13;role.Margin=new Thickness(0,0,9,0);
+        chrome.Children.Add(guest.TimerBadge);chrome.Children.Add(role);chrome.Children.Add(Caption("─","Свернуть",MinimizeToTray));
+        var maximize=Caption("□","Развернуть или восстановить",()=>{WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;});chrome.Children.Add(maximize);
+        var close=Caption("×","Закрыть в трей",MinimizeToTray);close.Foreground=Brush.Parse("#FF9EAC");chrome.Children.Add(close);
+        PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty)maximize.Content=WindowState==WindowState.Maximized?"❐":"□";};
+        Grid.SetColumn(chrome,2);head.Children.Add(chrome);
+        root.Children.Add(new Border{Child=head,BorderBrush=Line,BorderThickness=new(0,0,0,1)});
+        var body=new Grid{ColumnDefinitions=new("214,*")};adminBody=body;
+        Grid.SetRow(body,1);root.Children.Add(body);
+        var left=new StackPanel{Spacing=8,Margin=new(10,14,10,8),Children={
+            Portal.Text("Управление",17,strong:true),nav}};
+        var rail=new ScrollViewer{Content=left,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
+        body.Children.Add(new Border{Background=Brush.Parse("#15161C"),BorderBrush=Line,BorderThickness=new(0,0,1,0),Child=rail});
+        pageScroll=new ScrollViewer{Content=page,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
+        Grid.SetColumn(pageScroll,1);body.Children.Add(pageScroll);
+        void AdaptLayout(double width){
+            var compact=width<902;
+            bool stacked=width<(wideNetwork?1320:1100);
+            body.ColumnDefinitions=new(compact?"158,*":"201,*");
+            pageScroll.Margin=compact?new(12,14):new(18,14,18,8);
+            host.IsVisible=width>=774;
+            head.ColumnDefinitions=new(stacked?"*,0,Auto":"Auto,*,Auto");
+            Grid.SetRow(networkStrip,stacked?1:0);Grid.SetColumn(networkStrip,stacked?0:1);
+            Grid.SetColumnSpan(networkStrip,stacked?3:1);
+            networkStrip.Margin=stacked?new(10,0,8,7):new(18,0);
+            networkStrip.HorizontalAlignment=stacked?HorizontalAlignment.Stretch:HorizontalAlignment.Center;
+            networkStrip.Width=stacked?double.NaN:Math.Min(wideNetwork?630:480,width-645);
+        }
+        networkSizeChanged=()=>AdaptLayout(Bounds.Width>0?Bounds.Width:Width);
+        AdaptLayout(Width);
+        SizeChanged+=(_,_)=>AdaptLayout(Bounds.Width);
+        Opened+=(_,_)=>{Ui.FitWindow(this);AdaptLayout(Width);};
+        var footer=new StackPanel{Spacing=5,Margin=new Thickness(18,8,18,10),MinHeight=38};var labels=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=12};stage.TextAlignment=TextAlignment.Right;stage.MaxLines=2;stage.TextTrimming=TextTrimming.CharacterEllipsis;status.MaxLines=2;status.TextTrimming=TextTrimming.CharacterEllipsis;labels.Children.Add(status);Grid.SetColumn(stage,1);labels.Children.Add(stage);footer.Children.Add(labels);footer.Children.Add(progress);Grid.SetRow(footer,2);root.Children.Add(footer);
+        Grid.SetRow(guest.AdminChatHost,1);Grid.SetRowSpan(guest.AdminChatHost,2);root.Children.Add(guest.AdminChatHost);
+        var unlockButton=Portal.Button("Войти",primary:true);
+        unlockButton.Click+=async(_,_)=>await Unlock();
+        pinBox.KeyDown+=async(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;await Unlock();}};
+        pinHint.Foreground=Portal.Muted;pinConnection.VerticalAlignment=VerticalAlignment.Center;
+        var pinCard=BuildPinCard(unlockButton);
+        var notice=Portal.Text("F5 сообщает администратору о названиях файлов в «Загрузках», похожих на читы.",12,Portal.Muted);
+        useNotice.IsVisible=false;useNotice.Foreground=Portal.Muted;notice.TextAlignment=useNotice.TextAlignment=TextAlignment.Center;
+        var notices=new StackPanel{Spacing=3,Margin=new(22,4,22,18),MaxWidth=820,Children={notice,useNotice}};
+        Grid.SetRow(notices,1);
+        var access=new Grid{RowDefinitions=new("*,Auto"),Children={pinCard,guest.GuestHost,notices}};
+        pinOverlay=new Border{Background=Portal.Background,Child=access};
+        bool preferPin=false;
+        void SyncAccess(){
+            bool guestPage=guest.GuestHost.IsVisible;
+            pinCard.IsVisible=pinCard.IsEnabled=!guestPage;
+            if(guestPage){pinBox.Text="";pendingUcal=null;}
+            notices.IsVisible=!guestPage||guest.IsAccountPage;
+            role.Content=PinValid?"Завершить сеанс":guestPage?"Администратор":"Гостевой режим";
+            role.IsVisible=!remotePanel.IsVisible&&(PinValid||guestPage||guest.GuestEntryAvailable);
+        }
+        void DefaultGuest(){
+            if(!InteractionOpen&&!preferPin&&IsVisible&&WindowState!=WindowState.Minimized&&!guest.GuestHost.IsVisible&&
+                guest.GuestEntryAvailable&&!remotePanel.IsVisible&&!checkingPin&&string.IsNullOrEmpty(pinBox.Text))
+                guest.OpenProfile(reveal:false);
+            SyncAccess();
+        }
+        void ShowAdministrator(){
+            if(exiting||!desktopAvailable||remotePanel.IsVisible)return;
+            preferPin=true;guest.CloseGuestPages();Reveal();
+            if(!Unlocked)pinBox.Focus();
+        }
+        role.Click+=(_,_)=>{
+            if(guest.GuestHost.IsVisible){ShowAdministrator();return;}
+            // Invalidate any outstanding PIN request before making a guest page interactive.
+            preferPin=false;LockAdmin();DefaultGuest();
+        };
+        guest.OpenAdministrator=ShowAdministrator;
+        guest.RevealGuest=()=>{preferPin=false;pinBox.Text="";Reveal();};
+        guest.GuestViewChanged=SyncAccess;guest.GuestPolicyApplied=DefaultGuest;
+        pinOverlay.PropertyChanged+=(_,e)=>{if(e.Property==IsVisibleProperty)SyncAccess();};
+        remotePanel.PropertyChanged+=(_,e)=>{if(e.Property==IsVisibleProperty)SyncAccess();};
+        Activated+=(_,_)=>DefaultGuest();
+        SyncAccess();
+        Grid.SetRow(pinOverlay,1);Grid.SetRowSpan(pinOverlay,2);root.Children.Add(pinOverlay);
+        Grid.SetRow(remotePanel,1);Grid.SetRowSpan(remotePanel,2);root.Children.Add(remotePanel);
+        Grid.SetRowSpan(interactionLayer,3);root.Children.Add(interactionLayer);
+        BuildDashboard();
+        AddNavigation(Pages.Assistant);
+        var devices=New(Pages.Peripherals);
+        var methods=new WrapPanel();methods.Children.Add(Btn("Проверить в Agent",OpenPeripheralHealth,true));methods.Children.Add(Btn("Открыть веб-тесты",OpenTests));
+        devices.Children.Add(NeonUi.Section("Проверка устройств",methods));peripheralStatus.IsVisible=false;devices.Children.Add(peripheralStatus);devices.Children.Add(webResults);
+        devices.Children.Add(inventory);devices.Children.Add(deviceList.View);
+        for(int i=0;i<checks.Length;i++){int index=i;var line=new Grid{ColumnDefinitions=new ColumnDefinitions("*,*"),ColumnSpacing=10};var test=Btn(DeviceTests.Names[i],()=>{Open(DeviceTests.Urls[index]);return Task.CompletedTask;});test.HorizontalAlignment=HorizontalAlignment.Stretch;test.Margin=new Thickness(0);line.Children.Add(test);checks[i].MinWidth=0;checks[i].HorizontalAlignment=HorizontalAlignment.Stretch;Grid.SetColumn(checks[i],1);line.Children.Add(checks[i]);checks[i].SelectionChanged+=(_,_)=>RefreshActivity();webResults.Children.Add(line);}
+        submit=Btn("Завершить проверку",FinishTests,true);decline=Btn("Отклонить серверное задание",async()=>{if(active?.Kind==CommandId.DeviceTest){testing=false;pending=new("declined","Отклонено локальным оператором");await Tick();}});webResults.Children.Add(submit);webResults.Children.Add(decline);
+        BuildLighting();
+        BuildSoftware();
+        BuildProcesses();
+        BuildMaintenance();
+        BuildJournal();
+        BuildTransfer();
+        BuildSettings();
+        var sectionSearch=new TextBox{Watermark="Раздел · Ctrl K",MaxLength=48,MinHeight=32,FontSize=13};
+        Avalonia.Automation.AutomationProperties.SetName(sectionSearch,"Поиск раздела");
+        sectionSearch.Background=Portal.Field;sectionSearch.BorderThickness=new(0);
+        sectionSearch.CornerRadius=new(8);sectionSearch.Padding=new(10,7);sectionSearch.MinHeight=36;
+        left.Children.Insert(1,sectionSearch);
+        var empty=Label("Нет разделов",12,Muted);
+        empty.IsVisible=false;left.Children.Add(empty);
+        sectionSearch.TextChanged+=(_,_)=>{
+            var query=sectionSearch.Text?.Trim()??"";
+            foreach(var (name,button) in navigationButtons)button.IsVisible=name.Contains(query,StringComparison.OrdinalIgnoreCase);
+            empty.IsVisible=!navigationButtons.Values.Any(button=>button.IsVisible);
+        };
+        sectionSearch.KeyDown+=(_,e)=>{
+            if(e.Key==Key.Escape){sectionSearch.Text="";e.Handled=true;}
+            if(e.Key!=Key.Enter||!Unlocked)return;
+            var match=navigationButtons.FirstOrDefault(x=>x.Value.IsVisible);
+            if(match.Value==null)return;
+            e.Handled=true;sectionSearch.Text="";Navigate(match.Key);match.Value.Focus();
+        };
+        KeyDown+=(_,e)=>{
+            if(InteractionOpen){
+                if(e.Key==Key.Escape){e.Handled=true;DismissInteraction();}
+                return;
+            }
+            if(Unlocked&&e.Key==Key.K&&e.KeyModifiers==KeyModifiers.Control){
+                e.Handled=true;sectionSearch.Focus();sectionSearch.SelectAll();
+            }
+        };
+        adminBody.PropertyChanged+=(_,e)=>{if(e.Property==IsVisibleProperty&&!adminBody.IsVisible)sectionSearch.Text="";};
+        Navigate(Pages.Overview);LockAdmin();TryLoadRegistration();
+        sessionBoundary=new WindowsSessionBoundary(available=>Dispatcher.UIThread.Post(()=>{if(exiting)return;desktopAvailable=available;LockAdmin();guest.SetDesktopSessionAvailable(available);if(!available)MinimizeToTray();}));
+        if(!sessionBoundary.Start())WriteLog("Windows session notifications unavailable; club session state remains unverified.");
+        timer.Tick+=async(_,_)=>{if(!PinValid&&adminSession!=null)LockAdmin();if(!Unlocked&&testing&&testResumeUntil!=default&&DateTimeOffset.UtcNow>=testResumeUntil){testing=false;testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;if(active?.Kind==CommandId.DeviceTest)pending=new("declined","Не возобновлена проверка в административном сеансе за 5 минут");}await Tick();};timer.Start();Opened+=async(_,_)=>await Tick();
+        desktop.Exit+=(_,_)=>shutdown.Commit(StopForShutdown);
+        Closing+=(_,e)=>{
+            if(e.CloseReason is Avalonia.Controls.WindowCloseReason.OSShutdown or Avalonia.Controls.WindowCloseReason.ApplicationShutdown){
+                // An explicit pause can still fail inside Avalonia while closing
+                // another window. Defer irreversible cleanup until Exit.
+                if(!shutdown.Requesting)shutdown.Commit(StopForShutdown);
+                return;
+            }
+            e.Cancel=true;
+            MinimizeToTray();
+        };
+        KeyDown+=(_,e)=>{if(!e.Handled&&!InteractionOpen&&e.Key==Key.Escape&&WindowState==WindowState.FullScreen){WindowState=beforeFull;e.Handled=true;}};
+        Deactivated+=(_,_)=>Dispatcher.UIThread.Post(HandleFocusLoss);
+        PropertyChanged+=(_,e)=>{if(exiting)return;if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){preferPin=false;guest.CloseGuestPages();LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible){preferPin=false;guest.CloseGuestPages();LockAdmin();}};RefreshActivity();
+    }
+    static TextBlock Label(string text,double size,IBrush brush)=>new(){Text=text,FontSize=size,Foreground=brush,TextWrapping=TextWrapping.Wrap};
+    Button Btn(string label,Func<Task> run,bool primary=false,bool guard=true){var b=Ui.ActionButton(label,primary,wrap:true);
+        b.Background=primary?Portal.Accent:Portal.Field;b.Foreground=primary?Portal.Background:Portal.Ink;
+        b.BorderThickness=new(0);b.MinHeight=37;b.FontSize=13;b.FontWeight=FontWeight.SemiBold;
+        b.Padding=new(14,8);b.Margin=new(0,0,7,5);b.CornerRadius=new(9);
+        bool executing=false;
+        b.Click+=async(_,_)=>{if(executing)return;executing=true;try{if(guard)RequirePin();await run();}catch(Exception e){stage.Text=e.Message;WriteLog(e.GetType().Name);}finally{executing=false;}};return b;}
+    CancellationTokenSource? recoveryAutomation;
+    /// <summary>Запускает первый обмен сразу, без ожидания события Opened и без переключения с игры.</summary>
+    internal void StartInTray() => Dispatcher.UIThread.Post(() => _ = Tick());
+
+    /// <summary>Создаёт значок и команды явного открытия и сворачивания агента.</summary>
+    internal void InitTray(){
+        try{
+            using var stream=typeof(LocalWindow).Assembly.GetManifestResourceStream("F5.Agent.f5.ico");
+            if(stream==null)return;
+            tray=new TrayIcon{Icon=new WindowIcon(stream),ToolTipText=AgentDefaults.Activity.IdleTooltip,IsVisible=true};
+            var menu=new NativeMenu();
+            var open=new NativeMenuItem("Открыть F5 Agent");open.Click+=(_,_)=>Reveal();menu.Items.Add(open);
+            menu.Items.Add(UcalMenu());
+            var hide=new NativeMenuItem("Свернуть в трей");hide.Click+=(_,_)=>MinimizeToTray();menu.Items.Add(hide);
+            tray.Menu=menu;tray.Clicked+=(_,_)=>Reveal();
+            TrayIcon.SetIcons(Avalonia.Application.Current!,new TrayIcons{tray});
+        }catch{tray=null;}
+    }
+    /// <summary>Открывает агент по запросу пользователя или интерактивной команды.</summary>
+    internal void Reveal(){if(!Dispatcher.UIThread.CheckAccess()){Dispatcher.UIThread.Post(Reveal);return;}if(exiting||!desktopAvailable||TryActivateProtectedAutomation())return;if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;if(!IsVisible)Show();Activate();}
+    void MinimizeToTray(){if(exiting)return;LockAdmin();if(tray!=null){Hide();}else if(WindowState!=WindowState.Minimized){WindowState=WindowState.Minimized;}}
+    void StopForShutdown(){
+        desktopAvailable=false;
+        lockEpoch++;
+        adminSession=null;
+        adminExpires=default;
+        shutdown.Step("timer",timer.Stop);
+        shutdown.Step("interactions",DismissAllInteractions);
+        shutdown.Step("device-use",()=>SetDeviceUse(false));
+        shutdown.Step("peripheral-test",LeavePeripheralTest);
+        _=shutdown.Observe("admin",adminActions.CancelAsync);
+        if(recoveryAutomation is {} recovery)_=shutdown.Observe("automation",recovery.CancelAsync);
+        if(sessionBoundary is {} boundary){
+            sessionBoundary=null;
+            _=shutdown.Background("session-events",boundary.Dispose);
+        }
+        shutdown.Step("guest-session",()=>guest.SetDesktopSessionAvailable(false));
+        _=shutdown.Observe("requests",lifetime.CancelAsync);
+        if(tray is {} icon)shutdown.Step("tray",()=>icon.IsVisible=false);
+        // The vendor DLL can block in LogiLedShutdown. Never wait for it on exit.
+        _=shutdown.Background("lighting",Lighting.ReleaseMouse);
+        _=shutdown.Observe("guest",guest.Stop);
+    }
+    void Full(){if(WindowState!=WindowState.FullScreen)beforeFull=WindowState==WindowState.Minimized?WindowState.Normal:WindowState;Show();WindowState=WindowState.FullScreen;Activate();}
+    static void Open(string target)=>Process.Start(new ProcessStartInfo(target){UseShellExecute=true});
+    void WriteLog(string s){try{var path=Path.Combine(folder,"agent.log");if(File.Exists(path)&&new FileInfo(path).Length>1_000_000)File.Move(path,path+".old",true);File.AppendAllText(path,$"{DateTimeOffset.Now:u} {s}\n");}catch{}}
+    static readonly Dictionary<string,string> SoftwareNames=new(){["nvidia"]="NVIDIA Driver",["nvidia-app"]="NVIDIA App",["ghub"]="Logitech G HUB",["msi"]="MSI Center",["zapret"]="Zapret",["warp"]="Cloudflare WARP",["fixnet"]="Fixnet",["steam"]="Steam",["epic"]="Epic Games",["riot"]="Riot Client",["battlenet"]="Battle.net",["tlauncher"]="TLauncher",["ea-app"]="EA app",["ubisoft"]="Ubisoft Connect",["gog"]="GOG GALAXY"};
+    DesktopTaskResult? desktopPending; readonly HashSet<string> desktopDone=new(StringComparer.Ordinal);
+
+}

@@ -23,14 +23,19 @@ for path, operations in spec["paths"].items():
         assert operation.get("responses"), (method, path, "missing responses")
         documented[(method, normalize(path))] = operation
 
+protocol_source = (ROOT / "src/F5.Shared/Configuration/DeviceOpsDefaults.cs").read_text()
+protocol = dict(re.findall(r'public const string (\w+) = "([^"]+)";', protocol_source))
+assert protocol["Admin"] == "/api/v1/admin"
+assert protocol["Service"] == "/api/v1/service/{id}" and protocol["Agent"] == "/api/v1/agent/{id}"
 registered = {}
 unresolved = []
 for file in sorted(SERVER.rglob("*.cs")):
     if {"obj", "bin"} & set(file.relative_to(SERVER).parts):
         continue
     source = file.read_text(encoding="utf-8-sig")
-    groups = {"app": "", "admin": "/api/v1/admin", "agent": "/api/v1/agent/{id}",
-              "service": "/api/v1/service/{id}"}
+    groups = {"app": "", **{name.lower(): protocol[name] for name in ("Admin", "Agent", "Service", "Setup")}}
+    source = re.sub(r'(\.Map(?:Group|Get)\()(?:(?:F5\.Shared\.)?DeviceOpsDefaults\.)?Protocol\.(\w+)(?=,|\))',
+                    lambda match: match[1] + json.dumps(protocol[match[2]]), source)
     for child, parent, prefix in re.findall(r'\b(\w+)\s*=\s*(\w+)\.MapGroup\("([^"]+)"\)', source):
         if parent in groups:
             groups[child] = groups[parent] + prefix
