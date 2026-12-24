@@ -5,7 +5,7 @@ using System.Text;
 using F5.Shared;
 
 namespace F5.AgentInternal;
-internal static class DesktopContentTransfer {
+internal static partial class DesktopContentTransfer {
     static string Desktop(){
         var root=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         if(!DesktopShortcutRepair.Local(root)||!DesktopShortcutRepair.NoLinks(root))throw new DesktopReadError("Нужен локальный рабочий стол без перенаправлений.");

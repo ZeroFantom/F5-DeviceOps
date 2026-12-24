@@ -5,6 +5,7 @@ using F5.Shared;
 // A single local database. Connections are short-lived and pooled; transactions never span network IO.
 sealed class Database {
     readonly string connection;
+    internal string ArchiveDirectory=>Path.Combine(Path.GetDirectoryName(new SqliteConnectionStringBuilder(connection).DataSource)!,"desktop-archives");
     internal bool FreshSchema {get;}
     public Database(string directory) {
         Directory.CreateDirectory(directory);

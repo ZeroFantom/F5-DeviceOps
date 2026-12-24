@@ -11528,6 +11528,11 @@
                       "lock",
                       "both"
                     ]
+                  },
+                  "includeFolders": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Только для нового эталона с includeContent и confirm. Папки с вложениями передаются отдельными блоками. Ограничения составляют 1 ГиБ и 10 000 записей."
                   }
                 },
                 "required": [
@@ -11617,6 +11622,11 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Применить только к исходному ПК."
+                  },
+                  "exact": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Точная синхронизация требует полного эталона, includeContent, confirm и capturedAt. Исключения и применение на источник недоступны. Папки переносятся при наличии архива. Лишние ярлыки уходят в локальный резерв."
                   }
                 },
                 "required": [
@@ -11753,6 +11763,11 @@
                       "lock",
                       "both"
                     ]
+                  },
+                  "exact": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Точная синхронизация требует полного эталона, includeContent, confirm и capturedAt. Исключения и применение на источник недоступны. Папки переносятся при наличии архива. Лишние ярлыки уходят в локальный резерв."
                   }
                 },
                 "required": [
@@ -12011,7 +12026,7 @@
             "name": "shortcuts",
             "in": "query",
             "required": false,
-            "description": "Укажите 1, если Agent собирает только ярлыки. Без параметра сервер отклоняет задания захвата эталона и возвращает 204.",
+            "description": "Поддержка безопасного формата ярлыков.",
             "schema": {
               "type": "string",
               "enum": [
@@ -12030,6 +12045,26 @@
                 "1"
               ]
             }
+          },
+          {
+            "name": "exact",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "folders",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
           }
         ],
         "responses": {
@@ -12041,6 +12076,146 @@
           },
           "401": {
             "description": "Требуемая авторизация не подтверждена."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/desktop/archive/upload": {
+      "post": {
+        "summary": "Загрузить часть архива папок эталона",
+        "description": "Только для станции с уже выданным заданием. До 256 КиБ за запрос. Имена файлов в адресе не передаются.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jobId",
+                  "offset",
+                  "data"
+                ],
+                "properties": {
+                  "jobId": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "multipleOf": 262144
+                  },
+                  "data": {
+                    "type": "string",
+                    "contentEncoding": "base64",
+                    "maxLength": 349528
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Блок записан"
+          },
+          "400": {
+            "description": "Некорректное смещение или формат"
+          },
+          "401": {
+            "description": "Требуется токен станции"
+          },
+          "404": {
+            "description": "Нет действующего задания для этой станции"
+          },
+          "409": {
+            "description": "Блок не соответствует заданию или хранилище недоступно"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/desktop/archive/read": {
+      "post": {
+        "summary": "Получить часть архива папок эталона",
+        "description": "Только для станции с уже выданным заданием. До 256 КиБ за запрос. Имена файлов в адресе не передаются.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jobId",
+                  "offset"
+                ],
+                "properties": {
+                  "jobId": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "multipleOf": 262144
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Блок данных для целевого ПК"
+          },
+          "400": {
+            "description": "Некорректное смещение или формат"
+          },
+          "401": {
+            "description": "Требуется токен станции"
+          },
+          "404": {
+            "description": "Нет действующего задания для этой станции"
+          },
+          "409": {
+            "description": "Блок не соответствует заданию или хранилище недоступно"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
@@ -12242,6 +12417,20 @@
                         "description": "JPEG до 1280 КиБ, до 3840 × 2160."
                       }
                     }
+                  },
+                  "archive": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "Метаданные переданного архива, включая SHA-256, количество файлов и позиции папок."
+                  },
+                  "incompleteGrid": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
+                    "description": "Только полная проверенная выборка с явным false разрешает точную синхронизацию."
                   }
                 },
                 "required": [
@@ -25543,6 +25732,30 @@
                         }
                       }
                     }
+                  },
+                  "folders": {
+                    "type": "array",
+                    "maxItems": 500,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "key",
+                        "x",
+                        "y"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "x": {
+                          "type": "integer"
+                        },
+                        "y": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "description": "Сохранённые папки можно перемещать, сохраняя их имена и состав."
                   }
                 }
               }

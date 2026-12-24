@@ -10,6 +10,7 @@ import type {Group} from './GroupsPanel';
 import {policyTargets,toggleTargets,type PolicyLayout} from './PolicyTargets';
 import {PolicyColors,initialLights,validColor} from './PolicyColors';
 import {PolicyDesktop,emptyDesktop} from './PolicyDesktop';
+import {exactBlock,exactNotice,transferTitle} from './DesktopTransfer';
 import {buildReview,submitReview,browsers,emptyModes,modeText,ongoing,type BrowserDraft,type ActionReport,
  type Layouts,type Plan,type PolicyStation,type Review} from './PolicyModel';
 import './PolicyPanel.css';
@@ -90,6 +91,7 @@ function Summary({review}:{review:Review}){
    <strong>{s.title}</strong><span>{s.hex&&<svg width="14" height="14" aria-hidden><circle fill={s.hex} stroke="#ffffff44" cx="7" cy="7" r="6"/></svg>}{s.detail}</span>
    <b>{s.count} ПК</b>
   </div>)}</div>
+  {review.desk.transfer==='exact'&&review.recipients.some(r=>r.layout)&&<p className="desktop-sync-notice">{exactNotice(review.archive)}</p>}
   <div className="policy-review-list">{review.recipients.map(r=><div key={r.id}>
    <strong>{r.name}</strong><span>{[r.browser&&'Браузеры',r.color&&'Подсветка',r.layout&&'Сетка',r.wall&&'Обои'].filter(Boolean).join(' · ')||'Пропускаем'}</span>
    {r.notes.length>0&&<small>{r.notes.join(' · ')}</small>}
@@ -121,7 +123,8 @@ export function PolicyPanel(props:Props){
   desk.uploading?'Подготавливаем обои…':!hasPolicy&&!needDesk?'Выберите настройки для назначения':
   hasPolicy&&(!plans.data||plans.error)?'Нет свежих данных о назначениях':
   needDesk&&(!layouts.data||layouts.error)?'Нет свежих данных о рабочих столах':
-  desk.sourceId&&(!saved||!rows.some(r=>r.id===desk.sourceId)||(!desk.skipGrid&&!saved.grid.icons.length)||(desk.skipGrid&&!desk.profileBackgrounds)||saved.capturedAt!==desk.capturedAt||desk.content&&!saved.canCopy)?'Обновите выбор эталона':
+  desk.sourceId&&(!saved||!rows.some(r=>r.id===desk.sourceId)||(!desk.skipGrid&&!saved.grid.icons.length)||(desk.skipGrid&&!desk.profileBackgrounds)||saved.capturedAt!==desk.capturedAt||desk.transfer!=='positions'&&!saved.canCopy)?'Обновите выбор эталона':
+  desk.transfer==='exact'&&(!saved||desk.skipGrid||exactBlock(saved))?'Для точной синхронизации нужен полный эталон':
   [lights.pc,lights.mouse].some(c=>c.enabled&&!validColor(c.value))?'Проверьте значения цветов':null;
  const list=[...(plans.data||[])].sort((a,b)=>Number(active(b))-Number(active(a))||Date.parse(b.created)-Date.parse(a.created));
  const tasks=[...(layouts.data?.tasks||[])].reverse().sort((a,b)=>Number(ongoing(b.state))-Number(ongoing(a.state)));
@@ -184,7 +187,9 @@ export function PolicyPanel(props:Props){
     <Summary review={confirm}/>
     {reason&&!m.busy&&<p role="alert">{reason}</p>}
     <div className="policy-dialog-actions"><button className="secondary" disabled={m.busy} onClick={close}>Назад</button>
-     <button aria-label="Применить" disabled={!!reason||m.busy||!confirm.count} onClick={()=>void apply()}>{m.busy?'Отправляем…':'Применить · '+confirm.count+' ПК'}</button>
+     <button disabled={!!reason||m.busy||!confirm.count} onClick={()=>void apply()} aria-label={confirm.desk.transfer==='exact'&&confirm.recipients.some(r=>r.layout)?'Применить с точной синхронизацией':'Применить'}>
+      {m.busy?'Отправляем…':confirm.desk.transfer==='exact'&&confirm.recipients.some(r=>r.layout)?'Применить с точной синхронизацией':'Применить · '+confirm.count+' ПК'}
+     </button>
     </div>
    </>}
    {history&&<div className="policy-history">
@@ -208,7 +213,7 @@ export function PolicyPanel(props:Props){
     <h3>Рабочий стол и обои</h3>
     {!tasks.length&&<small>Заданий пока нет</small>}
     {tasks.map(t=><article className="policy-step" key={t.id}>
-     <b>{name(t.agentId)} · {t.kind==='wallpaper-lock'?'Фон блокировки':t.kind.startsWith('wallpaper')?'Обои':t.kind.startsWith('capture')?'Снятие эталона':t.kind.startsWith('repair')?'Ремонт ярлыков':'Раскладка'}</b>
+     <b>{name(t.agentId)} · {t.kind==='wallpaper-lock'?'Фон блокировки':t.kind.startsWith('wallpaper')?'Обои':t.kind.startsWith('capture')?'Снятие эталона':t.kind.startsWith('repair')?'Ремонт ярлыков':t.kind.startsWith('apply-content-exact')?transferTitle.exact:'Раскладка'}</b>
      <small data-state={t.state}>{t.state==='queued'?'Отправляем':t.state==='delivered'?'Выполняется':stateLabel[t.state]||t.state}</small>
      {t.state==='queued'&&<button className="secondary" disabled={m.busy} onClick={()=>cancel(t.agentId,'/desktop/tasks/'+t.id+'/cancel',{confirm:true,agentId:t.agentId},'Убрать это задание из очереди')}>Отменить</button>}
      {t.summary&&<small>{t.summary}</small>}

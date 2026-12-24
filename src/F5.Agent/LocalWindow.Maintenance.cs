@@ -105,6 +105,8 @@ internal sealed partial class LocalWindow {
                 "capture" or "capture-content"=>await CaptureDesktop(job),
                 "wallpaper-desktop" or "wallpaper-lock" or "wallpaper-both" when job.Kind=="wallpaper-"+job.Background?.Target=>
                     await DesktopImages.Apply(job,folder,lifetime.Token),
+                "apply-content-exact" or "apply-content-exact-edited" when DesktopContentTransfer.ExactRequest(job)=>
+                    new(job.Id,true,await ApplyReference(job)),
                 "apply" or "apply-content" or "apply-edited" or "apply-content-edited" when
                     DesktopLayout.ShortcutsOnly(job.Grid)&&DesktopLayout.ValidRenames(job.Grid!,job.Renames)&&
                     (job.Kind.Contains("content")?DesktopContentRules.Valid(job.Content):job.Content==null)=>await ApplyGrid(job),
@@ -129,7 +131,22 @@ internal sealed partial class LocalWindow {
         var summary=$"Получено ярлыков · {grid.Icons.Length}. С иконками · {grid.Icons.Count(i=>i.OriginalIconPng!=null)}.";
         if(skipped>0)summary+=$" Неоднозначные или недоступные позиции · {skipped}.";
         if(notes.Length>0)summary+=" "+notes;
-        var result=new DesktopTaskResult(job.Id,true,summary,grid,job.Kind=="capture-content"?links:null,Backdrops:images);
+        bool? incomplete=null;
+        if(job.Kind=="capture-content"){
+            incomplete=skipped!=0||source.Icons.Length!=grid.Icons.Length||
+                !await Task.Run(()=>DesktopContentTransfer.CompleteInventory(grid),ct);
+            if(incomplete==true)summary+=" Список ярлыков неполный. Точная синхронизация недоступна.";
+        }
+        DesktopFolderArchive? archive=null;
+        if(job.IncludeFolders){
+            if(incomplete!=false)return new(job.Id,false,"Неполный список ярлыков. Предыдущий эталон сохранён.");
+            var folders=DesktopShell.CaptureFolders(grid);
+            archive=await Task.Run(()=>UploadFolders(job,grid,folders,ct),ct);
+            if(!DesktopShell.CaptureFolders(grid).OrderBy(i=>i.Key).SequenceEqual(folders.OrderBy(i=>i.Key)))
+                return new(job.Id,false,"Пока передавались данные, рабочий стол изменился. Повторите снятие эталона.");
+            summary+=$" Папок · {folders.Length}. Файлов · {archive.FileCount}. Исключено · {archive.Excluded}.";
+        }
+        var result=new DesktopTaskResult(job.Id,true,summary,grid,job.Kind=="capture-content"?links:null,Backdrops:images,IncompleteGrid:incomplete,Archive:archive);
         if(JsonSerializer.SerializeToUtf8Bytes(result,JsonSerializerOptions.Web).Length>LocalTransport.DesktopResultLimit)
             return new(job.Id,false,"Эталон слишком большой. Попробуйте снять его с одним фоном.");
         return result;
@@ -146,7 +163,8 @@ internal sealed partial class LocalWindow {
             summary+=await Task.Run(()=>DesktopContentTransfer.Apply(job,folder));
         if(summary.Length>0)await Task.Delay(1500,lifetime.Token);
         if(!DesktopShell.CommandReady())return new(job.Id,false,summary+"ПК занят, позиции не менялись.");
-        try{return new(job.Id,true,summary+DesktopShell.Apply(job.Grid!,folder,job.Id));}
+        try{return new(job.Id,true,summary+await DesktopContentTransfer.OnDesktopThread(()=>DesktopShell.Apply(job.Grid!,folder,job.Id)));}
+        catch(DesktopReadError e){return new(job.Id,false,summary+e.Message);}
         catch(Exception e){return new(job.Id,false,summary+$"Не удалось подтвердить позиции (0x{e.HResult:X8}). Проверьте совпадение имён и свободное место в сетке.");}
     }
     bool TryPauseForUpdate(){

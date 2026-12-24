@@ -42,7 +42,7 @@ internal static class DesktopShortcutRepair {
     // Prefer a registered App Paths entry or installed product path. No guessing
     // when several equally plausible local executables are present.
     internal static string? Resolve(string name,string parent,(string[] matches,bool complete)? search=null)=>Resolve(name,parent,search,out _);
-    static string? Resolve(string name,string parent,(string[] matches,bool complete)? search,out bool confirmedAbsent){
+    internal static string? Resolve(string name,string parent,(string[] matches,bool complete)? search,out bool confirmedAbsent){
         confirmedAbsent=false;
         if(!DesktopContentRules.Segment(name)||!name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||!DesktopContentRules.Segment(parent))return null;
         var registry=new HashSet<string>(StringComparer.OrdinalIgnoreCase);bool registryComplete=true;

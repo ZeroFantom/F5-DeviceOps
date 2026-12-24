@@ -1,6 +1,7 @@
 import {ApiError,messageOf,writeAdmin,type Session} from './api';
 import type {Station} from './TelemetryUi';
 import type {DesktopDraft,DesktopData} from './PolicyDesktop';
+import {transferTitle} from './DesktopTransfer';
 import type {Lights} from './PolicyColors';
 import {linuxLighting,linuxMode} from './LinuxStation';
 
@@ -71,10 +72,10 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
  }
  if(lights.pc.enabled)summary.push({title:'Подсветка платы',detail:lights.pc.value,hex:lights.pc.value,count:count('color')});
  if(lights.mouse.enabled)summary.push({title:'Подсветка мыши',detail:lights.mouse.value,hex:lights.mouse.value,count:count('color')});
- if(source&&!desk.skipGrid)summary.push({title:desk.content?'Ярлыки и сетка':'Только сетка',detail:source.sourceName,count:count('layout')});
+ if(source&&!desk.skipGrid)summary.push({title:transferTitle[desk.transfer],detail:source.sourceName,count:count('layout')});
  if(source&&desk.profileBackgrounds)summary.push({title:'Фоны из эталона',detail:source.sourceName+' · '+({desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'})[desk.profileBackgrounds],count:count('wall')});
  if(desk.image)summary.push({title:'Обои',detail:desk.file+' · '+({desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'})[desk.screen],count:count('wall')});
- return {recipients,summary,count:count('send'),updates,desk,lights,sourcePc};
+ return {recipients,summary,count:count('send'),updates,desk,lights,sourcePc,archive:source?source.archive:null};
 }
 export type Review=ReturnType<typeof buildReview>;
 
@@ -112,12 +113,12 @@ export async function submitReview(review:Review,session:Session,report:(row:Act
  }
  // The reference PC may get wallpaper, but must never receive its own shortcut layout.
  for(const layout of [true,false]){
-  const action=layout?(desk.image||desk.profileBackgrounds?'Рабочий стол и обои':'Рабочий стол'):'Обои';
+  const action=layout?transferTitle[desk.transfer]+(desk.image||desk.profileBackgrounds?' и обои':''):'Обои';
   await batches(action,recipients.filter(r=>r.layout===layout&&(r.wall||r.layout)),async list=>{
    await writeAdmin('/desktop/rollout',session,{confirm:true,agentIds:list.map(p=>p.id),
     ...(layout||desk.profileBackgrounds?{sourceId:desk.sourceId,capturedAt:desk.capturedAt}:{}),
-    ...(layout?{includeContent:desk.content}:{}),
-    ...(desk.profileBackgrounds?{profileBackgrounds:desk.profileBackgrounds,skipGrid:!layout}:{}),
+    ...(layout?{includeContent:desk.transfer!=='positions',...(desk.transfer==='exact'?{exact:true}:{})}:{}),
+    ...(desk.profileBackgrounds?{profileBackgrounds:desk.profileBackgrounds,...(!layout?{skipGrid:true}:{})}:{}),
     ...(desk.image?{background:{jpeg:desk.image,target:desk.screen}}:{})});
    report({names:list.map(p=>p.name),action,ok:true,message:'Отправлено'});
   });
