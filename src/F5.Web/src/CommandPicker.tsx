@@ -46,7 +46,7 @@ export function commandDescription(key:string){
  if(key==='network-stop-zapret')return 'Остановить Zapret, отключить WARP или выполнить оба действия';
  if(key==='network-stop-warp')return 'Отключить соединение WARP';
  if(key==='network-stop-both')return 'Отключить соединение WARP и остановить Zapret';
- if(key==='fix-apex-network'||key==='fix-apex-network-restart')return (key==='fix-apex-network'?'Запустить':'Перезапустить')+' Zapret без открытия приложений. С версии 1.1.34 служба проверяет разрешённые Discord и YouTube на одном профиле.';
+ if(key==='fix-apex-network'||key==='fix-apex-network-restart')return (key==='fix-apex-network'?'Запустить':'Перезапустить')+' Zapret без открытия приложений. Общий профиль для Discord и YouTube. С версии 1.1.43 проверяем ответ шлюза Discord по WebSocket.';
  if(key==='fix-apex-warp')return 'Сначала Zapret, затем проверка WARP';
  if(key==='browser-overrides')return 'Индивидуальный режим браузеров';
  if(key.startsWith('update-launcher-'))return 'Один ПК · обслуживание клиента';

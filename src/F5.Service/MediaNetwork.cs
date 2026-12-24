@@ -120,25 +120,52 @@ internal static partial class MediaNetwork {
             throw new InvalidOperationException("Проверка остановлена. Проверьте правила доступа клуба.");
     }
     static string Label(string kind)=>kind==DesktopApps.Discord?"API и сервер обновлений Discord":"Страница YouTube";
-    readonly record struct Check(string Kind,bool Ok);
+    readonly record struct Check(string Kind,bool HttpOk,bool? Gateway=null){
+        internal bool Ok=>HttpOk&&Gateway!=false;
+    }
     // Wait for every request to finish before changing profiles. Results obtained
     // on different profiles must never be combined into a successful check.
-    static Task<Check[]> Probe(string[] targets,CancellationToken ct,Func<string,CancellationToken,Task<bool>> reach)=>
-        Task.WhenAll(targets.Select(async kind=>new Check(kind,await reach(kind,ct))));
+    static Task<Check[]> Probe(string[] targets,CancellationToken ct,Func<string,CancellationToken,Task<bool>> reach,
+        Func<CancellationToken,Task<bool>>? gateway=null)=>
+        Task.WhenAll(targets.Select(async kind=>{
+            var http=reach(kind,ct);
+            if(kind!=DesktopApps.Discord||gateway==null)return new Check(kind,await http);
+            var results=await Task.WhenAll(http,gateway(ct));
+            return new Check(kind,results[0],results[1]);
+        }));
+    static Task<Check[]> CheckTargets(string[] targets,bool joint,CancellationToken ct)=>
+        Probe(targets,ct,Reachable,joint?MediaProbes.GatewayReady:null);
     static bool Passed(Check[] checks)=>checks.Length>0&&checks.All(x=>x.Ok);
     static string Report(Check[] checks,bool joint,bool voiceEnabled=false){
-        var rows=checks.Select(x=>Label(x.Kind)+" · "+(x.Ok?"доступ подтверждён":"доступ не подтверждён"));
-        if(joint)rows=rows.Concat(Media.Except(checks.Select(x=>x.Kind)).Select(kind=>Label(kind)+" · пропущено по правилам клуба"));
+        var rows=new List<string>();
+        foreach(var check in checks){
+            rows.Add(Label(check.Kind)+" · "+(check.HttpOk?"доступ подтверждён":"доступ не подтверждён"));
+            if(check.Gateway is bool ok)rows.Add("Шлюз Discord (WebSocket) · "+(ok?"получен HELLO":"ответ HELLO не получен"));
+        }
+        if(joint)rows.AddRange(Media.Except(checks.Select(x=>x.Kind)).Select(kind=>Label(kind)+" · пропущено по правилам клуба"));
         var report=string.Join(". ",rows)+".";
         if(!checks.Any(x=>x.Kind==DesktopApps.Discord))return report;
-        return report+(voiceEnabled?" Профиль Discord Voice включён.":"")+" Голосовой канал RTC не проверялся.";
+        return report+(voiceEnabled?" Профиль Discord Voice включён.":"")+(joint?" Вход в аккаунт не проверялся.":"")+" Голосовой канал RTC не проверялся.";
     }
+    // An approved Windows service can itself own one winws process. Do not
+    // start it over a manual ALT or credit two profiles for one result.
+    static int[] ApprovedProcesses(bool running){
+        if(ActiveName!=null)throw new InvalidOperationException("Перед запуском утверждённой службы Zapret остановите профиль F5.");
+        var ids=ForeignIds();
+        if(ids.Length>(running?1:0))
+            throw new InvalidOperationException("Обнаружен сторонний профиль Zapret. Остановите его перед запуском утверждённой службы.");
+        return ids;
+    }
+    internal static void BeforeApprovedStart(bool running)=>ApprovedProcesses(running);
     internal static async Task<string> VerifyApproved(string[] targets,CancellationToken ct,Func<bool> allowed){
         ApexNetwork.RequireRegion(allowed);
         CheckPolicy(targets,true);
-        var checks=await Probe(targets,ct,Reachable);
+        var before=ApprovedProcesses(true);
+        var checks=await CheckTargets(targets,true,ct);
         ApexNetwork.RequireRegion(allowed);
         CheckPolicy(targets,true);
+        if(!before.SequenceEqual(ApprovedProcesses(true)))
+            throw new InvalidOperationException("Профиль Zapret изменился во время проверки. Повторите команду.");
         var report=Report(checks,true);
         if(!Passed(checks))throw new InvalidOperationException("Утверждённый профиль Zapret. "+report);
         return "Утверждённый профиль Zapret. "+report;
@@ -148,11 +175,14 @@ internal static partial class MediaNetwork {
         var left=plan.Preferred(targets[0]);
         if(targets.Length==1)return (first,left);
         var right=plan.Preferred(targets[1]);
-        var saved=first!=null&&first==cached(targets[1])?first:null;
-        // Prioritize evidence for both sites over hints for just one of them.
+        var second=cached(targets[1]);
+        var saved=first!=null&&first==second?first:null;
+        // Prefer a local match, then joint club hints. If the two shortcuts
+        // picked different profiles, still retry both before single-site hints.
+        var local=new[]{first,second}.OfType<string>();
         var common=left.Intersect(right);
-        if(saved!=null)common=common.Append(saved);
-        return (saved,common.Concat(left).Concat(right).Distinct().ToArray());
+        if(saved!=null)common=common.Prepend(saved);
+        return (saved,common.Concat(local).Concat(left).Concat(right).Distinct().ToArray());
     }
 
     static int[] ForeignIds(){
@@ -225,7 +255,7 @@ internal static partial class MediaNetwork {
         async Task<bool> Test(OwnedProcess profile){
             Guard();
             if(!profile.Alive||profile.Settings.DiscordVoice!=voice)return false;
-            var checks=await Probe(targets,ct,Reachable);
+            var checks=await CheckTargets(targets,joint,ct);
             Guard();
             if(Foreign())throw new InvalidOperationException("Появился другой профиль. Проверка остановлена.");
             if(!profile.Alive||current!=profile)return false;
@@ -247,7 +277,7 @@ internal static partial class MediaNetwork {
         if(foreign.Length>0){
             if(restart)throw new InvalidOperationException("Внешний профиль можно перезапустить только через утверждённую службу.");
             if(joint&&(foreign.Length>1||ActiveName!=null))throw new InvalidOperationException("Активно несколько профилей Zapret. Подбор остановлен.");
-            var checks=await Probe(targets,ct,Reachable);
+            var checks=await CheckTargets(targets,joint,ct);
             Guard();
             if(!foreign.SequenceEqual(ForeignIds()))throw new InvalidOperationException("Внешний профиль изменился во время проверки.");
             var report="Внешний профиль Zapret. "+Report(checks,joint);
@@ -345,22 +375,27 @@ internal static partial class MediaNetwork {
         var both=AllowedTargets(_=>true);
         var paired=new AltPlan(new(),new(AltCheck.Catalog,["ALT8","ALT2","ALT3"],["ALT7","ALT2","ALT3"],[]),false);
         var ranking=Ranking(both,paired,_=>"ALT6");
-        if(!ranking.Preferred.SequenceEqual(["ALT2","ALT3","ALT6","ALT8","ALT7"])||
-           Ranking(both,paired,kind=>kind==DesktopApps.Discord?"ALT2":"ALT3").Saved!=null)
+        var separate=Ranking(both,paired,kind=>kind==DesktopApps.Discord?"ALT4":"ALT5");
+        if(!ranking.Preferred.SequenceEqual(["ALT6","ALT2","ALT3","ALT8","ALT7"])||
+           separate.Saved!=null||!separate.Preferred.SequenceEqual(["ALT2","ALT3","ALT4","ALT5","ALT8","ALT7"]))
             throw new Exception("Joint profile priorities");
         tried.Clear();
         var match=await Select(ranking.Saved,async name=>{
             tried.Add(name);
-            var checks=await Probe(both,CancellationToken.None,(kind,_)=>Task.FromResult(kind==DesktopApps.Discord||name=="ALT3"));
+            var checks=await Probe(both,CancellationToken.None,
+                (kind,_)=>Task.FromResult(kind==DesktopApps.Discord||name!="ALT6"),_=>Task.FromResult(name!="ALT2"));
+            if(name=="ALT2"&&(checks.Any(x=>!x.HttpOk)||checks.Single(x=>x.Kind==DesktopApps.Discord).Ok||
+                !Report(checks,true).Contains("HELLO не получен")))throw new Exception("Gateway failure hidden by updater");
+            if(name=="ALT3"&&!Report(checks,true).Contains("получен HELLO"))throw new Exception("Gateway success missing");
             return Passed(checks);
         },CancellationToken.None,ranking.Preferred);
-        if(match!="ALT3"||!tried.SequenceEqual(["ALT2","ALT3"]))throw new Exception("Discord alone satisfied a joint request");
+        if(match!="ALT3"||!tried.SequenceEqual(["ALT6","ALT2","ALT3"]))throw new Exception("Partial joint result accepted");
         var split=await Select(null,async name=>Passed(await Probe(both,CancellationToken.None,
             (kind,_)=>Task.FromResult(kind==DesktopApps.Discord?name=="ALT2":name=="ALT3"))),CancellationToken.None);
         if(split!=null)throw new Exception("Results from different profiles were combined");
         var permitted=AllowedTargets(kind=>kind==DesktopApps.Youtube);
         var one=await Probe(permitted,CancellationToken.None,(kind,_)=>kind==DesktopApps.Youtube?
-            Task.FromResult(true):throw new Exception("Blocked site probed"));
+            Task.FromResult(true):throw new Exception("Blocked site probed"),_=>throw new Exception("Blocked Gateway probed"));
         if(!Passed(one)||!Report(one,true).Contains("пропущено")||Report(one,false).Contains("Discord"))
             throw new Exception("Joint policy or individual report");
         try{AllowedTargets(_=>false);throw new Exception("No permitted target");}catch(InvalidOperationException){}
