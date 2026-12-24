@@ -175,11 +175,11 @@ internal sealed partial class GuestLanWindow {
     }
     Button FindRooms()=>Local("Найти комнату",()=>Navigate(Rooms));
     Button NewRoom()=>Local("Создать комнату",()=>Navigate(Create),true);
-    static string Kind(string game)=>game switch{"cs2"=>"Локальный матч","minecraft"=>"Совместный мир",_=>"Лобби"};
+    static string Kind(string game)=>game switch{"cs2"=>"Локальный матч","minecraft"=>"Совместный мир","gta6"=>"Свободная игра",_=>"Лобби"};
     readonly StackPanel homeList=new(){Spacing=8};
     readonly TextBlock homeRoom=Hint("Загружаем…",14),homeCommunity=Hint("Загружаем…",14),counts=Hint("Загружаем…",14);
     Control BuildHome(){
-        var games=new[]{"cs2","minecraft","dota2"}.Select(id=>{
+        var games=Games.Select(id=>{
             var title=GuestLanGames.Label(id);
             var tile=Local("Создать комнату · "+title,()=>{game.SelectedItem=id;Navigate(Create);});
             tile.HorizontalAlignment=HorizontalAlignment.Stretch;tile.HorizontalContentAlignment=HorizontalAlignment.Stretch;
@@ -198,7 +198,7 @@ internal sealed partial class GuestLanWindow {
             ToolTip.SetTip(tile,"Настроить комнату");
             return tile;
         }).ToArray();
-        var tiles=Row("*,*,*",games);
+        var tiles=NeonUi.AdaptiveGrid(190,games);
         Button Shortcut(string icon,string title,TextBlock subtitle,Action go){
             var b=Local(title,go);b.HorizontalAlignment=HorizontalAlignment.Stretch;b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
             b.Padding=new Thickness(16,15);b.Background=Surface;

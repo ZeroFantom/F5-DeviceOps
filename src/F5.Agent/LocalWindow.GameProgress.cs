@@ -59,7 +59,7 @@ internal sealed class GameProgressWindow : Window {
             Child=new TextBlock{Text="F5",FontSize=15,FontWeight=FontWeight.Bold,Foreground=Brushes.White,
                 VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center}};
         var header=new Grid{ColumnDefinitions=new("Auto,*,Auto")};
-        var game=Caption("GTA 6   /   VODKA",13,Primary,true);game.Margin=new(12,0);
+        var game=Caption("ПОДГОТОВКА ИГРЫ",13,Primary,true);game.Margin=new(12,0);
         var close=new Button{Content="×",FontSize=21,Padding=new(4,0),Foreground=Muted,Background=Brushes.Transparent,
             BorderThickness=new(0),Width=32,Height=32,HorizontalContentAlignment=HorizontalAlignment.Center,Cursor=new(StandardCursorType.Hand)};
         close.Click+=(_,_)=>Close();
@@ -78,10 +78,10 @@ internal sealed class GameProgressWindow : Window {
         var state=new Grid{ColumnDefinitions=new("Auto,*"),Children={
             new Border{Background=Mint,Width=8,Height=8,CornerRadius=new(4),Margin=new(0,0,9,0)},activity}};
         Grid.SetColumn(activity,1);
-        var content=new StackPanel{Spacing=16,Children={header,primary,bar,stats,
+        var content=new StackPanel{Spacing=16,Margin=new(22,14,22,18),Children={header,primary,bar,stats,
             new Border{Height=1,Background=Brush.Parse("#364053")},state}};
         Content=new Border{BorderBrush=Brush.Parse("#455069"),Background=Brush.Parse("#191F2C"),
-            BorderThickness=new(1),CornerRadius=new(17),Padding=new(22,14,22,18),Child=content};
+            BorderThickness=new(1),CornerRadius=new(15),Child=new StackPanel{Children={GtaCover.Banner(),content}}};
         Opened+=(_,_)=>GuestFloating.NoActivate(this);
     }
     internal void Present(){

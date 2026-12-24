@@ -19,7 +19,7 @@ internal static class GuestAudio {
     static string Description(State s)=>s.Percent+"%"+(s.Muted?" · отключён звук":" · звук не отключён");
     static bool Allowed(Func<bool> allowed,CancellationToken ct){ct.ThrowIfCancellationRequested();return allowed();}
     internal static GuestActionResult Run(GuestAction action,Func<bool> allowed,CancellationToken ct){
-        bool Guard()=>allowed()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
+        bool Guard()=>allowed()&&GuestUiAutomation.GuestDesktop();
         return Execute(action,Guard,(capture)=>new Endpoint(capture),ct);
     }
     internal static GuestActionResult Execute(GuestAction action,Func<bool> allowed,Func<bool,IEndpoint> open,CancellationToken ct){
@@ -97,7 +97,7 @@ internal static class GuestAudio {
         }finally{Release(def);Release(list);Release(en);}
     }
     internal static GuestActionResult Inventory(GuestAction action,Func<bool> allowed,CancellationToken ct){
-        bool Guard()=>allowed()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
+        bool Guard()=>allowed()&&GuestUiAutomation.GuestDesktop();
         try{
             if(action.Name!=GuestPlanner.AudioDevices||action.Value!=null||!Allowed(Guard,ct))return new(false,GuestMcp.Denied);
             var render=Devices(false,Guard,ct);var capture=Devices(true,Guard,ct);

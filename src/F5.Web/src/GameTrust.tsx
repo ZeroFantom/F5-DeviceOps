@@ -1,3 +1,4 @@
+import {GtaClub} from './GtaClub';
 import {useLayoutEffect,useRef} from 'react';
 import {BadgeCheck,RefreshCw,ShieldCheck} from 'lucide-react';
 import {askConfirm} from './ActionDialog';
@@ -76,7 +77,7 @@ export function GameTrust({pc,complete,fresh,busy,launching,...props}:Props){
    !trust?.owner?'Изменять эталон может только владелец клуба.':
    !trust.observed?'Ожидаем SHA-256 полного комплекта от станции.':
    trust.matched&&trust.sourceId===pc.id?'Этот ПК выбран источником эталона.':'');
- return <section className="game-trust" aria-label="Доверие клуба к GTA 6">
+ return <>{trust?.owner&&<GtaClub {...props} disabled={busy||launching||m.busy}/>}<section className="game-trust" aria-label="Доверие клуба к GTA 6">
   <header><h5><ShieldCheck size={17} aria-hidden/>Доверие клуба</h5>
    <button type="button" className="secondary" aria-label="Обновить статус доверия" disabled={resource.loading||m.busy}
     onClick={()=>{m.setError('');m.setNotice('');resource.refresh();}}><RefreshCw size={14} aria-hidden/>Обновить статус</button>
@@ -95,5 +96,5 @@ export function GameTrust({pc,complete,fresh,busy,launching,...props}:Props){
    </footer>
   </>}
   <Feedback error={m.error||resource.error||(!resource.loading&&!trust?'Нет подтверждённых данных о доверии клуба.':'')} notice={m.notice}/>
- </section>;
+ </section></>;
 }

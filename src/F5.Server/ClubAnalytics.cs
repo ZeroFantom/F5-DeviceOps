@@ -3,7 +3,7 @@ using F5.Shared;
 sealed partial class ClubAnalytics {
     readonly Database db;
     const int Retention=90;
-    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null,string? RecoveryWindow=null,bool DesktopReady=false);
+    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null,string? RecoveryWindow=null,bool? DesktopReady=null,bool GameObserved=false);
     public sealed record UsageRank(string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts,int Stations);
     public sealed record TrafficRank(string Id,string Name,long DownloadBytes,long UploadBytes,double PeakDownloadMbps,double PeakUploadMbps,long MeasuredSeconds);
     public sealed record StationActivity(string Id,string Name,long ActiveSeconds,long GameSeconds);
@@ -51,15 +51,19 @@ sealed partial class ClubAnalytics {
         var sample=Database.Decode<Previous>(json);
         return sample?.Running!=null&&sample.At<=now&&now-sample.At<=TimeSpan.FromSeconds(25)?sample:null;
     }
-    internal string? RecoveryWindow(string id,DateTimeOffset now)=>FreshUsage(id,now)?.RecoveryWindow;
-    // An earlier idle sample or a maintenance declaration cannot release a queued installer.
-    // Legacy RecoveryWindow alone may be based on input idle time.
+    internal string? RecoveryWindow(string id,DateTimeOffset now,string? approvedWindow=null){
+        var sample=FreshUsage(id,now);
+        // An explicit lock also overrides a scheduled maintenance window.
+        return sample==null||sample.DesktopReady==false?null:approvedWindow??sample.RecoveryWindow;
+    }
+    static bool GameObserved(Previous sample)=>sample.GameObserved||sample.Running.Any(x=>x.StartsWith("game:",StringComparison.Ordinal));
+    // Only an explicitly deferred installer waits for a new, game-free desktop report.
     internal bool DesktopReadyAfter(string id,DateTimeOffset queued,DateTimeOffset now)=>
-        FreshUsage(id,now) is {DesktopReady:true,RecoveryWindow:not null} sample&&sample.At>queued;
+        FreshUsage(id,now) is {DesktopReady:true,RecoveryWindow:not null} sample&&sample.At>queued&&!GameObserved(sample);
     internal string GameActivity(string id,DateTimeOffset now){
         var sample=FreshUsage(id,now);
         if(sample==null)return "unknown";
-        return sample.Running.Any(x=>x.StartsWith("game:",StringComparison.Ordinal))?"game-observed":"no-known-game";
+        return GameObserved(sample)?"game-observed":"no-known-game";
     }
     internal void Observe(string id,UsageSample sample,DateTimeOffset now){
         if(!UsageCatalog.Valid(sample))return;
@@ -135,12 +139,11 @@ sealed partial class ClubAnalytics {
         // Timing of user input is an analytics signal only. Both launcher and game
         // maintenance use the current desktop report. Legacy senders provide only a
         // positive availability flag, which must never override an explicit false.
-        bool noGame=!names.Any(n=>n.StartsWith("game:",StringComparison.Ordinal));
-        var recoveryWindow=noGame&&(sample.GameRecoveryAvailable??sample.MaintenanceIdle)
+        var recoveryWindow=(sample.GameRecoveryAvailable??sample.MaintenanceIdle)
             ? (continuous?old?.RecoveryWindow:null)??Guid.NewGuid().ToString("N") : null;
         Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),
             ("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map,dota,recoveryWindow,
-                DesktopReady:noGame&&sample.GameRecoveryAvailable==true))));t.Commit();
+                DesktopReady:sample.GameRecoveryAvailable,GameObserved:sample.GameObserved))));t.Commit();
     }
     public sealed record FramePoint(DateTimeOffset At,string StationId,string Station,int Frames,double Fps,double MeanFrameMs,double P99FrameMs,double Low1Fps,double? Low01Fps);
     internal FramePoint[] ReadFrames(AgentView[] stations,string name,int hours,DateTimeOffset now){
@@ -375,9 +378,15 @@ sealed partial class ClubAnalytics {
             if(active==null||a.RecoveryWindow(other,now.AddSeconds(70))!=active||
                 a.RecoveryWindow(other,now.AddSeconds(96))!=null)throw new Exception("Active keyboard input must not delay maintenance");
             RecoveryTest(8,true,"cs2");
-            if(a.RecoveryWindow(other,now.AddSeconds(80))!=null)throw new Exception("Game must cancel recovery");
+            if(a.RecoveryWindow(other,now.AddSeconds(80))!=active||a.DesktopReadyAfter(other,now,now.AddSeconds(80)))
+                throw new Exception("Manual maintenance and deferred game-free scheduling must be independent");
             RecoveryTest(9,false);
-            if(a.RecoveryWindow(other,now.AddSeconds(90))!=null)throw new Exception("Desktop not available");
+            if(a.RecoveryWindow(other,now.AddSeconds(90),"approved")!=null)throw new Exception("Desktop not available");
+            a.Observe(other,new(run,10,[],null,false,GameRecoveryAvailable:true,GameObserved:true),now.AddSeconds(100));
+            if(a.GameActivity(other,now.AddSeconds(100))!="game-observed"||a.RecoveryWindow(other,now.AddSeconds(100))==null||
+               a.DesktopReadyAfter(other,now,now.AddSeconds(100)))throw new Exception("Game outside the process sample");
+            RecoveryTest(11,true);
+            if(!a.DesktopReadyAfter(other,now,now.AddSeconds(110)))throw new Exception("Deferred installer did not resume");
             var station=new AgentView(id,"PC-01","LAB",null,null,[],false);
             if(a.GameActivity(id,now)!="unknown")throw new Exception("Missing game activity evidence");
             a.Observe(id,new(run,1,["cs2","chrome"],"cs2",false,Cs2Map:new("de_mirage","competitive","live")),now);

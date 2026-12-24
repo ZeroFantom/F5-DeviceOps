@@ -26,7 +26,7 @@ public static class GuestPresetExchange {
         return p;
     }
     public static void SelfTest(){
-        foreach(var game in new[]{"cs2","minecraft","dota2"}){
+        foreach(var game in new[]{"cs2","minecraft","dota2","gta6"}){
             var original=Export(game,GuestGamePresets.Default(game));var result=Import(original);
             if(result.Game!=game||Export(result.Game,result.Preset)!=original)throw new InvalidOperationException("Preset roundtrip failed");
             foreach(var bad in new[]{original.Replace("\"schema\": 1","\"schema\": 2"),original.Replace("\"schema\": 1","\"schema\": 1, \"password\": \"abc\""),original.Replace("\"schema\": 1","\"schema\": 1, \"schema\": 1"),new string('x',Limit+1)}){

@@ -175,8 +175,8 @@ internal sealed partial class LocalWindow {
             var marker=Path.Combine(installed,UpdatePause.FileName);if(!File.Exists(marker)||new FileInfo(marker).Length>1024||(File.GetAttributes(marker)&FileAttributes.ReparsePoint)!=0)return false;
             var request=System.Text.Json.JsonSerializer.Deserialize<UpdatePause>(File.ReadAllText(marker));
             if(request==null||!request.Valid(DateTimeOffset.UtcNow)||
-                !request.AllowsExit(EntryPoint.Managed,Unlocked,!request.Installer&&DesktopShell.ReadyWithoutGame(),
-                    request.Installer&&GuestResources.GameRunning()))return false;
+                !request.AllowsExit(EntryPoint.Managed,Unlocked,!request.Installer&&DesktopShell.CommandReady(),
+                    Volatile.Read(ref gtaSession)!=0||guest.HostingViceLink))return false;
         }catch(Exception e){
             WriteLog($"Agent update pause · validation · {e.GetType().Name} · 0x{e.HResult:X8}");
             return false;

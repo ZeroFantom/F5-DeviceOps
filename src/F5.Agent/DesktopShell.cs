@@ -71,7 +71,6 @@ internal sealed class DesktopShell:IDisposable {
     static void Check(int hr)=>Marshal.ThrowExceptionForHR(hr);
     T Own<T>(T obj) where T:class {com.Add(obj);return obj;}
     static object Obj(IntPtr p){if(p==IntPtr.Zero)throw new IOException("Explorer interface missing.");try{return Marshal.GetObjectForIUnknown(p);}finally{Marshal.Release(p);}}
-    internal static bool ReadyWithoutGame()=>CommandReady()&&!GuestResources.GameRunning();
     internal static bool CommandReady()=>Automation.Program.DesktopReady();
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
     internal static bool Available=>GetShellWindow()!=IntPtr.Zero;

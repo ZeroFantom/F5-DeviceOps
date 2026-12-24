@@ -42,7 +42,7 @@ internal sealed partial class GuestExperience {
             }
             return await Task.Run(()=>{
                 if(action.Name==GuestGameDoctor.Action)return GuestGameDoctor.Run(action.Value,Check,ct);
-                bool MouseAllowed()=>!ct.IsCancellationRequested&&Check()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
+                bool MouseAllowed()=>!ct.IsCancellationRequested&&Check()&&GuestUiAutomation.GuestDesktop();
                 return hubMouse.Run(action,MouseAllowed);
             },ct);
         }catch(OperationCanceledException){return new(false,"Действие отменено.");}

@@ -1,0 +1,148 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using F5.Shared;
+using System.Net.Http.Json;
+using Portal=F5.AgentInternal.GuestPortalUi;
+
+namespace F5.AgentInternal;
+
+internal sealed partial class GuestExperience {
+    internal Func<bool,Task>? PlayGta {get;set;}
+    internal Func<Task<bool>>? PrepareViceLink {get;set;}
+    internal bool HostingViceLink=>viceLinkRoom?.Active==true;
+    internal bool GtaAvailable=>GuestLeaseAvailable&&!adminMode;
+    sealed record GtaSaveInfo(bool Saved,DateTimeOffset? UpdatedAt,long Bytes,int Slots);
+    Action? refreshGta;
+    internal void RefreshGtaStatus()=>refreshGta?.Invoke();
+    Control GtaActions(){
+        var basic=Portal.Button("▶  Обычный");
+        var plus=Portal.Button("Расширенный запуск",primary:true);
+        basic.Click+=async(_,_)=>{if(PlayGta!=null&&GuestEntryAvailable&&!accountBusy)await PlayGta(false);};
+        plus.Click+=async(_,_)=>{if(PlayGta!=null&&GuestEntryAvailable&&!accountBusy)await PlayGta(true);};
+        var row=new Grid{ColumnDefinitions=new("Auto,*"),ColumnSpacing=7,Children={basic,plus}};
+        Grid.SetColumn(plus,1);
+        var mint=Brush.Parse("#71E0C4");
+        var heading=Portal.Text("СОХРАНЕНИЯ",13,mint,true);
+        heading.VerticalAlignment=VerticalAlignment.Center;
+        var check=Portal.Button("Обновить",quiet:true);
+        check.MinHeight=26;check.Padding=new(4,2);check.FontSize=13;
+        var header=new Grid{ColumnDefinitions=new("*,Auto"),Children={heading,check}};
+        Grid.SetColumn(check,1);
+        var status=Portal.Text("Войдите для личных сохранений и игры с друзьями.",13,Portal.Muted);
+        var hint=Portal.Text("Обычный — «Конец пути» · 65 %. Расширенный — личный прогресс и комнаты друзей.",13,Portal.Muted);
+        var details=new StackPanel{Spacing=8,Margin=new(14,10,14,14),Children={header,status,row,hint}};
+        check.IsVisible=GuestSignedIn;
+        if(GuestSignedIn&&guestAccount is {} owner){
+            int revision=0;
+            async Task Refresh(){
+                if(!OwnsGta(owner))return;
+                var request=++revision;
+                check.IsEnabled=false;
+                status.Text="Проверяем сохранения…";
+                bool Current()=>revision==request&&OwnsGta(owner);
+                try{
+                    using var response=await send(HttpMethod.Get,"gaming-profile/gta6/status",null);
+                    response.EnsureSuccessStatusCode();
+                    var info=await response.Content.ReadFromJsonAsync<GtaSaveInfo>()??throw new InvalidDataException();
+                    if(!Current())return;
+                    status.Foreground=Portal.Ink;
+                    status.Text=info.Saved&&info.UpdatedAt is {} date
+                        ?$"Сохранено {date.ToLocalTime():dd.MM в HH:mm}  ·  Слотов {info.Slots}  ·  {info.Bytes/1048576d:0.##} МиБ"
+                        :"Личных сохранений пока нет. После игры выберите «Сохранить в профиль».";
+                }catch(Exception e) when(e is not OutOfMemoryException){
+                    if(!Current())return;
+                    status.Foreground=Brush.Parse("#FFC387");
+                    status.Text="Хранилище не ответило. Можно начать обычную игру без изменения профиля.";
+                }finally{if(Current())check.IsEnabled=true;}
+            }
+            refreshGta=()=>_ = Refresh();
+            check.Click+=(_,_)=>RefreshGtaStatus();
+            RefreshGtaStatus();
+        }
+        return new Border{Child=new StackPanel{Children={GtaCover.Banner(),details}},CornerRadius=new(14),
+            Background=NeonUi.Gradient("#232D3D","#282538")};
+    }
+
+    // All guest lease reads (including renewals) are confined to the UI thread.
+    internal bool OwnsGta(GuestAccountGrant owner)=>GuestLeaseAvailable&&!adminMode&&GuestSignedIn&&
+        guestAccount!.Profile.Id==owner.Profile.Id&&guestAccount.Token==owner.Token;
+
+    internal async Task<GuestAccountGrant?> GtaPlayer(Func<bool> job){
+        if(!GuestLeaseAvailable||adminMode)return null;
+        if(!GuestSignedIn&&!accountBusy){
+            bool Available()=>GuestLeaseAvailable&&!adminMode&&job();
+            await GtaQuestion("Продолжить на любом ПК",
+                "Войдите или создайте профиль F5. После игры вы сами решите, сохранять ли прогресс.",
+                "Войти или создать профиль","Отменить запуск",Available,login:true);
+        }
+        return guestAccount is {} owner&&OwnsGta(owner)?owner:null;
+    }
+
+    internal Task<bool> GtaConsent(GuestAccountGrant owner,Func<bool> available,bool retry)=>
+        GtaQuestion(retry?"Сервер не подтвердил запись":"Сохранить прогресс?",
+            (retry?"Попробуйте отправить ещё раз. ":"")+
+            "Профиль «"+owner.Profile.Nick+"» получит сохранение на любом ПК клуба. На станции останется «Конец пути».",
+            retry?"Повторить отправку":"Сохранить в профиль","Не сохранять",()=>OwnsGta(owner)&&available());
+
+    async Task<bool> GtaQuestion(string title,string text,string yes,string no,Func<bool> available,bool login=false){
+        if(!available())return false;
+        var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var popup=WindowBase(login?544:458,300,true);
+        popup.Title="F5 · GTA 6";
+        popup.ShowActivated=false;
+        popup.WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        var accept=Portal.Button(yes,primary:true);
+        var skip=Portal.Button(no);
+        var line=Portal.Text("",12,Portal.Muted);
+        var form=new ContentControl{IsVisible=false,Height=370};
+        var heading=Portal.Text(title,23,strong:true);
+        var hint=Portal.Text(text,15,Portal.Muted);
+        var actions=new StackPanel{Spacing=8,Children={accept,skip}};
+        var header=Portal.Text("GTA 6    /    ПРОГРЕСС",12,Brush.Parse("#71E0C4"),true);
+        var body=new StackPanel{Spacing=12,Children={header,heading,hint,form,actions,line}};
+        popup.Content=new Border{Background=Portal.Panel,BorderBrush=NeonUi.Line,BorderThickness=new(1),
+            CornerRadius=new(18),Padding=new(20),Child=body};
+        popup.SizeToContent=SizeToContent.Height;
+        var end=Environment.TickCount64+(login?120_000:90_000);
+        bool Live()=>!done.Task.IsCompleted&&Environment.TickCount64<end&&available();
+        void Refresh(){
+            if(!Live()){done.TrySetResult(false);return;}
+            var left=(end-Environment.TickCount64+999)/1000;
+            line.Text=(login?"До отмены запуска · ":"Без ответа прогресс не отправится · ")+left+" с";
+        }
+        var poll=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(300)};
+        poll.Tick+=(_,_)=>Refresh();
+        popup.Closed+=(_,_)=>done.TrySetResult(false);
+        skip.Click+=(_,_)=>done.TrySetResult(false);
+        accept.Click+=(_,_)=>{
+            if(!Live())return;
+            if(!login){done.TrySetResult(true);return;}
+            end=Environment.TickCount64+120_000;
+            accept.IsVisible=heading.IsVisible=hint.IsVisible=false;
+            form.IsVisible=true;
+            form.Content=BuildSignIn(Live,()=>{
+                if(IsAccountPage){CloseAccount();ShowAccount(Destination.Profile);}
+                done.TrySetResult(true);
+            });
+            popup.Activate();
+        };
+        try{
+            Refresh();poll.Start();popup.Show();
+            return await done.Task&&available();
+        }finally{poll.Stop();popup.Close();}
+    }
+
+    internal void GtaMessage(string message){
+        if(!desktopSessionAvailable||stopping||adminMode)return;
+        var toast=WindowBase(375,128,true);
+        toast.Title="F5 · GTA 6";
+        toast.SizeToContent=SizeToContent.Height;
+        toast.Content=Card(new StackPanel{Spacing=6,Children={
+            Portal.Text("GTA 6",13,Portal.Accent,true),Portal.Text(message,14)}});
+        toast.Show();GuestFloating.NoActivate(toast);Place(toast,top:true);
+        DispatcherTimer.RunOnce(toast.Close,TimeSpan.FromSeconds(7));
+    }
+}

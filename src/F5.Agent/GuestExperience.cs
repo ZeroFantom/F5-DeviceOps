@@ -122,19 +122,26 @@ internal sealed partial class GuestExperience {
         if(!showWidget)HideDesktopChat();
         var now=DateTimeOffset.UtcNow;
         if(extraPreparing&&(!autoDownload||!canAct()||expanded||now-policyAt>TimeSpan.FromSeconds(30)))extraCancel?.Cancel();
-        if(profileProbe is {IsCompletedSuccessfully:true}){
-            bool game=profileProbe.Result;profileProbe=null;if(game){lastGameSeen=now;extraCancel?.Cancel();}
-            // Keep the cheaper profile for 10 seconds after the last known game exits.
+        if(profileProbe is {IsCompleted:true} probe){
+            bool game=!probe.IsCompletedSuccessfully||probe.Result;
+            profileProbe=null;
+            if(game){lastGameSeen=now;extraCancel?.Cancel();}
+            // Switch model budgets between requests. A game starting must not revoke a
+            // pending confirmation or cancel an action already approved by the guest.
             var next=GuestProfile.Select(game||now-lastGameSeen<TimeSpan.FromSeconds(10),resourcePolicy);
-            if(!next.Gaming&&(working||preparing||unloading))next=profile;
-            if(next!=profile){profile=next;if(question!=null){question.MaxLength=profile.QuestionChars;if(question.Text?.Length>profile.QuestionChars)question.Text=question.Text[..profile.QuestionChars];}preparation?.Cancel();Set("Режим "+profile.Name+" · модель будет загружена по запросу");if(!poolEnabled&&working||model.MayBeLoaded)_ = Suspend();}
-        }else if(profileProbe is {IsCompleted:true}){profileProbe=null;lastGameSeen=now;profile=GuestProfile.Game;if(!poolEnabled&&working||model.MayBeLoaded)_ = Suspend();}
+            if(next!=profile&&!working&&(!preparing||next.Gaming)&&!unloading&&pendingAction==null){
+                profile=next;
+                if(question!=null){question.MaxLength=profile.QuestionChars;if(question.Text?.Length>profile.QuestionChars)question.Text=question.Text[..profile.QuestionChars];}
+                Set("Режим "+profile.Name+" · модель будет загружена по запросу");
+                if(model.MayBeLoaded)_ = Suspend();
+            }
+        }
         if(profileProbe==null&&now>=nextProfileCheck){nextProfileCheck=now.AddSeconds(3);profileProbe=Task.Run(GuestResources.GameRunning);}
         if(now>=nextMemoryCheck){nextMemoryCheck=now.AddSeconds(2);if((!poolEnabled&&working||model.MayBeLoaded)&&profile.MustStop(GuestResources.FreeRamMiB())){manualPaused=true;Set("Мало RAM · модель выгружается");_ = Suspend();}}
         // Preparing a local runtime requires neither an open chat nor an empty
         // foreground window. Keep RAM-intensive inference tied to the visible assistant.
         if(preparation!=null&&!CanStageLocalModel())preparation.Cancel();
-        if(!attempted&&!preparing&&!working&&now>=retryPreparation&&CanStageLocalModel())_ = Prepare();
+        if(!attempted&&!preparing&&!working&&pendingAction==null&&now>=retryPreparation&&CanStageLocalModel())_ = Prepare();
         var onDesktop=desktop||showWidget||embeddedAssistant&&IsAssistantVisible;
         if(!onDesktop){
             ClearAction();

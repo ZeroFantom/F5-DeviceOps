@@ -1,7 +1,7 @@
 import {askConfirm} from './ActionDialog';
 import {GameTrust} from './GameTrust';
 import {useSoftwareScan,type ScanSource} from './SoftwareScan';
-import {appReady,launcherStatus,appHelp,appCommands,localLaunchers,localLaunchHelp,localLaunchIssue} from './DesktopApps';
+import {appReady,launcherStatus,appHelp,appCommands,localLaunchers,localLaunchHelp,localLaunchIssue,localLaunch,gtaLaunch,gtaModes,gtaPlus} from './DesktopApps';
 import {Wrench,ClipboardCheck,Info,ChevronDown,Play,Globe,Download,BookOpen,History,FileCheck2,Gamepad2} from 'lucide-react';
 import {WorkerStatus,workerReason} from './StationReadiness';
 import {DataTable} from './DataTable';
@@ -14,6 +14,7 @@ import {useMutation,Feedback,Pagination} from './AdminUi';
 import {writeAdmin} from './api';
 import {SelectField} from './WorkspaceUi';
 import './StationSoftware.css';
+import './GtaLaunchModes.css';
 
 interface Component {key:string;state:string;version?:string|null;activity?:string|null;evidence?:string|null;installDrive?:string|null;installPath?:string|null}
 interface Assessment {key:string;state:string;label:string;available?:string|null;source?:string|null;sourceUrl?:string|null;stale:boolean}
@@ -32,25 +33,44 @@ function LocalLaunchControls({games,pc,fresh,busy,open,gameOnly=false,terminal,l
  if(!gameOnly&&!client.length&&!game.length)return null;
  const issue=localLaunchIssue(pc);
  return <section className="local-launchers" aria-label={gameOnly?'Локальная игра GTA 6':'Локальный запуск VODKA'}>
-  <h4>{gameOnly?'GTA 6 через VODKA':'Локальный запуск'}</h4>
+  {gameOnly?<header className="gta-cover">
+   <span>F5 &nbsp; / &nbsp; VODKA</span>
+   <h4>GTA 6</h4>
+   <p>«Конец пути» · 65 %</p>
+  </header>:<h4>Локальный запуск</h4>}
   <small>{gameOnly?warmup:'Нужен установленный клиент VODKA. '+localLaunchHelp}</small>
   <small>При совпадении с эталоном клуба отдельное разрешение на ПК не требуется. Локальное доверие настраивается в Setup Center → «Доверие к VODKA и GTA 6».</small>
-  {(gameOnly?[gta]:localLaunchers).map(entry=>{
-   const isGame=entry.kind==='app-open-gta6',matches=isGame?game:client;
+  {(gameOnly?[gta,vodka]:localLaunchers).map(entry=>{
+   const isGame=entry.kind===gta.kind,matches=isGame?game:client;
    const note=!fresh?'Обновите опись ПО':!matches.length?'Нет в описи':matches.length>1?'Найдено несколько копий':
     !['C:','D:'].includes(matches[0].drive||'')?'Не подтверждён диск установки':
     isGame&&client.length>1?'Найдено несколько копий VODKA':
     isGame&&!client.some(c=>c.drive===matches[0].drive)?'На диске игры не найден VODKA':'';
+   const disabled=busy||!!note||!!issue;
+   const evidence=note||'Файлы обнаружены · '+matches[0].drive;
+   if(gameOnly&&isGame)return <div key={entry.kind}>
+    <small>{evidence}</small>
+    <section className="gta-launch-modes" aria-label="Режим запуска GTA 6">
+     {gtaModes.map(({value,label,help})=><div key={value}>
+      <button type="button" className={value===gtaPlus?'secondary':undefined} disabled={disabled}
+       onClick={()=>open(value)}><Play size={15} aria-hidden="true"/>{label}</button>
+      <small>{help}</small>
+     </div>)}
+    </section>
+   </div>;
    return <div key={entry.kind}>
-    {!gameOnly&&<strong>{entry.label}</strong>}
-    <small>{note||'Файлы обнаружены · '+matches[0].drive}</small>
-    <button type="button" className={gameOnly?undefined:'secondary'} aria-label={gameOnly?'Запустить GTA 6':'Открыть '+entry.label}
-     disabled={busy||!!note||!!issue} onClick={()=>open(entry.kind)}><Play size={15} aria-hidden="true"/>{gameOnly?'Запустить GTA 6':'Открыть'}</button>
+    <strong>{gameOnly?'Настройки VODKA':entry.label}</strong>
+    <small>{evidence}</small>
+    <button type="button" className="secondary" aria-label={'Открыть '+entry.label}
+     disabled={disabled} onClick={()=>open(entry.kind)}>
+     {gameOnly?<Wrench size={15} aria-hidden="true"/>:<Play size={15} aria-hidden="true"/>}
+     {gameOnly?'Открыть VODKA':'Открыть'}
+    </button>
    </div>;
   })}
   {issue&&<small role="status">{issue}</small>}
   {terminal&&terminalGame[terminal.state]&&<section className="game-outcome" role="status" data-ok={terminal.state==='completed'}>
-   <b>GTA 6 · {terminalGame[terminal.state]}</b>
+   <b>GTA 6 · {terminal.kind===gtaPlus?'Расширенный запуск · ':''}{terminalGame[terminal.state]}</b>
    {terminal.result&&<span>{terminal.result}</span>}
    <small>Задание {terminal.id.slice(0,8)}{terminal.created&&' · '+date(terminal.updated||terminal.created)}</small>
   </section>}
@@ -228,11 +248,11 @@ export function StationSoftware({pc,gameStatus,fleetFresh,...props}:PageProps&{p
  // Keep the launch locked between the POST response and the first matching fleet update.
  const [waitingGame,setWaitingGame]=useState('');
  const [submittedGame,setSubmittedGame]=useState('');
- const gameJobs=pc.jobs.filter(j=>j.kind===gta.kind);
+ const gameJobs=pc.jobs.filter(j=>gtaLaunch(j.kind));
  const activeGame=gameJobs.find(j=>j.state==='queued'||j.state==='delivered');
  useEffect(()=>{
   if(activeGame&&!waitingGame)setSubmittedGame(activeGame.id);
-  if(waitingGame&&pc.jobs.some(j=>j.id===waitingGame&&j.kind===gta.kind))setWaitingGame('');
+  if(waitingGame&&gameJobs.some(j=>j.id===waitingGame))setWaitingGame('');
  },[waitingGame,pc.jobs,activeGame?.id]);
  const terminal=!waitingGame&&!activeGame&&(submittedGame?gameJobs.find(j=>j.id===submittedGame):gameJobs.at(-1))||undefined;
  const localBusy=m.busy||!!waitingGame||!!gameStatus||scanStatus.busy||pc.jobs.some(j=>j.state==='queued'||j.state==='delivered');
@@ -273,8 +293,8 @@ export function StationSoftware({pc,gameStatus,fleetFresh,...props}:PageProps&{p
  }
  async function desktopApp(kind:string){
   const label=appCommands.find(([,key])=>key===kind)?.[0];
-  if(localLaunchers.some(x=>x.kind===kind)&&(!fresh||!fleetFresh||localBusy))return;
-  const help=appHelp(kind)+(kind===gta.kind?'\n'+warmup:'');
+  if(localLaunch(kind)&&(!fresh||!fleetFresh||localBusy))return;
+  const help=appHelp(kind)+(gtaLaunch(kind)?'\n'+warmup:'');
   if(!label||m.busy||!appReady(pc,kind)||!pc.online||!pc.serviceOnline||!(await askConfirm(label+' · '+pc.name+'\n'+help)))return;
   await m.run(async()=>{
    const [r]=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,confirmInstallation:kind.startsWith('app-refresh-')});
@@ -282,7 +302,7 @@ export function StationSoftware({pc,gameStatus,fleetFresh,...props}:PageProps&{p
     const reason=r?.id===pc.id&&refusal[r.status];
     m.setError('Команда не принята. '+(reason||'Проверьте готовность станции и историю заданий.'));return;
    }
-   if(kind===gta.kind){setSubmittedGame(r.jobId);setWaitingGame(r.jobId);}
+   if(gtaLaunch(kind)){setSubmittedGame(r.jobId);setWaitingGame(r.jobId);}
    m.setNotice(label+' · команда поставлена в очередь. Результат появится в заданиях ПК.');
   });
  }
@@ -325,7 +345,7 @@ export function StationSoftware({pc,gameStatus,fleetFresh,...props}:PageProps&{p
   <small>{sample?(fresh?'Сведения на ':'Последний отчёт · ')+date(sample.at):'Ожидаем отчёт службы'}{!pc.serviceOnline?' · Нет связи':''}</small></div>
   <button type="button" className="secondary" disabled={!pc.serviceOnline||m.busy||scanStatus.busy} onClick={()=>void scan()}>Проверить ПО</button></div>
  <Feedback error={resource.error||m.error||(!m.notice?scanStatus.error:undefined)}
-  notice={terminal&&m.notice.startsWith('Открыть · '+gta.label)?undefined:m.notice||(!m.error?scanStatus.notice:undefined)}/>
+  notice={terminal&&appCommands.some(([label,kind])=>gtaLaunch(kind)&&m.notice.startsWith(label))?undefined:m.notice||(!m.error?scanStatus.notice:undefined)}/>
  {(!sample||section!=='Лаунчеры')&&gameStatus}
  {!view?<p role="status">{resource.loading?'Чтение отчёта…':'Отчёт недоступен.'}</p>:!sample?<p>После проверки службой здесь появится список программ.</p>:<>
  <Sections label="Установленное ПО" value={section} onChange={setSection} items={['Лаунчеры','Программы','Игры','Античиты','Восстановление']}/>
@@ -355,13 +375,13 @@ export function StationSoftware({pc,gameStatus,fleetFresh,...props}:PageProps&{p
   <header>
    <h3><Gamepad2 size={18} aria-hidden="true"/>Проверка игр</h3>
    <span className="repair-state" role="status" data-state={readiness?.ready?'ready':'waiting'}>
-    {maintenance.error||(!readiness?'Проверяем станцию…':readiness.ready?'Можно запускать проверку':readiness.activity==='game-observed'?'На ПК запущена игра':readiness.reviewPending?'Ожидает подтверждения':readiness.activity==='unknown'?maintenanceReasons[readiness.reason||'unknown']:maintenanceReasons[readiness.reason||'idle']||'Ожидаем готовность ПК')}
+    {maintenance.error||(!readiness?'Проверяем станцию…':readiness.ready?'Можно запускать проверку':maintenanceReasons[readiness.reason||(readiness.reviewPending?'review':readiness.activity==='unknown'?'unknown':'idle')]||'Ожидаем готовность ПК')}
    </span>
   </header>
   {readiness?.reviewPending&&<small role="status">Новые восстановления заблокированы до проверки результата предыдущего задания.</small>}
   <GameChecks view={view} fresh={fresh} age={age} ready={!!readiness?.ready&&!readiness.reviewPending&&!m.busy}
    run={(key,name,action)=>void recovery(key,name,action)}/>
-  <small>Закройте игру. Подтвердите проверку на ПК. Steam может заменить файлы. Обновление доступно на пилотных ПК.</small>
+  <small>Закройте проверяемую игру и подтвердите проверку на ПК. Steam может заменить файлы. Обновление доступно на пилотных ПК.</small>
   <section className="repair-history">
    <header><h4><History size={16} aria-hidden="true"/>История восстановления</h4>
     <small>{recoveryJobs.error?'Ошибка загрузки':recoveryJobs.loading&&!recoveryJobs.data?'Загрузка…':recoveryJobs.data?.length||'Заданий пока нет'}</small>

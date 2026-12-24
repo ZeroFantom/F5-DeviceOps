@@ -62,7 +62,7 @@ internal static class LocalGameCache {
     }
     // Check each existing component before descending. A missing cache can be
     // created by the engine, but an inaccessible or redirected one is unsafe.
-    static bool LocalDirectory(string path){
+    internal static bool LocalDirectory(string path){
         if(path.Length<3||!char.IsAsciiLetter(path[0])||path[1]!=':'||path[2]!='\\'||path.IndexOf(':',2)>=0||
            !string.Equals(Path.GetFullPath(path),path,StringComparison.OrdinalIgnoreCase)||
            new DriveInfo(path[..3]).DriveType!=DriveType.Fixed)throw new InvalidDataException();
@@ -85,7 +85,7 @@ internal static class LocalGameCache {
             LocalDirectory(portable)?portable:Path.Combine(local,"larp","cache");
         return Path.Combine(root,"shaders");
     }
-    static string ShaderFolder(LocalGameFiles.Installation app)=>ShaderFolder(app.Engine,
+    internal static string ShaderFolder(LocalGameFiles.Installation app)=>ShaderFolder(app.Engine,
         Environment.GetEnvironmentVariable("LARP_CACHE_DIR"),Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
     [StructLayout(LayoutKind.Sequential)]
     struct FileStandardInfo {public long Allocated,Length;public uint Links;public byte DeletePending,Directory;}
@@ -148,21 +148,6 @@ internal static class LocalGameCache {
         return start;
     }
 
-    // Keep the warm-up inside a private Windows job. Only this exact child is
-    // assigned, never a process found by name, and closing the handle ends the job.
-    [StructLayout(LayoutKind.Sequential)] struct Limits {
-        public long ProcessTime,JobTime;public uint Flags;public nuint Min,Max;public uint Active;
-        public nuint Affinity;public uint Priority,Scheduling;
-        public ulong Read,Write,Other,ReadBytes,WriteBytes,OtherBytes;
-        public nuint ProcessMemory,JobMemory,PeakProcess,PeakJob;
-    }
-    [DllImport("kernel32.dll",ExactSpelling=true)]
-    static extern SafeFileHandle CreateJobObjectW(IntPtr attributes,IntPtr name);
-    [DllImport("kernel32.dll")]
-    static extern bool SetInformationJobObject(SafeFileHandle job,int kind,ref Limits limits,uint length);
-    [DllImport("kernel32.dll")]
-    static extern bool AssignProcessToJobObject(SafeFileHandle job,SafeProcessHandle process);
-
     [StructLayout(LayoutKind.Sequential)] struct IoCounters {
         public ulong Reads,Writes,Other,ReadBytes,WrittenBytes,OtherBytes;
     }
@@ -194,20 +179,15 @@ internal static class LocalGameCache {
                 // Keep the child excluded from our own desktop checks through
                 // the final verification and cleanup, including early returns.
                 using var preparation=new PreparationScope();
-                using var job=CreateJobObjectW(IntPtr.Zero,IntPtr.Zero);
-                var limits=new Limits{Flags=0x2000}; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-                if(job.IsInvalid||!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf<Limits>()))return "cache-failed";
+                using var job=new OwnedProcessJob();
                 if(!Allowed())return "declined";
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(Budget);
                 if(verify(true) is {} changed)return changed;
                 deadline.Token.ThrowIfCancellationRequested();
-                using var child=Process.Start(StartInfo(app));
-                if(child==null)return "cache-failed";
-                if(!AssignProcessToJobObject(job,child.SafeHandle)){
-                    if(!child.HasExited){child.Kill(entireProcessTree:false);child.WaitForExit(3000);}
-                    return "cache-failed";
-                }
+                var start=StartInfo(app);
+                VodkaProfile.Prepare(app,start);
+                using var child=job.Start(start);
                 using var stop=deadline.Token.Register(job.Dispose);
                 var elapsed=Stopwatch.StartNew();
                 preparation.Attach(child.Id);

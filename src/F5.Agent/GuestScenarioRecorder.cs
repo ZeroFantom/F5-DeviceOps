@@ -149,7 +149,6 @@ internal sealed class GuestScenarioRecorder : UserControl,IDisposable {
         IsEnabled=false;
     }
     Task Start(){
-        if(GuestResources.GameRunning()){status.Text="На ПК запущена игра.";return Task.CompletedTask;}
         if(run!=null||dialog.SelectedIndex is not (0 or 1))return Task.CompletedTask;
         kind=dialog.SelectedIndex==0?"sound":"mouse";
         target=GuestWindowExplorer.Start(kind,recorder:true);

@@ -55,7 +55,7 @@ internal sealed partial class LocalWindow {
     }
     async Task<ProcessReport> InspectStudio(string lease,string dialog,CancellationToken ct){
         bool application=dialog=="application";
-        bool Allowed()=>RemoteReady&&!localBusy&&!GuestResources.GameRunning()&&
+        bool Allowed()=>RemoteReady&&!localBusy&&
             !remoteJobPending&&!guest.HasGuestSession&&!guest.ActionRunning&&active==null&&serviceJob==null&&!exiting&&!ct.IsCancellationRequested;
         ProcessReport Status(string code)=>new(lease,[],Result:code);
         if(!Allowed()||!application&&GuestScenarioCatalog.Find(dialog)==null)return Status("studio-busy");
@@ -140,7 +140,7 @@ internal sealed partial class LocalWindow {
         LaunchRequestedApplication(data);
         if(exiting)return;
         if(data?.Job==null&&active==null&&serviceJob==null&&!guest.ActionRunning&&!localBusy&&!testing&&work==null&&(Unlocked||rgbRecovery.Persistent)&&rgbRecovery.Armed){
-            var epoch=lockEpoch;var before=rgbRecovery.Report;await rgbRecovery.Tick(()=>(rgbRecovery.Persistent||Unlocked&&epoch==lockEpoch)&&!exiting&&active==null&&serviceJob==null&&!guest.ActionRunning&&DesktopShell.ReadyWithoutGame()&&Automation.Program.DesktopReady(),lifetime.Token);
+            var epoch=lockEpoch;var before=rgbRecovery.Report;await rgbRecovery.Tick(()=>(rgbRecovery.Persistent||Unlocked&&epoch==lockEpoch)&&!exiting&&active==null&&serviceJob==null&&!guest.ActionRunning&&DesktopShell.CommandReady()&&Automation.Program.DesktopReady(),lifetime.Token);
             var after=rgbRecovery.Report;if(after!=before){rgbRecoveryLabel.Text=after==null?"Автовосстановление выключено":"Watchdog: "+after.Controller+" · "+after.State+" · попытки "+after.Attempts+"/2";rgbWatch=null;}
         }
         if(exiting)return;

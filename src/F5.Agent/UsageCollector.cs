@@ -70,7 +70,7 @@ sealed class UsageCollector {
             var frame=frames.Poll(frameKey.Pid>0?foreground:null,frameKey);
             return new(run,currentSequence,selected.ToArray(),idle?null:foreground,idle,measurements,map,match,frame,
                 MaintenanceIdle:false,
-                GameRecoveryAvailable:!gameObserved&&F5.AgentInternal.Automation.Program.DesktopReady());
+                GameRecoveryAvailable:F5.AgentInternal.Automation.Program.DesktopReady(),GameObserved:gameObserved);
         }catch{
             // Never bridge an unknown observation interval using cached counters.
             previous.Clear();

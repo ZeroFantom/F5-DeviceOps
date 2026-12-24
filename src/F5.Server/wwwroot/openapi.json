@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.40",
-    "description": "REST API 1.1.40: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.41",
+    "description": "REST API 1.1.41: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/v1/admin/game-trust/{id}": {
@@ -764,6 +764,13 @@
                   "additionalProperties": false
                 },
                 "allOf": [
+                  {
+                    "if": {"properties": {"kind": {"enum": ["app-open-vodka", "app-open-gta6", "app-open-gta6-plus"]}}},
+                    "then": {
+                      "description": "На одном ПК с актуальными Agent и Service администратор может открыть VODKA, запустить обычную GTA 6 (app-open-gta6) или расширенную версию (app-open-gta6-plus). Пути, ссылки и аргументы запуска не передаются.",
+                      "properties": {"agentIds": {"minItems": 1, "maxItems": 1}, "color": {"type": "null"}}
+                    }
+                  },
                   {
                     "if": {"properties": {"kind": {"enum": ["rgb-keyboard", "rgb-keyboard-persist", "rgb-keyboard-restore"]}}},
                     "then": {
@@ -10990,7 +10997,7 @@
     "/api/v1/agent/{id}/game-rooms/join": {
       "post": {
         "summary": "Подключиться к LAN-комнате",
-        "description": "Возвращает параметры подключения и receipt; закрытая комната требует пароль. Не запускает игру на сервере. Требуется активный профиль гостя на станции.",
+        "description": "Возвращает параметры подключения и receipt. Для закрытых комнат, включая GTA 6 Vice Link, нужен пароль. Требуется активный профиль гостя на станции.",
         "security": [
           {
             "bearerAuth": []
@@ -11100,7 +11107,7 @@
     "/api/v1/agent/{id}/game-rooms/open": {
       "post": {
         "summary": "Открыть LAN-комнату",
-        "description": "Только разрешённая игра/порт, активный ПК и совпадение наблюдаемого локального IPv4; пароль не возвращается в списке. При verifyServer требуется активное задание CS2 с подтверждённой попыткой запуска. Сервер проверяет A2S_INFO на адресе хоста; 425 при отсутствии подходящего ответа. Ручная публикация сохранена. Требуется активный профиль гостя на станции.",
+        "description": "Требуются активный профиль гостя, допустимый порт и совпадение локального IPv4 с адресом подключения. Для gta6 нужен порт 27460, пустой пресет и пароль Vice Link длиной 12–32 символа ASCII. Список комнат не содержит паролей. При verifyServer требуется активное задание CS2 с подтверждённой попыткой запуска. Сервер проверяет A2S_INFO на адресе хоста и возвращает 425 при отсутствии подходящего ответа.",
         "security": [
           {
             "bearerAuth": []
@@ -11444,7 +11451,7 @@
     "/api/v1/agent/{id}/game-rooms/invitations": {
       "get": {
         "summary": "Входящие LAN-приглашения",
-        "description": "Действующие приглашения своей станции. Требуется активный профиль гостя на станции.",
+        "description": "Действующие приглашения своей станции. Требуется активный профиль гостя на станции. У личного приглашения GTA 6 с быстрым входом есть признак viceLinkFriend. Пароль не передаётся.",
         "security": [
           {
             "bearerAuth": []
@@ -11489,7 +11496,7 @@
     "/api/v1/agent/{id}/game-rooms/invitations/{inviteId}": {
       "post": {
         "summary": "Ответить на приглашение",
-        "description": "Принятие возвращает параметры подключения, отказ — 204; закрытая комната требует отдельного входа с паролем. Требуется активный профиль гостя на станции.",
+        "description": "Принятие возвращает параметры подключения. Только для адресата личного приглашения Vice Link сервер повторно проверяет дружбу и оба гостевых сеанса, затем однократно возвращает пароль. Обычные закрытые комнаты требуют отдельного входа с паролем. Отказ возвращает 204.",
         "security": [
           {
             "bearerAuth": []
@@ -11548,7 +11555,40 @@
         },
         "responses": {
           "200": {
-            "description": "Успешный ответ; структура зависит от указанного контракта."
+            "description": "Данные подключения после явного согласия.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "game",
+                    "address",
+                    "port",
+                    "receipt"
+                  ],
+                  "properties": {
+                    "game": {
+                      "type": "string"
+                    },
+                    "address": {
+                      "type": "string"
+                    },
+                    "port": {
+                      "type": "integer"
+                    },
+                    "receipt": {
+                      "type": "string"
+                    },
+                    "viceLinkPassword": {
+                      "type": "string",
+                      "minLength": 12,
+                      "maxLength": 32,
+                      "description": "Только при принятии личного приглашения Vice Link."
+                    }
+                  }
+                }
+              }
+            }
           },
           "204": {
             "description": "Операция принята или завершена без тела ответа согласно описанию."
@@ -16293,7 +16333,7 @@
     "/api/v1/agent/{id}/game-rooms/lobby": {
       "get": {
         "summary": "Актуальный гостевой каталог",
-        "description": "Единый снимок комнат, входящих приглашений и доступных ПК своего клуба без IP и токенов. Требуется активный профиль гостя на станции.",
+        "description": "Единый снимок комнат, входящих приглашений и доступных ПК своего клуба без IP и токенов. Требуется активный профиль гостя на станции. У личного приглашения GTA 6 с быстрым входом есть признак viceLinkFriend. Пароль не передаётся.",
         "security": [
           {
             "bearerAuth": []
@@ -16543,7 +16583,7 @@
     "/api/v1/agent/{id}/game-rooms/invite-friend": {
       "post": {
         "summary": "Пригласить друга на текущем ПК",
-        "description": "Требуется активный гостевой профиль; данные привязаны к идентификатору профиля.",
+        "description": "Только для друзей с активными профилями в одном клубе. Хост GTA 6 может передать пароль своей комнаты на две минуты. Сервер проверяет пароль и возвращает его только адресату после явного принятия приглашения.",
         "security": [
           {
             "bearerAuth": []
@@ -16580,7 +16620,17 @@
                     "type": "string"
                   },
                   "confirmed": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "viceLinkPassword": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 12,
+                    "maxLength": 32,
+                    "writeOnly": true
                   }
                 },
                 "required": [
@@ -18291,6 +18341,570 @@
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/gta6": {
+      "get": {
+        "summary": "Проверить настройки GTA 6 владельца клуба",
+        "description": "Только личный сеанс владельца. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Действующие настройки GTA 6.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "baseSha256",
+                    "viceLink"
+                  ],
+                  "properties": {
+                    "baseSha256": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^[0-9A-F]{64}$"
+                    },
+                    "viceLink": {
+                      "type": "boolean",
+                      "default": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          },
+          "503": {
+            "description": "Хранилище недоступно или сохранённый архив повреждён."
+          }
+        }
+      },
+      "post": {
+        "summary": "Загрузить начальное сохранение GTA 6",
+        "description": "Только личный сеанс владельца. Нужен архив ZIP с одним слотом SARC0011~f3ad39e1a05a846c и известным Content-Length до 8 МиБ. Прогресс гостей хранится отдельно.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/zip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Начальное сохранение обновлено.",
+            "headers": {
+              "ETag": {
+                "description": "SHA-256 нового архива в двойных кавычках.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "411": {
+            "description": "Требуется Content-Length."
+          },
+          "413": {
+            "description": "Архив превышает 8 МиБ."
+          },
+          "415": {
+            "description": "Требуется application/zip."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          },
+          "503": {
+            "description": "Хранилище недоступно или сохранённый архив повреждён."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/gta6/lan": {
+      "post": {
+        "summary": "Разрешить или запретить комнаты Vice Link",
+        "description": "Только личный сеанс владельца. По умолчанию выключено. При отключении сервер снимает с публикации комнаты GTA 6.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled",
+                  "confirmed"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Настройка сохранена."
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          },
+          "503": {
+            "description": "Хранилище недоступно или сохранённый архив повреждён."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/gta6-settings": {
+      "get": {
+        "summary": "Проверить настройки GTA 6 на станции",
+        "description": "Нужен токен станции. Вход в профиль гостя не требуется. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Действующие настройки GTA 6.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "baseSha256",
+                    "viceLink"
+                  ],
+                  "properties": {
+                    "baseSha256": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^[0-9A-F]{64}$"
+                    },
+                    "viceLink": {
+                      "type": "boolean",
+                      "default": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          },
+          "503": {
+            "description": "Хранилище недоступно или сохранённый архив повреждён."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/gta6-base": {
+      "get": {
+        "summary": "Получить начальное сохранение GTA 6",
+        "description": "Для зарегистрированной станции. При установке сервер создаёт gta6-base.zip из встроенного архива. Замена владельца сохраняется при перезапуске и обновлениях. Вход в профиль гостя не требуется.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Архив сохранений GTA 6.",
+            "headers": {
+              "ETag": {
+                "description": "SHA-256 архива в двойных кавычках.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "404": {
+            "description": "Объект не найден в допустимой области."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          },
+          "503": {
+            "description": "Хранилище недоступно или сохранённый архив повреждён."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/gaming-profile/gta6/status": {
+      "get": {
+        "summary": "Проверить сохранение GTA 6 текущего гостя",
+        "description": "Только для действующего сеанса гостя на этой станции. В ответе есть время записи, размер архива и число слотов. Если сохранения нет, saved равно false, updatedAt равно null, bytes и slots равны нулю.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние личного сохранения GTA 6.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "saved": {
+                      "type": "boolean"
+                    },
+                    "updatedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 0,
+                      "maximum": 33554432
+                    },
+                    "slots": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "saved",
+                    "updatedAt",
+                    "bytes",
+                    "slots"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          },
+          "503": {
+            "description": "Хранилище недоступно или сохранённый архив повреждён."
+          }
+        }
+      }
+    },
+    "/api/v1/agent/{id}/gaming-profile/gta6": {
+      "get": {
+        "summary": "Получить прогресс GTA 6 текущего гостя",
+        "description": "Требуются разрешённая станция и действующий сеанс гостя на ней. Сервер определяет клуб по станции, а владельца по сеансу.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Архив сохранений GTA 6.",
+            "headers": {
+              "ETag": {
+                "description": "SHA-256 архива в двойных кавычках.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "404": {
+            "description": "Объект не найден в допустимой области."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          },
+          "503": {
+            "description": "Хранилище недоступно или сохранённый архив повреждён."
+          }
+        }
+      },
+      "put": {
+        "summary": "Сохранить прогресс GTA 6 текущего гостя",
+        "description": "Только с подтверждением гостя после игры. Нужен Content-Length до 32 МиБ. Для первого сохранения передайте If-None-Match со значением *, для замены передайте If-Match с ETag загруженного прогресса.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          },
+          {
+            "name": "X-F5-Confirmed",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "true"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "const": "*"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"[0-9A-F]{64}\"$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/zip": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Прогресс сохранён.",
+            "headers": {
+              "ETag": {
+                "description": "SHA-256 нового архива в двойных кавычках.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "411": {
+            "description": "Требуется Content-Length."
+          },
+          "412": {
+            "description": "Текущая версия не совпадает. Перезапись отклонена."
+          },
+          "413": {
+            "description": "Архив превышает 32 МиБ."
+          },
+          "415": {
+            "description": "Требуется application/zip."
+          },
+          "428": {
+            "description": "Укажите только одно допустимое условие записи."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          },
+          "503": {
+            "description": "Хранилище недоступно или сохранённый архив повреждён."
           }
         }
       }
@@ -22346,7 +22960,7 @@
     "/api/v1/admin/agents/{id}/game-maintenance": {
       "get": {
         "summary": "Предварительная готовность к обслуживанию игр",
-        "description": "Read-only. Отсутствие известной игры не доказывает свободную станцию.",
+        "description": "Сведения об игре носят справочный характер. Запущенная игра не блокирует ручную команду при доступном рабочем столе.",
         "security": [
           {
             "bearerAuth": []
@@ -31387,7 +32001,12 @@
           },
           "gameRecoveryAvailable": {
             "type": ["boolean", "null"],
-            "description": "Для ручной проверки игры агент подтвердил доступность рабочего стола и отсутствие обнаруженной игры. Старые агенты используют maintenanceIdle."
+            "description": "Доступность рабочего стола для ручной команды. Значение false запрещает обслуживание даже при наличии окна обслуживания. Старые агенты используют maintenanceIdle."
+          },
+          "gameObserved": {
+            "type": "boolean",
+            "default": false,
+            "description": "Агент обнаружил игру. Сервер откладывает только обновления, для которых администратор явно выбрал ожидание завершения игры."
           },
           "maintenanceIdle": {
             "type": "boolean",

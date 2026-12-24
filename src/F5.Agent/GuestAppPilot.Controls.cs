@@ -131,7 +131,7 @@ internal static partial class GuestAppPilot
     static bool Guard(Process target,string kind,IntPtr hwnd,Func<bool> allowed,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return allowed()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning()&&!target.HasExited&&
+        return allowed()&&GuestUiAutomation.GuestDesktop()&&!target.HasExited&&
             Active(kind,out var pid)==hwnd&&pid==target.Id;
     }
 

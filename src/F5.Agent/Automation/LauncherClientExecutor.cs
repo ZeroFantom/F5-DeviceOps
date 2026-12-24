@@ -10,7 +10,7 @@ internal static partial class Program {
     // All operations are inside the existing isolated installer worker and its external watchdog.
     // Unknown outcome leaves the claim intact. A detached vendor process is not presumed finished.
     static void CheckLauncherDesktop(){
-        if(!DesktopReady()||GuestResources.GameRunning())throw new InvalidOperationException("Сеанс изменился или обнаружена игра.");
+        if(!DesktopReady())throw new InvalidOperationException("Рабочий стол Windows стал недоступен.");
     }
     static void VerifyLauncherFile(string path,string[] publishers,string? sha,Action pulse){
         LauncherWorkflow.RequireOrdinaryFile(path);

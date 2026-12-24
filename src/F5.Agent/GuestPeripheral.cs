@@ -25,7 +25,7 @@ internal static class GuestPeripheral {
         return string.Join("; ",watch.Processes.Select(p=>p.Key+": "+(p.State=="observed"?"запущен":p.State=="not-observed"?"не обнаружен":"неизвестно")));
     }
     internal static async Task<GuestActionResult> Run(GuestAction action,Func<bool> allowed,CancellationToken ct){
-        bool Guard()=>!ct.IsCancellationRequested&&allowed()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();
+        bool Guard()=>!ct.IsCancellationRequested&&allowed()&&GuestUiAutomation.GuestDesktop();
         try{
             if(!Guard()||!GuestPlanner.IsPeripheral(action.Name))return new(false,GuestMcp.Denied);
             if(action.Name is GuestPlanner.PointerCheck or GuestPlanner.PointerSet)return Pointer(action,Guard,ReadSpeed,WriteSpeed);

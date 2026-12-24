@@ -13,9 +13,11 @@ internal static class SteamUpdatePilot {
     internal static SteamGameVerification.Outcome TryInvoke(string kind,CancellationToken ct,Func<bool> allowed){
         if(!Supports(kind))return new(false,"Игра не поддерживается.");
         using var identity=WindowsIdentity.GetCurrent();
-        if(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!Automation.Program.DesktopReady()||GuestResources.GameRunning())
-            return new(false,"Требуется обычный разблокированный сеанс без запущенных игр.");
+        if(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!Automation.Program.DesktopReady())
+            return new(false,"Требуется обычный разблокированный локальный сеанс.");
         using var self=Process.GetCurrentProcess();var session=self.SessionId;
+        bool InUse()=>SteamGameVerification.InUse("game-recovery-"+kind,session);
+        if(InUse())return new(false,"Выбранная игра запущена. Закройте её перед обновлением.");
         var candidates=new Dictionary<int,DateTime>();
         foreach(var name in new[]{"steam","steamwebhelper"}){
             var processes=Process.GetProcessesByName(name);
@@ -33,7 +35,7 @@ internal static class SteamUpdatePilot {
         if(buttons.Length!=1)return new(false,"Не найдена единственная кнопка обновления этой игры.");
         using var target=Process.GetProcessById(pid);
         bool Ready()=>!ct.IsCancellationRequested&&!target.HasExited&&target.SessionId==session&&target.StartTime.ToUniversalTime()==candidates[pid]&&
-            Automation.Program.DesktopReady()&&!GuestResources.GameRunning()&&!window.IsOffscreen&&Title(kind,window.Name)&&
+            Automation.Program.DesktopReady()&&!InUse()&&!window.IsOffscreen&&Title(kind,window.Name)&&
             buttons[0].Properties.ProcessId.ValueOrDefault==pid&&buttons[0].IsEnabled&&!buttons[0].IsOffscreen&&Button(buttons[0].Name);
         if(!Ready())return new(false,"Состояние окна изменилось; вызов не выполнен.");
         var invoke=buttons[0].Patterns.Invoke.Pattern;

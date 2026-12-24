@@ -19,7 +19,7 @@ internal static class GuestUiAutomation {
         try{using var identity=WindowsIdentity.GetCurrent();return !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)&&Automation.Program.DesktopReady();}catch{return false;}
     }
     internal static Process Start(){
-        if(!GuestDesktop()||GuestResources.GameRunning())throw new InvalidOperationException("Гостевой рабочий стол недоступен.");
+        if(!GuestDesktop())throw new InvalidOperationException("Гостевой рабочий стол недоступен.");
         var info=new ProcessStartInfo(HostPath){UseShellExecute=false,WorkingDirectory=Environment.SystemDirectory};
         info.ArgumentList.Add("shell32.dll,Control_RunDLL");info.ArgumentList.Add(Path.Combine(Environment.SystemDirectory,"mmsys.cpl"));
         return Process.Start(info)??throw new IOException("Окно звука не запущено.");
@@ -47,11 +47,11 @@ internal static class GuestUiAutomation {
                 var items=tabs[0].FindAllChildren(cf=>cf.ByControlType(ControlType.TabItem)).Where(x=>x.Properties.ProcessId.ValueOrDefault==process.Id&&names.Contains(x.Name,StringComparer.OrdinalIgnoreCase)&&x.IsEnabled&&!x.IsOffscreen&&x.Patterns.SelectionItem.IsSupported).ToArray();
                 if(items.Length!=1){Thread.Sleep(100);continue;}
                 // Recheck the exact foreground HWND and current policy immediately before the single selection.
-                if(!allowed()||!GuestDesktop()||GuestResources.GameRunning()||!Trusted(process)||GetForegroundWindow()!=h)break;
+                if(!allowed()||!GuestDesktop()||!Trusted(process)||GetForegroundWindow()!=h)break;
                 ct.ThrowIfCancellationRequested();
                 var selection=items[0].Patterns.SelectionItem.Pattern;
                 var selectedNow=selection.IsSelected.Value;
-                if(!allowed()||!GuestDesktop()||GuestResources.GameRunning()||!Trusted(process)||GetForegroundWindow()!=h)break;
+                if(!allowed()||!GuestDesktop()||!Trusted(process)||GetForegroundWindow()!=h)break;
                 ct.ThrowIfCancellationRequested();
                 if(!selectedNow)selection.Select();
                 if(GetForegroundWindow()==h&&selection.IsSelected.Value)return new(true,action==GuestPlanner.Recording?"Открыта вкладка записи. Здесь можно проверить микрофон. Настройки не изменены.":"Открыта вкладка воспроизведения. Здесь можно проверить устройство вывода. Настройки не изменены.");

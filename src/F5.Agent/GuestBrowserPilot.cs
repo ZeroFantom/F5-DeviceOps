@@ -63,7 +63,7 @@ internal static class GuestBrowserPilot {
             if(limit.IsCancellationRequested)return false;
             var check=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Dispatcher.UIThread.Post(()=>{try{check.TrySetResult(!limit.IsCancellationRequested&&allowed());}catch{check.TrySetResult(false);}});
-            try{return check.Task.WaitAsync(TimeSpan.FromSeconds(1),limit.Token).GetAwaiter().GetResult()&&GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning();}catch{return false;}
+            try{return check.Task.WaitAsync(TimeSpan.FromSeconds(1),limit.Token).GetAwaiter().GetResult()&&GuestUiAutomation.GuestDesktop();}catch{return false;}
         }
         try{
             var result=await Task.Run(()=>RunPlan(kind,value,Guard,limit.Token),limit.Token);

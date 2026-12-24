@@ -4,7 +4,7 @@ using F5.Shared;
 namespace F5.AgentInternal;
 internal static class ModelCacheReceiver {
     internal static readonly HttpClient Http=new(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,AutomaticDecompression=DecompressionMethods.None}){Timeout=Timeout.InfiniteTimeSpan};
-    // Only the existing model-file transfer uses a direct, server-scoped connection.
+    // Model files and game saves use a direct, server-scoped connection.
     // Station commands, heartbeats and signals still go through the local service IPC.
     internal static HttpClient? PinnedClient(Uri origin,string? pin){
         if(pin==null)return null;

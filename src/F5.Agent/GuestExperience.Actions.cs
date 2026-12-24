@@ -18,12 +18,12 @@ internal sealed partial class GuestExperience {
     // Разрешения, подтверждение, исполнение действий и отзыв согласия.
     GuestCapabilityInventory.Availability CurrentAvailability()=>new(
         GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct(),
-        profile.Gaming,networkTools,CanPlan(),displayChanges,peripheralChanges,GuestBrowserPilot.Ready,!mcp.RegionBlocks("zapret_start"));
-    bool CanPlan()=>uiAutomation&&!profile.Gaming&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&GuestUiAutomation.GuestDesktop();
+        networkTools,CanPlan(),displayChanges,peripheralChanges,GuestBrowserPilot.Ready,!mcp.RegionBlocks("zapret_start"));
+    bool CanPlan()=>uiAutomation&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&GuestUiAutomation.GuestDesktop();
     bool CanExecute(GuestAction a)=>AssistantNavigation.IsWorker(a.Name)
         ? a.RemoteId==null&&NavigationAvailable&&AssistantActive&&(a.Name!=AssistantNavigation.Web||GuestBrowserPilot.Ready)
         : AdminChatOpen ? a.RemoteId==null&&a.Name==GuestWindowExplorer.ActionName&&NavigationAvailable&&AssistantActive
-        : GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||(networkTools&&!profile.Gaming))&&(!GuestBrowserCommands.Pilot(a.Name)||CanPlan()&&GuestBrowserPilot.Ready)&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(a.Name)||peripheralChanges)&&(a.Name!=GuestWindowExplorer.ActionName&&!GuestScenarioClient.IsPlayback(a.Name)||windowExploration&&CanPlan());
+        : GuestSignedIn&&enabled&&expanded&&!manualPaused&&!stopping&&AssistantActive&&DateTimeOffset.UtcNow-policyAt<TimeSpan.FromSeconds(30)&&canAct()&&(!GuestMcp.Network(a.Name)||networkTools)&&(!GuestBrowserCommands.Pilot(a.Name)||CanPlan()&&GuestBrowserPilot.Ready)&&(!GuestPlanner.IsPlanned(a.Name)||CanPlan())&&(a.Name!=GuestPlanner.DisplayPreview||displayChanges)&&(!GuestPlanner.IsPeripheral(a.Name)||peripheralChanges)&&(a.Name!=GuestWindowExplorer.ActionName&&!GuestScenarioClient.IsPlayback(a.Name)||windowExploration&&CanPlan());
     void Offer(GuestAction action){
         if(mcp.RegionBlocks(action.Name)){
             if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.RegionDenied;
@@ -31,7 +31,7 @@ internal sealed partial class GuestExperience {
         }
         pendingAction=action;pendingUntil=DateTimeOffset.UtcNow.AddSeconds(45);if(history!=null)history.Text+="\n\nF5 · AI: "+action.Label+"? "+(action.Name==GuestFaceitRepair.ActionName?"Сохраните прогресс и закройте игры и документы: Windows начнёт обычную перезагрузку. ":GuestMcp.Network(action.Name)?"Сетевое соединение может временно прерваться. ":"")+"Пожалуйста, подтвердите действие.";UpdateButtons();}
     bool UiHandoffAllowed(int pid)=>pid>0&&uiTargetPid==pid&&ChatAvailable&&(!AdminChatOpen||AssistantHandoff&&!HasGuestSession)&&
-        uiAutomation&&(!explorationRunning||windowExploration)&&expanded&&!manualPaused&&!profile.Gaming&&
+        uiAutomation&&(!explorationRunning||windowExploration)&&expanded&&!manualPaused&&
         (AssistantActive||GuestUiAutomation.ForegroundPid()==pid||explorationRunning&&GuestAppPilot.ForegroundMatches(pid));
     bool CheckUiOnDispatcher(int pid,CancellationToken ct){
         var check=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

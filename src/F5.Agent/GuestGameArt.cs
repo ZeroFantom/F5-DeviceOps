@@ -10,11 +10,12 @@ internal sealed class GuestGameArt : Control {
     static readonly Lazy<DrawingGroup> rooftops=new(()=>Paint(a=>a.Rooftops()));
     static readonly Lazy<DrawingGroup> valley=new(()=>Paint(a=>a.Valley()));
     static readonly Lazy<DrawingGroup> citadel=new(()=>Paint(a=>a.Citadel()));
+    static readonly Lazy<DrawingGroup> bay=new(()=>Paint(a=>a.Bay()));
     readonly DrawingGroup scene;
 
     internal GuestGameArt(string id){
         IsHitTestVisible=false;
-        scene=id switch{"cs2"=>rooftops.Value,"minecraft"=>valley.Value,"dota2"=>citadel.Value,_=>new DrawingGroup()};
+        scene=id switch{"cs2"=>rooftops.Value,"minecraft"=>valley.Value,"dota2"=>citadel.Value,"gta6"=>bay.Value,_=>new DrawingGroup()};
     }
 
     static DrawingGroup Paint(Action<Landscape> draw){
@@ -93,6 +94,38 @@ internal sealed class GuestGameArt : Control {
             using var fit=c.PushTransform(new Matrix(size,0,0,Math.Abs(size),x,y));
             Path("28152C","M0 0Q-1 48 25 115H35Q6 60 3 0Z");
             Path("28152C","M0 0Q-42 -24 -65 8L-48 1 -48 4 -39 0 -41 4 -30 0 -31 3 -18 0Z M1 0Q-37 -2 -39 37L-30 25 -31 31 -21 18 -23 24 -14 12 -15 17Z M0 1Q-15 -28 -38 -24L-25 -18 -29 -16 -18 -14 -21 -12 -10 -8 -14 -7Z M0 0Q8 -39 38 -34L23 -26 28 -26 17 -18 22 -18 14 -14 17 -11Z M0 0Q40 -30 62 5L47 -4 49 1 36 -4 39 1 23 -4 23 -1Z M0 0Q43 -6 39 41L31 28 30 33 23 19 23 24 12 10 14 16Z M0 0Q-22 8 -8 39L-7 24 -5 28 -2 14 -1 18 5 0Z");
+        }
+
+        public void Bay(){
+            Fade(0,116,"382D83","FF6B98");
+            Fade(45,74,"00FF6594","FFFFAD6B");
+            Disc("45FC7699",197,70,68);
+            Disc("F5FFD79E",197,70,46);
+            Disc("FFF4C0",197,70,40);
+            Path("E8FC88A0","M136 66H265L263 68H147Z M133 75H241V78H139Z M152 86H243V90H153Z");
+            Path("90FFC6BF","M6 38L59 32 78 35 89 34 134 39Z M237 30L285 24 303 26 321 22 360 28Z");
+            // Sunset across the residential towers and the causeway.
+            Path("B0558D","M0 81H80V75H106V87H130V62H145V83H153V93H174V86H189V101H242V79H265V90H360V122H0Z");
+            Path("543474","M0 90H48V78H61V52H69V40H79V52H85V98H93V66H121V92H128V104H159V95H169V106H214V90H226V59H248V82H259V37H277V45H285V99H360V120H0Z");
+            Box("262450",100,66,21,49);
+            Box("262450",226,59,15,51);
+            Box("382563",259,37,8,66);
+            Box("EF76B1",266,39,2,64);
+            for(int y=0;y<7;y++){
+                Box("68E7DA",98,69+y*5,21,1.3);
+                Box("F69FB1",227,62+y*5,15,1);
+                Box("FCA09B",67,54+y*6,14,1.7);
+            }
+            Fade(108,72,"7965B4","173D6D");
+            Path("91FC94B5","M142 109H247L230 113H177L204 116H161L201 121H151L190 124H222L206 128H248L204 132H179L166 135H215L191 140H150L195 132H168L188 125H153L160 119H144L170 113Z");
+            Path("2F194D","M0 103H64V111H102Q190 94 310 105V109Q214 100 109 116H0Z M155 108H160V119H155Z M214 104H219V115H214Z");
+            for(int i=0;i<15;i++)Box("FDE392",123+i*11,103+Math.Pow((i-9)/4.3,2),2,1.6);
+            Path("302055","M0 93L52 114 118 130 102 132 124 142 154 147 133 156 185 180H0Z M360 97L302 114 247 131 293 130 258 145 226 153 247 160 209 180H360Z");
+            Path("181C39","M0 110L35 126 86 136 64 140 134 159 175 180H0Z M360 124L304 140 318 146 222 180H360Z");
+            Palm(76,45,-1.05);
+            Palm(31,83,-.65);
+            Palm(302,61,.89);
+            Fade(147,33,"00141A32","B011112D");
         }
 
         public void Valley(){

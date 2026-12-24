@@ -18,7 +18,7 @@ internal static class GuestDisplayPreview {
             using var self=Process.GetCurrentProcess();using var parent=Process.GetProcessById(pid);
             if(parent.Id==self.Id||parent.SessionId!=self.SessionId||!string.Equals(parent.MainModule?.FileName,Environment.ProcessPath,StringComparison.OrdinalIgnoreCase)||GuestUiAutomation.ForegroundPid()!=pid)return 2;
             using var mutex=new Mutex(true,@"Local\F5DeviceOpsGuestDisplayPreview",out bool acquired);if(!acquired)return 2;
-            bool Allowed()=>Alive(parent)&&GuestUiAutomation.GuestDesktop()&&GuestUiAutomation.ForegroundPid()==pid&&!GuestResources.GameRunning();
+            bool Allowed()=>Alive(parent)&&GuestUiAutomation.GuestDesktop()&&GuestUiAutomation.ForegroundPid()==pid;
             var pipe=Task.Run(()=>Console.ReadLine());
             bool confirmed=false;
             var result=global::DisplayInventory.Preview(mode.Width,mode.Height,mode.Hz,()=>Allowed()&&(!pipe.IsCompleted||confirmed),()=>{
@@ -35,7 +35,7 @@ internal static class GuestDisplayPreview {
         }catch{return 1;}
     }
     internal static async Task<GuestActionResult> Run(string? value,Func<bool> allowed,Func<CancellationToken,Task<bool>> confirm,CancellationToken ct){
-        if(Parse(value)==null||!allowed()||GuestResources.GameRunning())return new(false,GuestMcp.Denied);
+        if(Parse(value)==null||!allowed())return new(false,GuestMcp.Denied);
         var exe=Environment.ProcessPath;
         if(exe==null||!Path.GetFileName(exe).Equals("F5.Agent.exe",StringComparison.OrdinalIgnoreCase))return new(false,"Пробный режим доступен только в установленном агенте.");
         var start=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true};
@@ -46,7 +46,7 @@ internal static class GuestDisplayPreview {
             var first=await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20),ct);
             if(first=="preview"){
                 using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(TimeSpan.FromSeconds(13));
-                try{keep=await confirm(limit.Token)&&allowed()&&!ct.IsCancellationRequested&&!GuestResources.GameRunning();}catch(OperationCanceledException){}
+                try{keep=await confirm(limit.Token)&&allowed()&&!ct.IsCancellationRequested;}catch(OperationCanceledException){}
                 if(keep){await child.StandardInput.WriteLineAsync("keep");await child.StandardInput.FlushAsync();}
                 child.StandardInput.Close();
                 result=await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20));

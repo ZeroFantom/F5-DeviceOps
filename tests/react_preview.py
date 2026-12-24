@@ -1,5 +1,8 @@
 """React RC4: isolated API fixtures, strict CSP, navigation, NAS, mutations and SignalR."""
 import json
+from hashlib import sha256
+from io import BytesIO
+from zipfile import ZipFile
 import re
 from urllib.parse import urlparse, parse_qs
 import shutil
@@ -42,10 +45,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.40','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.41','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.40','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.41','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -71,6 +74,17 @@ with tempfile.TemporaryDirectory() as temp:
             state = {'active':False,'saved':False}
             trust_path='admin/game-trust/'+pcid
             game_trust_requests=[]
+            gta_changes=[]
+            # Synthetic v3 slot. The browser sends the ZIP itself, with no station paths or account data.
+            slot=BytesIO()
+            with ZipFile(slot,'w') as archive:
+                folder='SARC0011~f3ad39e1a05a846c/v3/'
+                archive.writestr(folder+'0',b'fixture')
+                archive.writestr(folder+'1',b'header')
+                fields=(b'SARC0011',b'SARC0011',b'Save Game Data',b'Save Game Header')
+                archive.writestr(folder+'manifest',b''.join(len(v).to_bytes(4,'little')+v for v in fields))
+            starter=slot.getvalue()
+            slot_sha=sha256(starter).hexdigest().upper()
             nas_requests = []
             fixtures = {
                 'admin/download-rules':{'revision':0,'useGitHub':True,'manual':[],'feeds':[
@@ -79,6 +93,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/download-alerts':[{'id':pcid,'name':'LAB-01','game':'Dota 2','reason':'Umbrella','extension':'.exe','at':now,'browserRename':True,'evidence':43,'count':1}],
                 'admin/device-care':[{'id':pcid,'name':'LAB-01','enabled':False,'samples':0,'controls':[],'alerts':[{'priority':'urgent','control':'test-F2','reason':'Проверьте F2','evidence':1741700000000}]}],
                 'admin/agents':[station],
+                'admin/gta6':dict(baseSha256=None,viceLink=False),
                 trust_path:dict(owner=True,observed='A'*64,approved=None,sourceId=None,configured=False,matched=False),
                 'admin/station-policies':[],
                 'admin/desktop/layouts':{'profiles':[{'sourceId':pcid,'sourceName':'LAB-01','capturedAt':now,'contentCount':0,'grid':{'width':1280,'height':720,'stepX':80,'stepY':80,'icons':[{'key':'Steam.lnk','x':0,'y':0},{'key':'Apex.lnk','x':80,'y':80}]}}],'tasks':[]},
@@ -99,7 +114,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/hardware/catalog':{'at':now,'stationCount':1,'freshHardwareStations':1,'freshPeripheralStations':0,'totalModels':1,'pageIndex':0,'pageSize':25,'rows':[{'category':'ram','model':'FIXTURE-RAM','manufacturer':'Fixture','capacityBytes':16000000000,'unit':'component','freshCount':2,'lastKnownCount':0,'stations':1,'distribution':[{'id':pcid,'name':'LAB-01','quantity':2,'fresh':True,'at':now}]}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
                 'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
-                'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'sessionState':'unknown','reviewPending':True},
+                'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'reason':'review','sessionState':'unknown','reviewPending':True},
                 'admin/agents/'+pcid+'/game-recovery-jobs':[{'id':'a'*32,'kind':'game-recovery-pubg','created':now,'state':'completed','result':'FlaUI: наблюдение индикатора проверки Steam — 42%. Это снимок, не подтверждение завершения.','gameDeliveredAt':now}],
                 'admin/agents/'+pcid+'/software':{'sample':{'at':now,'components':[{'key':'ghub','state':'installed','version':'2026.1.1','evidence':'Реестр Windows'}],'launchers':[{'key':'steam','state':'installed','version':'1234567890','installDrive':'D:','installPath':r'D:\Steam\steam.exe'}],'additionalLaunchers':[{'key':'ea-app','state':'installed','version':'1.2.3'},{'key':'ubisoft','state':'unknown'},{'key':'gog','state':'not-detected'}],'antiCheats':[{'key':'vanguard-service','state':'registered'},{'key':'vanguard-driver','state':'unknown'},{'key':'eac-legacy','state':'not-detected'},{'key':'eac-eos','state':'not-detected'},{'key':'battleye-service','state':'not-detected'},{'key':'battleye-driver','state':'not-detected'},{'key':'ea-javelin-service','state':'not-detected'}],'games':[{'name':'Counter-Strike 2','launcher':'Steam','drive':'D:','productId':'730','buildVersion':'123456'},{'name':'Fortnite','launcher':'Epic Games','drive':'C:'}],'notes':['Тестовое наблюдение']},'assessments':[{'key':'ghub','state':'update','label':'Требуется обновление','available':'2026.2.1','source':'catalog','stale':False}],'repairGuides':[{'key':'steam','name':'Steam','steps':'Проверка файлов в Steam','sourceUrl':'https://help.steampowered.com/ru/faqs/view/0C48-FCBD-DA71-93EB'}],'repairPreconditions':'Свободная станция','repairCompletion':'Проверить итог в лаунчере','gameDiagnostics':[{'key':'fortnite','name':'Fortnite','state':'manifest','label':'Обнаружен локальный манифест','evidence':['Epic Games'],'next':'Проверить файлы штатно.'}]},
                 'admin/guest-support/'+pcid:{'enabled':False,'desktopWidget':True,'networkTools':False,'uiAutomation':False,'displayChanges':False,'peripheralChanges':False,'windowExploration':False},
@@ -433,6 +448,19 @@ with tempfile.TemporaryDirectory() as temp:
                     assert payload['folders']==[{'key':'Наборы','x':479,'y':146},{'key':'Папка','x':831,'y':399}]
                     assert payload['icons'][2]['target']=='steam://rungameid/730'
                     return route.fulfill(json={})
+                if path in ('admin/gta6','admin/gta6/lan') and method=='POST':
+                    assert fixtures[trust_path]['owner']
+                    options=fixtures['admin/gta6']
+                    if path=='admin/gta6':
+                        assert route.request.headers['content-type']=='application/zip'
+                        assert route.request.post_data_buffer==starter
+                        options['baseSha256']=slot_sha
+                    else:
+                        enabled=not options['viceLink']
+                        assert route.request.post_data_json=={'enabled':enabled,'confirmed':True}
+                        options['viceLink']=enabled
+                    gta_changes.append(path)
+                    return route.fulfill(status=204)
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
                     if 'waitForDesktop' in payload:
@@ -461,7 +489,7 @@ with tempfile.TemporaryDirectory() as temp:
                         fixtures['admin/agents'][0]['jobs']=[dict(id=job,kind=payload['kind'],state='completed',
                             created=now,result='Тестовый результат проверки Redragon 2.0')]
                         return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':job}])
-                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-open-vodka','app-open-gta6','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','rgb-openrgb-dram','rgb-openrgb-both','update-rgb-sdk','update-software-scan','update-nvidia-driver','update-nvidia-app','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
+                    assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-open-vodka','app-open-gta6','app-open-gta6-plus','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','rgb-openrgb-dram','rgb-openrgb-both','update-rgb-sdk','update-software-scan','update-nvidia-driver','update-nvidia-app','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
                     if payload['kind']=='update-nvidia-driver':
                         assert payload['confirmInstallation'] is True and payload['confirmNvidiaBundle'] is True
                     else:
@@ -471,7 +499,7 @@ with tempfile.TemporaryDirectory() as temp:
                         assert payload['confirmInstallation'] is True and type(payload['confirmNvidiaAppTerms']) is bool
                     else:
                         assert 'confirmNvidiaAppTerms' not in payload
-                    if payload['kind'] in ('app-open-vodka','app-open-gta6'):
+                    if payload['kind'] in ('app-open-vodka','app-open-gta6','app-open-gta6-plus'):
                         assert set(payload)=={'agentIds','kind','confirmInstallation'} and payload['confirmInstallation'] is False
                     if payload['kind'] in ('rgb-pc','rgb-msi-board','rgb-openrgb-pc','rgb-openrgb-dram','rgb-openrgb-both'):
                         assert payload['color']=='#38d6ff'
@@ -489,6 +517,9 @@ with tempfile.TemporaryDirectory() as temp:
                     if len(commands)>1:
                         station['jobs']=[dict(id=job,kind=payload['kind'],state='completed',created=now)]
                         if payload['kind']=='app-discord': fixtures['admin/agents'][0]['jobs']=station['jobs']
+                    if payload['kind']=='app-open-gta6-plus':
+                        job='5'*32
+                        station['jobs']=[dict(id=job,kind=payload['kind'],state='queued',created=now)]
                     if payload['kind']=='app-open-gta6' and state.pop('refuse_gta',False):
                         job='6'*32
                         station['jobs']=[dict(id=job,kind='app-open-gta6',state='declined',created=now,result='Отказ запуска · нет доверия к сборке.'),
@@ -1203,7 +1234,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.40'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.41'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1417,20 +1448,29 @@ with tempfile.TemporaryDirectory() as temp:
                 page.get_by_role('option',name=label,exact=True).click()
                 expect(page.locator('.command-selection strong')).to_have_text('Открыть · '+label)
                 expect(first_pc).to_be_disabled()
+            mode=page.get_by_role('combobox',name='Режим запуска GTA 6',exact=True)
+            expect(mode).to_have_text('Запустить GTA 6')
             local_pc={**station,'desktopAppsReady':True,'appsStatus':'ready'}
-            for blocked in (
-                {**local_pc,'serviceVersion':'1.1.33'},
-                {**local_pc,'snapshot':{**station['snapshot'],'agentVersion':'1.1.33'}},
-                {**local_pc,'appsStatus':'shell','launcherOpenReady':True},
-                {**local_pc,'snapshot':{**station['snapshot'],'elevated':True}},
-                shell_pc
-            ):
-                fixtures['admin/agents']=[local_pc]
-                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-                expect(first_pc).to_be_enabled()
-                fixtures['admin/agents']=[blocked]
-                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-                expect(first_pc).to_be_disabled()
+            for extended in (False,True):
+                if extended:
+                    mode.click()
+                    page.get_by_role('option',name='Расширенный запуск',exact=True).click()
+                    expect(page.locator('.command-selection strong')).to_have_text('Расширенный запуск · GTA 6 через VODKA')
+                    expect(page.get_by_role('combobox',name='Лаунчер',exact=True)).to_have_text('GTA 6 через VODKA')
+                    expect(first_pc).to_be_disabled()
+                for blocked in (
+                    {**local_pc,'serviceVersion':'1.1.33'},
+                    {**local_pc,'snapshot':{**station['snapshot'],'agentVersion':'1.1.33'}},
+                    {**local_pc,'appsStatus':'shell','launcherOpenReady':True},
+                    {**local_pc,'snapshot':{**station['snapshot'],'elevated':True}},
+                    shell_pc
+                ):
+                    fixtures['admin/agents']=[local_pc]
+                    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                    expect(first_pc).to_be_enabled()
+                    fixtures['admin/agents']=[blocked]
+                    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                    expect(first_pc).to_be_disabled()
             assert not commands
             picker.get_by_role('searchbox',name='Поиск команды').fill('USB')
             picker.get_by_role('button',name='Переподключить USB',exact=True).click()
@@ -2068,6 +2108,8 @@ with tempfile.TemporaryDirectory() as temp:
             gta=page.get_by_role('region',name='Локальная игра GTA 6')
             play_gta=gta.get_by_role('button',name='Запустить GTA 6',exact=True)
             expect(play_gta).to_be_disabled()
+            plus_gta=gta.get_by_role('button',name='Расширенный запуск',exact=True)
+            expect(plus_gta).to_be_disabled()
             expect(gta).to_contain_text('Найдено несколько копий VODKA')
             trust=gta.get_by_role('region',name='Доверие клуба к GTA 6')
             make_reference=trust.get_by_role('button',name='Сделать эталоном клуба',exact=True)
@@ -2080,6 +2122,26 @@ with tempfile.TemporaryDirectory() as temp:
             expect(gta).to_contain_text('SHA-256')
             expect(make_reference).to_be_enabled()
             previous_commands=len(commands)
+            expect(plus_gta).to_be_enabled()
+            club_options=gta.get_by_role('region',name='Настройки GTA 6 для клуба')
+            for setting in ('Баланс','PS5 Pro','DLSS · Качество','Генерация 2×','120 FPS','«Конец пути» · 65 %'):
+                expect(club_options).to_contain_text(setting)
+            vice=club_options.get_by_role('switch',name='Комнаты Vice Link')
+            expect(vice).not_to_be_checked()
+            with page.expect_response(lambda r:r.url.endswith('/admin/gta6/lan') and r.request.method=='POST'):
+                review_action(vice.click,'Vice Link 0.25.1','SHA-256','UDP 27460','пароль')
+            expect(vice).to_be_checked()
+            expect(club_options).to_contain_text('Комнаты доступны в гостевом профиле.')
+            def upload_starter():
+                with page.expect_file_chooser() as picker:
+                    club_options.get_by_role('button',name='Свой ZIP',exact=True).click()
+                picker.value.set_files({'name':'starter.zip','mimeType':'application/zip','buffer':starter})
+            with page.expect_response(lambda r:r.url.endswith('/admin/gta6') and r.request.method=='POST'):
+                review_action(upload_starter,'Установить стартовый слот GTA 6','starter.zip','Личные сохранения гостей')
+            expect(club_options).to_contain_text('Стартовый слот установлен для обоих вариантов запуска.')
+            expect(club_options).to_contain_text('Слот SARC0011 · SHA-256 '+slot_sha[:12])
+            expect(club_options.get_by_role('button',name='Заменить ZIP',exact=True)).to_be_enabled()
+            assert gta_changes==['admin/gta6/lan','admin/gta6'] and len(commands)==previous_commands
             # The review must not authorize a changed build or launch software.
             page.evaluate('window.reviewAction=true')
             make_reference.click()
@@ -2118,6 +2180,8 @@ with tempfile.TemporaryDirectory() as temp:
             expect(make_reference).to_have_count(0)
             expect(revoke).to_have_count(0)
             expect(trust.locator('code')).to_have_count(0)
+            expect(club_options).to_have_count(0)
+            expect(plus_gta).to_be_enabled()
             expect(play_gta).to_be_enabled()
             assert len(game_trust_requests)==2 and len(commands)==previous_commands
             page.set_viewport_size({'width':1440,'height':850})
@@ -2153,6 +2217,10 @@ with tempfile.TemporaryDirectory() as temp:
             software_tabs.get_by_role('button',name='Игры',exact=True).click()
             expect(launch_card).to_contain_text('Подготовка шейдеров')
             expect(play_gta).to_be_disabled()
+            expect(plus_gta).to_be_disabled()
+            expect(vice).to_be_checked()
+            expect(vice).to_be_disabled()
+            expect(club_options.get_by_role('button',name='Заменить ZIP',exact=True)).to_be_disabled()
             # The previous digest can expire while the agent pauses inventory for warm-up.
             expect(trust).to_contain_text('Сборка совпадает с эталоном')
             fixtures[trust_path].update(observed=None,matched=False)
@@ -2178,6 +2246,20 @@ with tempfile.TemporaryDirectory() as temp:
             expect(launch_card).to_have_count(0)
             expect(trust).to_contain_text('Ожидаем SHA-256')
             expect(trust).not_to_contain_text('Ждём свежие данные после запуска')
+            expect(play_gta).to_be_enabled()
+            with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                review_action(plus_gta.click,'Расширенный запуск','Быстрый вход в F5','личные сохранения','SHA-256','до 60 минут')
+            assert commands.pop()['kind']=='app-open-gta6-plus'
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            enhanced_card=page.get_by_role('region',name='Расширенный запуск GTA 6 через VODKA',exact=True)
+            expect(enhanced_card).to_contain_text('В очереди')
+            expect(plus_gta).to_be_disabled()
+            expect(play_gta).to_be_disabled()
+            station['jobs'][0].update(state='completed',result='Настройки проверены, игровое окно подтверждено.')
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(enhanced_card).to_have_count(0)
+            expect(gta).to_contain_text('Расширенный запуск · Запуск завершён')
+            expect(gta).to_contain_text('Настройки проверены, игровое окно подтверждено.')
             expect(play_gta).to_be_enabled()
             state['refuse_gta']=True
             with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
@@ -2210,7 +2292,9 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.get_by_text('Известная запись не обнаружена',exact=True).count()==5
             software_tabs.get_by_role('button',name='Восстановление',exact=True).click()
             page.get_by_role('heading',name='Проверка: Steam',exact=True).wait_for()
-            page.get_by_text('На ПК запущена игра',exact=True).wait_for()
+            # Game telemetry alone is informational. The pending review still blocks a new repair.
+            expect(page.locator('.repair-state[role="status"]')).to_have_text('Ожидает подтверждения')
+            expect(page.locator('.repair-state[role="status"]')).to_have_attribute('data-state','waiting')
             expect(page.get_by_role('button',name='Проверить готовность')).to_have_count(0)
             page.get_by_text('Фактический результат не подтверждён',exact=True).wait_for()
             page.get_by_text('FlaUI: наблюдение индикатора проверки Steam — 42%. Это снимок, не подтверждение завершения.',exact=True).wait_for()

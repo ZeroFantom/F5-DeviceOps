@@ -13,6 +13,12 @@ internal static class SteamGameVerification {
         "game-recovery-phasmophobia"=>new("Phasmophobia","Phasmophobia"),
         _=>null};
     internal static bool Supports(string kind)=>Get(kind)!=null;
+    // A file operation conflicts only with the title whose files it changes.
+    internal static bool InUse(string kind,int session){
+        if(Get(kind) is not {} rule)return true;
+        var games=Process.GetProcessesByName(rule.Process);
+        try{return games.Any(p=>p.SessionId==session);}finally{foreach(var p in games)p.Dispose();}
+    }
     static bool Title(Rule r,string title)=>new[]{r.Game,r.Game+" - Properties","Properties - "+r.Game,r.Game+" – Properties","Properties – "+r.Game,r.Game+" — Свойства","Свойства — "+r.Game,r.Game+" - Свойства","Свойства - "+r.Game}.Contains(title,StringComparer.OrdinalIgnoreCase);
     static bool Button(string name)=>new[]{"Verify integrity of game files","Verify integrity of game files…","Verify integrity of game files...","Проверить целостность файлов игры","Проверить целостность файлов игры…","Проверить целостность файлов игры...","Проверить целостность файлов"}.Contains(name.Trim(),StringComparer.OrdinalIgnoreCase);
     // Experimental exact names. Never interpret a generic download bar or a previous success message.
@@ -48,11 +54,7 @@ internal static class SteamGameVerification {
         using var identity=WindowsIdentity.GetCurrent();
         if(new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)||!Automation.Program.DesktopReady())return new(false,"Требуется обычный разблокированный локальный сеанс.");
         using var self=Process.GetCurrentProcess();int session=self.SessionId;
-        bool GameRunning(){
-            var games=Process.GetProcessesByName(rule.Process);
-            try{return games.Any(p=>p.SessionId==session);}finally{foreach(var p in games)p.Dispose();}
-        }
-        if(GameRunning()||GuestResources.GameRunning())return new(false,"Обнаружен процесс игры. Закройте её штатно.");
+        if(InUse(kind,session))return new(false,"Выбранная игра запущена. Закройте её перед проверкой файлов.");
         var candidates=new Dictionary<int,DateTime>();
         foreach(var name in new[]{"steam","steamwebhelper"}){
             var processes=Process.GetProcessesByName(name);
@@ -67,16 +69,18 @@ internal static class SteamGameVerification {
         var buttons=window.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button)).Where(b=>b.Properties.ProcessId.ValueOrDefault==pid&&b.IsEnabled&&!b.IsOffscreen&&Button(b.Name)&&b.Patterns.Invoke.IsSupported).ToArray();
         if(buttons.Length!=1)return new(false,"Кнопка проверки не распознана однозначно. Продолжите вручную.");
         using var current=Process.GetProcessById(pid);
-        if(current.SessionId!=session||current.StartTime.ToUniversalTime()!=candidates[pid]||!Automation.Program.DesktopReady()||GameRunning()||GuestResources.GameRunning()||!Title(rule,window.Name)||!Button(buttons[0].Name)||!buttons[0].IsEnabled||buttons[0].IsOffscreen)return new(false,"Состояние окна или сеанса изменилось. Нажатие не выполнено.");
+        if(current.SessionId!=session||current.StartTime.ToUniversalTime()!=candidates[pid]||!Automation.Program.DesktopReady()||InUse(kind,session)||!Title(rule,window.Name)||!Button(buttons[0].Name)||!buttons[0].IsEnabled||buttons[0].IsOffscreen)return new(false,"Состояние окна или сеанса изменилось. Нажатие не выполнено.");
         ct.ThrowIfCancellationRequested();
         if(VerificationBars(window,pid).Length!=0)return new(false,"Уже отображается индикатор проверки Steam. Не запускайте повторно; проверьте состояние вручную.");
         var pattern=buttons[0].Patterns.Invoke.Pattern;
-        if(!Automation.Program.DesktopReady()||GameRunning()||GuestResources.GameRunning()||!allowed())return new(false,"Разрешение отозвано. Нажатие не выполнено.");
+        if(!Automation.Program.DesktopReady()||InUse(kind,session)||!allowed())return new(false,"Разрешение отозвано. Нажатие не выполнено.");
         ct.ThrowIfCancellationRequested();pattern.Invoke();
         return new(true,ReadProgress(window,pid,rule,current,session,candidates[pid],ct));
     }
     internal static void SelfTest(){
         var pubg=Get("game-recovery-pubg")!;
+        if(pubg.Process!="TslGame"||Get("game-recovery-phasmophobia")?.Process!="Phasmophobia"||
+           !InUse("unknown",0))throw new InvalidOperationException("Steam file conflict scope");
         if(!Title(pubg,"PUBG: BATTLEGROUNDS - Properties")||Title(pubg,"Steam")||Title(pubg,"Phasmophobia")||Title(pubg,"PUBG: BATTLEGROUNDS - Store")||!Button("Verify integrity of game files")||!Button("Проверить целостность файлов игры")||Button("Uninstall")||Supports("game-recovery-warzone")||Supports("game-recovery-roblox"))throw new InvalidOperationException("Steam verification allowlist failed");
         if(!VerificationProgressName("Verifying integrity of game files")||!VerificationProgressName("Проверка целостности файлов игры")||
             VerificationProgressName("Download")||VerificationProgressName("All files successfully validated")||

@@ -196,7 +196,7 @@ internal sealed partial class LocalWindow {
         var repairButtons=new WrapPanel{Orientation=Orientation.Horizontal};
         foreach(var guide in GameRepairCatalog.Read())repairButtons.Children.Add(Btn(""+guide.Name,()=>{RequirePin();Open(guide.SourceUrl);journal.Add("local-repair-guide-opened");return Task.CompletedTask;}));
         var guides=new StackPanel{Spacing=10,Children={
-            Label("Откройте инструкцию для нужной игры. Для обслуживания на дисках C и D дождитесь окончания сеанса.",13,Muted),repairButtons}};
+            Label("Откройте инструкцию для нужной игры. Перед проверкой файлов закройте соответствующую игру.",13,Muted),repairButtons}};
         apps.Children.Add(NeonUi.AdaptiveGrid(340,NeonUi.Section("Источники обновлений",sources,"Браузеры"),
             NeonUi.Section("Проверка и восстановление",guides,"Обслуживание")));
     }
@@ -213,7 +213,7 @@ internal sealed partial class LocalWindow {
         view.Children.Add(new FluentAvalonia.UI.Controls.InfoBar{Title="Автоматизация",Message="При обновлении G HUB, NVIDIA и выполнении сценариев FlaUI запускается автоматически. Windows может запросить права администратора.",Severity=FluentAvalonia.UI.Controls.InfoBarSeverity.Informational,IsOpen=true,IsClosable=false});
         async Task Run(string kind){
             if(MaintenanceJobs.NeedsAutomation(kind)&&(!CanUseAutomation()||serviceJob!=null))
-                throw new InvalidOperationException("Станция занята. Завершите игру или текущее задание.");
+                throw new InvalidOperationException("Проверьте доступ к рабочему столу и дождитесь завершения текущего задания.");
             await Local("Отправляем запрос службе",async()=>{
                 RequirePin();
                 var requestId=Guid.NewGuid().ToString("N");var epoch=lockEpoch;

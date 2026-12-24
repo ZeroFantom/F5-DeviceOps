@@ -122,12 +122,13 @@ internal static partial class Program {
         try{return rows.Length>0;}finally{foreach(var p in rows)p.Dispose();}
     }
 
-    internal static async Task<string> RunDesktopApp(Job job,Func<bool> guard,Func<Task<bool>> waitForVendor,CancellationToken ct,Action<GameProgress>? gameProgress=null){
+    internal static async Task<string> RunDesktopApp(Job job,Func<bool> guard,Func<Task<bool>> waitForVendor,CancellationToken ct,Action<GameProgress>? gameProgress=null,
+        GtaLaunchHooks? hooks=null){
         if(!DesktopApps.Allowed(job)||!guard()||!DesktopApps.OpenOnly(job.Kind)&&!GuestUiAutomation.GuestDesktop())return "declined";
-        if(DesktopApps.LocalGame(job.Kind))return await LocalGameLaunch.Open(job.Kind,guard,ct,gameProgress);
+        if(DesktopApps.LocalGame(job.Kind))return await LocalGameLaunch.Open(job.Kind,guard,ct,gameProgress,hooks);
         if(job.Kind==DesktopApps.Youtube){
             var confirmed=false;
-            if(GuestUiAutomation.GuestDesktop()&&!GuestResources.GameRunning()){
+            if(GuestUiAutomation.GuestDesktop()){
                 try{confirmed=GuestBrowserPilot.VerifyYouTube(guard);}catch{ /* The fixed URL can still open without WebDriver. */ }
             }
             return BrowseSite("https://www.youtube.com/",guard,confirmed?"youtube":"browser");

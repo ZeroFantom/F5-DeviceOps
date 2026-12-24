@@ -134,7 +134,7 @@ internal sealed partial class GuestWebSession : IAsyncDisposable {
 
     void Guard(CancellationToken token){
         token.ThrowIfCancellationRequested();
-        if(!GuestUiAutomation.GuestDesktop()||GuestResources.GameRunning())throw new InvalidOperationException();
+        if(!GuestUiAutomation.GuestDesktop())throw new InvalidOperationException();
         var check=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Dispatcher.UIThread.Post(()=>{try{check.TrySetResult(!token.IsCancellationRequested&&allowed());}catch{check.TrySetResult(false);}});
         if(!check.Task.WaitAsync(TimeSpan.FromSeconds(1),token).GetAwaiter().GetResult())throw new InvalidOperationException();

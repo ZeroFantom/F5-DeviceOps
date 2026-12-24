@@ -38,7 +38,7 @@ internal static partial class Program {
         22=>"Worker запущен вне интерактивного сеанса Windows.",
         23=>"Worker не получил доступ к активному рабочему столу. Проверьте локальный сеанс и блокировку экрана.",
         24=>"Worker запущен вне папки установленного F5 Agent.",
-        3=>"FlaUI не получил задание или не смог занять рабочий стол. Проверьте игры, другие задания и незавершённые установки.",
+        3=>"FlaUI не получил задание или не смог занять рабочий стол. Проверьте доступность рабочего стола, другие задания и незавершённые установки.",
         _=>"FlaUI завершился до подтверждения запуска."
     }){
         internal int ExitCode=>code;
@@ -101,7 +101,7 @@ internal static partial class Program {
             // Vendor metadata can take up to 45 seconds before Service publishes its demand.
             var deadline=Environment.TickCount64+120_000;
             do{
-                if(!DesktopReady()||GuestResources.GameRunning())return 3;
+                if(!DesktopReady())return 3;
                 demand=ReadDemand(id);
                 if(demand!=null)break;
                 Thread.Sleep(400);
@@ -163,7 +163,7 @@ internal static partial class Program {
                 void Progress(string s){display(s);InstallerProtocol.Write(status,s);}
                 ComponentEventSpool.Add(Root,"worker","worker-job-started",id);
                 InstallerReply result;bool release=false;
-                try{var r=InstallerProtocol.Read<InstallerRequest>(claim);if(!InstallerProtocol.Valid(r)||r.Id!=id||demand!=null&&demand.Kind!=r.Kind||GuestResources.GameRunning()||r.Expires<DateTimeOffset.UtcNow||r.Expires>DateTimeOffset.UtcNow.AddMinutes(3))throw new InvalidDataException("Invalid or expired request");
+                try{var r=InstallerProtocol.Read<InstallerRequest>(claim);if(!InstallerProtocol.Valid(r)||r.Id!=id||demand!=null&&demand.Kind!=r.Kind||!DesktopReady()||r.Expires<DateTimeOffset.UtcNow||r.Expires>DateTimeOffset.UtcNow.AddMinutes(3))throw new InvalidDataException("Invalid or expired request");
                     if(InstallerCancellation.Requested(Queue,r)){
                         // Only the owner of the atomic claim, before launching any child.
                         if(File.Exists(Path.Combine(Queue,id+".execution.json")))throw new InstallerCancellation.ReviewRequired();

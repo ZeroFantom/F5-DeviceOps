@@ -61,7 +61,7 @@ internal static class LightingSetup {
 
     // A vendor UI belongs to the interactive user, never to the elevated installer.
     internal static async Task StartHubForUpdate(Func<bool> allowed,CancellationToken ct){
-        bool Ready()=>allowed()&&Automation.Program.DesktopReady()&&!GuestResources.GameRunning();
+        bool Ready()=>allowed()&&Automation.Program.DesktopReady();
         if(!Ready())return;
         using var owner=Process.GetCurrentProcess();
         var window=GHubSettings.LocateWindow(owner.SessionId);
@@ -110,7 +110,7 @@ internal static class LightingSetup {
         using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var ct=limit.Token;
         // The verified device click updates Windows' last-input clock itself.
-        // Retain the live session/game guards.
+        // Retain the live session and permission checks.
         bool Allowed()=>!ct.IsCancellationRequested&&permitted()&&Automation.Program.DesktopReady();
         if(!Allowed())throw new InvalidOperationException(reason+" Нужен доступный сеанс Windows.");
         RgbLocal.CheckControllers("msi");

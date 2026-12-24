@@ -6,6 +6,7 @@ public sealed record GuestGamePreset(Cs2Preset? Cs2=null,MinecraftPreset? Minecr
 public sealed record GuestQuickPreset(string Game,string Key,string Title,string Description,GuestGamePreset Preset);
 public static class GuestGamePresets {
     public static GuestQuickPreset[] Quick(string game)=>game switch{
+        "gta6"=>[new(game,"free_roam","Свободная игра","Локальный сервер · UDP 27460",Default(game))],
         "cs2"=>[
             new(game,"competitive","Обычный матч","Mirage и Dust II · 24 раунда",Default(game)),
             new(game,"wingman","Два на два","Wingman · 16 раундов",new(new("wingman",["de_inferno"],16,800,0,0,true,false))),
@@ -27,10 +28,12 @@ public static class GuestGamePresets {
     public static string[] Difficulties()=>["peaceful","easy","normal","hard"];
     public static string[] DotaModes()=>["all_pick","captains_mode","turbo","random_draft"];
     public static string[] DotaDifficulties()=>["passive","easy","medium","hard","unfair"];
-    public static GuestGamePreset Default(string game)=>game=="dota2"?new(Dota:new("Матч F5","all_pick",false,"medium")):game=="cs2"?new(new("competitive",["de_mirage","de_dust2"],24,800,0,0,true,true)):new(Minecraft:new("Мой мир","survival","normal","normal",false));
+    public static GuestGamePreset Default(string game)=>game=="gta6"?new():game=="dota2"?new(Dota:new("Матч F5","all_pick",false,"medium")):game=="cs2"?new(new("competitive",["de_mirage","de_dust2"],24,800,0,0,true,true)):new(Minecraft:new("Мой мир","survival","normal","normal",false));
     public static bool SafeName(string? name,int limit)=>name is {Length:>=1}&&name.Length<=limit&&name.Trim()==name&&name.All(c=>char.IsLetterOrDigit(c)||c is ' ' or '-' or '_');
     public static bool Valid(string game,GuestGamePreset? preset){
         if(preset==null)return false;
+        // Only the fixed, private LAN server is supported. There are no portable launch options.
+        if(game=="gta6")return preset is {Cs2:null,Minecraft:null,Dota:null};
         if(game=="cs2"&&preset is {Cs2:{} c,Minecraft:null,Dota:null})return CsModes().Contains(c.Mode)&&c.Maps is {Length:>=1 and <=8}&&c.Maps.All(m=>Maps().Contains(m))&&c.Maps.Distinct().Count()==c.Maps.Length&&c.Rounds is >=2 and <=60&&c.Money is >=0 and <=16000&&c.Armor is >=0 and <=2&&c.Bots is >=0 and <=10;
         if(game=="minecraft"&&preset is {Minecraft:{} m,Cs2:null,Dota:null})return SafeName(m.World,48)&&McModes().Contains(m.Mode)&&WorldTypes().Contains(m.WorldType)&&Difficulties().Contains(m.Difficulty);
         if(game=="dota2"&&preset is {Dota:{} d,Cs2:null,Minecraft:null})return SafeName(d.Lobby,48)&&DotaModes().Contains(d.Mode)&&DotaDifficulties().Contains(d.BotDifficulty);
@@ -48,6 +51,7 @@ public static class GuestGamePresets {
     // A guide, not remote execution. Map/mode changes can reload the current match.
     public static string Guide(string game,GuestGamePreset preset){
         if(!Valid(game,preset))throw new ArgumentException("Недопустимый пресет.");
+        if(game=="gta6")return "F5 запустит локальный сервер Vice Link на этом ПК и опубликует комнату в клубе.\nЗатем откройте GTA 6 и подключитесь к серверу в игре. Для всех участников нужна одна версия Vice Link.";
         if(preset.Cs2 is {} c){
             var mode=Cs2Mode(c);
             var commands=new List<string>{"game_type "+mode[0]+"; game_mode "+mode[1],"sv_lan 1","map "+c.Maps[0],"После загрузки карты выполните:"};commands.AddRange(Cs2Settings(c));
@@ -62,6 +66,10 @@ public static class GuestGamePresets {
         var c=Default("cs2");var m=Default("minecraft");
         if(!Valid("cs2",c)||!Valid("minecraft",m)||Valid("minecraft",c)||Valid("cs2",c with{Cs2=c.Cs2! with{Maps=["de_mirage;quit"]}})||!Guide("cs2",c).Contains("bot_kick")||!Guide("minecraft",m).Contains("survival"))throw new InvalidOperationException("Guest game preset contract failed");
         var d=Default("dota2");if(!Valid("dota2",d)||Valid("cs2",d)||Valid("dota2",d with{Dota=d.Dota! with{Mode="arbitrary"}})||Valid("dota2",d with{Cs2=c.Cs2})||!Guide("dota2",d).Contains("Local Host"))throw new InvalidOperationException("Dota lobby preset contract failed");
+        var gta=Default("gta6");
+        if(!Valid("gta6",gta)||Valid("gta6",d)||Valid("gta6",m)||Valid("gta6",c)||Valid("minecraft",gta)||
+           !Guide("gta6",gta).Contains("Vice Link")||Quick("gta6") is not [{Key:"free_roam"}])
+            throw new InvalidOperationException("Vice Link preset contract");
         foreach(var game in new[]{"cs2","minecraft","dota2"}){
             var quick=Quick(game);
             if(quick.Length!=3||quick.Select(x=>x.Key).Distinct().Count()!=quick.Length||
@@ -69,6 +77,6 @@ public static class GuestGamePresets {
                 throw new InvalidOperationException("Quick game preset contract failed");
         }
         if(Quick("unknown").Length!=0)throw new InvalidOperationException("Unknown quick preset game");
-        Console.WriteLine("PASS: typed game presets including Dota, nine quick templates and bounded command guide");
+        Console.WriteLine("PASS: typed game presets including Vice Link, ten quick templates and bounded command guide");
     }
 }

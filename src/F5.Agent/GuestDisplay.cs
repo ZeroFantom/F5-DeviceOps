@@ -12,7 +12,7 @@ internal static class GuestDisplay {
     }
     internal static GuestActionResult Run(GuestAction action,Func<bool> allowed,CancellationToken ct){
         try{
-            if(action.Name!=GuestPlanner.DisplayCheck||action.Value!=null||!allowed()||!GuestUiAutomation.GuestDesktop()||GuestResources.GameRunning())return new(false,GuestMcp.Denied);
+            if(action.Name!=GuestPlanner.DisplayCheck||action.Value!=null||!allowed()||!GuestUiAutomation.GuestDesktop())return new(false,GuestMcp.Denied);
             ct.ThrowIfCancellationRequested();var modes=global::DisplayInventory.Read();ct.ThrowIfCancellationRequested();
             if(!allowed())return new(false,"Диагностика остановлена.");
             return new(modes.Length>0,Describe(modes)+"\nНастройки мониторов не изменены.");

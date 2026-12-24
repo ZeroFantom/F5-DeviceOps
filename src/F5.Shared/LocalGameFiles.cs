@@ -38,9 +38,18 @@ public static class LocalGameFiles {
         var game=Path.Combine(gameDir,"game_scarlett_master.exe");
         return new(launcher,engine,!standalone&&Ordinary(gameDir,true)&&Ordinary(game,false)?game:null);
     }
+    // A deployed club layout has one sibling game next to a standalone client.
+    // Bind only the exact relative name, never search elsewhere for a matching EXE.
+    public const string SiblingGame="GTA.6.Recomp-InsaneRamZes";
     static IEnumerable<Installation> Scan(string folder){
         if(!Ordinary(folder,true))yield break;
-        if(Probe(Path.Combine(folder,"Vodka"),true) is {} standalone)yield return standalone;
+        if(Probe(Path.Combine(folder,"Vodka"),true) is {} standalone){
+            var root=Path.Combine(folder,SiblingGame);
+            var dir=Path.Combine(root,"Game");
+            var game=Path.Combine(dir,"game_scarlett_master.exe");
+            yield return Ordinary(root,true)&&Ordinary(dir,true)&&Ordinary(game,false)
+                ?standalone with{Game=game}:standalone;
+        }
         foreach(var name in new[]{"GTA6","GTA 6","Grand Theft Auto VI"}){
             var root=Path.Combine(folder,name);
             if(!Ordinary(root,true))continue;
@@ -84,6 +93,16 @@ public static class LocalGameFiles {
             File.WriteAllText(Path.Combine(nested,"vodka.exe"),"fixture");
             File.Delete(engine);
             if(Scan(temp.FullName).Any())throw new InvalidOperationException("Stale or too deep launcher");
+            var separate=Directory.CreateDirectory(Path.Combine(temp.FullName,"Vodka")).FullName;
+            File.WriteAllText(Path.Combine(separate,"vodka-launcher.exe"),"fixture");
+            File.WriteAllText(Path.Combine(separate,"vodka.exe"),"fixture");
+            if(Scan(temp.FullName).Single().Game!=null)throw new Exception("Unrelated game paired");
+            var sibling=Directory.CreateDirectory(Path.Combine(temp.FullName,SiblingGame,"Game")).FullName;
+            var target=Path.Combine(sibling,"game_scarlett_master.exe");
+            File.WriteAllText(target,"fixture");
+            if(Scan(temp.FullName).Single().Game!=target)throw new Exception("Sibling game missing");
+            File.WriteAllText(engine,"fixture");
+            if(Scan(temp.FullName).Count()!=2)throw new Exception("Mixed layouts collapsed");
         }finally{temp.Delete(true);}
         Console.WriteLine("PASS: local launcher pair and optional game, missing files and fresh discovery");
     }

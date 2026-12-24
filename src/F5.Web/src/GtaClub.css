@@ -1,0 +1,10 @@
+.gta-club{display:grid;min-width:0;gap:10px;padding-block:12px;border-top:1px solid var(--line);font-size:13px}
+.gta-club header,.gta-preset,.gta-setting{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.gta-club header{font-size:14px;font-weight:650}
+.gta-club header small{font-weight:400;margin-left:auto}
+.gta-preset span{padding:4px 8px;background:color-mix(in srgb,var(--accent) 10%,transparent);border-radius:6px}
+.gta-setting{padding:10px 0 0;border-top:1px solid var(--line);gap:12px}
+.gta-setting>div{display:grid;gap:3px;flex:1 1 190px}
+.gta-setting>svg,.gta-club header svg{color:var(--accent)}
+.gta-setting input[hidden]{display:none}
+.gta-setting button[aria-checked=true]{color:var(--good);border-color:color-mix(in srgb,var(--good) 45%,transparent)}

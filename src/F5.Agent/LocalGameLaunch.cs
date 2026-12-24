@@ -22,24 +22,34 @@ internal static class LocalGameLaunch {
         readonly string[] paths;
         internal string Digest {get;}
         internal string? ClubDigest {get;}
+        internal static IEnumerable<string> RuntimeFolders(string root){
+            yield return root;
+            foreach(var dir in new[]{"D3D12","dlss","streamline","dlss-int8","fsr","xess","mods"})yield return Path.Combine(root,dir);
+            var sm=Path.Combine(root,"dlss-int8","dlssg_sm86");
+            yield return sm;
+            foreach(var dir in new[]{"backend","kernels","runtime","sr","rr"})yield return Path.Combine(sm,dir);
+        }
         internal static string[] Files(LocalGameFiles.Installation installation){
             var root=Path.GetDirectoryName(installation.Launcher)!;
             var files=new List<string>{installation.Launcher,installation.Engine};
-            var directories=new List<string>{root,Path.Combine(root,"D3D12"),Path.Combine(root,"dlss")};
+            var directories=RuntimeFolders(root).ToList();
             if(installation.Game!=null){
                 files.Add(installation.Game);
-                directories.Add(Path.GetDirectoryName(installation.Game)!);
+                var game=Path.GetDirectoryName(installation.Game)!;
+                directories.Add(game);
+                directories.AddRange(RuntimeFolders(Path.Combine(game,"bin")));
             }
             // Do not hide inaccessible libraries or collapse ambiguous names.
             // A flat local v1 installation can share the game and client directory.
             foreach(var dir in directories.Distinct(StringComparer.Ordinal)){
+                if(OperatingSystem.IsWindows()&&!LocalGameCache.LocalDirectory(dir))continue;
                 FileAttributes attributes;
                 try{attributes=File.GetAttributes(dir);}
                 catch(Exception e) when(e is FileNotFoundException or DirectoryNotFoundException){continue;}
                 if((attributes&(FileAttributes.ReparsePoint|FileAttributes.Directory))!=FileAttributes.Directory)
                     throw new InvalidDataException();
-                files.AddRange(Directory.EnumerateFiles(dir,"*.dll").Take(33));
-                if(files.Count>32)throw new InvalidDataException("Слишком много библиотек.");
+                files.AddRange(Directory.EnumerateFiles(dir,"*.dll").Take(65));
+                if(files.Count>64)throw new InvalidDataException("Слишком много библиотек.");
             }
             if(files.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=files.Count)throw new InvalidDataException();
             return files.Order(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -90,8 +100,18 @@ internal static class LocalGameLaunch {
             return Encoding.ASCII.GetString(bytes)==digest;
         }catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException){return false;}
     }
+    internal static LocalGameFiles.Installation? TrustedViceLink(){
+        try{
+            if(LocalGameFiles.Find() is not [{Game:not null} app])return null;
+            using var files=new VerifiedFiles(app);
+            ViceLinkPackage.Verify(ViceLinkPackage.Root(app));
+            if(!files.Intact()||!Approved(files.Digest)&&
+               (ClubGameTrust.Current is not {} grant||grant.Digest!=files.ClubDigest))return null;
+            return app;
+        }catch(Exception e) when(e is not OutOfMemoryException){return null;}
+    }
     static ProcessStartInfo? StartInfo(string kind,LocalGameFiles.Installation app){
-        if(!DesktopApps.LocalGame(kind)||kind==DesktopApps.Gta6&&app.Game==null)return null;
+        if(!DesktopApps.LocalGame(kind)||DesktopApps.IsGta(kind)&&app.Game==null)return null;
         var info=new ProcessStartInfo(kind==DesktopApps.Vodka?app.Launcher:app.Engine){
             UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(app.Launcher)!
         };
@@ -110,8 +130,10 @@ internal static class LocalGameLaunch {
         var running=Process.GetProcessesByName(name);
         try{return running.Length!=0;}finally{foreach(var item in running)item.Dispose();}
     }
-    internal static async Task<string> Open(string kind,Func<bool> guard,CancellationToken ct,Action<GameProgress>? gameProgress=null){
-        if(kind==DesktopApps.Gta6)gameProgress?.Invoke(new(GameStage.Checking));
+    internal static async Task<string> Open(string kind,Func<bool> guard,CancellationToken ct,Action<GameProgress>? gameProgress=null,
+        GtaLaunchHooks? hooks=null){
+        bool advanced=kind==DesktopApps.Gta6Plus;
+        if(DesktopApps.IsGta(kind))gameProgress?.Invoke(new(GameStage.Checking));
         var matches=LocalGameFiles.Find();
         if(matches is not [var app]||StartInfo(kind,app) is not {} start)return "missing";
         if(AlreadyRunning("vodka")||AlreadyRunning("vodka-launcher"))return "game-active";
@@ -130,27 +152,86 @@ internal static class LocalGameLaunch {
             return (local?Approved(files.Digest):club!=null&&club==ClubGameTrust.Current)?null:"game-untrusted";
         }
         if(Verify(true) is {} issue)return issue;
-        if(kind==DesktopApps.Gta6){
+        var maintenance=await VodkaSetup.Check(app,kind,ct);
+        bool play=DesktopApps.IsGta(kind)&&maintenance==null;
+        if(maintenance!=null)start=StartInfo(DesktopApps.Vodka,app)!;
+        bool Idle()=>!AlreadyRunning("vodka")&&!AlreadyRunning("vodka-launcher");
+        bool Ready()=>guard()&&GuestUiAutomation.GuestDesktop();
+        if(!Idle())return "game-active";
+        bool Allowed()=>Ready()&&Idle()&&Verify(true)==null;
+        bool lan=false;
+        if(play){
+            if(hooks==null)return "game-setup";
+            try{
+                if(await hooks.Begin() is {} blocked)return blocked;
+                if(advanced&&(lan=await hooks.Lan()))await ViceLinkPackage.Ensure(app,Allowed,ct);
+            }catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+            catch(Exception e) when(e is not OutOfMemoryException){return "game-lan";}
+        }
+        if(play&&advanced){
+            start=StartInfo(DesktopApps.Vodka,app)!;
+            start.ArgumentList.Add("--play");
+        }
+        if(VodkaProfile.Apply(app,start,Allowed,lan) is {} problem)return problem;
+        if(play){
             if(await LocalGameCache.Prepare(app,files.Digest,guard,Verify,ct,gameProgress) is {} failure)return failure;
-            if(AlreadyRunning("vodka")||AlreadyRunning("vodka-launcher"))return "game-active";
+            if(!Idle())return "game-active";
         }
         ct.ThrowIfCancellationRequested();
-        if(!guard()||!GuestUiAutomation.GuestDesktop()||GuestResources.GameRunning())return "declined";
-        if(kind==DesktopApps.Gta6)gameProgress?.Invoke(new(GameStage.Launching));
+        if(!Ready())return "declined";
+        GtaPlaySession? prepared=null;
+        if(play){
+            try{
+                prepared=await hooks!.Prepare(start);
+                if(prepared==null)return "game-setup";
+            }
+            catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+            catch(Exception e) when(e is not OutOfMemoryException){return "game-saves";}
+        }
+        using var session=prepared;
+        if(play)gameProgress?.Invoke(new(GameStage.Launching));
         if(Verify(true) is {} changed)return changed;
+        if(!Ready()||!Idle())return "declined";
         ct.ThrowIfCancellationRequested();
-        using var child=Process.Start(start);
+        if(play&&!VodkaProfile.Confirmed(app,start,lan))return "game-profile";
+        if(lan)ViceLinkPackage.Verify(ViceLinkPackage.Root(app));
+        var child=Process.Start(start);
         if(child==null)return "failed";
-        // The child may have taken ownership. Never start it again on an uncertain result.
-        if(kind!=DesktopApps.Gta6){
-            await Task.Delay(2500);
-            return child.HasExited?"game-exited":"opened";
+        // Once started, never repeat a launcher invocation or touch slots while the engine runs.
+        if(!play){
+            using(child){
+                // The built-in updater needs to replace the approved files. This
+                // run never proceeds from servicing straight into an unverified game.
+                files.Dispose();
+                if(maintenance!=null)return await VodkaSetup.Finish(child,maintenance,()=>Ready()&&Verify(false)==null,ct);
+                await Task.Delay(2500,ct);
+                return child.HasExited?"game-exited":"opened";
+            }
         }
-        if(await LocalGameWindow.Wait(child,ct) is {} observation)return observation;
-        try{return LocalGameCache.MarkRunning(files.Digest)?"game-first":"game-repeat";}
-        catch(Exception e) when(e is not OutOfMemoryException){return "game-no-record";}
+        if(advanced){
+            using var launcher=child;
+            child=await LocalGameWindow.Runner(launcher,app.Engine,ct);
+            if(child==null)return "game-window-unconfirmed";
+        }
+        bool observed=false;
+        try{
+            if(await LocalGameWindow.Wait(child,ct) is {} observation)return observation;
+            observed=true;
+            try{
+                bool first=LocalGameCache.MarkRunning(files.Digest);
+                return advanced?(first?"plus-first":"plus-repeat"):(first?"game-first":"game-repeat");
+            }
+            catch(Exception e) when(e is not OutOfMemoryException){return "game-no-record";}
+        }finally{
+            if(session==null)child.Dispose();
+            else session.Follow(child,observed);
+        }
     }
     internal static void SelfTest(){
+        GtaSaveSlots.SelfTest();
+        GtaProgressClient.SelfTest().GetAwaiter().GetResult();
+        VodkaProfile.SelfTest();
+        ViceLinkHost.SelfTest();
         ClubGameTrust.SelfTest();
         LocalGameCache.SelfTest();
         LocalGameWindow.SelfTest();

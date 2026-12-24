@@ -10,7 +10,7 @@ import {MissingDevices,PeripheralOverview,missingLabel,missingLinks,type Periphe
 import {useSoftwareScan} from './SoftwareScan';
 import {linuxGuestAi,linuxIssue,linuxLighting,linuxMode,openRgbSetup} from './LinuxStation';
 import {StationConsole} from './SshConsole';
-import {appReady,launcherStatus,appCommands,appGroup,appGroups,appHelp,mediaCommand,localLaunch,localLaunchIssue} from './DesktopApps';
+import {appReady,launcherStatus,appCommands,appGroup,appGroups,appHelp,mediaCommand,localLaunch,localLaunchIssue,gtaLaunch,gtaModes,gtaPlus} from './DesktopApps';
 import {LightingDefaults,SdkStatus,WorkerStatus,workerReason} from './StationReadiness';
 import type {LightingCheck,SdkReport} from './StationReadiness';
 import {DataTable,ViewSwitch} from './DataTable';
@@ -77,19 +77,19 @@ function lightingChoices(targets:Pc[]){
 const packageLabel={preparing:'Подготовка OpenRGB',ready:'OpenRGB и PawnIO готовы',reboot:'PawnIO · нужна перезагрузка',driver:'PawnIO недоступен · память может не определиться',failed:'Ошибка установки OpenRGB'};
 const mouseHelp='Агент проверит настройки G HUB до трёх раз. При расхождениях на свободном ПК он включит игровую подсветку и снимет постоянный профиль. На передачу цвета через Logitech LED SDK отводится ещё до трёх попыток.';
 const mouseApproval='На свободных ПК Windows разрешить обновление уже установленного G HUB перед сменой цвета? F5 запустит его при подтверждении новой версии в каталоге Logitech и на станции. Окно G HUB может выйти на передний план. Если обновление не подтверждено, F5 сразу перейдёт к подсветке.';
-const msiHelp='FlaUI откроет MSI Center. Если окно требует повышенных прав, агент 1.1.40 попробует OpenRGB для тех же зон. Цвет восстановится после перезагрузки.';
+const msiHelp='FlaUI откроет MSI Center. Если окно требует повышенных прав, агент 1.1.41 попробует OpenRGB для тех же зон. Цвет восстановится после перезагрузки.';
 function msiIssue(p:Pc,key:string){
  const managed=p.snapshot?.rgb?.pcLighting;
  if(key.startsWith('rgb-openrgb-')){
   if(linuxMode(p)||!managed)return 'Обновите агент и службу Windows для управления OpenRGB.';
-  if(openRgbMemory(key)&&(document.documentElement.dataset.release!=='1.1.40'||p.snapshot?.agentVersion!=='1.1.40'))
-   return 'Для управления памятью через OpenRGB нужен агент Windows 1.1.40.';
+  if(openRgbMemory(key)&&(document.documentElement.dataset.release!=='1.1.41'||p.snapshot?.agentVersion!=='1.1.41'))
+   return 'Для управления памятью через OpenRGB нужен агент Windows 1.1.41.';
   if(openRgbMemory(key)&&managed.package!=='ready')return managed.package==='driver'?'Для управления памятью нужен работающий PawnIO.':packageLabel[managed.package];
   if(managed.package==='preparing'||managed.package==='failed')return packageLabel[managed.package];
   return '';
  }
  if(!key.startsWith('rgb-msi-'))return '';
- if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34','1.1.35','1.1.36','1.1.37','1.1.38','1.1.39','1.1.40'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+ if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34','1.1.35','1.1.36','1.1.37','1.1.38','1.1.39','1.1.40','1.1.41'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
  if(!managed&&key!=='rgb-msi-board'&&liveLighting(p)&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
  return '';
 }
@@ -299,7 +299,7 @@ function CancelJobButton({station,job,cancel,compact}:{station:Pc;job:Job;cancel
   <CircleStop size={15} aria-hidden="true"/>{compact?'Отменить':'Отменить задание'}
  </button>;
 }
-function gameLaunch(job:Job){return job.kind==='app-open-gta6'&&inProgress(job);}
+function gameLaunch(job:Job){return gtaLaunch(job.kind)&&inProgress(job);}
 function CurrentJob({station,job,cancel,compact=false}:{station:Pc;job:Job;cancel?:CancelJob;compact?:boolean}){
  return <div className="station-job-current">
   {!compact&&gameLaunch(job)?<GameLaunchStatus job={job}/>:<div className="station-job-summary" data-pending={job.cancelRequested}>
@@ -453,7 +453,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    if(localLaunch(kind))return localLaunchIssue(p);
    if(kind==='app-stop-media'&&p.appsStatus!=='paused')return 'Обновите службу Windows';
    if(kind.startsWith('app-refresh-')&&p.launcherOpenReady&&p.appsStatus==='shell')
-    return 'Доступен только запуск через Проводник. Закройте игры и проверьте, что агент запущен без повышения прав.';
+    return 'Доступен только запуск через Проводник. Проверьте, что агент запущен без повышения прав.';
    return launcherStatus(p);
   }
   if((kind==='fix-faceit-ac'||kind.startsWith('network-stop-'))&&p.serviceVersion!==document.documentElement.dataset.release)return 'Обновите службу Windows';
@@ -695,7 +695,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <SelectField label="Тип устройства" value={kind} options={usbOptions} onChange={chooseKind} disabled={m.busy}/>
  <p className="command-help">{usbScope} {usbRisk}</p>
  <small>Пропускаются накопители, сетевые адаптеры и устройства с разными функциями на одном интерфейсе.</small>
-</>:groupTitles[group]&&<SelectField label={kind.startsWith('network-stop-')?'Что отключить':networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:value==='update-nvidia-driver'?'Драйвер NVIDIA':label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
+</>:groupTitles[group]&&<SelectField label={kind.startsWith('network-stop-')?'Что отключить':networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind===gtaPlus?gtaModes[0].value:kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>key!==gtaPlus&&representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:value==='update-nvidia-driver'?'Драйвер NVIDIA':label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
  {zapretCheck&&targets.length>0&&<p className="command-help" role="status">{zapretNotice}</p>}
  {simple&&localLaunch(kind)&&<small>{appHelp(kind)}</small>}
  {group==='app-refresh-steam'&&<SelectField label="Источник обновления" value={launcherOrigin} disabled={m.busy}
@@ -705,7 +705,8 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
 {kind==='update-nvidia-driver'&&<small>GeForce Game Ready WHQL · первичная установка или обновление без автоматической перезагрузки. {nvidiaBundleScope} Перед отправкой подтвердите лицензию и передачу данных NVIDIA.</small>}
 {vendorUpdates.has(kind)&&afterGame.control}
 {nvidiaApp&&<NvidiaAppTerms name={appTarget&&!m.busy?targets[0].name:undefined} checked={!!appTarget&&termsFor===appTarget} change={checked=>setTermsFor(checked?appTarget:null)}/>}
-{kind==='app-open-gta6'&&<small>При первом запуске F5 подготовит шейдеры на этом ПК. Подготовка может занять до 60 минут. При ошибке игра не запустится.</small>}
+{gtaLaunch(kind)&&<><SelectField label="Режим запуска GTA 6" value={kind} options={gtaModes} onChange={chooseKind} disabled={m.busy}/>
+<small>При первом запуске F5 подготовит шейдеры на этом ПК. Подготовка может занять до 60 минут. При ошибке игра не запустится.</small></>}
 {needsWorker&&targets.length===1&&<WorkerStatus pc={targets[0]}/>}
 {privacy&&<div className="browser-exceptions">
  <p>Выберите режимы для нужных браузеров. Остальные настройки останутся прежними.</p>
