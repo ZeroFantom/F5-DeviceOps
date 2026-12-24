@@ -18,13 +18,27 @@ sealed partial class Updater {
     static bool Busy()=>InteractiveWait()!=null;
     static string PausePath=>Path.Combine(Agent,UpdatePause.FileName);
     static dynamic? AgentTask(){try{var cls=Type.GetTypeFromProgID("Schedule.Service");if(cls==null)return null;dynamic svc=Activator.CreateInstance(cls)!;svc.Connect();dynamic task=svc.GetFolder("\\").GetTask("F5DeviceOpsAgent");dynamic def=task.Definition;if((int)def.Actions.Count!=1||(int)def.Principal.LogonType!=3||(int)def.Principal.RunLevel!=0)return null;dynamic action=def.Actions.Item(1);return ((string)action.Path).Equals(Path.Combine(Agent,"F5.Agent.exe"),StringComparison.OrdinalIgnoreCase)&&(string)action.Arguments=="--tray --managed"?task:null;}catch{return null;}}
-    static void ResumeAgent(){if(File.Exists(PausePath))File.Delete(PausePath);if(!File.Exists(Tx)&&!Busy()){try{dynamic? task=AgentTask();if(task!=null)task.Run(null);}catch(Exception e){ComponentEventSpool.Add(Root,"updater","updater-agent-resume-failed");Console.Error.WriteLine("Agent resume not confirmed: "+e.GetType().Name);}}}
     // A null result is the only signal to proceed. No timeout permits a forced stop.
-    static async Task<string?> PauseAgent(){
+    static async Task<string?> PauseAgent(Action? requested=null){
+        var now=DateTimeOffset.UtcNow;
+        if(File.Exists(PausePath)&&Package.Read<UpdatePause>(PausePath) is {Installer:true} setup&&setup.ExpiresAt>now)
+            return "Пауза запрошена установщиком. Дождитесь окончания обслуживания.";
         if(!Busy())return null;
         if(AutomationWait() is {} blocked)return blocked;
-        if(AgentTask()==null)return UnverifiedAgentTask;
-        var marker=new UpdatePause(Guid.NewGuid().ToString("N"),DateTimeOffset.UtcNow.AddMinutes(2));Atomic(PausePath,JsonSerializer.Serialize(marker));
+        var user=ResumeUser((object?)AgentTask());
+        if(user==null)return UnverifiedAgentTask;
+        var id=Guid.NewGuid().ToString("N");
+        // Recovery may pause the replacement before restoring a backup containing the original marker.
+        if(File.Exists(Tx)&&File.Exists(ResumePath)){
+            var original=Package.Read<AgentResume>(ResumePath);
+            if(!Guid.TryParseExact(original.Id,"N",out _)||!string.Equals(user,original.User,StringComparison.OrdinalIgnoreCase))return UnverifiedAgentTask;
+            id=original.Id;
+        }
+        var marker=new UpdatePause(id,now.AddMinutes(2));
+        Atomic(PausePath,JsonSerializer.Serialize(marker));
+        requested?.Invoke();
+        // The live Agent directory, including its pause marker, may move to backup.
+        Save(ResumePath,new AgentResume(marker.Id,user,now,2));
         for(int i=0;i<30;i++){
             await Task.Delay(2000);
             if(!Busy())return null;

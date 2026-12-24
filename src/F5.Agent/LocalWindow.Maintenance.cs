@@ -159,8 +159,11 @@ internal sealed partial class LocalWindow {
             if(request==null||!request.Valid(DateTimeOffset.UtcNow)||
                 !request.AllowsExit(EntryPoint.Managed,Unlocked,!request.Installer&&DesktopShell.ReadyWithoutGame(),
                     request.Installer&&GuestResources.GameRunning()))return false;
-            StopForShutdown();desktop.Shutdown();return true;
-        }catch{return false;}
+        }catch(Exception e){
+            WriteLog($"Agent update pause · validation · {e.GetType().Name} · 0x{e.HResult:X8}");
+            return false;
+        }
+        return shutdown.Request(()=>desktop.Shutdown(),StopForShutdown);
     }
     async Task<JobResult> GuideRecovery(Job job,GameRecoveryGuide guide,AgentJobControl control){
         var remainingTime=job.Created.AddMinutes(10)-DateTimeOffset.UtcNow;

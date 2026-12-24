@@ -70,7 +70,7 @@ function msiIssue(p:Pc,key:string){
   return '';
  }
  if(!key.startsWith('rgb-msi-'))return '';
- if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34','1.1.35'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+ if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34','1.1.35','1.1.36'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
  if(!managed&&key!=='rgb-msi-board'&&liveLighting(p)&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
  return '';
 }

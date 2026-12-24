@@ -57,6 +57,7 @@ sealed partial class Updater {
     }
     internal static async Task DownloadSelfTest(){
         WaitingSelfTest();
+        await AgentResumeSelfTest();
         var requested=new Target("1.1.4","queued",false);
         var current=requested with{State="downloading"};
         if(!StillAssigned(requested,current)||StillAssigned(requested,requested)||

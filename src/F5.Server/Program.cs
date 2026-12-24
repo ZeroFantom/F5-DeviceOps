@@ -1171,6 +1171,10 @@ service.MapGet("/release", (HttpContext ctx,string id) => {
     if(target.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="2")return Results.NoContent();
     var busy=store.PcBusy(id);
     var now=DateTimeOffset.UtcNow;
+    if(ctx.Request.IsHttps&&!busy&&target.State=="waiting"&&target.RepairId==null&&
+       ctx.Request.Headers["X-F5-Repair-Protocol"]=="2"&&store.WaitingUpdater(id,now) is {} waitingPc&&
+       UpdaterSelfKey(id) is {} waitingKey&&updaterSelfRelease.Ready(ReleaseVersion.Current,waitingKey)&&
+       releases.OfferWaitingUpdate(target,waitingPc,now))return Results.NoContent();
     if(ctx.Request.IsHttps&&Releases.Interrupted(target,now)){
         var protocol=ctx.Request.Headers["X-F5-Rollout-Check"].ToString();
         if(protocol=="1")

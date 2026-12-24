@@ -23,9 +23,13 @@ sealed partial class Updater {
     internal async Task Run(){CheckTree(Root);CheckTree(Agent);using var run=Lock(Path.Combine(Up,"run.lock"));
         if(File.Exists(Path.Combine(Root,"migration.json"))||File.Exists(Path.Combine(Up,"self-repair.json")))return;
         // Recovery is local and must not depend on network availability.
-        if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);ValidateTransaction(t);if(!t.Restored&&await PauseAgent() is {} blocked){Console.Error.WriteLine(blocked);ResumeAgent();return;}try{await ConfirmRollback(t,"Recovered previous binaries");}finally{ResumeAgent();}}
-        else if(File.Exists(PausePath))ResumeAgent();
+        if(File.Exists(Tx)){
+            var t=Package.Read<Transaction>(Tx);ValidateTransaction(t);
+            if(!t.Restored&&await PauseAgent() is {} blocked){Console.Error.WriteLine(blocked);return;}
+            await ConfirmRollback(t,"Recovered previous binaries");
+        }
         if(HandoffBlocksRollout())return;
+        if(File.Exists(ResumePath)||File.Exists(PausePath))await ResumeAgent();
         var cfg=Package.Read<Config>(Path.Combine(Root,"settings.json"));if(!Uri.TryCreate(cfg.Server,UriKind.Absolute,out var uri)||uri.Scheme is not ("https" or "http")||(uri.Scheme!="https"&&!(uri.IsLoopback&&cfg.AllowInsecureLab))||uri.AbsolutePath!="/"||uri.UserInfo.Length!=0||uri.Query.Length!=0||uri.Fragment.Length!=0||!Guid.TryParseExact(cfg.Id,"N",out _)||cfg.Token is not {Length:64}||!cfg.Token.All(Uri.IsHexDigit))throw new InvalidDataException("Invalid service settings");
         // Scheduled runs must not contact vendors on every five-minute poll.
         // On enrolled stations a manual run can repair SDKs even without a new release.
@@ -60,7 +64,13 @@ sealed partial class Updater {
         Task Wait(string detail)=>Send(new(v,"waiting",detail,target.RepairId));
         if(repair&&RepairWait(SessionEvidenceExitCode()) is {} sessions){await Wait(sessions);return;}
         if((!sameVersion||repair)&&BeforeDownloadWait(target.Busy) is {} notReady){await Wait(notReady);return;}
-        FileStream? gate=null;bool committed=false,pauseRequested=false;try{
+        FileStream? gate=null;bool committed=false,pauseRequested=false;
+        async Task ResumeOnce(){
+            if(!pauseRequested)return;
+            pauseRequested=false;
+            await ResumeAgent();
+        }
+        try{
             await Send(new(v,"downloading","Downloading signed release",target.RepairId));var mp=Path.Combine(Stage,"manifest.json");var sp=Path.Combine(Stage,"manifest.sig");var zip=Path.Combine(Stage,"bundle.zip");if(!await Fetch(v+"/manifest.json",mp,16384)||!await Fetch(v+"/manifest.sig",sp,1024))throw new IOException("Missing manifest");var m=Package.Verify(File.ReadAllBytes(mp),File.ReadAllBytes(sp),Package.ReadText(Path.Combine(Up,"release-public.xml"),16384),v);
             if(!await Fetch(v+"/bundle.zip",zip,m.Size)||new FileInfo(zip).Length!=m.Size)throw new IOException("Size mismatch");using(var f=File.OpenRead(zip))if(!Convert.ToHexString(SHA256.HashData(f)).Equals(m.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Hash mismatch");var files=Path.Combine(Stage,"files");Package.Extract(zip,files,v);
             if(sameVersion&&!repair){
@@ -85,8 +95,7 @@ sealed partial class Updater {
             if(!StillAssigned(target,latest))return;
             if(latest.Busy){await Wait("За время загрузки появилось задание F5. Дождитесь его завершения.");return;}
             if(repair&&RepairWait(SessionEvidenceExitCode()) is {} afterDownload){await Wait(afterDownload);return;}
-            pauseRequested=Busy();
-            if(await PauseAgent() is {} reason){await Wait(reason);return;}
+            if(await PauseAgent(()=>pauseRequested=true) is {} reason){await Wait(reason);return;}
             try{gate=Lock(Path.Combine(Root,"operation.lock"));}
             catch(IOException){await Wait("Не удалось получить блокировку обслуживания Windows (operation.lock). Проверьте активные операции службы F5.");return;}
             if(InteractiveWait() is {} afterPause){await Wait(afterPause);return;}
@@ -112,7 +121,17 @@ sealed partial class Updater {
             gate.Dispose();gate=null;Service(true);
             if(!await Health(v,startBoundary))throw new IOException("New heartbeat not confirmed after service start");
             RequireReplacement(Parts,v,replacements,Package.RequireComponent);
-            Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat and replacement fingerprints confirmed",target.RepairId));File.Delete(Tx);committed=true;await Flush();DeleteTree(Stage);
-        }catch(Exception e){gate?.Dispose();gate=null;if(committed||File.Exists(Result)&&!File.Exists(Tx))throw;if(File.Exists(Tx)){var t=Package.Read<Transaction>(Tx);await ConfirmRollback(t,"Previous binaries restored: "+e.GetType().Name);await Flush();}else await Finish("failed",e.GetType().Name+": update not applied");throw;}finally{gate?.Dispose();if(pauseRequested||File.Exists(PausePath))ResumeAgent();}
+            Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat and replacement fingerprints confirmed",target.RepairId));File.Delete(Tx);committed=true;
+            await ResumeOnce();await Flush();DeleteTree(Stage);
+        }catch(Exception e){
+            gate?.Dispose();gate=null;
+            if(committed||File.Exists(Result)&&!File.Exists(Tx))throw;
+            if(File.Exists(Tx)){
+                var t=Package.Read<Transaction>(Tx);
+                await ConfirmRollback(t,"Previous binaries restored: "+e.GetType().Name);
+                await ResumeOnce();await Flush();
+            }else await Finish("failed",e.GetType().Name+": update not applied");
+            throw;
+        }finally{gate?.Dispose();await ResumeOnce();}
     }
 }

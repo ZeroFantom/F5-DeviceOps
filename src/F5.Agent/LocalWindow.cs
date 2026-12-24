@@ -70,13 +70,16 @@ internal sealed partial class LocalWindow : Window {
     readonly CheckBox confirmClose=new(){Content="Подтверждаю закрытие выбранного окна"};
     CancellationTokenSource adminActions=new();readonly ResultRetry resultRetry=new();
     readonly GuestExperience guest; readonly EventJournal journal;
-    WindowsSessionBoundary? sessionBoundary;bool desktopAvailable=true; Settings? cfg; Snapshot? snapshot, sent; DateTimeOffset sentAt,lastScan; bool delta,busy,localBusy,connected,exiting,wake,testing,remoteJobPending,desktopJobPending; Job? active,serviceJob; JobResult? pending; Task<JobResult>? work; Task<Snapshot>? scanWork; TrayIcon? tray; Border shell=null!; string? localStage; int? localPercent; WindowState beforeFull;
+    readonly AgentShutdown shutdown;
+    bool exiting=>shutdown.Requesting||shutdown.Stopping;
+    WindowsSessionBoundary? sessionBoundary;bool desktopAvailable=true; Settings? cfg; Snapshot? snapshot, sent; DateTimeOffset sentAt,lastScan; bool delta,busy,localBusy,connected,wake,testing,remoteJobPending,desktopJobPending; Job? active,serviceJob; JobResult? pending; Task<JobResult>? work; Task<Snapshot>? scanWork; TrayIcon? tray; Border shell=null!; string? localStage; int? localPercent; WindowState beforeFull;
     readonly Button submit,decline;
     readonly StackPanel webResults=new(){Spacing=6};
     TransferPanel? transfers;
     readonly Grid adminBody; readonly Border pinOverlay; readonly TextBox pinBox=new(){PasswordChar='●',MaxLength=10,Watermark="6–10 цифр"}; readonly TextBlock pinHint=Label("Единый PIN клуба задаётся в F5 Server.",13,Muted); readonly TextBlock pinConnection=Label("● Ожидание подключения",12,Muted);
     string? adminSession; DateTimeOffset adminExpires,testResumeUntil; bool pinConfigured,checkingPin,transferPending; int lockEpoch;
     public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
+        shutdown=new(WriteLog);
         useTimer.Tick+=async(_,_)=>await SampleDeviceUse();
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1210;Height=796;MinWidth=640;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,"journal"),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(SendGuest,folder,()=>!exiting&&connected&&!PinValid&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
@@ -226,9 +229,21 @@ internal sealed partial class LocalWindow : Window {
         Navigate("Обзор");LockAdmin();TryLoadRegistration();
         sessionBoundary=new WindowsSessionBoundary(available=>Dispatcher.UIThread.Post(()=>{if(exiting)return;desktopAvailable=available;LockAdmin();guest.SetDesktopSessionAvailable(available);if(!available)MinimizeToTray();}));
         if(!sessionBoundary.Start())WriteLog("Windows session notifications unavailable; club session state remains unverified.");
-        timer.Tick+=async(_,_)=>{if(!PinValid&&adminSession!=null)LockAdmin();if(!Unlocked&&testing&&testResumeUntil!=default&&DateTimeOffset.UtcNow>=testResumeUntil){testing=false;testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;if(active?.Kind=="device-test")pending=new("declined","Не возобновлена проверка в административном сеансе за 5 минут");}await Tick();};timer.Start();Opened+=async(_,_)=>await Tick();Closing+=(_,e)=>{if(e.CloseReason is Avalonia.Controls.WindowCloseReason.OSShutdown or Avalonia.Controls.WindowCloseReason.ApplicationShutdown){StopForShutdown();return;}e.Cancel=true;MinimizeToTray();};KeyDown+=(_,e)=>{if(!e.Handled&&!InteractionOpen&&e.Key==Key.Escape&&WindowState==WindowState.FullScreen){WindowState=beforeFull;e.Handled=true;}};
+        timer.Tick+=async(_,_)=>{if(!PinValid&&adminSession!=null)LockAdmin();if(!Unlocked&&testing&&testResumeUntil!=default&&DateTimeOffset.UtcNow>=testResumeUntil){testing=false;testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;if(active?.Kind=="device-test")pending=new("declined","Не возобновлена проверка в административном сеансе за 5 минут");}await Tick();};timer.Start();Opened+=async(_,_)=>await Tick();
+        desktop.Exit+=(_,_)=>shutdown.Commit(StopForShutdown);
+        Closing+=(_,e)=>{
+            if(e.CloseReason is Avalonia.Controls.WindowCloseReason.OSShutdown or Avalonia.Controls.WindowCloseReason.ApplicationShutdown){
+                // An explicit pause can still fail inside Avalonia while closing
+                // another window. Defer irreversible cleanup until Exit.
+                if(!shutdown.Requesting)shutdown.Commit(StopForShutdown);
+                return;
+            }
+            e.Cancel=true;
+            MinimizeToTray();
+        };
+        KeyDown+=(_,e)=>{if(!e.Handled&&!InteractionOpen&&e.Key==Key.Escape&&WindowState==WindowState.FullScreen){WindowState=beforeFull;e.Handled=true;}};
         Deactivated+=(_,_)=>Dispatcher.UIThread.Post(HandleFocusLoss);
-        PropertyChanged+=(_,e)=>{if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){preferPin=false;guest.CloseGuestPages();LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible){preferPin=false;guest.CloseGuestPages();LockAdmin();}};RefreshActivity();
+        PropertyChanged+=(_,e)=>{if(exiting)return;if(e.Property==WindowStateProperty){shell.CornerRadius=WindowState==WindowState.Normal?new CornerRadius(18):new CornerRadius(0);if(WindowState==WindowState.Minimized&&!exiting){preferPin=false;guest.CloseGuestPages();LockAdmin();if(tray!=null)Dispatcher.UIThread.Post(()=>{if(!exiting&&WindowState==WindowState.Minimized)MinimizeToTray();});}}if(e.Property==IsVisibleProperty&&!IsVisible){preferPin=false;guest.CloseGuestPages();LockAdmin();}};RefreshActivity();
     }
     async Task CopyStationSummary(){
         RequirePin();
@@ -273,7 +288,28 @@ internal sealed partial class LocalWindow : Window {
     internal void InitTray(){try{using var stream=typeof(LocalWindow).Assembly.GetManifestResourceStream("F5.Agent.f5.ico");if(stream==null)return;tray=new TrayIcon{Icon=new WindowIcon(stream),ToolTipText="F5 DeviceOps",IsVisible=true};var menu=new NativeMenu();var open=new NativeMenuItem("Открыть F5 Agent");open.Click+=(_,_)=>Reveal();menu.Items.Add(open);var hide=new NativeMenuItem("Свернуть в трей");hide.Click+=(_,_)=>MinimizeToTray();menu.Items.Add(hide);tray.Menu=menu;tray.Clicked+=(_,_)=>Reveal();TrayIcon.SetIcons(Avalonia.Application.Current!,new TrayIcons{tray});}catch{tray=null;}}
     internal void Reveal(){if(!Dispatcher.UIThread.CheckAccess()){Dispatcher.UIThread.Post(Reveal);return;}if(exiting||!desktopAvailable||TryActivateProtectedAutomation())return;if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;if(!IsVisible)Show();Activate();}
     void MinimizeToTray(){if(exiting)return;LockAdmin();if(tray!=null){Hide();}else if(WindowState!=WindowState.Minimized){WindowState=WindowState.Minimized;}}
-    void StopForShutdown(){if(exiting)return;exiting=true;DismissAllInteractions();SetDeviceUse(false);LeavePeripheralTest();desktopAvailable=false;lockEpoch++;adminSession=null;adminExpires=default;adminActions.Cancel();recoveryAutomation?.Cancel();sessionBoundary?.Dispose();sessionBoundary=null;timer.Stop();guest.SetDesktopSessionAvailable(false);lifetime.Cancel();if(tray!=null)tray.IsVisible=false;try{Lighting.ReleaseMouse();}catch{} _ = guest.Stop();}
+    void StopForShutdown(){
+        desktopAvailable=false;
+        lockEpoch++;
+        adminSession=null;
+        adminExpires=default;
+        shutdown.Step("timer",timer.Stop);
+        shutdown.Step("interactions",DismissAllInteractions);
+        shutdown.Step("device-use",()=>SetDeviceUse(false));
+        shutdown.Step("peripheral-test",LeavePeripheralTest);
+        _=shutdown.Observe("admin",adminActions.CancelAsync);
+        if(recoveryAutomation is {} recovery)_=shutdown.Observe("automation",recovery.CancelAsync);
+        if(sessionBoundary is {} boundary){
+            sessionBoundary=null;
+            _=shutdown.Background("session-events",boundary.Dispose);
+        }
+        shutdown.Step("guest-session",()=>guest.SetDesktopSessionAvailable(false));
+        _=shutdown.Observe("requests",lifetime.CancelAsync);
+        if(tray is {} icon)shutdown.Step("tray",()=>icon.IsVisible=false);
+        // The vendor DLL can block in LogiLedShutdown. Never wait for it on exit.
+        _=shutdown.Background("lighting",Lighting.ReleaseMouse);
+        _=shutdown.Observe("guest",guest.Stop);
+    }
     void Full(){if(WindowState!=WindowState.FullScreen)beforeFull=WindowState==WindowState.Minimized?WindowState.Normal:WindowState;Show();WindowState=WindowState.FullScreen;Activate();}
     static void Open(string target)=>Process.Start(new ProcessStartInfo(target){UseShellExecute=true});
     void WriteLog(string s){try{var path=Path.Combine(folder,"agent.log");if(File.Exists(path)&&new FileInfo(path).Length>1_000_000)File.Move(path,path+".old",true);File.AppendAllText(path,$"{DateTimeOffset.Now:u} {s}\n");}catch{}}

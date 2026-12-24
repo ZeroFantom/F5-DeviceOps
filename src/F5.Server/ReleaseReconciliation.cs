@@ -4,6 +4,19 @@ record RolloutIdleCheck(string Installed,string Updater,DateTimeOffset ApplyingS
 record RolloutStation(string Installed,string Updater);
 
 sealed partial class Store {
+    // Only used to offer a newer signed Updater. Unlike RolloutEvidence this
+    // cannot authorize a state transition or unblock a station assignment.
+    internal RolloutStation? WaitingUpdater(string id,DateTimeOffset now){
+        lock(gate){
+            var a=records.Find(x=>x.Id==id);
+            if(a==null||!ServiceOnline(a)||a.LastSeen is not {} seen||now-seen<TimeSpan.FromMinutes(2)||
+               a.AutomationStatus is not ("missing" or "stale")||a.ServiceVersion is not {} version||
+               a.Snapshot?.AgentVersion!=version||!ReleaseVersion.StableV1(version)||
+               a.Updater is not {State:"idle" or "completed",Version:{} updater}||!UpdaterObservation.Valid(a.Updater)||
+               a.Jobs.Any(j=>j.State is "queued" or "delivered"))return null;
+            return new(version,updater);
+        }
+    }
     // This is corroboration, never proof that the updater is idle. The updater
     // observation describes its separate self-update, not the station rollout.
     internal RolloutStation? RolloutEvidence(string id){
@@ -25,6 +38,24 @@ sealed partial class Releases {
     // Deliberately volatile. Restarting the server must require two fresh observations again.
     sealed record Observation(ReleaseTarget Assignment,RolloutIdleCheck Check,DateTimeOffset At);
     readonly Dictionary<string,Observation> idleObservations=new();
+    readonly Dictionary<string,DateTimeOffset> waitingOffers=new();
+
+    // Some legacy clients only look for a signed self-update on a 204. A stale
+    // Agent can keep them alternating between download and a failed pause.
+    // Give them one such poll, preserving the target and the ordinary retry path.
+    internal bool OfferWaitingUpdate(ReleaseTarget target,RolloutStation? pc,DateTimeOffset now){
+        if(target is not {State:"waiting",RepairId:null,RepairExpires:null,
+           Detail:"Agent is active, a game or local maintenance is running"}||
+           !ReleaseVersion.StableV1(target.Version)||!Previous(target,pc)||
+           !ReleaseVersion.UpdateCompatible(pc!.Updater)||Version.Parse(pc.Updater)>=Version.Parse(ReleaseVersion.Current))
+            return false;
+        lock(gate){
+            if(targets.Find(t=>t.Id==target.Id)!=target||
+               waitingOffers.TryGetValue(target.Id,out var next)&&now<next)return false;
+            waitingOffers[target.Id]=now.AddMinutes(15);
+            return true;
+        }
+    }
 
     internal static bool Interrupted(ReleaseTarget t,DateTimeOffset now)=>
         t is {State:"applying",RepairId:null,RepairExpires:null,Detail:"Replacing binaries"}&&
@@ -86,7 +117,15 @@ sealed partial class Releases {
         var first=new RolloutIdleCheck(pc.Installed,version,active.Updated,Guid.NewGuid().ToString("N"));
         var second=first with{RunId=Guid.NewGuid().ToString("N")};
         ReleaseReport Report(RolloutIdleCheck proof)=>new(version,"idle-check","",IdleCheck:proof);
+        var waiting=active with{State="waiting",Detail="Agent is active, a game or local maintenance is running"};
+        rollout.Commit([waiting]);
+        if(rollout.OfferWaitingUpdate(waiting,null,now)||rollout.OfferWaitingUpdate(waiting,pc,now)||
+           rollout.OfferWaitingUpdate(waiting with{RepairId=id},old,now)||
+           !rollout.OfferWaitingUpdate(waiting,old,now)||rollout.OfferWaitingUpdate(waiting,old,now.AddMinutes(5))||
+           !rollout.OfferWaitingUpdate(waiting,old,now.AddMinutes(16))||rollout.Target(id)!=waiting)
+            throw new Exception("Stalled Agent must not change the assignment or starve regular update retries");
         rollout.Commit([active]);
+        if(rollout.OfferWaitingUpdate(waiting,old,now.AddMinutes(40)))throw new Exception("Stale update assignment");
         if(!OfferSelfUpdate(active,old,now)||OfferSelfUpdate(active,pc,now)||
            OfferSelfUpdate(active with{RepairId=id},old,now)||OfferSelfUpdate(active with{Updated=now},old,now)||
            OfferSelfUpdate(active,old with{Installed=version},now)||OfferSelfUpdate(active,null,now)||
