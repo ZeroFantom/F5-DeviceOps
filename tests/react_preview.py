@@ -1341,6 +1341,20 @@ with tempfile.TemporaryDirectory() as temp:
             expect(worker_status).to_contain_text('В Setup Center от имени администратора выберите «Проверить незавершённую автоматизацию»')
             expect(page.get_by_role('button',name='Выполнить · 1 ПК',exact=True)).to_be_disabled()
             assert not commands
+            # The station returns to on-demand after code 21. An inventory refresh cannot prove elevation.
+            no_admin=dict(id='c'*32,kind='update-nvidia-driver',created=now,state='failed',
+                          result='FlaUI Worker не получил права администратора (код 21). Установщик не запущен.')
+            retry_pc={**station,'automationReady':False,'automationStatus':'on-demand',
+                      'jobs':[no_admin,dict(id='d'*32,kind='update-nvidia-check',created=now,state='completed')]}
+            fixtures['admin/agents']=[retry_pc]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(worker_status).to_contain_text('Последний запуск без прав · 21')
+            expect(worker_status).to_have_attribute('data-ready','false')
+            expect(page.get_by_role('button',name='Выполнить · 1 ПК',exact=True)).to_be_enabled()
+            fixtures['admin/agents']=[{**retry_pc,'automationReady':True,'automationStatus':'ready'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(worker_status).to_have_attribute('data-ready','true')
+            expect(worker_status).not_to_contain_text('Последний запуск без прав')
             fixtures['admin/agents']=[station]
             picker.get_by_role('searchbox',name='Поиск команды').fill('Zapret')
             assert picker.locator('.command-card').count()==5
@@ -1999,6 +2013,7 @@ with tempfile.TemporaryDirectory() as temp:
             with page.expect_response(lambda r:r.url.endswith(trust_path) and r.request.method=='POST'):
                 review_action(make_reference.click,'LAB-01','B'*64,'без цифровой подписи','Игра сама не запустится')
             expect(trust).to_contain_text('Сборка совпадает с эталоном')
+            expect(gta).to_contain_text('При совпадении с эталоном клуба отдельное разрешение на ПК не требуется')
             expect(make_reference).to_have_count(0)
             assert game_trust_requests==[{'digest':'B'*64,'expected':None}]
             fixtures[trust_path].update(observed='C'*64,matched=False)
@@ -2052,9 +2067,20 @@ with tempfile.TemporaryDirectory() as temp:
             expect(launch_card).not_to_contain_text('%')
             assert launch_card.get_by_role('progressbar').get_attribute('aria-valuenow') is None
             expect(local.locator('button:disabled')).to_have_count(2)
+            fixtures[trust_path].update(owner=True,configured=True,matched=True,observed='B'*64,approved='B'*64,sourceId=pcid)
             software_tabs.get_by_role('button',name='Игры',exact=True).click()
             expect(launch_card).to_contain_text('Подготовка шейдеров')
             expect(play_gta).to_be_disabled()
+            # The previous digest can expire while the agent pauses inventory for warm-up.
+            expect(trust).to_contain_text('Сборка совпадает с эталоном')
+            fixtures[trust_path].update(observed=None,matched=False)
+            refresh_trust.click()
+            expect(trust).to_contain_text('Ждём свежие данные после запуска')
+            expect(trust).not_to_contain_text('Сборка совпадает с эталоном')
+            expect(trust).not_to_contain_text('Ожидаем SHA-256')
+            expect(trust.locator('.game-trust-state')).to_have_attribute('data-match','false')
+            expect(make_reference).to_be_disabled()
+            expect(revoke).to_be_disabled()
             for width in (320,390,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert launch_card.evaluate("e=>[e,...e.querySelectorAll('*')].every(x=>!x.clientWidth||x.scrollWidth<=x.clientWidth+2)"),width
@@ -2068,6 +2094,8 @@ with tempfile.TemporaryDirectory() as temp:
             expect(launch_card).to_contain_text('Отмена запрошена')
             refresh_launch(state='cancelled')
             expect(launch_card).to_have_count(0)
+            expect(trust).to_contain_text('Ожидаем SHA-256')
+            expect(trust).not_to_contain_text('Ждём свежие данные после запуска')
             expect(play_gta).to_be_enabled()
             state['refuse_gta']=True
             with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):

@@ -25,8 +25,22 @@ function state(pc:Station){
 export function workerReason(pc:Station){
  return pc.serviceOnline&&(pc.automationReady||pc.automationStatus==='on-demand')?null:'FlaUI · '+state(pc)[0];
 }
-export function WorkerStatus({pc}:{pc:Station}){
- const [label,detail]=state(pc),ready=workerReason(pc)===null;
+type WorkerStation=Station&{jobs?:ReadonlyArray<{kind:string;state:string;created?:string;result?:string|null}>};
+// On-demand reports an available desktop. It does not guarantee an elevated installer.
+// Keep this advisory separate from workerReason: a new Windows session may succeed.
+function recentAdminFailure(pc:WorkerStation){
+ if(!pc.online||!pc.serviceOnline||pc.automationReady||pc.automationStatus!=='on-demand')return false;
+ const updates=pc.jobs?.filter(j=>['update-nvidia-driver','update-nvidia-app','update-ghub'].includes(j.kind));
+ if(!updates?.length||updates.some(j=>!Number.isFinite(Date.parse(j.created??''))))return false;
+ const last=updates.sort((a,b)=>Date.parse(b.created!)-Date.parse(a.created!))[0];
+ if(!last?.created||last.state!=='failed'||!last.result?.startsWith('FlaUI Worker не получил права администратора (код 21).'))return false;
+ const age=Date.now()-Date.parse(last.created);
+ return age>=0&&age<24*60*60*1000;
+}
+export function WorkerStatus({pc}:{pc:WorkerStation}){
+ const failed=recentAdminFailure(pc),ready=!failed&&workerReason(pc)===null;
+ const [label,detail]=failed?['Последний запуск без прав · 21',
+  'Установщик не запустился. Перед повтором откройте отдельный Setup Center от имени администратора, выберите «Запустить FlaUI Worker» и дождитесь статуса «Готов».']:state(pc);
  return <div className="worker-status" data-ready={!!ready}>
   <AppWindow size={19} aria-hidden="true"/>
   <div><strong>FlaUI Worker</strong><span>{label}</span><p>{detail}</p></div>

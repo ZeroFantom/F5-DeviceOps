@@ -25,8 +25,8 @@ const terminalGame:Record<string,string>={completed:'Запуск завершё
 const refusal:Record<string,string>={'admin-required':'Нужно войти в панель как администратор.',busy:'На ПК уже выполняется задание.',
  offline:'Агент не в сети.','service-offline':'Служба F5 не в сети.','old-agent':'Обновите агент Windows.','old-service':'Обновите службу Windows.',
  'not-ready':'Проверьте доступность обычного сеанса Windows и версии агента и службы.','not-found':'ПК больше не зарегистрирован.'};
-function LocalLaunchControls({games,pc,fresh,busy,open,gameOnly=false,terminal,...props}:PageProps&{
- games:Game[];pc:Station;fresh:boolean;busy:boolean;open:(kind:string)=>void;gameOnly?:boolean;terminal?:ScanSource['jobs'][number];
+function LocalLaunchControls({games,pc,fresh,busy,open,gameOnly=false,terminal,launching,...props}:PageProps&{
+ games:Game[];pc:Station;fresh:boolean;busy:boolean;launching:boolean;open:(kind:string)=>void;gameOnly?:boolean;terminal?:ScanSource['jobs'][number];
 }){
  const [client,game]=localLaunchers.map(entry=>games.filter(g=>matchesLocal(g,entry)));
  if(!gameOnly&&!client.length&&!game.length)return null;
@@ -34,7 +34,7 @@ function LocalLaunchControls({games,pc,fresh,busy,open,gameOnly=false,terminal,.
  return <section className="local-launchers" aria-label={gameOnly?'Локальная игра GTA 6':'Локальный запуск VODKA'}>
   <h4>{gameOnly?'GTA 6 через VODKA':'Локальный запуск'}</h4>
   <small>{gameOnly?warmup:'Нужен установленный клиент VODKA. '+localLaunchHelp}</small>
-  <small>Локальное доверие действует отдельно. На ПК откройте Setup Center → «Доверие к VODKA и GTA 6».</small>
+  <small>При совпадении с эталоном клуба отдельное разрешение на ПК не требуется. Локальное доверие настраивается в Setup Center → «Доверие к VODKA и GTA 6».</small>
   {(gameOnly?[gta]:localLaunchers).map(entry=>{
    const isGame=entry.kind==='app-open-gta6',matches=isGame?game:client;
    const note=!fresh?'Обновите опись ПО':!matches.length?'Нет в описи':matches.length>1?'Найдено несколько копий':
@@ -54,7 +54,7 @@ function LocalLaunchControls({games,pc,fresh,busy,open,gameOnly=false,terminal,.
    {terminal.result&&<span>{terminal.result}</span>}
    <small>Задание {terminal.id.slice(0,8)}{terminal.created&&' · '+date(terminal.updated||terminal.created)}</small>
   </section>}
-  {gameOnly&&<GameTrust key={pc.id} {...props} pc={pc} fresh={fresh} busy={busy}
+  {gameOnly&&<GameTrust key={pc.id} {...props} pc={pc} fresh={fresh} busy={busy} launching={launching}
    complete={client.length===1&&game.length===1&&['C:','D:'].includes(game[0].drive||'')&&client[0].drive===game[0].drive}/>}
  </section>;
 }
@@ -236,7 +236,7 @@ export function StationSoftware({pc,gameStatus,fleetFresh,...props}:PageProps&{p
  },[waitingGame,pc.jobs,activeGame?.id]);
  const terminal=!waitingGame&&!activeGame&&(submittedGame?gameJobs.find(j=>j.id===submittedGame):gameJobs.at(-1))||undefined;
  const localBusy=m.busy||!!waitingGame||!!gameStatus||scanStatus.busy||pc.jobs.some(j=>j.state==='queued'||j.state==='delivered');
- const localProps={...props,pc,games,terminal,fresh:fresh&&fleetFresh,busy:localBusy,open:(kind:string)=>void desktopApp(kind)};
+ const localProps={...props,pc,games,terminal,fresh:fresh&&fleetFresh,busy:localBusy,launching:fleetFresh&&activeGame?.state==='delivered',open:(kind:string)=>void desktopApp(kind)};
  const size=12,current=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1));
  function clientLocated(c:Component){return fresh&&c.state==='installed'&&['C:','D:'].includes(c.installDrive||'');}
  function canUpdate(c:Component){return !workerReason(pc)&&pc.launcherWorkflowReady===true&&age<=180000&&clientLocated(c)&&!!c.version;}
