@@ -14,8 +14,19 @@ internal static class PeripheralInventory {
         if(clean.Length==0)clean=kind;
         return new(Instance(station,id),kind,clean,error is >=0 and <=65535?error:null);
     }
+    // The container selects a representative of a composite keyboard locally.
+    // The server keeps the original station-scoped instance hash. Neither the
+    // container nor a raw instance path is sent or used as a new identity.
+    readonly record struct Candidate(PeripheralObservation Device,string PnpId,Guid? Container);
+    static PeripheralObservation[] Visible(IEnumerable<Candidate> candidates){
+        var seen=new HashSet<Guid>();
+        return candidates.OrderBy(c=>c.Device.ErrorCode!=0).ThenBy(c=>c.PnpId,StringComparer.OrdinalIgnoreCase)
+            .Where(c=>c.Device.Kind!="keyboard"||c.Device.ErrorCode is >0||c.Container is not Guid id||
+                id==Guid.Empty||id==new Guid("00000000-0000-0000-ffff-ffffffffffff")||seen.Add(id))
+            .Select(c=>c.Device).OrderBy(x=>x.Instance,StringComparer.Ordinal).ToArray();
+    }
     static PeripheralPresenceSample Read(string station,CancellationToken ct){
-        var rows=new List<PeripheralObservation>();var physical=new List<PeripheralObservation>();
+        var rows=new List<Candidate>();var physical=new List<PeripheralObservation>();
         using var search=new ManagementObjectSearcher(new ManagementScope("root\\CIMV2"),new ObjectQuery("SELECT PNPDeviceID,PNPClass,Name,ConfigManagerErrorCode,Present FROM Win32_PnPEntity WHERE Present=TRUE AND (PNPClass='Mouse' OR PNPClass='Keyboard' OR PNPClass='AudioEndpoint' OR PNPClass='Monitor')"),new System.Management.EnumerationOptions{Timeout=TimeSpan.FromSeconds(10),ReturnImmediately=true,Rewindable=false});
         using var result=search.Get();
         foreach(ManagementObject item in result){using(item){
@@ -27,14 +38,14 @@ internal static class PeripheralInventory {
             if(error is 24 or 45||PeripheralNames.AuxiliaryHid(kind,instance))continue;
             if(instance!=null&&Kind(kind)=="audio-endpoint"&&!PeripheralLinks.ActiveAudioEndpoint(instance))continue;
             var projected=Project(station,kind,instance,PeripheralNames.Resolve(kind,instance,item["Name"] as string),error);
-            if(projected==null||rows.Count>=128)throw new InvalidDataException("Incomplete peripheral inventory");
+            if(projected==null||rows.Count>=500)throw new InvalidDataException("Incomplete peripheral inventory");
             if(projected.Kind!="audio-endpoint"){
                 if(!PeripheralLinks.Physical(instance!,projected.Name))continue;
                 physical.Add(projected);
             }
-            rows.Add(projected);
+            rows.Add(new(projected,instance!,projected.Kind=="keyboard"?PeripheralNames.ContainerId(instance):null));
         }}
-        var sample=new PeripheralPresenceSample(DateTimeOffset.UtcNow,rows.OrderBy(x=>x.Instance,StringComparer.Ordinal).ToArray(),PeripheralLinks.Read(physical));
+        var sample=new PeripheralPresenceSample(DateTimeOffset.UtcNow,Visible(rows),PeripheralLinks.Read(physical));
         if(!PeripheralPresencePolicy.Valid(sample,sample.At))throw new InvalidDataException("Invalid peripheral inventory");
         return sample;
     }
@@ -68,6 +79,7 @@ internal static class PeripheralInventory {
         }
     }
     internal static void SelfTest(){
+        KeyboardContainerSelfTest();
         PeripheralNames.SelfTest();
         PeripheralLinks.SelfTest();
         UsbReconnect.SelfTest();
@@ -76,5 +88,26 @@ internal static class PeripheralInventory {
             Instance("b",@"HID\VID_1234&PID_5678\1")==x.Instance||Instance("a",@"HID\VID_1234&PID_5678\2")==x.Instance||
             Project("a","DiskDrive","id","Disk",0)!=null||Project("a","Keyboard",null,"K",0)!=null)throw new Exception("Peripheral projection");
         Console.WriteLine("PASS: station-scoped PnP identity and bounded peripheral projection");
+    }
+    static void KeyboardContainerSelfTest(){
+        var a=Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var b=Guid.Parse("11111111-2222-3333-4444-666666666666");
+        static Candidate Row(string id,Guid? group,int? code=0,string kind="Keyboard")=>
+            new(Project("TEST",kind,id,"Same name",code)!,id,group);
+        var primary=Row(@"HID\VID_1234&PID_5678&MI_00\A",a);
+        var alias=Row(@"HID\VID_1234&PID_5678&MI_02\A",a);
+        var other=Row(@"HID\VID_1234&PID_5678&MI_00\B",b);
+        var fault=Row(@"HID\VID_1234&PID_5678&MI_03\A",a,43);
+        var mouse=Row(@"HID\VID_1234&PID_5678&MI_04\A",a,0,"Mouse");
+        var result=Visible([alias,other,mouse,primary,fault]);
+        if(result.Length!=4||!result.Contains(primary.Device)||!result.Contains(other.Device)||
+           !result.Contains(fault.Device)||!result.Contains(mouse.Device)||
+           !result.SequenceEqual(Visible([primary,alias,mouse,fault,other]))||
+           Visible([Row(primary.PnpId,a,null),alias]).Single()!=alias.Device||
+           Visible([alias]).Single().Instance!=Instance("TEST",alias.PnpId))
+            throw new Exception("Physical keyboard interface selection or identity");
+        foreach(var group in new Guid?[]{null,Guid.Empty,Guid.Parse("00000000-0000-0000-ffff-ffffffffffff")})
+            if(Visible([primary with{Container=group},alias with{Container=group}]).Length!=2)
+                throw new Exception("Unconfirmed keyboard group");
     }
 }

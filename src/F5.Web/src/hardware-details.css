@@ -62,6 +62,17 @@
 .hw-volume progress::-moz-progress-bar{background:var(--fill);border-radius:8px}
 .hw-disks .record-table td:not(:first-child),.hw-disks .record-table th:not(:first-child){text-align:right}
 .hw-presence code{font-size:12px;font-weight:450;color:var(--muted)}
+.hw-presence .record-table td .hw-model-confirmed{display:flex;align-items:center;gap:4px;color:#85dfc1}
+.hw-model-confirmed svg{flex:none}
+.hw-presence .record-table td .hw-model-hint{color:#f2cc93}
+@container(max-width:570px){
+ .hw-presence>.records .record-table.table-scroll :is(table,tbody){display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+ .hw-presence>.records .record-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .hw-presence>.records .record-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--inset);align-items:center}
+ .hw-presence>.records .record-table.table-scroll:not(.record-grid) tbody tr td:nth-child(n){padding:0;border:0;min-width:0;background:transparent;white-space:normal}
+ .hw-presence>.records .record-table tbody tr td:first-child{grid-column:1/-1}
+ .hw-presence>.records .record-table code::before{content:"Экземпляр · "}
+}
 @container(max-width:940px){
  .hw-pair{grid-template-columns:minmax(0,1fr)}
 }

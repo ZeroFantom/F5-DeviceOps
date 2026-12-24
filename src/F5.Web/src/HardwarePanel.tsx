@@ -15,8 +15,8 @@ import {SelectField} from './WorkspaceUi';
 import {stationFromHash} from './StationWorkspace';
 import {useEffect,useState} from 'react';
 import {writeAdmin,ApiError,messageOf} from './api';
-import {PeripheralAssetsPanel} from './PeripheralAssetsPanel';
-import {PeripheralPresencePanel} from './PeripheralPresencePanel';
+import {PeripheralAssetsPanel,type Asset} from './PeripheralAssetsPanel';
+import {PeripheralPresencePanel,type Presence} from './PeripheralPresencePanel';
 import {PeripheralOverview,type PeripheralLinks} from './PeripheralLinks';
 import {linuxMode} from './LinuxStation';
 import {AudioStatusPanel} from './AudioStatusPanel';
@@ -277,6 +277,16 @@ function SshCandidatePanel(props:PageProps&{stationId:string}){
   {error&&<p role="alert">{error}</p>}
  </div>;
 }
+// Both panels must read the same station, passport revisions and Windows observation.
+function PeripheralRecords(props:PageProps&{stationId:string;stations:Station[]}){
+ const id=encodeURIComponent(props.stationId);
+ const list=useResource<Asset[]>(id?'/peripheral-assets?stationId='+id:null,props,30000);
+ const observation=useResource<Presence>(id?'/agents/'+id+'/peripheral-presence':null,props,30000);
+ return <>
+  <PeripheralPresencePanel stationId={props.stationId} observation={observation} assets={list.error||list.loading?null:list.data}/>
+  <PeripheralAssetsPanel {...props} list={list} observation={observation}/>
+ </>;
+}
 type InitialHardware='Комплектующие'|'Диски'|'Подготовка';
 function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:string;initial?:InitialHardware}){
  const [section,setSection]=useState<string>(initial||'Показатели');
@@ -312,8 +322,7 @@ function StationHardware({stationId:id,initial,...props}:PageProps&{stationId:st
  {section==='Подготовка'&&<PreparationOverview key={id} {...props} id={id} sample={s} canRecheck={!!canRecheck} onRecheck={()=>void recheckPreparation()} notice={preparationNotice}/>}
  {section==='Периферия'&&<> <AudioStatusPanel {...props} stationId={id}/>
  <Peripherals hardware={d}/>
- <PeripheralPresencePanel {...props} stationId={id}/>
- <PeripheralAssetsPanel {...props} stationId={id} stations={stations}/></>}
+ <PeripheralRecords key={id} {...props} stationId={id} stations={stations}/></>}
  {section==='События'&&<> <section className="panel incident-results">
   <div className="section-heading"><h3>Перезагрузки и завершение Windows</h3>
    <a className="incident-pc" href={'#incidents?pc='+encodeURIComponent(id)}>Все инциденты ПК</a></div>

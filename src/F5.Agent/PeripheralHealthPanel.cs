@@ -336,6 +336,13 @@ internal sealed class PeripheralHealthPanel:UserControl {
         try{
             var data=await Task.Run(PeripheralDescriptorProbe.Read);
             if(closed||!allowed())return;
+            // A hardware refresh may follow a USB reconnect. Reuse the same report
+            // for the layout, without overriding an operator's manual selection.
+            if(keyboardSize.SelectedIndex==0){
+                detection++;
+                (detected,keyboardModel)=KeyboardLayoutDetector.Choose(data);
+                ApplyLayout();
+            }
             var lines=new List<string>();
             foreach(var d in data.Items){
                 var count=d.SerialCandidate==null?0:data.Items.Count(x=>x.SerialCandidate==d.SerialCandidate);

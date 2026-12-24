@@ -5,17 +5,16 @@ import {DataTable} from './DataTable';
 import {writeAdmin,ApiError,messageOf} from './api';
 import {useResource,date,number} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
+import {matchesPassport,recentObservation,type Presence} from './PeripheralPresencePanel';
 interface Reading {control:string;count:number|null;source:string|null;at:string;generation:number}
 interface Maintenance {at:string;action:string;control:string|null;previousCount:number|null;count:number|null;source:string|null;note:string|null;generation:number|null}
-interface Asset {wear?:Reading[]|null;maintenance?:Maintenance[]|null;tag:string;kind:string;model:string;revision:number;stationId:string|null;updatedAt:string;nominalPerSwitch:number|null;nominalSource:string|null;instance?:string|null;linkedAt?:string|null;history:{at:string;fromStation:string|null;toStation:string|null}[]}
-interface Presence {at:string|null;state:string;devices:{instance:string;kind:string;name:string;errorCode:number|null}[]}
+export interface Asset {wear?:Reading[]|null;maintenance?:Maintenance[]|null;tag:string;kind:string;model:string;revision:number;stationId:string|null;updatedAt:string;nominalPerSwitch:number|null;nominalSource:string|null;instance?:string|null;linkedAt?:string|null;history:{at:string;fromStation:string|null;toStation:string|null}[]}
 const controls:Record<string,string>={left:'ЛКМ',right:'ПКМ',middle:'Колесо (нажатие)',side1:'Боковая 1',side2:'Боковая 2'};
 const actions:Record<string,string>={reading:'Показание счётчика', 'switch-replaced':'Замена свитча',inspection:'Осмотр',cleaning:'Чистка',repair:'Ремонт'};
 const labels:Record<string,string>={mouse:'Мышь',keyboard:'Клавиатура',headset:'Гарнитура'};
-export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations:Station[]}){
+export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations:Station[];list:ReturnType<typeof useResource<Asset[]>>;observation:ReturnType<typeof useResource<Presence>>}){
  const [tag,setTag]=useState(''),[lookup,setLookup]=useState(''),[kind,setKind]=useState('mouse'),[model,setModel]=useState(''),[nominal,setNominal]=useState(''),[source,setSource]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[link,setLink]=useState(''),[operation,setOperation]=useState('reading'),[control,setControl]=useState('left'),[counter,setCounter]=useState(''),[counterSource,setCounterSource]=useState(''),[note,setNote]=useState('');
- const list=useResource<Asset[]>(props.stationId?'/peripheral-assets?stationId='+encodeURIComponent(props.stationId):null,props,30000);
- const observation=useResource<Presence>(props.stationId?'/agents/'+encodeURIComponent(props.stationId)+'/peripheral-presence':null,props,30000);
+ const {list,observation}=props;
  const found=useResource<Asset[]>(lookup?'/peripheral-assets?tag='+encodeURIComponent(lookup):null,props),asset=found.data?.[0];
  const station=(id:string|null)=>id?props.stations.find(s=>s.id===id)?.name||id:'Не назначено';
  useEffect(()=>{if(asset){setKind(asset.kind);setModel(asset.model);setNominal(asset.nominalPerSwitch?.toString()||'');setSource(asset.nominalSource||'');}else if(found.data?.length===0){setKind('mouse');setModel('');setNominal('');setSource('');}},[found.data,asset]);
@@ -33,7 +32,7 @@ export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations
   }catch(e){if(e instanceof ApiError&&e.status===401)props.onExpire();else setError(messageOf(e));found.refresh();}
   finally{setBusy(false);}
  }
- const fresh=!observation.error&&observation.data?.state==='observed'&&!!observation.data.at&&Date.now()-Date.parse(observation.data.at)<120000;
+ const fresh=recentObservation(observation);
  const candidates=fresh?observation.data!.devices.filter(d=>d.kind===(kind==='headset'?'audio-endpoint':kind)):[];
  const ready=!!lookup&&found.data!==null&&!found.loading&&!found.error&&lookup===tag.trim().toUpperCase();
  async function assign(detach=false){
@@ -56,7 +55,7 @@ export function PeripheralAssetsPanel(props:PageProps&{stationId:string;stations
    <td><strong>{x.tag} · {labels[x.kind]} · {x.model}</strong><small>{date(x.updatedAt)}</small>
     {x.nominalPerSwitch!=null&&<small>Ресурс свитча {number(x.nominalPerSwitch)} · с показаниями {x.wear?.filter(w=>w.count!==null).length||0}</small>}
    </td>
-   <td>{x.instance?<>{fresh?(observation.data?.devices.some(d=>d.instance===x.instance)?'Экземпляр найден':'Прежний ID не найден'):'Нет данных'}<small>{x.instance.slice(0,12)}</small></>:'—'}</td>
+   <td>{x.instance?<>{fresh?(observation.data?.devices.some(d=>matchesPassport(props.stationId,d,x))?'Экземпляр найден':'Привязка не подтверждена'):'Нет данных'}<small>{x.instance.slice(0,12)}</small></>:'—'}</td>
    <td><button className="secondary" disabled={busy} onClick={()=>{setTag(x.tag);setLookup(x.tag);}}>Открыть паспорт</button></td>
   </tr>)}
  </DataTable>}

@@ -37,6 +37,14 @@ internal static class PeripheralDescriptorProbe {
     }
     internal static string? Kind(ushort page,ushort usage)=>page==1?usage switch{2=>"mouse",6=>"keyboard",_=>null}:null;
     internal static string[] Paths(char[] data)=>new string(data).Split('\0',StringSplitOptions.RemoveEmptyEntries);
+    static Descriptor Describe(string kind,string path,Attributes attrs,string? product,string? serial){
+        // The Windows connection between the current HID collection and its USB
+        // parent supplies keyboard model evidence without a serial or HID report.
+        if(kind=="keyboard")return new(kind,attrs.VendorId,attrs.ProductId,attrs.VersionNumber,null,
+            F5.Shared.PeripheralNames.KeyboardModel(path,attrs.VendorId,attrs.ProductId,product));
+        return new(kind,attrs.VendorId,attrs.ProductId,attrs.VersionNumber,
+            Fingerprint("hid",attrs.VendorId.ToString("X4"),attrs.ProductId.ToString("X4"),serial),product);
+    }
     internal static Report Read(){
         if(!OperatingSystem.IsWindows())return new([],true);
         HidD_GetHidGuid(out var guid);
@@ -63,14 +71,22 @@ internal static class PeripheralDescriptorProbe {
             if(F5.Shared.PeripheralNames.AuxiliaryHid(kind,path))continue;
             var attributes=new Attributes{Size=(uint)Marshal.SizeOf<Attributes>()};
             if(!HidD_GetAttributes(handle,ref attributes)||attributes.VendorId==0||attributes.ProductId==0){incomplete=true;continue;}
-            string? serial=null;var bytes=new byte[512];
-            if(HidD_GetSerialNumberString(handle,bytes,(uint)bytes.Length))serial=Encoding.Unicode.GetString(bytes).Split('\0')[0];
-            rows.Add(new(kind,attributes.VendorId,attributes.ProductId,attributes.VersionNumber,Fingerprint("hid",attributes.VendorId.ToString("X4"),attributes.ProductId.ToString("X4"),serial),F5.Shared.PeripheralNames.ReadHidModel(handle)));
+            string? serial=null;
+            if(kind=="mouse"){
+                var bytes=new byte[512];
+                if(HidD_GetSerialNumberString(handle,bytes,(uint)bytes.Length))serial=Encoding.Unicode.GetString(bytes).Split('\0')[0];
+            }
+            rows.Add(Describe(kind,path,attributes,F5.Shared.PeripheralNames.ReadHidModel(handle),serial));
         }
         // Do not collapse identical collections or treat a duplicated serial as a unique physical identity.
         return new(rows.ToArray(),incomplete);
     }
     internal static void SelfTest(){
+        var attr=new Attributes{VendorId=0x258A,ProductId=0x010C,VersionNumber=0x0102};
+        if(Describe("keyboard","",attr,"Gaming Keyboard","other123")!=new Descriptor("keyboard",0x258A,0x010C,0x0102,null,"Gaming Keyboard")||
+           Describe("keyboard","",attr,"Redragon K673RGB-PRO",null).Model!="Redragon K673RGB-PRO"||
+           Describe("mouse","",attr,"Example mouse","other123") is not {Model:"Example mouse",SerialCandidate:{Length:64}})
+            throw new Exception("Keyboard descriptor model, revision and privacy");
         if(Marshal.SizeOf<Attributes>()!=12||Marshal.SizeOf<Caps>()!=64||Kind(1,2)!="mouse"||Kind(1,6)!="keyboard"||Kind(12,1)!=null||
             Fingerprint("hid","046D","1234","000000")!=null||Fingerprint("hid","046D","1234","unknown")!=null||
             Fingerprint("hid","046D","1234","abc12345") is not {Length:64} key||

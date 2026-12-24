@@ -58,7 +58,48 @@ internal static partial class OpenRgbSdk {
 }
 
 internal static partial class PcLighting {
+    static async Task CloseSelfTest(){
+        if(OperatingSystem.IsWindows()){
+            using var pin=OpenProcess(QueryLimitedInformation|Synchronize,false,Environment.ProcessId);
+            if(pin.IsInvalid||Exited(pin)||!StringComparer.OrdinalIgnoreCase.Equals(ImagePath(pin),Environment.ProcessPath))
+                throw new Exception("Read-only RGB process identity");
+        }
+        var requests=0;var stops=0;var exited=false;
+        Task Run(Func<string> verify,Func<bool> request)=>CloseVerified("FURYCTRL",()=>exited,verify,
+            ()=>{requests++;return request();},()=>{stops++;exited=true;},_=>Task.CompletedTask);
+        async Task Reject(Func<string> verify,Func<bool> request,string expected){
+            try{await Run(verify,request);throw new Exception("Unsafe RGB process transition");}
+            catch(InvalidOperationException e)when(e.Message.Contains(expected,StringComparison.Ordinal)){}
+            if(stops!=0)throw new Exception("RGB stop after failed validation");
+        }
+        foreach(var (raised,same,session) in new[]{(true,true,1),(false,false,1),(false,true,2)})
+            await Reject(()=>{RequireOwner("FURYCTRL",raised,same,session,1);return "app";},()=>true,"FURYCTRL");
+        await Reject(()=>throw new System.ComponentModel.Win32Exception(5),()=>true,"проверка процесса");
+        if(requests!=0)throw new Exception("RGB request before token check");
+        await Reject(()=>"app",()=>throw new UnauthorizedAccessException(),"штатное закрытие окна");
+        var reads=0;
+        await Reject(()=>++reads==1?"app":"other",()=>false,"изменился процесс");
+        reads=0;
+        await Reject(()=>{RequireOwner("FURYCTRL",++reads>1,true,1,1);return "app";},()=>true,"повышенными");
+        reads=0;
+        await Run(()=>{reads++;return "app";},()=>exited=true);
+        if(reads!=1||stops!=0)throw new Exception("Normal window close escalated");
+        exited=false;reads=0;
+        await Run(()=>{reads++;return "app";},()=>false);
+        if(reads!=2||stops!=1)throw new Exception("Tray process not revalidated");
+        Task Broken()=>Task.FromException(new IOException("rollback failure"));
+        var primary=new InvalidOperationException("initial failure");
+        try{await WithRollback(()=>Task.FromException<JobResult>(primary),Broken);throw new Exception("Masked RGB failure");}
+        catch(InvalidOperationException e)when(e.InnerException==primary&&e.Message.StartsWith(primary.Message)&&e.Message.Contains("rollback failure")){}
+        var failed=await WithRollback(()=>Task.FromResult(new JobResult("failed",primary.Message)),Broken);
+        if(failed.State!="failed"||!failed.Summary.StartsWith(primary.Message)||!failed.Summary.Contains("rollback failure"))
+            throw new Exception("Masked RGB settings result");
+        var success=await WithRollback(()=>Task.FromResult(new JobResult("completed","ok")),Broken);
+        if(success.Summary!="ok")throw new Exception("Unexpected RGB rollback");
+        Console.WriteLine("PASS: limited RGB process handle, access denial, token checks and original failure on rollback");
+    }
     internal static async Task SwitchSelfTest(){
+        await CloseSelfTest();
         var actions=new List<string>();
         Task Record(string action){actions.Add(action);return Task.CompletedTask;}
         Task Run(bool open,bool active=false,bool blocked=false)=>Handoff(open,active,Record,

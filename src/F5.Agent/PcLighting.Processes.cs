@@ -1,8 +1,12 @@
 using F5.Shared;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text;
 
 namespace F5.AgentInternal;
 
@@ -31,32 +35,121 @@ internal static partial class PcLighting {
         return FuryApps.Contains(key,StringComparer.OrdinalIgnoreCase)&&(Product(@"Kingston\")||Product(@"Kingston FURY CTRL\")||
             Product(@"WindowsApps\KingstonTechnology")||Product(@"WindowsApps\KingstonDigital"));
     }
+    const uint QueryLimitedInformation=0x1000,Synchronize=0x100000;
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern SafeProcessHandle OpenProcess(uint access,bool inherit,int pid);
+    [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern bool QueryFullProcessImageNameW(SafeProcessHandle process,uint flags,StringBuilder path,ref uint size);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern uint WaitForSingleObject(SafeProcessHandle process,uint milliseconds);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    static extern bool OpenProcessToken(SafeProcessHandle process,uint access,out SafeAccessTokenHandle token);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    static extern bool GetTokenInformation(SafeAccessTokenHandle token,int info,out int value,int size,out int returned);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out int pid);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll",ExactSpelling=true,SetLastError=true)]
+    static extern bool PostMessageW(IntPtr window,uint message,IntPtr wParam,IntPtr lParam);
+
+    static bool Exited(SafeProcessHandle process)=>WaitForSingleObject(process,0) switch{
+        0=>true,258=>false,_=>throw new Win32Exception()
+    };
+    static string ImagePath(SafeProcessHandle process){
+        var path=new StringBuilder(32768);uint length=(uint)path.Capacity;
+        if(!QueryFullProcessImageNameW(process,0,path,ref length))throw new Win32Exception();
+        return path.ToString();
+    }
+    static void RequireOwner(string key,bool elevated,bool sameUser,int session,int current){
+        if(elevated)throw new InvalidOperationException($"{key} запущено с повышенными правами. Закройте его в сеансе Windows.");
+        if(!sameUser||current==0||session!=current)throw new InvalidOperationException($"Не подтверждён пользователь или сеанс {key}.");
+    }
+    static void CheckToken(SafeProcessHandle process,string key,int session){
+        const int TokenElevation=20,TokenSessionId=12;
+        const uint TokenQuery=8;
+        if(!OpenProcessToken(process,TokenQuery,out var token))throw new Win32Exception();
+        using(token){
+            int Read(int info){
+                if(!GetTokenInformation(token,info,out var value,sizeof(int),out var size))throw new Win32Exception();
+                if(size!=sizeof(int))throw new InvalidOperationException($"Не удалось проверить токен {key}.");
+                return value;
+            }
+            using var owner=new WindowsIdentity(token.DangerousGetHandle());
+            using var me=WindowsIdentity.GetCurrent();
+            RequireOwner(key,Read(TokenElevation)!=0,me.User!=null&&me.User==owner.User,Read(TokenSessionId),session);
+        }
+    }
+    // Process.CloseMainWindow does not expose the WM_CLOSE error. A rejected
+    // window message must stop the handoff, never select the tray fallback.
+    static bool RequestClose(Process p){
+        var window=p.MainWindowHandle;
+        if(window==IntPtr.Zero)return false;
+        if(GetWindowThreadProcessId(window,out var pid)==0||pid!=p.Id||!IsWindowEnabled(window))
+            throw new InvalidOperationException("Окно контроллера изменилось или заблокировано диалогом.");
+        if(!PostMessageW(window,0x0010,IntPtr.Zero,IntPtr.Zero))throw new Win32Exception();
+        return true;
+    }
+    static bool Denied(Exception e)=>e is Win32Exception{NativeErrorCode:5} or UnauthorizedAccessException;
+    static Exception Denial(string key,string stage,Exception e)=>
+        new InvalidOperationException($"Windows отказала в доступе к {key} на этапе «{stage}». Закройте приложение в Windows и повторите попытку.",e);
+    static async Task CloseVerified(string key,Func<bool> exited,Func<string> verify,Func<bool> request,Action stop,Func<int,Task> wait){
+        string stage="проверка процесса";
+        try{
+            if(exited())return;
+            var path=verify();
+            if(exited())return;
+            stage="штатное закрытие окна";
+            if(request())await wait(2000);
+            if(exited())return;
+            stage="повторная проверка процесса";
+            if(!StringComparer.OrdinalIgnoreCase.Equals(path,verify()))throw new InvalidOperationException("Во время переключения изменился процесс подсветки.");
+            if(exited())return;
+            stage="завершение фонового приложения";
+            stop();
+            await wait(4000);
+            if(!exited())throw new TimeoutException($"Не удалось дождаться завершения {key}.");
+        }catch(Exception e)when(Denied(e)){throw Denial(key,stage,e);}
+    }
     static async Task Close(string key,Func<bool> permitted,CancellationToken ct){
         using var self=Process.GetCurrentProcess();
         var all=Process.GetProcessesByName(key);
+        string stage="проверка сеанса";
         try{
             foreach(var p in all){
-                if(p.HasExited||p.SessionId!=self.SessionId)continue;
-                // Pin the process handle before path validation, including a tray-only process.
-                _=p.Handle;
-                var path=p.MainModule?.FileName;
-                if(path==null||!KnownApp(path,key)&&!(MsiApps.Contains(key)&&GuestAppPilot.Trusted(p,"msi",true)))
-                    throw new InvalidOperationException($"Не подтверждено приложение {key}. Закройте его вручную.");
-                Check(permitted,ct);
-                if(p.CloseMainWindow()){
-                    try{await p.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(2),ct);}
-                    catch(TimeoutException){}
+                stage="проверка сеанса";
+                if(p.SessionId!=self.SessionId)continue;
+                // Keep a read-only pin for the complete handoff, including tray-only applications.
+                stage="открытие процесса для чтения";
+                using var pin=OpenProcess(QueryLimitedInformation|Synchronize,false,p.Id);
+                if(pin.IsInvalid){
+                    var error=Marshal.GetLastWin32Error();
+                    if(error==87&&p.Id>0)continue; // Process exited after enumeration.
+                    throw new Win32Exception(error);
                 }
-                if(p.HasExited)continue;
-                Check(permitted,ct);
-                if(!string.Equals(p.MainModule?.FileName,path,StringComparison.OrdinalIgnoreCase)||p.SessionId!=self.SessionId)
-                    throw new InvalidOperationException("Во время переключения изменился процесс подсветки.");
-                p.Kill(entireProcessTree:false);
-                await p.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(4),ct);
+                string Verify(){
+                    try{
+                        stage="проверка пользователя и прав";
+                        CheckToken(pin,key,self.SessionId);
+                        stage="проверка пути приложения";
+                        var path=ImagePath(pin);
+                        if(!KnownApp(path,key)&&!(MsiApps.Contains(key)&&GuestAppPilot.Trusted(p,"msi",true)))
+                            throw new InvalidOperationException($"Не подтверждено приложение {key}. Закройте его вручную.");
+                        Check(permitted,ct);
+                        return path;
+                    }catch(Exception e)when(Denied(e)){throw Denial(key,stage,e);}
+                }
+                async Task Wait(int ms){
+                    var timer=Stopwatch.StartNew();
+                    while(!Exited(pin)&&timer.ElapsedMilliseconds<ms)await Task.Delay(100,ct);
+                }
+                await CloseVerified(key,()=>Exited(pin),Verify,()=>RequestClose(p),()=>{
+                    p.Refresh();
+                    if(p.MainWindowHandle!=IntPtr.Zero)throw new InvalidOperationException($"Окно {key} осталось открытым. Проверьте запросы приложения.");
+                    Check(permitted,ct);
+                    if(!Exited(pin))p.Kill(entireProcessTree:false);
+                },Wait);
             }
-        }catch(Exception e) when(e is System.ComponentModel.Win32Exception {NativeErrorCode:5} or UnauthorizedAccessException){
-            throw new InvalidOperationException($"Windows отказала в доступе к {key}. Закройте приложение вручную и повторите попытку.",e);
-        }finally{foreach(var p in all)p.Dispose();}
+        }catch(Exception e)when(Denied(e)){throw Denial(key,stage,e);}
+        finally{foreach(var p in all)p.Dispose();}
     }
     static async Task Services(bool open,CancellationToken ct){
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);

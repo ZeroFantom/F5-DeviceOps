@@ -74,38 +74,56 @@ internal static partial class PcLighting {
             await Services(false,rollback.Token);
         }
     }
-    static async Task<T> Switch<T>(bool open,Func<bool> allowed,Func<Task<T>> apply,Func<T,bool> success,CancellationToken ct,string? zone=null){
-        await Gate.WaitAsync(ct);
-        bool previous=open,committed=false;
-        try{
-            previous=PreferredOpen;
-            await Prepare(open,allowed,ct);
-            var result=await apply();
-            if(!success(result))return result;
-            Check(allowed,ct);
-            Remember(open,zone);committed=true;
-            return result;
-        }finally{
-            try{
-                if(!committed&&previous!=open){
-                    if(!previous)await RestoreNative();
-                    else if(!ct.IsCancellationRequested&&allowed()){
-                        using var rollback=new CancellationTokenSource(TimeSpan.FromSeconds(35));
-                        await Prepare(true,allowed,rollback.Token);
-                    }
-                }
-            }finally{Gate.Release();}
+    static async Task<JobResult> WithRollback(Func<Task<JobResult>> run,Func<Task> rollback){
+        async Task<string?> Restore(){
+            try{await rollback();return null;}
+            catch(Exception e)when(e is not OutOfMemoryException){return " Не удалось восстановить прежний контроллер. "+e.Message;}
         }
+        JobResult result;
+        try{result=await run();}
+        catch(Exception e)when(e is not OutOfMemoryException){
+            var detail=await Restore();
+            if(detail==null)throw;
+            if(e is OperationCanceledException cancelled)
+                throw new OperationCanceledException(e.Message+detail,e,cancelled.CancellationToken);
+            throw new InvalidOperationException(e.Message+detail,e);
+        }
+        if(result.State=="completed")return result;
+        var issue=await Restore();
+        return issue==null?result:result with{Summary=result.Summary+issue};
     }
-    internal static Task<string> Apply(string kind,string color,Func<bool> allowed,CancellationToken ct,string? zone=null){
+    static async Task<JobResult> Switch(bool open,Func<bool> allowed,Func<Task<JobResult>> apply,CancellationToken ct,string? zone=null){
+        await Gate.WaitAsync(ct);
+        try{
+            bool previous=PreferredOpen;
+            return await WithRollback(async()=>{
+                await Prepare(open,allowed,ct);
+                var result=await apply();
+                if(result.State=="completed"){
+                    Check(allowed,ct);
+                    Remember(open,zone);
+                }
+                return result;
+            },async()=>{
+                if(previous==open)return;
+                if(!previous)await RestoreNative();
+                else if(!ct.IsCancellationRequested&&allowed()){
+                    using var rollback=new CancellationTokenSource(TimeSpan.FromSeconds(35));
+                    await Prepare(true,allowed,rollback.Token);
+                }
+            });
+        }finally{Gate.Release();}
+    }
+    internal static async Task<string> Apply(string kind,string color,Func<bool> allowed,CancellationToken ct,string? zone=null){
         bool open=OpenRgbMachine.ColorJob(kind);
         zone??=kind==OpenRgbMachine.Board?"board":"all";
-        return Switch(open,allowed,()=>open
+        var result=await Switch(open,allowed,async()=>new JobResult("completed",await (open
             ?OpenRgbSdk.ApplyPc(zone,color,allowed,ct)
-            :LightingSetup.BoardColor(color,allowed,"MSI Center.",kind=="rgb-pc"?null:kind),_=>true,ct,zone);
+            :LightingSetup.BoardColor(color,allowed,"MSI Center.",kind=="rgb-pc"?null:kind))),ct,zone);
+        return result.Summary;
     }
     internal static Task<JobResult> MsiSettings(Func<bool> allowed,CancellationToken ct)=>
-        Switch(false,allowed,()=>LightingSetup.Run("rgb-setup-msi",allowed,ct),r=>r.State=="completed",ct);
+        Switch(false,allowed,()=>LightingSetup.Run("rgb-setup-msi",allowed,ct),ct);
     internal static async Task Boot(Func<bool> allowed,CancellationToken ct){
         await Gate.WaitAsync(ct);
         try{

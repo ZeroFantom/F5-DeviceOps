@@ -19,17 +19,22 @@ internal static class KeyboardLayoutDetector {
 
     // One physical device can export several identical keyboard collections. A serial candidate
     // can disprove a match but cannot establish one. Never return it or count HID button usages.
-    static (KeyboardSize Size,string? Model) Choose(PeripheralDescriptorProbe.Report report){
+    internal static (KeyboardSize Size,string? Model) Choose(PeripheralDescriptorProbe.Report report){
         if(report.Incomplete)return (Unknown,null);
         Descriptor? first=null;
         foreach(var item in report.Items){
             if(item.Kind!="keyboard")continue;
             // Some virtual paths lack a hardware ID but still expose the vendor/product descriptor.
             if(item is {Vendor:0x046D,Product:0xC231 or 0xC232} or {Vendor:0x3554,Product:0xFA09})continue;
+            // An additional keyboard collection on a G403 HERO mouse is not a second keyboard.
+            // Require its matching mouse collection instead of guessing for an unknown interface.
+            if(item is {Vendor:0x046D,Product:0xC08F}&&report.Items.Any(d=>d.Kind=="mouse"&&
+                d.Vendor==item.Vendor&&d.Product==item.Product&&d.Revision==item.Revision))continue;
             var model=item.Model;
-            if(model is {Length:>100}||model?.Any(char.IsControl)==true)return (Unknown,null);
+            if(model is {Length:>100}||model?.Any(c=>char.IsControl(c)||char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format)==true)
+                return (Unknown,null);
             var text=Normalize(model);
-            if(Regex.IsMatch(text,@"\b(VIRTUAL|ВИРТУАЛЬНАЯ)\b"))continue;
+            if(Regex.IsMatch(text,@"\b(VIRTUAL|ВИРТУАЛЬНАЯ|VIRTUALKEYBOARD)\b"))continue;
             if(Regex.IsMatch(text,@"\b(MOUSE|HEADSET|МЫШЬ|ГАРНИТУРА)\b")&&!Regex.IsMatch(text,@"\b(KEYBOARD|КЛАВИАТУРА)\b"))continue;
             // A receiver may be plugged in with its paired keyboard switched off.
             if(Regex.IsMatch(text,@"\b(RECEIVER|DONGLE|UNIFYING|ПРИ[ЕЁ]МНИК)\b"))return (Unknown,null);
@@ -40,6 +45,9 @@ internal static class KeyboardLayoutDetector {
         if(first==null)return (Unknown,null);
         var known=Lookup(first.Vendor,first.Product);
         var label=Normalize(first.Model);
+        // HID product strings frequently omit the manufacturer. Qualify Logitech's
+        // model codes only with a matching vendor, never a generic keyboard VID/PID.
+        if(first.Vendor==0x046D&&!label.Contains("LOGITECH",StringComparison.Ordinal))label="LOGITECH "+label;
         var size=known.Size;
         foreach(var (layout,pattern) in Labels){
             if(!pattern.IsMatch(label))continue;
@@ -50,11 +58,25 @@ internal static class KeyboardLayoutDetector {
         return (size,known.Model??first.Model?.Trim());
     }
 
-    static string Normalize(string? value)=>Regex.Replace((value??"").ToUpperInvariant(),@"[^\p{L}\d%]+"," ").Trim();
+    static string Normalize(string? value){
+        var text=Regex.Replace((value??"").ToUpperInvariant(),@"[^\p{L}\d%]+"," ").Trim();
+        // Compact USB product strings include G915TKL, G915XTKL and G413TKL.
+        return Regex.Replace(text,@"\b(G ?(?:413|515|915X?|913))TKL\b","$1 TKL");
+    }
 
     // Require explicit format designations or specific models. For instance, K65 by itself
     // is not a size: different Corsair K65 variants use 60%, 65%, 75% and TKL layouts.
     static readonly (KeyboardSize Size,Regex Pattern)[] Labels=[
+        // Redragon UCAL K673 PRO and UCAL MAX K673 both have 81 keys. Neither
+        // "Gaming Keyboard" nor the shared 258A:010C identifies this family.
+        (Compact75,new(@"\b(?:UCAL ?PRO|UCAL (?:MAX )?K ?673|K ?673(?:W? ?RGB)? ?PRO|REDRAGON K ?673)\b")),
+        // MSI VIGOR GK50 Low Profile has full and TKL editions. Bare GK50 and
+        // FORGE GK600 are ambiguous, so require the variant or an explicit size.
+        (Full,new(@"\b(?:(?:MSI(?: VIGOR)?|VIGOR) GK ?(?:20|30|41|50 ELITE|60|71 SONIC|80)|(?:MSI(?: FORGE)?|FORGE) GK ?100)\b")),
+        (Full,new(@"^(?!.*\b(?:TKL|TEN ?KEY ?LESS)\b).*\b(?:MSI(?: VIGOR)?|VIGOR) GK ?50 LOW ?PROFILE\b")),
+        (Tkl,new(@"\bLOGITECH (?:G )?G ?(?:515|713|715)\b")),
+        (Full,new(@"\bLOGITECH (?:G )?G ?815\b")),
+        (Full,new(@"^(?!.*\b(?:TKL|TEN ?KEY ?LESS)\b).*\bLOGITECH (?:G )?G ?(?:413 ?SE|915X?)\b")),
         (Full,new(@"\b(?:FULL ?SIZE[D]?|ПОЛНОРАЗМЕРНАЯ|10[45] ?(?:KEYS?|КЛАВИШИ?)|LOGITECH (?:K120|G213|G512|G513|G810|G910)|HYPERX ALLOY (?:ELITE|FPS RGB)|WOOTING TWO|KEYCHRON (?:K10|V6|Q6)|DARK PROJECT KD104A?)\b|(?:^| )100 ?%(?:$| (?:KEYBOARD|LAYOUT)\b)")),
         (Tkl,new(@"\b(?:TKL|TEN ?KEY ?LESS|8[78] ?(?:KEYS?|КЛАВИШ)|HYPERX ALLOY (?:ORIGINS CORE|FPS PRO)|LOGITECH G (?:PRO|PRO X) (?:GAMING )?KEYBOARD|RAZER HUNTSMAN (?:TE|TOURNAMENT EDITION)|WOOTING ONE|KEYCHRON (?:K1|K8|Q3|V3)|DARK PROJECT KD87A?|AULA F87(?: PRO)?|REDRAGON (?:KUMARA|K552)|RK87)\b|(?:^| )80 ?%(?: |$)")),
         (Compact75,new(@"\b(?:KEYCHRON (?:K2|K3|Q1|V1)|AULA F75|AJAZZ AK820|DARK PROJECT KD83A?|RK84|AKKO (?:5075[BS]?|3084[BS]?))\b|(?:^| )75 ?%(?: |$)")),
@@ -126,6 +148,39 @@ internal static class KeyboardLayoutDetector {
         var virtualKeyboard=K(null,0x046D,0xC232);
         Expect(Tkl,hyper,K("2.4G Wireless Receiver",0x3554,0xFA09),K(null,0x046D,0xC231));
         Expect(Unknown,K("Gaming Keyboard",0x258A,0x010C));
+        var ucal=K("Redragon UCAL K673 PRO",0x258A,0x010C);
+        var mouse=K("USB HID Device",0x046D,0xC08F);
+        Expect(Compact75,ucal,ucal,mouse,mouse with{Kind="mouse"},virtualKeyboard);
+        Expect(Unknown,ucal,mouse);
+        Expect(Compact75,K("Ucal-Pro"));
+        Expect(Compact75,K("K673RGB_PRO"));
+        Expect(Compact75,K("K-673PRO"));
+        Expect(Compact75,K("Redragon K673"));
+        Expect(Compact75,K("UCAL MAX K673"),K("VirtualKeyboard"));
+        Expect(Unknown,K("K6730 PRO"));
+        Expect(Unknown,K("UCAL PRO TKL"));
+        Expect(Unknown,K("UCAL Pro Wireless Receiver"));
+        Expect(Unknown,K("K673 Pro",0x046D,0xC342));
+        Expect(Unknown,K("Gaming Keyboard",0x258A,0x010C),ucal);
+        Expect(Unknown,ucal,K("MSI Vigor GK30"));
+        Expect(Full,K("MSI VIGOR GK30 GAMING KEYBOARD"));
+        Expect(Full,K("MSI GK-41"));
+        Expect(Full,K("VIGOR GK50 LOW PROFILE"));
+        Expect(Full,K("MSI FORGE GK100"));
+        Expect(Tkl,K("MSI VIGOR GK50 Low Profile TKL"));
+        Expect(Tkl,K("MSI FORGE GK600 TKL WIRELESS"));
+        Expect(Unknown,K("MSI GK50"));
+        Expect(Unknown,K("MSI GK600"));
+        Expect(Unknown,K("MSI GK30 65%"));
+        Expect(Tkl,K("Logitech G413TKL SE"));
+        Expect(Full,K("Logitech G413 SE"));
+        Expect(Tkl,K("Logitech G715"));
+        Expect(Tkl,K("G713",0x046D,0xEEEE));
+        Expect(Unknown,K("G713"));
+        Expect(Full,K("G915 Wireless RGB Mechanical Gaming Keyboard",0x046D,0xEEEE));
+        Expect(Tkl,K("Logitech G915XTKL"));
+        Expect(Tkl,K("Logitech G915 X LIGHTSPEED TKL"));
+        Expect(Unknown,K("Logitech G915 X Wireless Receiver"));
         Expect(Tkl,hyper,hyper,virtualKeyboard,K("Logitech G403 HERO Gaming Mouse"));
         Expect(Tkl,K("Logitech G PRO Gaming Keyboard"));
         Expect(Tkl,K("Ten-key-less RGB Keyboard"));
