@@ -36,6 +36,16 @@ export function sshEvidenceIssue(r:SshEvidence){
  };
  return issues[r.evidenceIssue||'']||'Нужный ключ и вход пока не подтверждены.';
 }
+export function sshRefresh(data:SshEvidence,now:number){
+ if(data.state!=='candidate'||data.evidenceIssue||data.conflict||data.conflictObservation||
+    data.probeState==='checking'||data.probeState==='unconfirmed')return null;
+ const stale=(value?:string|null)=>{
+  const at=Date.parse(value||'');
+  return !Number.isFinite(at)||now-at>=600000||at-now>120000;
+ };
+ if(stale(data.at))return 'station';
+ return data.probeState==='verified'&&stale(data.lastProbe)?'login':null;
+}
 function privateIp(ip:string){
  if(!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip))return false;
  const bytes=ip.split('.').map(Number),[a,b]=bytes;
@@ -69,8 +79,11 @@ export function SshConsole({data,...props}:Props&{data:SshEvidence|null}){
   return()=>window.clearInterval(timer);
  },[data]);
  const line=revoked?null:command(data,props,now);
+ const refresh=data&&sshRefresh(data,now);
  const reason=props.unavailable||(revoked?'Сведения изменились. Дождитесь обновления.':!data?'Получаем сведения…':
   data.state==='conflict'?sshConflict(data):data.state==='not-observed'?'Нет привязки ключа станции':
+  refresh==='station'?'Сведения о станции устарели. В разделе «Подготовка» нажмите «Перепроверить конфигурацию», затем «Проверить SSH-подключение».':
+  refresh==='login'?'Проверка входа устарела. В разделе «Подготовка» нажмите «Проверить SSH-подключение».':
   data.probeState==='unconfirmed'?sshEvidenceIssue(data):data.probeState==='checking'?'Идёт проверка входа':data.probeState!=='verified'?'Вход не подтверждён':
   'Нужны действующая политика SSH и свежая проверка станции');
  async function copy(){

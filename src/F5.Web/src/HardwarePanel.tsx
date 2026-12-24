@@ -1,6 +1,6 @@
 import {LiveLoad} from './LiveLoad';
 import {askConfirm} from './ActionDialog';
-import {SshConsole,sshConflict,sshEvidenceIssue,type SshEvidence} from './SshConsole';
+import {SshConsole,sshConflict,sshEvidenceIssue,sshRefresh,type SshEvidence} from './SshConsole';
 import {EventTime,EventType,EventProcess,JobAttribution,type RestartDetail} from './RestartDetails';
 import {DataTable} from './DataTable';
 import {ArrowLeft,ChevronRight,Cpu,Gpu as GpuIcon,MemoryStick,HardDrive,CircuitBoard,Monitor,Mouse,GitCompareArrows,ScanLine,KeyRound,Network} from 'lucide-react';
@@ -216,9 +216,11 @@ function SshCandidatePanel(props:PageProps&{stationId:string}){
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const [diagnostic,setDiagnostic]=useState<{checkedAt:string;interactiveLogons?:string;service:string;agentFiles:string;serviceFiles:string;agentSha256?:string|null;serviceSha256?:string|null;updaterSha256?:string|null;agentReferenceVersion?:string|null;serviceReferenceVersion?:string|null;updaterReferenceVersion?:string|null;updaterObservedVersion?:string|null;agentIntegrity?:string;serviceIntegrity?:string;updaterIntegrity?:string;fingerprint:string;ip:string|null}|null>(null);
  const fresh=(at:string|null|undefined)=>!!at&&Number.isFinite(Date.parse(at))&&Date.now()-Date.parse(at)<=600000&&Date.parse(at)<=Date.now()+120000;
- const canCheck=r?.state==='candidate'&&r.probeState!=='unconfirmed'&&fresh(r.at);
+ const refresh=r&&sshRefresh(r,Date.now());
+ const canCheck=r?.state==='candidate'&&r.probeState!=='unconfirmed'&&fresh(r.at)&&
+  refresh!=='station'&&(!r.lastProbe||Date.now()-Date.parse(r.lastProbe)>=30000);
  const canRecover=r?.state==='conflict'&&!r.conflict?.blocked&&!r.evidenceIssue&&!!r.conflictObservation&&fresh(r.conflictObservation.at)&&(!r.lastEvidenceAt||Date.parse(r.lastEvidenceAt)<=Date.parse(r.conflictObservation.at));
- const canDiagnose=r?.state==='candidate'&&r.probeState==='verified'&&!!r.fingerprint&&fresh(r.at)&&fresh(r.lastProbe);
+ const canDiagnose=r?.state==='candidate'&&r.probeState==='verified'&&!refresh&&!!r.fingerprint&&fresh(r.at)&&fresh(r.lastProbe);
  async function diagnose(){
   if(busy||!canDiagnose||!r?.fingerprint||!(await askConfirm('Выполнить SSH-диагностику выбранной станции? Только чтение, без восстановления и изменений.')))return;
   setBusy(true);setError('');setDiagnostic(null);
@@ -243,7 +245,7 @@ function SshCandidatePanel(props:PageProps&{stationId:string}){
   <div className="prep-access-bar">
    <div><strong>Вход по SSH</strong>
     {result.error?<p role="alert">{result.error}</p>:!r?<small>Получаем данные…</small>:r.state==='not-observed'?<small>Нет подтверждённой привязки ключа станции.</small>:
-     <small>{r.state==='conflict'?sshConflict(r):r.probeState==='unconfirmed'?sshEvidenceIssue(r):delayed?'Ответ не получен. Автоповтор отключён.':status(r.probeState)}{r.state!=='conflict'&&r.lastProbe?' · '+date(r.lastProbe):''}</small>}
+     <small>{r.state==='conflict'?sshConflict(r):r.probeState==='unconfirmed'?sshEvidenceIssue(r):delayed?'Ответ не получен. Автоповтор отключён.':refresh==='station'?'Нужен новый отчёт станции':refresh==='login'?'Нужно повторить проверку входа':status(r.probeState)}{r.state!=='conflict'&&r.lastProbe?' · '+date(r.lastProbe):''}</small>}
    </div>
    {r&&!result.error&&r.state!=='not-observed'&&<div className="prep-links">
     <button className="secondary" disabled={busy||!canCheck} onClick={()=>void check()}>{busy?'Проверка…':'Проверить SSH-подключение'}</button>

@@ -55,7 +55,7 @@ export function commandDescription(key:string){
  if(key==='fix-storage-health')return 'Проверить состояние накопителей';
  if(key==='fix-boot-diagnose')return 'Проверить загрузку Windows и среду восстановления';
  if(key==='fix-apex-diagnose')return 'Проверить установку и состояние Apex';
- if(key==='fix-game-network-diagnose')return 'Проверить сетевое состояние игр';
+ if(key==='fix-game-network-diagnose')return 'Проверить сайты пяти игр без изменения сети. Обновлённая служба также проверит Discord и YouTube.';
  if(key==='device-test-local')return 'Один ПК · локальная проверка устройств';
  if(key==='inventory')return 'Обновить информацию об оборудовании';
  if(key==='device-test')return 'Проверить подключённые устройства';

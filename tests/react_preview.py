@@ -720,6 +720,15 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(console).to_contain_text('Вторая станция · LAB-04')
             expect(command_line).to_have_count(0)
+            stale=(checked-timedelta(minutes=11)).isoformat()
+            fixtures[ssh_path]={**observation,'at':stale,'console':None}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(console).to_contain_text('Перепроверить конфигурацию')
+            expect(command_line).to_have_count(0)
+            fixtures[ssh_path]={**observation,'lastProbe':stale,'console':None}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(console).to_contain_text('Проверка входа устарела')
+            expect(command_line).to_have_count(0)
             page.evaluate('delete navigator.clipboard; delete window.savedSSH')
             fixtures[ssh_path]=old_ssh
             page.get_by_role('tab',name='Устройства',exact=True).click()
