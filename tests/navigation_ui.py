@@ -290,6 +290,7 @@ try:
         assert page.locator('#picked').inner_text()=='32 ПК'
         page.locator('#clearSelection').click()
         # Cards previously created 20 implicit rows per cell (CSS row span), making the page 12k+ pixels tall.
+        page.locator('#rows tr:not(.page-off)').first.wait_for(state='visible')
         assert page.locator('#rows tr:not(.page-off)').first.bounding_box()['height'] < 500
         capture('stations-desktop')
         data['agents']=[{'id':f'{i:032x}','name':f'PC-{i:02d}','club':'Test','lastSeen':now,'snapshot':None,'jobs':[],'online':False,'serviceOnline':False} for i in range(1,4)]
@@ -444,9 +445,11 @@ try:
         assert not next(x for x in data['website-rules']['categories'] if x['name']=='Учебный список')['enabled']
         page.once('dialog',lambda d:d.accept());entry.get_by_role('button',name='Удалить',exact=True).click();entry.wait_for(state='detached')
         page.locator('#navFleet').click()
-        page.locator('#groupList').get_by_role('button',name='Цвет мыши',exact=True).click()
-        assert page.locator('#picked').inner_text()=='2 ПК'
-        assert page.locator('#operation').input_value()=='rgb-mouse'
+        for title,operation in [('Плата','rgb-msi-board'),('Память','rgb-msi-dram'),
+                                ('Клавиатура','rgb-keyboard-persist'),('Мышь','rgb-mouse')]:
+            page.locator('#groupList').get_by_role('button',name=title,exact=True).click()
+            assert page.locator('#picked').inner_text()=='2 ПК'
+            assert page.locator('#operation').input_value()==operation
         page.locator('#rgb').fill('#112233')
         page.once('dialog',lambda d:d.accept())
         page.locator('#runBatch').click()
