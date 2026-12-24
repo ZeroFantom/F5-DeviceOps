@@ -23,7 +23,9 @@ try{
     $raw=$out.GetAwaiter().GetResult()
     if($raw.Length -gt 4096){throw 'Unexpected diagnostic output'}
     $r=$raw|ConvertFrom-Json
-    $keys=@('disk','space','dirty','updates','updateConfig','updatePolicy','updateEvents','profiles','profileEvents','dcomEvents','tpm','secureBoot','vbs','hvci','hags')
+    # ProfileList is classified locally by WindowsHealth.ProfileMarkers and tested
+    # in WindowsHealth.SelfTest. Only the event log status comes from PowerShell.
+    $keys=@('disk','space','dirty','updates','updateConfig','updatePolicy','updateEvents','profileEvents','dcomEvents','tpm','secureBoot','vbs','hvci','hags')
     $states=@('ok','attention','unknown','enabled','disabled','not-configured','not-supported')
     if(@($r.PSObject.Properties).Count -ne $keys.Count){throw 'Unexpected diagnostic fields'}
     foreach($key in $keys){if($r.$key -notin $states){throw "Invalid or missing status: $key"}}

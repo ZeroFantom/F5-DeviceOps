@@ -1,10 +1,10 @@
 import {useEffect,useRef,useState} from 'react';
-import {AppWindow,Globe,ImagePlus,Maximize2,Minimize2,Minus,Plus,RotateCcw,Save,Scan,Undo2} from 'lucide-react';
+import {AppWindow,Folder,Globe,ImagePlus,Maximize2,Minimize2,Minus,Plus,RotateCcw,Save,Scan,Undo2} from 'lucide-react';
 import {FeatureSwitch} from './WorkspaceUi';
 import {ProgramPicker,type Program} from './DesktopTargets';
 import {useDesktopZoom} from './DesktopZoom';
 
-type Icon={key:string;x:number;y:number;newKey?:string;originalTarget?:string;target?:string;originalIconPng?:string;iconPng?:string;useTargetIcon?:boolean};
+type Icon={key:string;x:number;y:number;folder?:boolean;newKey?:string;originalTarget?:string;target?:string;originalIconPng?:string;iconPng?:string;useTargetIcon?:boolean};
 
 export async function raster(file:File,wallpaper:boolean){
  if(!['image/png','image/webp','image/jpeg'].includes(file.type)||file.size>20*1024*1024)throw Error();
@@ -44,14 +44,19 @@ export function Picture({data,wallpaper=false}:{data:string;wallpaper?:boolean})
 }
 export type Grid={width:number;height:number;stepX:number;stepY:number;icons:Icon[];programs?:Program[]|null};
 const extension=(key:string)=>key.match(/\.(lnk|url)$/i)?.[0]||'';
-const title=(i:Icon)=>(i.newKey??i.key).replace(/\.(lnk|url)$/i,'');
-const cell=(p:number,step:number,count:number)=>Math.max(0,Math.min(count-1,Math.round(p/step)));
+const title=(i:Icon)=>i.folder?i.key:(i.newKey??i.key).replace(/\.(lnk|url)$/i,'');
+
+// Explorer may have freely placed icons. Its exact offsets survive viewing, zoom and unrelated edits.
+export function positionStyle(g:Grid,i:Icon){
+ return {left:i.x*100/g.width+'%',top:i.y*100/g.height+'%',
+  width:Math.min(g.stepX,g.width-i.x)*100/g.width+'%',height:Math.min(g.stepY,g.height-i.y)*100/g.height+'%'};
+}
 
 export function DesktopEditor({grid,programs,pc,excluded,toggle,save,cancel,busy}:{
  programs:Program[];pc:string;
  grid:Grid;excluded:string[];toggle:(key:string)=>void;save:(icons:Icon[])=>void;cancel:()=>void;busy:boolean;
 }){
- const [icons,setIcons]=useState(grid.icons),[selected,select]=useState(0);
+ const [initial]=useState(grid.icons),[icons,setIcons]=useState(initial),[selected,select]=useState(0);
  const [expanded,expand]=useState(false),editor=useRef<HTMLElement>(null);
  useEffect(()=>{
   function sync(){expand(document.fullscreenElement===editor.current);}
@@ -63,11 +68,10 @@ export function DesktopEditor({grid,programs,pc,excluded,toggle,save,cancel,busy
  const {board,viewport,scale,zoom,fit,min,max,fitted,mousePan,reveal}=useDesktopZoom(grid,selected);
  const cols=Math.max(1,Math.floor(grid.width/grid.stepX)),rows=Math.max(1,Math.floor(grid.height/grid.stepY));
  const width=Math.floor(grid.width*scale),height=Math.floor(grid.height*scale);
- const cellW=width/cols,cellH=height/rows;
+ const cellW=width*grid.stepX/grid.width,cellH=height*grid.stepY/grid.height;
  const showNames=cellW>=28&&cellH>=35;
  const size=Math.max(6,Math.floor(Math.min(56,cellW*.7,cellH*(showNames ? .48 : .76))));
- const x=(icon:Icon)=>cell(icon.x,grid.stepX,cols),y=(icon:Icon)=>cell(icon.y,grid.stepY,rows);
- const current=icons[selected],ext=extension(current.key);
+ const current=icons[selected],ext=current.folder?'':extension(current.key);
  const [uploading,setUploading]=useState(false),[uploadError,setUploadError]=useState('');
  const names=icons.map(i=>(i.newKey??i.key).toLowerCase());
  const invalid=icons.find(i=>i.newKey!=null&&(!title(i).trim()||/[<>:"/\\|?*]|[. ]$/.test(title(i))||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(title(i))));
@@ -82,11 +86,14 @@ export function DesktopEditor({grid,programs,pc,excluded,toggle,save,cancel,busy
   }catch{setUploadError('Выберите PNG, JPEG или WebP до 20 МиБ.');}
   finally{setUploading(false);}
  }
- function move(start:Icon[],index:number,column:number,row:number){
-  const origin=start[index],cx=cell(column,1,cols),cy=cell(row,1,rows);
-  if(cx===x(origin)&&cy===y(origin)){setIcons(start);return;}
-  const other=start.findIndex((i,n)=>n!==index&&x(i)===cx&&y(i)===cy);
-  setIcons(start.map((i,n)=>n===index?{...i,x:cx*grid.stepX,y:cy*grid.stepY}:n===other?{...i,x:origin.x,y:origin.y}:i));
+ function move(start:Icon[],index:number,dx:number,dy:number,fine:boolean){
+  const origin=start[index];
+  const offset=(p:number,delta:number,extent:number,step:number)=>
+   Math.max(0,Math.min(Math.max(p,extent-step),p+(fine?Math.round(delta):Math.round(delta/step)*step)));
+  const x=offset(origin.x,dx,grid.width,grid.stepX),y=offset(origin.y,dy,grid.height,grid.stepY);
+  if(x===origin.x&&y===origin.y){setIcons(start);return;}
+  const other=start.findIndex((i,n)=>n!==index&&Math.abs(i.x-x)<grid.stepX/2&&Math.abs(i.y-y)<grid.stepY/2);
+  setIcons(start.map((i,n)=>n===index?{...i,x,y}:n===other?{...i,x:origin.x,y:origin.y}:i));
  }
  function changeTarget(target:string){
   setIcons(old=>old.map((i,n)=>n===selected?{...i,target:target===i.originalTarget?undefined:target}:i));
@@ -110,44 +117,46 @@ export function DesktopEditor({grid,programs,pc,excluded,toggle,save,cancel,busy
   <div className="desktop-editor-main">
    <div className="desktop-stage">
    <div className="desktop-scroll" ref={viewport} {...mousePan} tabIndex={0} role="region" aria-label="Поле ярлыков" data-pan={scale>fit}>
-    <div className="desktop-board" ref={board} style={{width,height,backgroundSize:(100/cols)+'% '+(100/rows)+'%'}}>
+    <div className="desktop-board" ref={board} style={{width,height,backgroundSize:cellW+'px '+cellH+'px'}}>
      {icons.map((icon,n)=>{
-      const Glyph=extension(icon.key).toLowerCase()==='.url'?Globe:AppWindow;
+      const Glyph=icon.folder?Folder:extension(icon.key).toLowerCase()==='.url'?Globe:AppWindow;
       const png=!icon.useTargetIcon&&(icon.iconPng||icon.originalIconPng);
       return <button type="button" className="desktop-icon" disabled={busy} key={icon.key} aria-label={icon.newKey??icon.key} aria-pressed={selected===n}
-        data-excluded={excluded.includes(icon.key)} title={icon.newKey??icon.key}
-        style={{left:x(icon)*100/cols+'%',top:y(icon)*100/rows+'%',width:100/cols+'%',height:100/rows+'%',fontSize:Math.min(13,Math.max(10,cellW*.16))}}
+        data-excluded={excluded.includes(icon.key)} data-folder={icon.folder} title={icon.newKey??icon.key}
+        style={{...positionStyle(grid,icon),fontSize:Math.min(13,Math.max(10,cellW*.16))}}
         onFocus={()=>select(n)} onClick={()=>select(n)}
         onPointerDown={e=>{
          if(e.button!==0||drag.current)return;
-         const box=e.currentTarget.getBoundingClientRect();
-         drag.current={index:n,start:icons,id:e.pointerId,left:e.clientX-box.left,top:e.clientY-box.top};
+         drag.current={index:n,start:icons,id:e.pointerId,left:e.clientX,top:e.clientY};
          e.currentTarget.setPointerCapture(e.pointerId);select(n);
         }}
         onPointerMove={e=>{
          const d=drag.current,r=board.current?.getBoundingClientRect();
          if(!d||d.id!==e.pointerId||!r)return;
-         move(d.start,d.index,(e.clientX-r.left-d.left)*cols/r.width,(e.clientY-r.top-d.top)*rows/r.height);
+         move(d.start,d.index,(e.clientX-d.left)*grid.width/r.width,(e.clientY-d.top)*grid.height/r.height,e.shiftKey);
         }}
         onLostPointerCapture={e=>{const d=drag.current;if(d?.id===e.pointerId){if(d.start!==icons)remember(d.start);drag.current=null;}}}
         onPointerCancel={()=>{if(drag.current)setIcons(drag.current.start);drag.current=null;}}
         onKeyDown={e=>{
          const delta:Record<string,number[]>={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
          if(!delta[e.key])return;
-         e.preventDefault();remember(icons);move(icons,n,x(icon)+delta[e.key][0],y(icon)+delta[e.key][1]);requestAnimationFrame(()=>reveal(n));
+         e.preventDefault();remember(icons);
+         move(icons,n,delta[e.key][0]*(e.shiftKey?1:grid.stepX),delta[e.key][1]*(e.shiftKey?1:grid.stepY),e.shiftKey);
+         requestAnimationFrame(()=>reveal(n));
         }}><i style={{width:size,height:size}}>{png?<Picture data={png}/>:<Glyph size={size}/>}</i>{showNames&&<span data-compact={cellW<58||cellH<60}>{title(icon)}</span>}</button>;
      })}
     </div>
    </div>
-   <div className="desk-stage-footer"><small>Перетащите ярлык или используйте стрелки</small><small>Ctrl + колесо · масштаб</small></div>
+   <div className="desk-stage-footer"><small>Перетаскивание или стрелки · с Shift по пикселям</small><small>Ctrl + колесо · масштаб</small></div>
    </div>
    <aside>
     <div className="desk-current">
-     {!current.useTargetIcon&&activePng?<Picture data={activePng}/>:<AppWindow size={30}/>}
-     <div><strong>{current.key}</strong><small>Столбец {x(current)+1} · строка {y(current)+1}</small></div>
+     {current.folder?<Folder className="desk-folder"/>:!current.useTargetIcon&&activePng?<Picture data={activePng}/>:<AppWindow size={30}/>}
+     <div><strong>{current.key}</strong><small>X {current.x} · Y {current.y} пикс.</small></div>
     </div>
     {ext?<label>Имя ярлыка<input maxLength={176} disabled={busy} value={title(current)} onFocus={()=>remember(icons)}
       onChange={e=>{const name=e.target.value+ext;setIcons(icons.map((i,n)=>n===selected?{...i,newKey:name===i.key?undefined:name}:i));}}/></label>:<p>Для этого объекта можно изменить только позицию.</p>}
+    {!current.folder&&<>
     <div className="desk-target">
      <label>Цель ярлыка<input maxLength={260} value={path} disabled={busy} title={path} onBlur={e=>{if(!e.currentTarget.value)changeTarget(current.originalTarget||'');}}
       placeholder={steam?'steam://rungameid/730':'D:\\Games\\App\\App.exe'}
@@ -165,8 +174,9 @@ export function DesktopEditor({grid,programs,pc,excluded,toggle,save,cancel,busy
     </div>
     {uploadError&&<small role="alert">{uploadError}</small>}
     <div className="desk-switch">Применить к ПК<FeatureSwitch label="Применить к ПК" disabled={busy} checked={!excluded.includes(current.key)} onChange={()=>toggle(current.key)}/></div>
+    </>}
     {error&&<p role="alert">{error}</p>}
-    <button disabled={busy||uploading||!!error||icons===grid.icons} onClick={()=>save(icons)}><Save size={16}/> Сохранить сетку</button>
+    <button disabled={busy||uploading||!!error||icons===initial} onClick={()=>save(icons)}><Save size={16}/> Сохранить сетку</button>
     <button className="secondary" disabled={uploading} onClick={cancel}>Закрыть без сохранения</button>
    </aside>
   </div>

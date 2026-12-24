@@ -33,7 +33,13 @@
 }
 
 .desk-panel .desk-source[hidden]{display:none}
-.desk-panel .desk-mini{background:radial-gradient(ellipse at 68% 28%,#38375e,#1b2034 72%)}
+.desk-panel .desk-mini{background:radial-gradient(ellipse at 68% 28%,#38375e,#1b2034 72%);min-height:0;justify-self:center}
+.desk-panel [data-folder=true] svg,.desk-panel .desk-folder{color:#ffce74;fill:#e8a94666}
+.desk-panel .desk-folder-warning{flex-basis:100%;font-size:13px;line-height:1.5;color:#ffce86}
+.desk-panel .desktop-sync-notice,.policy-workspace .desktop-sync-notice{white-space:pre-line;font-size:13px;line-height:1.55;color:#cdcede}
+:is(.desk-panel,.policy-workspace) button.desktop-sync-choice{display:flex;justify-content:flex-start;align-items:center;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere;gap:10px;padding:10px 12px;border:1px solid #60528a;background:#b9a2ff12;color:#e1d6ff}
+.desktop-sync-choice svg{flex:none;color:#c4acff}
+.desktop-sync-choice small{display:block;font-weight:400;line-height:1.45;margin-top:2px}
 .desk-mini span{display:flex;align-items:center;justify-content:center;aspect-ratio:auto}
 .desk-mini span :is(canvas,svg){max-height:85%;object-fit:contain}
 .desk-metadata,.desk-scale,.desk-tools,.desk-current,.desk-stage-footer{display:flex;align-items:center;gap:8px;min-width:0}

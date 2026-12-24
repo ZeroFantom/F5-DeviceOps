@@ -11,14 +11,16 @@ public record DesktopIcon(string Key,int X,int Y,
 }
 public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]DesktopProgram[]? Programs=null);
-public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null,DesktopRename[]? Renames=null,bool HasDesktop=false,bool HasLock=false);
-public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null,DesktopRename[]? Renames=null,DesktopBackground? Background=null,string? CaptureBackgrounds=null);
+public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null,DesktopRename[]? Renames=null,bool HasDesktop=false,bool HasLock=false,bool? IncompleteGrid=null,DesktopFolderArchive? Archive=null){
+    [JsonIgnore]public bool CanSync=>IncompleteGrid==false&&Content!=null&&Grid.Icons.Length>0;
+}
+public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null,DesktopRename[]? Renames=null,DesktopBackground? Background=null,string? CaptureBackgrounds=null,bool IncludeFolders=false,DesktopFolderArchive? Archive=null);
 public record DesktopRename(string From,string To);
 public record DesktopEditIcon(string Key,int X,int Y,string? NewKey=null,string? Target=null,byte[]? IconPng=null,bool? UseTargetIcon=null);
-public record DesktopEditRequest(string SourceId,DateTimeOffset CapturedAt,DesktopEditIcon[] Icons);
-public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null,byte[]? Preview=null,DesktopBackdrops? Backdrops=null);
-public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false,bool RefreshMetadata=false,DateTimeOffset? CapturedAt=null,string? CaptureBackgrounds=null);
-public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false,string[]? ExcludeIcons=null,DateTimeOffset? CapturedAt=null,bool ApplySource=false);
+public record DesktopEditRequest(string SourceId,DateTimeOffset CapturedAt,DesktopEditIcon[] Icons,DesktopIcon[]? Folders=null);
+public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null,byte[]? Preview=null,DesktopBackdrops? Backdrops=null,bool? IncompleteGrid=null,DesktopFolderArchive? Archive=null);
+public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false,bool RefreshMetadata=false,DateTimeOffset? CapturedAt=null,string? CaptureBackgrounds=null,bool IncludeFolders=false);
+public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false,string[]? ExcludeIcons=null,DateTimeOffset? CapturedAt=null,bool ApplySource=false,bool Exact=false);
 public record DesktopRepairRequest(string[] AgentIds,bool Confirm,bool QuarantineMissing=true){
     public string TaskKind()=>QuarantineMissing?"repair":"repair-only";
 }
@@ -56,7 +58,8 @@ public static class DesktopLayout {
         if(!ShortcutsOnly(grid)||!ValidRenames(grid,aliases))throw new InvalidDataException("Invalid shortcut metadata");
         var links=profile.Content==null?null:new DesktopContent(entries.Where(e=>e!=null&&keys.Contains(e.Path)&&DesktopContentRules.Valid(new([e]))).ToArray());
         if(links!=null&&!DesktopContentRules.Valid(links))throw new InvalidDataException("Invalid shortcut entries");
-        return profile with{Grid=grid,Content=links,ContentCount=links?.Entries.Length??0,Preview=null,Renames=aliases};
+        return profile with{Grid=grid,Content=links,ContentCount=links?.Entries.Length??0,Preview=null,Renames=aliases,
+            IncompleteGrid=icons.Length!=profile.Grid.Icons.Length?true:profile.IncompleteGrid};
     }
     // Merge only the captured metadata. Positions, names and manual overrides belong to the editor.
     // A renamed shortcut may still have its original name on the source until rollout.
@@ -112,22 +115,90 @@ public static class DesktopLayout {
         if(content!=null&&!DesktopContentRules.Valid(content))throw new InvalidDataException("Конфликт с сохранённым содержимым.");
         return p with{CapturedAt=DateTimeOffset.UtcNow,Grid=grid,Content=content,Renames=aliases.ToArray()};
     }
-    // Keep proportional position in usable grid extents, use target's spacing and preserve other icons.
-    public static DesktopIcon[] Plan(DesktopGrid source,DesktopGrid target){
+    // Run once, when a new reference is captured. Never normalize editor input,
+    // metadata refreshes or the destination's observed coordinates.
+    public static DesktopLayoutProfile AlignCapture(DesktopLayoutProfile saved,out int adjusted){
+        var grid=saved.Grid;
+        var all=grid.Icons.Concat(saved.Archive?.Folders??[]).ToArray();
+        adjusted=0;
+        if(all.Length<2)return saved;
+        int[] Align(Func<DesktopIcon,int> axis,int step){
+            var values=all.Select(axis).ToArray();
+            var result=values.ToArray();
+            var limit=Math.Clamp((int)Math.Round(step*.08),1,8);
+            var sorted=Enumerable.Range(0,values.Length).OrderBy(i=>values[i]).ToArray();
+            for(int start=0;start<sorted.Length;){
+                int first=values[sorted[start]],end=start+1;
+                // Bound the diameter, so a series of small deviations cannot
+                // drag separate rows together. Preserve a majority line when possible.
+                while(end<sorted.Length&&values[sorted[end]]-first<=2*limit)end++;
+                var last=values[sorted[end-1]];
+                if(last>first){
+                    int middle=(start+end)/2;
+                    var median=(values[sorted[middle]]+values[sorted[(start+end-1)/2]])/2;
+                    var line=Math.Clamp(median,last-limit,first+limit);
+                    for(int n=start;n<end;n++)result[sorted[n]]=line;
+                }
+                start=end;
+            }
+            return result;
+        }
+        var x=Align(i=>i.X,grid.StepX);var y=Align(i=>i.Y,grid.StepY);
+        var moved=all.Select((i,n)=>i with{X=x[n],Y=y[n]}).ToArray();
+        for(int a=0;a<moved.Length;a++)
+            for(int b=0;b<a;b++)
+                if(Math.Abs(moved[a].X-moved[b].X)<grid.StepX/2&&Math.Abs(moved[a].Y-moved[b].Y)<grid.StepY/2)
+                    return saved;
+        adjusted=moved.Where((i,n)=>i.X!=all[n].X||i.Y!=all[n].Y).Count();
+        return saved with{Grid=grid with{Icons=moved[..grid.Icons.Length]},
+            Archive=saved.Archive==null?null:saved.Archive with{Folders=moved[grid.Icons.Length..]}};
+    }
+    // Explorer allows hand-placed groups with independent offsets inside a cell.
+    // Preserve those offsets. Only snap to a free cell if a smaller display or an
+    // unrelated item would otherwise cause a collision.
+    public const string FolderPrefix="@/";
+    public static DesktopIcon[] Plan(DesktopGrid source,DesktopGrid target,bool exact=false,DesktopIcon[]? folders=null){
         if(!Valid(source)||!Valid(target))throw new InvalidDataException("Invalid desktop grid");
+        if(exact&&!ShortcutsOnly(source))throw new InvalidDataException();
+        if(folders is {Length:>0}){
+            if(!exact||folders.Any(f=>!DesktopFolderArchive.FolderName(f.Key)))throw new InvalidDataException();
+            source=source with{Icons=[..source.Icons,..folders.Select(f=>new DesktopIcon(FolderPrefix+f.Key,f.X,f.Y))]};
+            if(!Valid(source))throw new InvalidDataException("Invalid desktop folders");
+        }
         int cols=Math.Max(1,target.Width/target.StepX),rows=Math.Max(1,target.Height/target.StepY);
         var available=target.Icons.ToDictionary(i=>i.Key,StringComparer.OrdinalIgnoreCase);
         var matched=source.Icons.Where(i=>available.ContainsKey(i.Key)).OrderBy(i=>i.X).ThenBy(i=>i.Y).ThenBy(i=>i.Key,StringComparer.OrdinalIgnoreCase).ToArray();
         var moving=matched.Select(i=>i.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if(exact&&(matched.Length==0||matched.Length!=source.Icons.Length||
+            target.Icons.Any(i=>Shortcut(i.Key)&&!moving.Contains(i.Key))))
+            throw new InvalidOperationException("Состав ярлыков не соответствует эталону.");
+        var stationary=target.Icons.Where(i=>!moving.Contains(i.Key)).ToArray();
+        bool same=SameGeometry(source,target);
+        static int Project(int p,int size,int step,int dst,int spacing){
+            if(size==dst&&step==spacing)return p;
+            int extent=Math.Max(0,dst-spacing);
+            return (int)Math.Round(Math.Clamp((double)p/Math.Max(1,size-step),0,1)*extent);
+        }
+        var projected=matched.Select(i=>new DesktopIcon(i.Key,
+            Project(i.X,source.Width,source.StepX,target.Width,target.StepX),
+            Project(i.Y,source.Height,source.StepY,target.Height,target.StepY))).ToArray();
+        bool Conflicts(DesktopIcon i,DesktopIcon j)=>Math.Abs(i.X-j.X)<target.StepX-2&&Math.Abs(i.Y-j.Y)<target.StepY-2;
+        bool blocked=projected.Any(i=>stationary.Any(j=>Conflicts(i,j)));
+        if(same&&exact&&blocked)throw new InvalidOperationException("Ячейка эталона занята другим объектом.");
+        if(!blocked&&(same||!projected.Where((i,n)=>projected.Take(n).Any(j=>Conflicts(i,j))).Any()))
+            return projected;
         var occupied=new HashSet<(int x,int y)>();
         static int Cell(int p,int step,int count)=>Math.Clamp((int)Math.Round((double)p/step),0,count-1);
-        foreach(var i in target.Icons.Where(i=>!moving.Contains(i.Key)))occupied.Add((Cell(i.X,target.StepX,cols),Cell(i.Y,target.StepY,rows)));
+        foreach(var i in stationary){
+            var x=Cell(i.X,target.StepX,cols);var y=Cell(i.Y,target.StepY,rows);
+            for(int u=Math.Max(0,x-1);u<=Math.Min(cols-1,x+1);u++)
+                for(int v=Math.Max(0,y-1);v<=Math.Min(rows-1,y+1);v++)
+                    if(Conflicts(i,new("",u*target.StepX,v*target.StepY)))occupied.Add((u,v));
+        }
         if((long)cols*rows-occupied.Count<matched.Length)throw new InvalidOperationException("Недостаточно свободных ячеек рабочего стола.");
         var result=new List<DesktopIcon>();
-        // Normalize to the actual usable extent, rather than raw resolution or absolute pixels.
-        static int Scale(int p,int srcSize,int srcStep,int count)=>Math.Clamp((int)Math.Round(Math.Clamp((double)p/Math.Max(1,srcSize-srcStep),0,1)*(count-1)),0,count-1);
-        foreach(var i in matched){
-            var x=Scale(i.X,source.Width,source.StepX,cols);var y=Scale(i.Y,source.Height,source.StepY,rows);
+        foreach(var i in projected){
+            var x=Cell(i.X,target.StepX,cols);var y=Cell(i.Y,target.StepY,rows);
             (int x,int y) chosen=(-1,-1);long best=long.MaxValue;
             // Search nearest grid ring; stop once a later ring cannot improve squared distance.
             for(int radius=0;radius<cols+rows;radius++){
@@ -147,11 +218,50 @@ public static class DesktopLayout {
         }
         return result.ToArray();
     }
+    public static bool SameGeometry(DesktopGrid a,DesktopGrid b)=>
+        (a.Width,a.Height,a.StepX,a.StepY)==(b.Width,b.Height,b.StepX,b.StepY);
+    public static bool Verified(DesktopGrid expected,DesktopGrid actual,bool exact){
+        if(!Valid(expected)||!Valid(actual)||!SameGeometry(expected,actual)||expected.Icons.Length==0)return false;
+        var observed=actual.Icons.ToDictionary(i=>i.Key,Names);
+        if(exact&&actual.Icons.Count(i=>Shortcut(i.Key))!=expected.Icons.Count(i=>Shortcut(i.Key)))return false;
+        return expected.Icons.All(i=>observed.TryGetValue(i.Key,out var after)&&i.X==after.X&&i.Y==after.Y);
+    }
     public static void SelfTest(){
         var s=new DesktopGrid(1920,1040,80,80,[new("A",0,0),new("B",1760,880),new("C",80,0),new("Missing",160,0)]);
         var t=new DesktopGrid(1280,680,100,100,[new("A",0,0),new("B",0,100),new("C",0,200),new("Extra",0,0)]);
         var p=Plan(s,t);if(p.Length!=3||p.Select(i=>(i.X,i.Y)).Distinct().Count()!=3||p.Any(i=>i.X<0||i.X>1100||i.Y<0||i.Y>500||i.X==0&&i.Y==0)||p.Single(i=>i.Key=="B").X<900)throw new Exception("Desktop smaller grid mapping failed");
         var large=new DesktopGrid(2560,1400,120,100,t.Icons);var q=Plan(s,large);if(q.Single(i=>i.Key=="B").X<=p.Single(i=>i.Key=="B").X)throw new Exception("Desktop larger grid mapping failed");
+        var manual=new DesktopGrid(1920,1032,76,100,[new("A.lnk",173,188),new("B.lnk",249,188),new("C.lnk",168,587),new("D.lnk",446,585)]);
+        var moved=manual with{Icons=[new("A.lnk",152,200),new("B.lnk",228,200),new("C.lnk",152,600),new("D.lnk",456,600)]};
+        if(!Plan(manual,moved,true).SequenceEqual(manual.Icons.OrderBy(i=>i.X))||Verified(manual,moved,true)||
+            !Verified(manual,manual,true)||Verified(manual,manual with{Icons=[..manual.Icons,new("Extra.lnk",1,1)]},true)||
+            Verified(manual,manual with{Width=1600},true))throw new Exception("Explorer free placement or exact readback");
+        var larger=moved with{Width=2560,Height=1392,StepX=75,StepY=98};
+        var scaled=Plan(manual,larger,true);
+        if(scaled.Single(i=>i.Key=="A.lnk") is not {X:233,Y:261}||scaled.Single(i=>i.Key=="B.lnk").X!=336)
+            throw new Exception("Desktop projection lost manual offsets");
+        var dir=new DesktopIcon("Tools",244,687);
+        var raw=new DesktopLayoutProfile("fixture","fixture",DateTimeOffset.UtcNow,manual,
+            Archive:new(Guid.NewGuid().ToString("N"),100,new string('0',64),1,0,[dir]));
+        var aligned=AlignCapture(raw,out var adjusted);
+        if(adjusted==0||aligned.Grid.Icons[0].X!=aligned.Grid.Icons[2].X||
+            aligned.Grid.Icons[1].X!=aligned.Archive!.Folders.Single().X||
+            aligned.Grid.Icons[2].Y!=aligned.Grid.Icons[3].Y||aligned.Grid.Icons[0].Y!=188||
+            aligned.Grid.Icons.Where((i,n)=>Math.Abs(i.X-manual.Icons[n].X)>6||Math.Abs(i.Y-manual.Icons[n].Y)>8).Any()||
+            raw.Grid.Icons[0].X!=173||AlignCapture(aligned,out var second)==null||second!=0)
+            throw new Exception("Small alignment must be bounded and preserve the reference");
+        var edited=Edit(aligned,aligned.Grid.Icons.Select(i=>new DesktopEditIcon(i.Key,i.X,i.Y+(i.Key=="A.lnk"?1:0))).ToArray());
+        if(edited.Grid.Icons[0].Y!=189)throw new Exception("Manual one-pixel edit lost");
+        var both=moved with{Icons=[..moved.Icons,new(FolderPrefix+dir.Key,150,900)]};
+        var all=Plan(manual,both,true,[dir]);
+        var after=both with{Icons=all};
+        if(all.Single(i=>i.Key.StartsWith(FolderPrefix,StringComparison.Ordinal)) is not {X:244,Y:687}||
+            !Verified(after,after,true)||Verified(after,both,true))throw new Exception("Folder and shortcut layout");
+        var wide=Plan(manual,both with{Width=2560,Height=1392,StepX=75,StepY=98},true,[dir]);
+        if(wide.Length!=5||wide.Select(i=>(i.X,i.Y)).Distinct().Count()!=5||wide.Single(i=>!Shortcut(i.Key)).Y<=dir.Y)
+            throw new Exception("Folder not scaled with shortcuts");
+        try{Plan(manual,moved with{Icons=[..moved.Icons,new("Extra.lnk",1,1)]},true);throw new Exception("Unexpected shortcut accepted");}catch(InvalidOperationException){}
+        try{Plan(manual,moved with{Icons=[..moved.Icons,new("#0",173,188)]},true);throw new Exception("Occupied reference accepted");}catch(InvalidOperationException){}
         var bad=s with{Icons=[new("same",0,0),new("Same",1,1)]};if(Valid(bad))throw new Exception("Duplicate shell key accepted");
         var profile=new DesktopLayoutProfile("id","source",DateTimeOffset.UtcNow,s with{Icons=[new("Game.lnk",0,0)]},
             new([new("Game.lnk","shortcut",Exe:"game.exe",Parent:"Game")]));

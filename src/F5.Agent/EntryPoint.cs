@@ -29,6 +29,8 @@ internal static class EntryPoint {
                 F5.Shared.DesktopLayout.SelfTest();
                 DesktopRead.SelfTest();
                 DesktopContentTransfer.CaptureSelfTest();
+                stage="exact shortcut synchronization";DesktopContentTransfer.ExactSelfTest();
+                stage="desktop folders";DesktopFolderStage.SelfTest();
                 DesktopBackgroundCapture.SelfTest();
                 DesktopPrograms.SelfTest();
                 stage="window placement";Ui.LayoutSelfTest();

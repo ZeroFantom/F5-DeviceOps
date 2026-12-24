@@ -377,6 +377,13 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'admin/desktop/rollout' and method=='POST':
                     body=route.request.post_data_json
                     assert body['agentIds']==['d'*32] and body['sourceId']==pcid
+                    if body.get('exact'):
+                        assert body=={'sourceId':pcid,'capturedAt':now,'agentIds':['d'*32],
+                                      'includeContent':True,'exact':True,'confirm':True},body
+                        state['desktop_exact']=True
+                        fixtures['admin/desktop/layouts']['tasks']=[dict(id='f'*32,agentId='d'*32,
+                            kind='apply-content-exact',state='completed',createdAt=now,summary='test-sync-result')]
+                        return route.fulfill(status=204)
                     assert body['confirm'] and not body['applySource'] and not body['quarantineMissing']
                     if body.get('profileBackgrounds'):
                         assert not body.get('background') and 'waitForAgent' not in body
@@ -387,6 +394,11 @@ with tempfile.TemporaryDirectory() as temp:
                     state['desktop_sent']=True
                     return route.fulfill(status=204)
                 if path == 'admin/desktop/capture' and method=='POST':
+                    if route.request.post_data_json.get('includeFolders'):
+                        assert route.request.post_data_json=={'sourceId':pcid,'includeContent':True,'includeFolders':True,
+                                                              'confirm':True,'captureBackgrounds':'both'}
+                        state['folder_capture']=True
+                        return route.fulfill(status=204)
                     if 'captureBackgrounds' in route.request.post_data_json:
                         assert route.request.post_data_json=={'sourceId':pcid,'includeContent':True,'confirm':True,'captureBackgrounds':'both'}
                         state['photo_capture']=True
@@ -397,6 +409,8 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'admin/desktop/edit' and method=='POST':
                     payload=route.request.post_data_json
                     assert payload['sourceId']==pcid and payload['icons'][0]=={'key':'Steam.lnk','x':152,'y':100,'newKey':'Игры.lnk','target':r'D:\Launchers\EA\EA.exe'}
+                    assert len(payload['icons'])==3 and payload['icons'][1]=={'key':'Apex.lnk','x':169,'y':267}
+                    assert payload['folders']==[{'key':'Наборы','x':479,'y':146},{'key':'Папка','x':831,'y':399}]
                     assert payload['icons'][2]['target']=='steam://rungameid/730'
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
@@ -1561,6 +1575,11 @@ with tempfile.TemporaryDirectory() as temp:
             template.click()
             page.get_by_role('option',name=re.compile('^LAB-01')).click()
             policy.get_by_role('img',name=re.compile('^Сетка ярлыков')).wait_for()
+            # A legacy capture may carry a list of links but cannot prove that it is complete.
+            expect(policy.locator('.desktop-sync-choice')).to_have_count(0)
+            policy.get_by_role('combobox',name='Перенос ярлыков').click()
+            expect(policy.get_by_role('option',name=re.compile('^Точная синхронизация'))).to_have_attribute('aria-disabled','true')
+            page.keyboard.press('Escape')
             template.click()
             policy.get_by_role('listbox',name='Эталон рабочего стола').get_by_role('option',name='Не менять',exact=True).click()
             policy.get_by_label('Файл обоев',exact=True).set_input_files({
@@ -1592,10 +1611,12 @@ with tempfile.TemporaryDirectory() as temp:
               const ctx=canvas.getContext("2d");ctx.fillStyle="#3fb790";ctx.fillRect(0,0,32,32);return canvas.toDataURL().split(",")[1];}''')
             wallpaper=page.evaluate('''() => {let c=document.createElement("canvas");c.width=160;c.height=90;
               const g=c.getContext("2d");g.fillStyle="#615aa0";g.fillRect(0,0,160,90);return c.toDataURL("image/jpeg").split(",")[1];}''')
-            profile.update(hasDesktop=True,hasLock=True,backdrops={'desktop':wallpaper,'lock':wallpaper})
+            profile.update(hasDesktop=True,hasLock=True,canCopy=True,canSync=True,backdrops={'desktop':wallpaper,'lock':wallpaper})
+            profile['archive']={'folders':[dict(key='Наборы',x=403,y=145),dict(key='Папка',x=831,y=399)],
+                                'fileCount':12,'bytes':65536,'excluded':2}
             profile['grid'].update(width=1920,height=1032,stepX=76,stepY=100,icons=[
                 {'key':'Steam.lnk','x':0,'y':0,'originalIconPng':png},
-                {'key':'Apex.lnk','x':76,'y':100},
+                {'key':'Apex.lnk','x':169,'y':267},
                 {'key':'CS2.url','x':24*76,'y':900}],
                 programs=[{'name':'EA app','target':r'D:\Launchers\EA\EA.exe'}])
             station.update(stationToolsReady=True,remoteCommands=True,desktopAppsReady=True)
@@ -1611,6 +1632,17 @@ with tempfile.TemporaryDirectory() as temp:
             desktop.get_by_role('button',name='Сохранить эталон',exact=True).click()
             desktop.get_by_role('button',name='Новое задание',exact=True).click()
             assert state['photo_capture']
+            desktop.get_by_role('button',name='Снять эталон',exact=True).click()
+            folders=desktop.get_by_role('switch',name='Папки с содержимым')
+            expect(folders).to_have_attribute('aria-checked','false')
+            folders.click()
+            review_action(desktop.get_by_role('button',name='Сохранить эталон').click,
+                          'вложенные файлы','на сервер','точки повторного анализа','файлы регистрации F5')
+            desktop.get_by_role('button',name='Новое задание',exact=True).click()
+            assert state['folder_capture']
+            preview_folder=desktop.locator('.desk-mini [title="Наборы"]')
+            expect(preview_folder).to_have_attribute('data-folder','true')
+            assert preview_folder.evaluate("e=>Math.abs(parseFloat(e.style.left)*19.2-403)<0.01")
             capture=page.get_by_role('button',name='Обновить значки и пути')
             expect(capture).to_be_enabled(timeout=9000)
             capture.click()
@@ -1630,12 +1662,21 @@ with tempfile.TemporaryDirectory() as temp:
                     return el.scrollWidth===el.clientWidth && el.scrollHeight===el.clientHeight &&
                         icon.right<=r.right+0.5 && icon.bottom<=r.bottom+0.5 && r.right<=innerWidth;}''')
             page.wait_for_function('''()=>document.querySelector('.desktop-icon canvas')?.width===32''')
+            folder=desktop.get_by_role('button',name='Наборы',exact=True)
+            folder.click()
+            expect(desktop.get_by_role('textbox',name='Имя ярлыка')).to_have_count(0)
+            expect(desktop.get_by_role('textbox',name='Цель ярлыка')).to_have_count(0)
+            expect(desktop.get_by_label('Заменить значок')).to_have_count(0)
+            folder.press('ArrowRight')
+            folder.press('Shift+ArrowDown')
+            expect(desktop).to_contain_text('X 479 · Y 146')
             last.click()
             page.get_by_role('button',name='Увеличить',exact=True).click()
             assert stage.evaluate('el=>el.scrollWidth>el.clientWidth && el.scrollLeft>0')
             page.get_by_role('button',name='Уменьшить',exact=True).click()
             page.get_by_role('button',name='Масштаб 100%',exact=True).click()
             assert page.locator('.desktop-board').evaluate('el=>el.clientWidth===1920')
+            assert folder.evaluate('e=>e.offsetLeft===479&&e.offsetTop===146')
             page.get_by_role('button',name='Вписать',exact=True).click()
             page.get_by_role('button',name='Выбрать игру Steam',exact=True).click()
             page.get_by_role('button',name=re.compile('Counter-Strike 2.*730')).click()
@@ -1660,6 +1701,30 @@ with tempfile.TemporaryDirectory() as temp:
                     'snapshot':{**station['snapshot'],'agentVersion':page.locator('html').get_attribute('data-release')}}
             fixtures['admin/agents']=[station,target,{**target,'id':'e'*32,'name':'LAB-05','online':False}]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            # Exact mode is opt-in. It includes every link, with neither a preceding repair nor a self-target.
+            transfer=desktop.get_by_role('combobox',name='Перенос ярлыков')
+            expect(transfer).to_contain_text('Ярлыки и сетка')
+            desktop.get_by_role('switch',name='Ремонт',exact=True).click()
+            desktop.get_by_role('button',name=re.compile('^Точная синхронизация по эталону')).click()
+            expect(transfer).to_contain_text('Точная синхронизация')
+            expect(desktop.get_by_role('switch',name='Ремонт',exact=True)).to_be_disabled()
+            expect(desktop).to_contain_text('Лишние .lnk и .url')
+            for size in (390,1440):
+                page.set_viewport_size({'width':size,'height':850})
+                assert desktop.evaluate("p=>p.scrollWidth<=p.clientWidth+1")
+            desktop.get_by_role('button',name='К получателям').click()
+            expect(desktop.get_by_role('button',name=re.compile('^Только на эталон'))).to_have_count(0)
+            send_exact=desktop.get_by_role('button',name='Все доступные ПК · 1',exact=True)
+            page.evaluate('window.reviewAction=true')
+            send_exact.click()
+            approval.get_by_role('button',name='Отмена').click()
+            assert not state.get('desktop_exact')
+            review_action(send_exact.click,'Точная синхронизация','LAB-01','LAB-04','в резервную папку','ячейка останется пустой',
+                          'папки с вложенными файлами','одноимённых папок','файлов 12','Файлы не запустятся')
+            expect(desktop.get_by_role('row').filter(has_text='test-sync-result')).to_contain_text('Точная синхронизация')
+            desktop.get_by_role('button',name='Новое задание',exact=True).click()
+            expect(transfer).to_contain_text('Ярлыки и сетка')
+            assert state['desktop_exact']
             desktop.get_by_role('button',name='Обои',exact=True).click()
             desk_choice=desktop.get_by_role('button',name='Рабочий стол',exact=True)
             expect(desk_choice).to_have_attribute('aria-pressed','true')

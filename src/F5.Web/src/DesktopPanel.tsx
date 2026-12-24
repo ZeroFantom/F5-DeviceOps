@@ -1,8 +1,9 @@
 import {askConfirm} from './ActionDialog';
 import {useEffect,useState} from 'react';
-import {Check,AppWindow,ArrowLeft,ArrowRight,ChevronsRight,History,ImageIcon,Layers,Send} from 'lucide-react';
-import {DesktopEditor,Picture,raster,type Grid} from './DesktopEditor';
+import {Check,AppWindow,ArrowLeft,ArrowRight,ChevronsRight,Folder,History,ImageIcon,Layers,Send} from 'lucide-react';
+import {DesktopEditor,Picture,positionStyle,raster,type Grid} from './DesktopEditor';
 import {desktopTargets,type Inventory} from './DesktopTargets';
+import {DesktopTransfer,exactBlock,exactNotice,layoutGrid,transferTitle,type Archive,type TransferMode} from './DesktopTransfer';
 import {DataTable} from './DataTable';
 import {writeAdmin} from './api';
 import {useResource,date,type PageProps,type Station} from './TelemetryUi';
@@ -11,11 +12,11 @@ import {FeatureSwitch} from './WorkspaceUi';
 import {linuxMode} from './LinuxStation';
 import './Desktop.css';
 
-type Profile={sourceId:string;sourceName:string;capturedAt:string;canCopy?:boolean;hasDesktop?:boolean;hasLock?:boolean;backdrops?:{desktop?:string|null;lock?:string|null}|null;grid:Grid};
+type Profile={sourceId:string;sourceName:string;capturedAt:string;canCopy?:boolean;canSync?:boolean;archive?:Archive|null;hasDesktop?:boolean;hasLock?:boolean;backdrops?:{desktop?:string|null;lock?:string|null}|null;grid:Grid};
 type Job={id:string;agentId:string;kind:string;state:string;summary?:string|null;createdAt:string};
 type Pc=Station&{remoteCommands?:boolean;stationToolsReady?:boolean;snapshot?:{agentVersion?:string}|null};
 const modes=[['links','Ярлыки',AppWindow],['picture','Обои',ImageIcon],['both','Вместе',Layers]] as const;
-const kinds:Record<string,string>={'apply-edited':'Расстановка и имена','apply-content-edited':'Ярлыки и имена',capture:'Снять сетку','capture-content':'Снять эталон',apply:'Расстановка','apply-content':'Ярлыки и сетка',repair:'Ремонт с карантином','repair-only':'Ремонт','wallpaper-desktop':'Обои','wallpaper-lock':'Экран блокировки','wallpaper-both':'Оба экрана'};
+const kinds:Record<string,string>={'apply-content-exact':transferTitle.exact,'apply-content-exact-edited':transferTitle.exact+' и имена','apply-edited':'Расстановка и имена','apply-content-edited':'Ярлыки и имена',capture:'Снять сетку','capture-content':'Снять эталон',apply:'Расстановка','apply-content':'Ярлыки и сетка',repair:'Ремонт с карантином','repair-only':'Ремонт','wallpaper-desktop':'Обои','wallpaper-lock':'Экран блокировки','wallpaper-both':'Оба экрана'};
 const states:Record<string,string>={queued:'Отправляем',delivered:'Выполняется',completed:'Завершено',failed:'Ошибка',expired:'Нет ответа',cancelled:'Отменено'};
 const screenNames={desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'};
 
@@ -23,25 +24,25 @@ function screens(desktop:boolean,lock:boolean){
  return desktop?(lock?'both':'desktop'):lock?'lock':null;
 }
 
+const folderWarning='Содержимое папок, включая вложенные файлы, будет отправлено на сервер. Агент пропустит точки повторного анализа и файлы регистрации F5. Файлы не запустятся. Архив до 1 ГиБ.';
 function Preview({grid,excluded}:{grid:Grid;excluded:string[]}){
- const cols=Math.max(1,Math.floor(grid.width/grid.stepX)),rows=Math.max(1,Math.floor(grid.height/grid.stepY));
- return <div className="desk-mini" aria-label="Расположение ярлыков" style={{aspectRatio:grid.width+'/'+grid.height}}>
-  {grid.icons.map(icon=><span key={icon.key} data-skip={excluded.includes(icon.key)} title={icon.key}
-    style={{left:Math.min(cols-1,Math.max(0,Math.round(icon.x/grid.stepX)))*100/cols+'%',
-      top:Math.min(rows-1,Math.max(0,Math.round(icon.y/grid.stepY)))*100/rows+'%',width:100/cols+'%',height:100/rows+'%'}}>
-    {!icon.useTargetIcon&&(icon.iconPng||icon.originalIconPng)?<Picture data={icon.iconPng||icon.originalIconPng!}/>:<AppWindow/>}
+ return <div className="desk-mini" aria-label="Расположение ярлыков и папок" style={{aspectRatio:grid.width+'/'+grid.height,width:'min(100%, '+260*grid.width/grid.height+'px)'}}>
+  {grid.icons.map(icon=><span key={icon.key} data-skip={excluded.includes(icon.key)} data-folder={icon.folder} title={icon.key}
+    style={positionStyle(grid,icon)}>
+    {icon.folder?<Folder/>:!icon.useTargetIcon&&(icon.iconPng||icon.originalIconPng)?<Picture data={icon.iconPng||icon.originalIconPng!}/>:<AppWindow/>}
   </span>)}
  </div>;
 }
 
 export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelection=false,...props}:PageProps&{allowSourceSelection?:boolean;stations:Pc[];selected:string[];fresh:boolean;disabled:boolean}){
  const [step,setStep]=useState(0),[mode,setMode]=useState<typeof modes[number][0]>('links');
- const [fix,setFix]=useState(false),[gridOn,setGrid]=useState(true),[content,setContent]=useState(true);
+ const [fix,setFix]=useState(false),[gridOn,setGrid]=useState(true),[transfer,setTransfer]=useState<TransferMode>('copy');
+ const [exactRevision,setExactRevision]=useState<{source:string;capturedAt:string}|null>(null);
  const [quarantine,setQuarantine]=useState(false);
  const [sourceId,setSource]=useState(''),[editing,setEditing]=useState<Profile|null>(null);
  const [targets,setTargets]=useState(selected),[area,setArea]=useState(''),[excluded,setExcluded]=useState<string[]>([]);
  const [file,setFile]=useState(''),[image,setImage]=useState(''),[uploading,setUploading]=useState(false);
- const [captureOpen,setCaptureOpen]=useState(false);
+ const [captureOpen,setCaptureOpen]=useState(false),[takeFolders,setTakeFolders]=useState(false);
  const [takeDesktop,setTakeDesktop]=useState(true),[takeLock,setTakeLock]=useState(true);
  const [useDesktop,setUseDesktop]=useState(true),[useLock,setUseLock]=useState(true);
  const [pictureSource,setPictureSource]=useState<'file'|'profile'|null>(null);
@@ -57,7 +58,7 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
   });
  }
  const profiles=data.data?.profiles||[],jobs=data.data?.tasks||[];
- const layout=mode!=='picture'&&gridOn,repair=mode!=='picture'&&fix,picture=mode!=='links';
+ const layout=mode!=='picture'&&gridOn,exact=layout&&transfer==='exact',repair=mode!=='picture'&&!exact&&fix,picture=mode!=='links';
  const stationList=stations.filter(s=>!linuxMode(s)).sort((a,b)=>a.name.localeCompare(b.name,'ru',{numeric:true}));
  const current=(s:Pc)=>!!s.snapshot?.agentVersion&&s.snapshot.agentVersion===document.documentElement.dataset.release;
  const available=(s:Pc)=>!!(s.online&&current(s)&&s.stationToolsReady&&s.remoteCommands)&&
@@ -70,6 +71,8 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
  const needsProfile=layout||fromProfile;
  const detail=useResource<{profiles:Profile[]}>(needsProfile&&brief?'/desktop/layouts?detail='+source+'&version='+encodeURIComponent(brief.capturedAt):null,props,0);
  const profile=detail.data?.profiles.find(p=>p.sourceId===source&&p.capturedAt===brief?.capturedAt);
+ const transferMode=transfer==='copy'&&!profile?.canCopy?'positions':transfer;
+ const exactReason=exact&&profile&&(exactBlock(profile,excluded.length)||(source!==exactRevision?.source||profile.capturedAt!==exactRevision.capturedAt?'Эталон изменился. Повторно выберите режим переноса.':''));
  const photos=profile?.backdrops;
  const profileBackgrounds=screens(useDesktop&&!!photos?.desktop,useLock&&!!photos?.lock);
  const inventory=useResource<Inventory>(editing?'/agents/'+encodeURIComponent(editing.sourceId)+'/software':null,props,30000);
@@ -82,21 +85,23 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
   !current(pc)?'Для снятия эталона нужен Agent '+document.documentElement.dataset.release+'.':!available(pc)?'Agent занят или недоступен.':null);
  const reason=blocked||(!layout&&!repair&&!picture?'Включите ремонт или перенос сетки.':
   needsProfile&&(!pc||!profile)?(detail.error?'Не удалось получить эталон.':brief?'Загружаем эталон…':'Сначала снимите эталон.'):
-  layout&&profile&&excluded.length>=profile.grid.icons.length?'Выберите хотя бы один ярлык.':
+  exactReason?exactReason:layout&&profile&&excluded.length>=profile.grid.icons.length?'Выберите хотя бы один ярлык.':
   fromProfile&&!profileBackgrounds?(photos?'Выберите нужный фон.':'В эталоне нет фонов. Снимите его заново или выберите свой файл.'):
   picture&&!fromProfile&&!image?'Выберите изображение для обоев.':null);
- const actions=[repair&&(quarantine?'Ремонт с карантином':'Ремонт'),layout&&('Сетка '+pc?.name+(content&&profile?.canCopy?' и ярлыки':'')),
+ const actions=[repair&&(quarantine?'Ремонт с карантином':'Ремонт'),layout&&(transferTitle[transferMode]+' · '+pc?.name),
    picture&&('Обои · '+screenNames[fromProfile&&profileBackgrounds||screen]+(fromProfile?' с '+pc?.name:''))].filter(Boolean).join(' → ');
  useEffect(()=>{setExcluded([]);setEditing(null);setUseDesktop(true);setUseLock(true);setCaptureOpen(false);},[source]);
+ useEffect(()=>{if(!captureOpen)setTakeFolders(false);},[captureOpen]);
  async function capture(metadata=false){
   if(captureReason||metadata&&!profile)return;
   const captureBackgrounds=screens(takeDesktop,takeLock);
   const question=metadata?'Обновить значки и пути с '+pc?.name+'? Расстановка и ваши правки сохранятся.':
     'Забрать с '+pc?.name+' сетку и ярлыки'+(captureBackgrounds?' и фоны ('+screenNames[captureBackgrounds]+')':'')+'?'+
-    (brief?' Предыдущий эталон с его фонами и правками будет заменён.':'');
+    (takeFolders?'\n'+folderWarning:'')+(brief?'\nПредыдущий эталон с его папками, фонами и правками будет заменён.':'');
   if(!(await askConfirm(question)))return;
   await m.run(async()=>{
-   await writeAdmin('/desktop/capture',props.session,{sourceId:source,confirm:true,includeContent:true,...(metadata?{refreshMetadata:true,capturedAt:profile!.capturedAt}:captureBackgrounds?{captureBackgrounds}:{})});
+   await writeAdmin('/desktop/capture',props.session,{sourceId:source,confirm:true,includeContent:true,
+    ...(metadata?{refreshMetadata:true,capturedAt:profile!.capturedAt}:{...(takeFolders?{includeFolders:true}:{}),...(captureBackgrounds?{captureBackgrounds}:{})})});
    setSource(source);
    if(!metadata){setExcluded([]);setStep(2);setCaptureOpen(false);setUseDesktop(true);setUseLock(true);}
    data.refresh();m.setNotice((metadata?'Запрошены значки и пути с ':'Запрошен эталон с ')+pc?.name+'.');
@@ -105,22 +110,28 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
  async function save(icons:Grid['icons']){
   if(!editing||editing.capturedAt!==profile?.capturedAt)return;
   await m.run(async()=>{
-   const edits=icons.map(({key,x,y,newKey,target,iconPng,useTargetIcon})=>({key,x,y,newKey,target:target||undefined,iconPng,useTargetIcon}));
-   await writeAdmin('/desktop/edit',props.session,{sourceId:source,capturedAt:editing.capturedAt,icons:edits});
-   setExcluded(old=>icons.filter(i=>old.includes(i.key)).map(i=>i.newKey??i.key));
+   const edits=icons.filter(i=>!i.folder).map(({key,x,y,newKey,target,iconPng,useTargetIcon})=>({key,x,y,newKey,target:target||undefined,iconPng,useTargetIcon}));
+   const folders=editing.archive?icons.filter(i=>i.folder).map(({key,x,y})=>({key,x,y})):undefined;
+   await writeAdmin('/desktop/edit',props.session,{sourceId:source,capturedAt:editing.capturedAt,icons:edits,folders});
+   setExcluded(old=>edits.filter(i=>old.includes(i.key)).map(i=>i.newKey??i.key));
    setEditing(null);data.refresh();m.setNotice('Сетка сохранена. Проверьте получателей перед отправкой.');
   });
  }
  async function send(rows:Pc[],applySource=false){
-  if(reason||!rows.length||!(await askConfirm(actions+' · '+rows.length+' ПК\n'+rows.map(s=>s.name).join(', ')+'\nОтправить задания?')))return;
+  if(reason||!rows.length||exact&&(applySource||rows.some(s=>s.id===source)))return;
+  const question=actions+' · '+rows.length+' ПК\n'+rows.map(s=>s.name).join(', ')+'\n'+
+   (exact?'В эталоне ярлыков · '+profile!.grid.icons.length+'. '+exactNotice(profile!.archive)+'\nСинхронизировать рабочие столы?':'Отправить задания?');
+  if(!(await askConfirm(question)))return;
   await m.run(async()=>{
    for(let i=0;i<rows.length;i+=100){
-    await writeAdmin('/desktop/rollout',props.session,{agentIds:rows.slice(i,i+100).map(s=>s.id),confirm:true,repair,quarantineMissing:repair&&quarantine,
-     ...(needsProfile?{sourceId:source,capturedAt:profile!.capturedAt,applySource}:{}),
-     ...(layout?{includeContent:content&&!!profile?.canCopy,excludeIcons:excluded}:{}),
-     ...(fromProfile?{profileBackgrounds,skipGrid:!layout}:picture?{background:{jpeg:image,target:screen}}:{})});
+    await writeAdmin('/desktop/rollout',props.session,{agentIds:rows.slice(i,i+100).map(s=>s.id),confirm:true,
+     ...(needsProfile?{sourceId:source,capturedAt:profile!.capturedAt}:{}),
+     ...(exact?{includeContent:true,exact:true}:{repair,quarantineMissing:repair&&quarantine,
+      ...(needsProfile?{applySource}:{}),...(layout?{includeContent:transferMode==='copy',excludeIcons:excluded}:{})}),
+     ...(fromProfile?{profileBackgrounds,...(!layout?{skipGrid:true}:{})}:picture?{background:{jpeg:image,target:screen}}:{})});
     m.setNotice('Назначено на '+Math.min(rows.length,i+100)+' из '+rows.length+' ПК.');data.refresh();
    }
+   if(exact)setTransfer('copy');
    setStep(2);
   });
  }
@@ -141,8 +152,8 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
    {!editing&&<>
     <div className="desk-modes">{modes.map(([key,label,Icon])=><button key={key} disabled={busy} aria-pressed={key===mode} onClick={()=>{setMode(key);setCaptureOpen(false);m.setError('');m.setNotice('');}}><Icon size={18}/>{label}</button>)}</div>
     {mode!=='picture'&&<div className="toolbar">
-     <div className="desk-switch"><FeatureSwitch label="Ремонт" checked={fix} onChange={setFix}/>Исправить пути</div>
-     <div className="desk-switch"><FeatureSwitch label="Сетка" checked={gridOn} onChange={setGrid}/>Перенести сетку</div>
+     <div className="desk-switch"><FeatureSwitch label="Ремонт" checked={fix||exact} disabled={exact} onChange={setFix}/>{exact?'Пути проверит синхронизация':'Исправить пути'}</div>
+     <div className="desk-switch"><FeatureSwitch label="Сетка" checked={gridOn} onChange={enabled=>{setGrid(enabled);if(!enabled&&exact)setTransfer('copy');}}/>Перенести сетку</div>
      {repair&&<div className="desk-switch"><FeatureSwitch label="Карантин" checked={quarantine} onChange={setQuarantine}/>В карантин, если цель не найдена</div>}
     </div>}
    </>}
@@ -163,21 +174,25 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
     </div>
     {captureOpen&&!editing&&<div className="desk-capture">
      <div><b>Сетка и ярлыки</b><small>Можно добавить фоны Windows. Открытые окна в эталон не попадут.</small></div>
+     <div className="desk-switch"><FeatureSwitch label="Папки с содержимым" checked={takeFolders} disabled={busy} onChange={setTakeFolders}/>Папки с содержимым</div>
      <div className="desk-switch"><FeatureSwitch label="Снять обои рабочего стола" checked={takeDesktop} disabled={busy} onChange={setTakeDesktop}/>Обои рабочего стола</div>
      <div className="desk-switch"><FeatureSwitch label="Снять фон блокировки" checked={takeLock} disabled={busy} onChange={setTakeLock}/>Фон блокировки</div>
      <button disabled={!!captureReason} onClick={()=>void capture()}>Сохранить эталон</button>
+     <small>При снятии эталона F5 подровняет близкие ряды и столбцы в пределах 8 пикселей. Ручные правки сохранятся точно.</small>
+     {takeFolders&&<small className="desk-folder-warning" role="status">{folderWarning}</small>}
     </div>}
     {!profile&&!editing&&captureReason&&<small>{captureReason}</small>}
     {editing?<>{editing.capturedAt!==profile?.capturedAt&&<p role="alert">Эталон изменился. Откройте свежую версию.</p>}
-     <DesktopEditor pc={editing.sourceName} programs={desktopTargets(editing.grid,inventory.data?.sample)} grid={editing.grid} excluded={excluded} toggle={key=>setExcluded(old=>old.includes(key)?old.filter(x=>x!==key):[...old,key])} save={icons=>void save(icons)} cancel={()=>setEditing(null)} busy={busy||editing.capturedAt!==profile?.capturedAt}/>
+     <DesktopEditor pc={editing.sourceName} programs={desktopTargets(editing.grid,inventory.data?.sample)} grid={layoutGrid(editing)} excluded={excluded} toggle={key=>setExcluded(old=>old.includes(key)?old.filter(x=>x!==key):[...old,key])} save={icons=>void save(icons)} cancel={()=>setEditing(null)} busy={busy||editing.capturedAt!==profile?.capturedAt}/>
     </>:layout&&profile&&<div className="desk-overview">
-     <Preview grid={profile.grid} excluded={excluded}/>
+     <Preview grid={layoutGrid(profile)} excluded={excluded}/>
      <div>
       <h3>{pc?.name} · {profile.grid.icons.length-excluded.length} из {profile.grid.icons.length} ярлыков</h3>
       <small>{profile.grid.width} × {profile.grid.height} · {date(profile.capturedAt)}</small>
       {!picture&&(profile.hasDesktop||profile.hasLock)&&<button className="secondary" onClick={()=>{setMode(profile.grid.icons.length?'both':'picture');setPictureSource('profile');}}>
        <ImageIcon size={16}/>Добавить фоны из эталона</button>}
-      {profile.canCopy&&<div className="desk-switch"><FeatureSwitch label="Копирование" checked={content} onChange={setContent}/>Копировать недостающие ярлыки</div>}
+      <DesktopTransfer profile={profile} value={transferMode} disabled={busy} excluded={excluded.length}
+       change={value=>{setTransfer(value);if(value==='exact'){setExactRevision({source,capturedAt:profile.capturedAt});setFix(false);setQuarantine(false);}}}/>
       <div className="desk-metadata">
        <button className="secondary" disabled={!!captureReason} title={captureReason||'Получить значки и пути без изменения расстановки'} onClick={()=>void capture(true)}>Обновить значки и пути</button>
        <small>{captureReason||(!profile.canCopy?'Для этого эталона нужны данные с ПК.':'Расстановка сохранится')}</small>
@@ -209,11 +224,12 @@ export function DesktopPanel({stations,selected,fresh,disabled,allowSourceSelect
    </div>
    {stationList.length<stations.length&&<small>Рабочий стол и обои доступны только на ПК с Windows.</small>}
    <StationPicker stations={pool} available={available} selected={chosen.map(s=>s.id)} onChange={setTargets} disabled={busy}/>
-   <BlockReason reason={reason||(!ready.length&&(!needsProfile||!pc||!available(pc))?'Нет доступных ПК с Agent '+document.documentElement.dataset.release+'.':'')}/>
+   {exact&&<small className="desktop-sync-notice">{exactNotice(profile?.archive)}</small>}
+   <BlockReason reason={reason||(!ready.length&&(exact||!needsProfile||!pc||!available(pc))?'Нет доступных ПК с Agent '+document.documentElement.dataset.release+'.':'')}/>
    <div className="toolbar">
     <button disabled={!!reason||!chosen.length} onClick={()=>void send(chosen)}><Send size={16}/>Отправить выбранным · {chosen.length}</button>
     <button className="secondary" disabled={!!reason||!ready.length} onClick={()=>void send(ready)}>Все доступные ПК · {ready.length}</button>
-    {needsProfile&&pc&&<button className="secondary" disabled={!!reason||!available(pc)} onClick={()=>void send([pc],true)}>Только на эталон · {pc.name}</button>}
+    {needsProfile&&!exact&&pc&&<button className="secondary" disabled={!!reason||!available(pc)} onClick={()=>void send([pc],true)}>Только на эталон · {pc.name}</button>}
    </div>
   </>}
   {step===2&&!!jobs.length&&<div className="desk-results" role="status">

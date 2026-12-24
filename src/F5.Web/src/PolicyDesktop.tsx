@@ -1,18 +1,19 @@
 import {useEffect,useEffectEvent,useRef,useState,type Dispatch,type SetStateAction} from 'react';
 import {ImagePlus,Monitor,X} from 'lucide-react';
 import {Picture,raster,type Grid} from './DesktopEditor';
+import {DesktopTransfer,layoutGrid,type Archive,type TransferMode} from './DesktopTransfer';
 import {date} from './TelemetryUi';
 import {FeatureSwitch,SelectField} from './WorkspaceUi';
 import './PolicyDesktop.css';
 
 export type DesktopDraft={
- sourceId:string;capturedAt:string;content:boolean;image:string;file:string;
+ sourceId:string;capturedAt:string;transfer:TransferMode;image:string;file:string;
  screen:'desktop'|'lock'|'both';uploading:boolean;profileBackgrounds:''|'desktop'|'lock'|'both';skipGrid:boolean;
 };
 export const emptyDesktop:DesktopDraft={
- sourceId:'',capturedAt:'',content:false,image:'',file:'',screen:'desktop',uploading:false,profileBackgrounds:'',skipGrid:false
+ sourceId:'',capturedAt:'',transfer:'positions',image:'',file:'',screen:'desktop',uploading:false,profileBackgrounds:'',skipGrid:false
 };
-export type DesktopProfile={sourceId:string;sourceName:string;capturedAt:string;canCopy?:boolean;contentCount?:number;grid:Grid;hasDesktop?:boolean;hasLock?:boolean};
+export type DesktopProfile={sourceId:string;sourceName:string;capturedAt:string;canCopy?:boolean;canSync?:boolean;archive?:Archive|null;contentCount?:number;grid:Grid;hasDesktop?:boolean;hasLock?:boolean};
 export type DesktopTask={id:string;agentId:string;kind:string;state:string;summary?:string|null;createdAt:string};
 export type DesktopData={profiles:DesktopProfile[];tasks:DesktopTask[]};
 
@@ -24,13 +25,10 @@ const screens=[
 
 // The list endpoint includes cell positions, without the icon images from the full editor.
 function ShortcutMap({grid}:{grid:Grid}){
- const columns=Math.max(1,Math.floor(grid.width/grid.stepX));
- const rows=Math.max(1,Math.floor(grid.height/grid.stepY));
- const cell=(n:number,step:number,count:number)=>Math.max(0,Math.min(count-1,Math.round(n/step)));
- return <svg className="policy-shortcut-map" viewBox={'0 0 '+columns+' '+rows} role="img"
+ return <svg className="policy-shortcut-map" viewBox={'0 0 '+grid.width+' '+grid.height} role="img"
   aria-label={'Сетка ярлыков · '+grid.width+' × '+grid.height}>
-  {grid.icons.map(icon=><rect key={icon.key} width=".66" height=".66" rx=".15"
-    x={cell(icon.x,grid.stepX,columns)+.17} y={cell(icon.y,grid.stepY,rows)+.17}>
+  {grid.icons.map(icon=><rect key={icon.key} width={grid.stepX*.66} height={grid.stepY*.66} rx={grid.stepX*.15}
+    fill={icon.folder?'#ffce74':undefined} x={icon.x+grid.stepX*.17} y={icon.y+grid.stepY*.17}>
    <title>{icon.key}</title>
   </rect>)}
  </svg>;
@@ -45,13 +43,13 @@ export function PolicyDesktop({data,value,onChange,disabled}:{
  const profile=profiles.find(p=>p.sourceId===value.sourceId);
  const selected=!!value.sourceId;
  const savedScreens=screens.filter(s=>s.value==='both'?profile?.hasDesktop&&profile.hasLock:s.value==='desktop'?profile?.hasDesktop:profile?.hasLock);
- const current=profile&&profile.capturedAt===value.capturedAt&&(!value.content||profile.canCopy);
+ const current=profile&&profile.capturedAt===value.capturedAt&&(value.transfer==='positions'||profile.canCopy);
  function choose(id:string){
   const next=profiles.find(p=>p.sourceId===id);
   if(id&&!next)return;
   const onlyPhotos=!!next&&!next.grid.icons.length;
   const backgrounds=onlyPhotos?(next.hasDesktop?(next.hasLock?'both':'desktop'):'lock'):'';
-  onChange(prev=>({...prev,sourceId:id,capturedAt:next?.capturedAt||'',content:!onlyPhotos&&!!next?.canCopy,
+  onChange(prev=>({...prev,sourceId:id,capturedAt:next?.capturedAt||'',transfer:!onlyPhotos&&next?.canCopy?'copy':'positions',
    profileBackgrounds:backgrounds,skipGrid:onlyPhotos,...(onlyPhotos?{image:'',file:''}:{})}));
  }
  function clear(){
@@ -100,20 +98,18 @@ export function PolicyDesktop({data,value,onChange,disabled}:{
       </button>
      </div>:
      <div className="policy-desktop-preview">
-      <ShortcutMap grid={profile.grid}/>
+      <ShortcutMap grid={layoutGrid(profile)}/>
       <div>
        <small><time dateTime={profile.capturedAt}>{date(profile.capturedAt)}</time> · ярлыков {profile.grid.icons.length}</small>
        {value.profileBackgrounds&&!!profile.grid.icons.length&&<div className="policy-desktop-mode">
         <FeatureSwitch label="Перенести сетку" checked={!value.skipGrid} disabled={disabled}
-         onChange={enabled=>onChange(prev=>({...prev,skipGrid:!enabled}))}/>Перенести сетку
+         onChange={enabled=>onChange(prev=>({...prev,skipGrid:!enabled,transfer:!enabled&&prev.transfer==='exact'?'copy':prev.transfer}))}/>Перенести сетку
        </div>}
-       {value.skipGrid?<span>Только фоны</span>:profile.canCopy?<div className="policy-desktop-mode">
-        <FeatureSwitch label="Копировать ярлыки" checked={value.content} disabled={disabled}
-         onChange={content=>onChange(prev=>({...prev,content}))}/>
-        {value.content?'Сетка и ярлыки':'Только сетка'}
-       </div>:<span>Только сетка</span>}
+       {value.skipGrid&&<span>Только фоны</span>}
       </div>
      </div>}
+    {current&&!value.skipGrid&&<DesktopTransfer profile={profile} value={value.transfer} disabled={disabled}
+     change={transfer=>onChange(prev=>({...prev,transfer}))}/>}
    </div>
    <div>
     {current&&!!savedScreens.length&&<SelectField label="Фоны из эталона" value={value.profileBackgrounds}
