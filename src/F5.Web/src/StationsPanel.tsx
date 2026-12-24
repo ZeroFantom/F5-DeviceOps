@@ -269,6 +269,17 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  const usbRisk=kind==='usb-reconnect-headset'?'Звук и микрофон временно отключатся. Windows может изменить громкость и устройство по умолчанию. Проверьте их после подключения.':'Ввод с переподключаемого устройства может ненадолго прерваться.';
  const targets=rows.filter(p=>ids.includes(p.id)),single=processClose||kind==='fix-faceit-ac'||usbReconnect||kind==='rgb-setup-ghub'||kind.startsWith('app-')||kind==='preparation-recheck'||servicing.has(kind)||kind==='restart-firmware'||kind==='device-test-local'||kind.startsWith('update-launcher-');
  const linuxOnly=targets.length>0&&targets.every(p=>linuxMode(p));
+ const zapretCheck=kind==='fix-apex-network'||kind==='fix-apex-network-restart';
+ const olderZapret=zapretCheck?targets.filter(p=>{
+  const v=/^(\d+)\.(\d+)\.(\d+)$/.exec(p.serviceVersion||'');
+  if(!v)return true;
+  const [major,minor,patch]=v.slice(1).map(Number);
+  return major<1||major===1&&(minor<1||minor===1&&patch<34);
+ }):[];
+ const zapretNotice=olderZapret.length
+  ? (targets.length===1?'Служба '+(olderZapret[0].serviceVersion||'неизвестной версии')+'. ':'Обновление нужно на '+olderZapret.length+' из '+targets.length+' ПК. ')+
+    'Старая служба может выбрать ALT только по Discord. Для проверки YouTube на том же ALT обновите службу до 1.1.34 или новее.'
+  : 'Один ALT должен пройти проверку шлюза и обновлений Discord и главной страницы YouTube, если они разрешены в клубе.';
  const catalog=linuxOnly?commandCards.filter(([,key])=>targets.every(p=>!linuxIssue(p,key))):commandCards;
  const [filtersOpen,setFiltersOpen]=useState(false);
  const [networkFilter,setNetworkFilter]=useState<NetworkFilter[]>([]);
@@ -431,7 +442,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
    });
    return;
   }
-  const special=usbReconnect?' '+usbScope+' '+usbWarning+' '+usbRisk:kind==='fix-faceit-ac'?' Закройте CS2 и FACEIT AC. Служба загрузит подписанный установщик FACEIT и повторит установку без автоматической перезагрузки.':kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Настройки откроются на экране ПК. Для выхода из UEFI нужна клавиатура на месте.':kind.startsWith('network-stop-')?' Соединение может прерваться. Настройки и установленные программы сохранятся.':kind==='fix-apex-network'||kind==='fix-apex-network-restart'?' '+commandDescription(kind)+' При подборе ALT все проверки должны пройти на одном варианте. Скачивание и воспроизведение видео не проверяются. Соединение может прерваться.':networkFix.has(kind)?' Сначала проверим профиль станции и пакеты клуба, затем встроенный пакет. Соединение может прерваться. При первом входе в WARP подтвердите условия Cloudflare на ПК.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
+  const special=usbReconnect?' '+usbScope+' '+usbWarning+' '+usbRisk:kind==='fix-faceit-ac'?' Закройте CS2 и FACEIT AC. Служба загрузит подписанный установщик FACEIT и повторит установку без автоматической перезагрузки.':kind.startsWith('app-')?' '+appHelp(kind):privacy?' '+browserChanges.map(c=>browsers.find(([key])=>key===c.key)?.[1]+' · '+modeLabels[c.state]).join(', ')+'. Режимы действуют до отмены.':kind.startsWith('update-launcher-')?' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.':kind==='device-test-local'?' На свободном ПК откроется только экран проверки устройств.':servicing.has(kind)?' Все пользователи должны выйти из Windows; не возвращайте ПК в работу до завершения обслуживания.':kind==='restart-firmware'?' Настройки откроются на экране ПК. Для выхода из UEFI нужна клавиатура на месте.':kind.startsWith('network-stop-')?' Соединение может прерваться. Настройки и установленные программы сохранятся.':kind==='fix-apex-network'||kind==='fix-apex-network-restart'?' '+zapretNotice+' Запуск клиента и воспроизведение видео не проверяются. Соединение может прерваться.':networkFix.has(kind)?' Сначала проверим профиль станции и пакеты клуба, затем встроенный пакет. Соединение может прерваться. При первом входе в WARP подтвердите условия Cloudflare на ПК.':kind==='fix-network-stage-zapret'?' Только подготовка и проверка пакета.':'';
   if((urgent||silent)&&(!kind.startsWith('restart-')||ids.length!==1))return;
   const reason=urgent||silent?(await askText('Причина срочной перезагрузки (до 200 символов). Не включайте личные данные гостя.',200))?.trim():null;
   if((urgent||silent)&&(!reason||reason.length>200))return;
@@ -558,6 +569,7 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  <p className="command-help">{usbScope} {usbRisk}</p>
  <small>Пропускаются накопители, сетевые адаптеры и устройства с разными функциями на одном интерфейсе.</small>
 </>:groupTitles[group]&&<SelectField label={kind.startsWith('network-stop-')?'Что отключить':networkFix.has(kind)?'Подключение':vendorUpdates.has(kind)?'Компонент':'Лаунчер'} value={kind} onChange={chooseKind} disabled={m.busy} options={commands.filter(([,key])=>representative(key)===group&&clubLauncher===key.startsWith('update-launcher-')).map(([label,value])=>({label:value==='update-nvidia-driver'?'Драйвер NVIDIA':label.replace(/^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,''),value}))}/>}
+ {zapretCheck&&targets.length>0&&<p className="command-help" role="status">{zapretNotice}</p>}
  {simple&&localLaunch(kind)&&<small>{appHelp(kind)}</small>}
  {group==='app-refresh-steam'&&<SelectField label="Источник обновления" value={launcherOrigin} disabled={m.busy}
   options={[{label:'Издатель · автоматически',value:'vendor'},{label:'Профиль клуба · пилот',value:'club'}]}

@@ -1313,6 +1313,12 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('option',name='Отключить WARP и остановить Zapret',exact=True).click()
             expect(page.get_by_role('button',name='Выполнить · 1 ПК')).to_be_enabled()
             picker.get_by_role('button',name='Zapret и WARP',exact=True).click()
+            network_note=page.locator('.operations-inspector')
+            expect(network_note).to_contain_text('Один ALT должен пройти проверку')
+            fixtures['admin/agents']=[{**station,'serviceVersion':'1.1.31','zapretAllowed':False}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(network_note).to_contain_text('Старая служба может выбрать ALT только по Discord')
+            expect(network_note).not_to_contain_text('Один ALT должен пройти проверку')
             expect(page.get_by_role('region',name='Предварительная проверка команды')).to_contain_text('Zapret доступен только в России')
             expect(page.get_by_role('button',name='Выполнить · 1 ПК')).to_be_disabled()
             fixtures['admin/agents']=[{**station,'zapretAllowed':True}]
