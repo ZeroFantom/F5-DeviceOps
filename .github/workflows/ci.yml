@@ -27,6 +27,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Win32-OpenSSH package smoke test failed' }
       - name: Verify unified architecture
         run: |
+          python scripts/sync_contracts.py --check
+          if ($LASTEXITCODE -ne 0) { throw 'Browser contracts or version out of sync' }
           python tests/architecture_095.py
           if ($LASTEXITCODE -ne 0) { throw 'architecture_095 failed' }
           python tests/architecture_096.py
@@ -401,7 +403,12 @@ jobs:
           npm ci --no-audit --ignore-scripts
           npm audit --audit-level=high
           npm run typecheck
+          npm test
           npm run build
+      - name: Check documentation coverage and standalone API explorer
+        run: |
+          python tests/api_reference.py
+          python tests/api_reference_ui.py
       - name: Verify React preview under strict CSP
         run: python tests/react_preview.py
       - name: Verify isolated first-run wizard

@@ -1,3 +1,4 @@
+using StationFiles = F5.Shared.DeviceOpsDefaults.Station;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -34,7 +35,7 @@ sealed partial class SetupForm {
             def.Principal.UserId=sid.Value;def.Principal.LogonType=3;def.Principal.RunLevel=0;
             def.Settings.Enabled=true;def.Settings.ExecutionTimeLimit="PT0S";def.Settings.RestartInterval="PT1M";def.Settings.RestartCount=3;def.Settings.MultipleInstances=2;def.Settings.DisallowStartIfOnBatteries=false;def.Settings.StopIfGoingOnBatteries=false;
             dynamic trigger=def.Triggers.Create(9);trigger.UserId=sid.Value;trigger.Enabled=true;
-            dynamic action=def.Actions.Create(0);action.Path=Path.Combine(Agent,"F5.Agent.exe");action.Arguments="--tray --managed";action.WorkingDirectory=Agent;
+            dynamic action=def.Actions.Create(0);action.Path=Path.Combine(Agent,StationFiles.AgentExecutable);action.Arguments="--tray --managed";action.WorkingDirectory=Agent;
             folder.RegisterTaskDefinition(AgentTask,def,2,sid.Value,null,3,null);
         }catch{try{File.Delete(path);Directory.Delete(AgentEnrollmentRoot);}catch{}throw;}
     }

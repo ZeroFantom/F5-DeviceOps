@@ -1,0 +1,6 @@
+dist
+node_modules
+src/config/protocol.ts
+src/config/release.ts
+src/config/commands.ts
+src/config/runtime.ts

@@ -1,3 +1,4 @@
+using StationFiles = F5.Shared.DeviceOpsDefaults.Station;
 using F5.Shared;
 using System.Text.Json;
 
@@ -8,7 +9,7 @@ sealed partial class SetupForm {
     async Task RetrySsh(){
         RequireAdmin();CheckNoMigration();NoLink(Root);
         if(!RegisteredStationSettingsValid()||!Healthy())throw new InstallationFailure("Проверьте регистрацию и связь службы F5 с сервером.");
-        var file=Path.Combine(Root,"settings.json");
+        var file=Path.Combine(Root,AgentDefaults.Files.Settings);
         var station=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(file,16384),Json)!;
         var origin=new Uri(station.Server);
         async Task<ManagementAddress?> Policy(){
@@ -23,7 +24,7 @@ sealed partial class SetupForm {
         var source=profile.UseGitHubPackage?"Пакет Microsoft OpenSSH 10.4 Preview с GitHub.":"Компонент Windows. Windows может добавить стандартное правило TCP/22.";
         if(!await Confirm($"Настроить OpenSSH Server для {profile.AdminUser} с доступом от {target.Address}? {source} При переходе на новую версию служба перезапустится с сохранением ключей и настроек. При отключённой фильтрации порт 22 может быть виден другим ПК."))return;
         using var migration=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));
-        using var operation=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
+        using var operation=OpenMaintenanceLock(Path.Combine(Root,StationFiles.OperationLock));
         if(await Policy()!=target||JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(file,16384),Json)!=station)
             throw new InstallationFailure("Политика SSH или регистрация изменилась. Повторите проверку.");
         RequireAdmin();CheckNoMigration();CheckUpdaterIdle();ClientReplacement.CheckTasks();
@@ -56,7 +57,7 @@ sealed partial class SetupForm {
         Say("Подготовка станции · "+Environment.MachineName);
         Say(Healthy()?"Service · свежий heartbeat текущей версии":"Service · нет свежего heartbeat версии "+ReleaseVersion.Current);
         try{
-            using var config=JsonDocument.Parse(ReadMigrationText(Path.Combine(Root,"settings.json")));
+            using var config=JsonDocument.Parse(ReadMigrationText(Path.Combine(Root,AgentDefaults.Files.Settings)));
             var id=config.RootElement.EnumerateObject().First(p=>p.Name.Equals("id",StringComparison.OrdinalIgnoreCase)).Value.GetString();
             if(!Guid.TryParseExact(id,"N",out _))throw new InvalidDataException();
             var initial=StationPreparation.Read(Root,id!);

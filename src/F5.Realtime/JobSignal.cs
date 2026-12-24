@@ -51,10 +51,10 @@ internal sealed class JobSignal : IAsyncDisposable {
         var delay=2;
         while(!ct.IsCancellationRequested){
             try{
-                await using var hub=new HubConnectionBuilder().WithUrl(server.TrimEnd('/')+"/hubs/f5",o=>{o.Transports=HttpTransportType.WebSockets;o.SkipNegotiation=true;if(tlsPin!=null)o.WebSocketConfiguration=w=>w.RemoteCertificateValidationCallback=(_,cert,_,errors)=>{if(cert==null)return false;using var copy=new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);return LocalTls.VerifyForOrigin(copy,errors,tlsPin,new Uri(server));};}).Build();
+                await using var hub=new HubConnectionBuilder().WithUrl(server.TrimEnd('/')+DeviceOpsDefaults.Protocol.Hub,o=>{o.Transports=HttpTransportType.WebSockets;o.SkipNegotiation=true;if(tlsPin!=null)o.WebSocketConfiguration=w=>w.RemoteCertificateValidationCallback=(_,cert,_,errors)=>{if(cert==null)return false;using var copy=new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);return LocalTls.VerifyForOrigin(copy,errors,tlsPin,new Uri(server));};}).Build();
                 var closed=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 hub.Closed+=_=>{closed.TrySetResult(true);return Task.CompletedTask;};
-                using var handler=hub.On("JobAvailable",()=>{if(!ct.IsCancellationRequested)diagnostics.Wake(wake);});
+                using var handler=hub.On(DeviceOpsDefaults.Protocol.Job,()=>{if(!ct.IsCancellationRequested)diagnostics.Wake(wake);});
                 using var startup=CancellationTokenSource.CreateLinkedTokenSource(ct);startup.CancelAfter(TimeSpan.FromSeconds(10));
                 await hub.StartAsync(startup.Token);
                 if(!(relay?await hub.InvokeAsync<bool>("SubscribeRelay",id,token,startup.Token):await hub.InvokeAsync<bool>("SubscribePc",id,token,service,startup.Token)))throw new InvalidOperationException("Subscription refused");

@@ -1,3 +1,4 @@
+using StationFiles = F5.Shared.DeviceOpsDefaults.Station;
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -20,12 +21,12 @@ sealed partial class SetupForm {
     }
     static string UpdaterBuild(string dir){
         CheckTree(dir);var version=VersionAt(dir);
-        foreach(var file in new[]{"F5.Updater.exe","F5.Updater.dll","F5.Updater.deps.json","F5.Updater.runtimeconfig.json","coreclr.dll","hostfxr.dll","hostpolicy.dll"})if(!File.Exists(Path.Combine(dir,file)))throw new IOException("Неполный комплект Updater: "+file);
+        foreach(var file in new[]{StationFiles.UpdaterExecutable,"F5.Updater.dll","F5.Updater.deps.json","F5.Updater.runtimeconfig.json","coreclr.dll","hostfxr.dll","hostpolicy.dll"})if(!File.Exists(Path.Combine(dir,file)))throw new IOException("Неполный комплект Updater: "+file);
         if(AssemblyName.GetAssemblyName(Path.Combine(dir,"F5.Updater.dll")).Version?.ToString(3)!=version)throw new IOException("Несогласованная версия Updater");
         return version;
     }
     static async Task TestUpdater(string directory){
-        var info=new ProcessStartInfo(Path.Combine(directory,"F5.Updater.exe")){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=directory};info.ArgumentList.Add("--self-test");
+        var info=new ProcessStartInfo(Path.Combine(directory,StationFiles.UpdaterExecutable)){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=directory};info.ArgumentList.Add("--self-test");
         using var child=Process.Start(info)??throw new IOException("Не запущен самотест Updater");using var stop=new CancellationTokenSource(TimeSpan.FromMinutes(2));try{await child.WaitForExitAsync(stop.Token);}catch(OperationCanceledException){try{child.Kill(true);}catch{}throw new TimeoutException("Самотест Updater не завершился.");}
         if(child.ExitCode!=0)throw new IOException("Самотест Updater: "+child.ExitCode);
     }
@@ -49,7 +50,7 @@ sealed partial class SetupForm {
         var path=raw.Length>1&&raw[0]=='"'&&raw[^1]=='"'?raw[1..^1]:raw;
         if(normalized&&(path!=raw||!string.Equals((string?)action.WorkingDirectory,Path.Combine(UpdaterRoot,"bin"),StringComparison.OrdinalIgnoreCase)))
             throw new InstallationFailure("Планировщик не сохранил путь или рабочий каталог Updater.");
-        if(!sid||!path.Equals(Path.Combine(UpdaterRoot,"bin","F5.Updater.exe"),StringComparison.OrdinalIgnoreCase)||!string.IsNullOrWhiteSpace((string)action.Arguments))throw new InstallationFailure("Задача Updater изменена, требуется ручная проверка.");
+        if(!sid||!path.Equals(Path.Combine(UpdaterRoot,"bin",StationFiles.UpdaterExecutable),StringComparison.OrdinalIgnoreCase)||!string.IsNullOrWhiteSpace((string)action.Arguments))throw new InstallationFailure("Задача Updater изменена, требуется ручная проверка.");
         return (bool)task.Enabled;
     }
     static bool SupportedUpdaterVersion(string v)=>SupportedPrevious(v)||ReleaseVersion.UpdateCompatible(v)&&Version.Parse(v).Major==1&&Version.Parse(v)<=Version.Parse(ReleaseVersion.Current);
@@ -140,7 +141,7 @@ sealed partial class SetupForm {
         FileStream AcquireWindow(){
             FileStream? handle=null;
             try{
-                handle=OpenMaintenanceLock(Path.Combine(Root,"operation.lock"));
+                handle=OpenMaintenanceLock(Path.Combine(Root,StationFiles.OperationLock));
                 CheckUpdaterIdle();
                 if(WorkerBusy()||!UpdateSessionGuard.SelfUpdateAllowed())throw new IOException("Station is no longer idle");
                 return handle;
@@ -182,7 +183,7 @@ sealed partial class SetupForm {
             if(!ManagedUpdaterRequestValid(id,previous,keyFingerprint,kitHash))throw new InvalidDataException("Invalid managed updater request");
             CheckTree(Root);CheckTree(Agent);CheckNoMigration();CheckUpdaterIdle();
             if(File.Exists(UpdaterRepairMarker))throw new IOException("Updater recovery required");
-            var identity=JsonSerializer.Deserialize<ManagedUpdaterIdentity>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+            var identity=JsonSerializer.Deserialize<ManagedUpdaterIdentity>(ReadMigrationText(Path.Combine(Root,AgentDefaults.Files.Settings),16384),Json);
             if(identity?.Id!=id)throw new InvalidDataException("Station identity mismatch");
             var key=ReadMigrationText(Path.Combine(UpdaterRoot,"release-public.xml"),16384);
             if(!ReleaseTrust.Fingerprint(key).Equals(keyFingerprint,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Release trust mismatch");
@@ -233,7 +234,7 @@ sealed partial class SetupForm {
                 throw new InvalidDataException("Handoff receipt mismatch");
             using(var zip=new FileStream(Path.Combine(pending,"transition.zip"),FileMode.Open,FileAccess.Read,FileShare.Read))
                 UpdaterTransitionKit.VerifyExtracted(zip,m,expectedKit);
-            var station=JsonSerializer.Deserialize<ManagedUpdaterIdentity>(ReadMigrationText(Path.Combine(Root,"settings.json"),16384),Json);
+            var station=JsonSerializer.Deserialize<ManagedUpdaterIdentity>(ReadMigrationText(Path.Combine(Root,AgentDefaults.Files.Settings),16384),Json);
             if(station==null||!Guid.TryParseExact(station.Id,"N",out _))throw new InvalidDataException("Station identity missing");
             var live=Path.Combine(UpdaterRoot,"bin");var source=Path.Combine(expectedKit,"updater");
             void Finish(string state){

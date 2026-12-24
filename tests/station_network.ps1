@@ -1,6 +1,6 @@
 # Contract test of the embedded PowerShell with simulated NetAdapter/NetQos cmdlets.
 $ErrorActionPreference='Stop'
-$source=Get-Content (Join-Path $PSScriptRoot '../src/F5.Service/StationNetworkControl.cs') -Raw
+$source=Get-Content (Join-Path $PSScriptRoot '../src/F5.Service/Networking/StationNetworkControl.cs') -Raw
 $body=[regex]::Match($source,'(?s)const string Script="""(.*?)"""').Groups[1].Value
 if (!$body) { throw 'Embedded script missing' }
 $operation=[scriptblock]::Create($body)

@@ -1,6 +1,6 @@
 """Exercise the actual SQL literals using Python SQLite, not the C# provider."""
 import pathlib, re, sqlite3, tempfile
-source=(pathlib.Path(__file__).resolve().parents[1]/'src/F5.Server/Database.cs').read_text()
+source=(pathlib.Path(__file__).resolve().parents[1]/'src/F5.Server/Persistence/Sqlite/Database.cs').read_text()
 schema=re.search(r'Schema="""(.*?)""";',source,re.S)[1]
 def sql(prefix):
     matches=[s for s in re.findall(r'"([^"\n]+)"',source) if s.startswith(prefix)]

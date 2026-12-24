@@ -1,3 +1,5 @@
+using StationFiles = F5.Shared.DeviceOpsDefaults.Station;
+using CommandId = F5.Shared.DeviceOpsDefaults.Commands;
 
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -15,13 +17,13 @@ internal static partial class Program {
             or "FlaUI: Условия комплекта подтверждены в панели" or NvidiaAppWorker.Scrolled or NvidiaAppWorker.Accepted)return true;
         if(text.StartsWith("FlaUI: шаг ",StringComparison.Ordinal)||text is "FlaUI: Распаковка" or "FlaUI: Только графический драйвер" or "FlaUI: Перезагрузить позже"
            or "FlaUI: Снять создание ярлыка NVIDIA App" or "FlaUI: Снять запуск NVIDIA App")return true;
-        return new[]{"update-nvidia-app","update-nvidia-driver","update-ghub"}.SelectMany(Steps)
+        return new[]{CommandId.UpdateNvidiaApp,CommandId.UpdateNvidiaDriver,CommandId.UpdateGhub}.SelectMany(Steps)
             .Any(s=>text=="FlaUI: "+s.Id||text=="MSAA: "+s.Id);
     }
     static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
     static string Queue=>Path.Combine(Root,"automation");
     static ProcessStartInfo HelperStartInfo(string id,bool elevate,bool recording,string? caller){
-        var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent","F5.Agent.exe");
+        var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent",StationFiles.AgentExecutable);
         if(!Guid.TryParseExact(id,"N",out _)||!string.Equals(caller,exe,StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Для автоматизации нужен установленный Agent.");
         var start=new ProcessStartInfo(exe){UseShellExecute=elevate,WorkingDirectory=Path.GetDirectoryName(exe)!};
@@ -71,7 +73,7 @@ internal static partial class Program {
     internal static bool CanEmbed(){
         using var identity=WindowsIdentity.GetCurrent();
         using var self=Process.GetCurrentProcess();
-        var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent","F5.Agent.exe");
+        var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent",StationFiles.AgentExecutable);
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)&&self.SessionId>0&&
                string.Equals(Environment.ProcessPath,exe,StringComparison.OrdinalIgnoreCase)&&DesktopReady();
     }
@@ -208,7 +210,7 @@ internal static partial class Program {
         if(LauncherWorkflow.FromKind(r.Kind) is {} launcher){VerifyLauncherFile(file,launcher.Publishers,r.Sha256,()=>{});return;}
         LauncherWorkflow.RequireOrdinaryFile(file);
         var script="$ErrorActionPreference='Stop'; $p=$env:F5_PACKAGE; if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -cne $env:F5_SHA){throw 'Hash mismatch'}; $s=Get-AuthenticodeSignature -LiteralPath $p; if($s.Status -ne 'Valid' -or -not $s.SignerCertificate){throw 'Invalid signature'}; $n=$s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false); if($env:F5_VENDOR -eq 'logitech'){if($n -notin @('Logitech Inc','Logitech Inc.','Logitech, Inc.','Logitech Europe S.A.')){throw 'Wrong signer'}}elseif($env:F5_VENDOR -eq 'valve'){if($n -notin @('Valve Corp.','Valve Corp','Valve Corporation')){throw 'Wrong signer'}}elseif($n -ne 'NVIDIA Corporation'){throw 'Wrong signer'}";
-        var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true};foreach(var a in new[]{"-NoProfile","-NonInteractive","-Command",script})si.ArgumentList.Add(a);si.Environment["F5_PACKAGE"]=file;si.Environment["F5_SHA"]=r.Sha256.ToUpperInvariant();si.Environment["F5_VENDOR"]=r.Kind=="update-ghub"?"logitech":r.Kind=="update-steam"?"valve":"nvidia";
+        var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true};foreach(var a in new[]{"-NoProfile","-NonInteractive","-Command",script})si.ArgumentList.Add(a);si.Environment["F5_PACKAGE"]=file;si.Environment["F5_SHA"]=r.Sha256.ToUpperInvariant();si.Environment["F5_VENDOR"]=r.Kind==CommandId.UpdateGhub?"logitech":r.Kind==CommandId.UpdateSteam?"valve":"nvidia";
         si.Environment["PSModulePath"]=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","Modules");
         using var p=Process.Start(si)??throw new IOException("Signature verifier failed");if(!p.WaitForExit(60000)){p.Kill();throw new TimeoutException("Signature verification timeout");}if(p.ExitCode!=0)throw new InvalidDataException("Signature or SHA-256 check failed");
     }
@@ -244,8 +246,8 @@ internal static partial class Program {
         using var root=Process.Start(new ProcessStartInfo(file){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(file)!})??throw new IOException("Installer failed to launch");
         var startedUtc=root.StartTime.ToUniversalTime();
         var tracked=new Dictionary<int,DateTime>{{root.Id,startedUtc}};
-        NvidiaAppWorker? app=kind=="update-nvidia-app"?new(prepared&&appTerms?file:null):null;
-        GHubInstaller? ghub=kind=="update-ghub"?new():null;
+        NvidiaAppWorker? app=kind==CommandId.UpdateNvidiaApp?new(prepared&&appTerms?file:null):null;
+        GHubInstaller? ghub=kind==CommandId.UpdateGhub?new():null;
         var driverSession=new GameReadyWizard.Session();
         var verifiedSetup=new Dictionary<int,DateTime>();
         bool VerifiedSetup(int pid){
@@ -287,7 +289,7 @@ internal static partial class Program {
                     progress("NVIDIA App · мастер завершился без итогового окна. Файл 11.0.9.603 и подпись проверены, сверяем версию в Windows.");
                     return true;
                 }
-                return (root.ExitCode is 0 or 3010)&&(kind=="update-nvidia-driver"?GameReadyWizard.Completed(done):done.Contains("Обновление"));
+                return (root.ExitCode is 0 or 3010)&&(kind==CommandId.UpdateNvidiaDriver?GameReadyWizard.Completed(done):done.Contains("Обновление"));
             }
             if(living.Count>0)beforeStep();
             if(ghub?.TryObserve(automation,living,tracked,progress,pulse)==true){
@@ -303,8 +305,8 @@ internal static partial class Program {
                 }else Thread.Sleep(800);
                 continue;
             }
-            if(kind=="update-nvidia-driver")GameReadyWizard.CheckPackage(automation,living);
-            if(kind=="update-nvidia-driver"&&!done.Contains("Распаковка")&&!done.Contains("Далее")){
+            if(kind==CommandId.UpdateNvidiaDriver)GameReadyWizard.CheckPackage(automation,living);
+            if(kind==CommandId.UpdateNvidiaDriver&&!done.Contains("Распаковка")&&!done.Contains("Далее")){
                 var result=NvidiaExtraction.ConfirmNative(automation,living,tracked,root.Id,file,startedUtc,
                     ()=>{pulse();beforeStep();},out var hint);
                 if(result==NvidiaExtraction.Result.Invoked){
@@ -319,7 +321,7 @@ internal static partial class Program {
                 }
             }
             var windows=InstallerWindows(automation,living,kind,builtIn:true);
-            if(kind=="update-nvidia-driver"&&windows is [var driverWindow]&&
+            if(kind==CommandId.UpdateNvidiaDriver&&windows is [var driverWindow]&&
                 NvidiaDriver.Contains(driverWindow.Properties.Name.ValueOrDefault,StringComparer.OrdinalIgnoreCase)&&
                 !driverWindow.FindAllDescendants(cf=>cf.ByControlType(ControlType.Button)).Any(b=>
                     b.Properties.IsOffscreen.TryGetValue(out var off)&&!off&&b.Properties.Name.ValueOrDefault?.Trim() is "OK" or "ОК")){
@@ -336,7 +338,7 @@ internal static partial class Program {
                 continue;
             }
             if(manual){manual=false;lastReport=DateTime.MinValue;}
-            if(kind=="update-nvidia-driver"&&!done.Contains("Распаковка")&&!done.Contains("Далее")){
+            if(kind==CommandId.UpdateNvidiaDriver&&!done.Contains("Распаковка")&&!done.Contains("Далее")){
                 // A plain “OK” is not an installer step. It is allowed only on the recognized path prompt.
                 var extraction=NvidiaExtraction.Confirm(automation,windows,living,tracked,startedUtc,()=>{pulse();beforeStep();});
                 if(extraction==NvidiaExtraction.Result.Invoked){
@@ -352,7 +354,7 @@ internal static partial class Program {
                 }
                 extractionHint=null;
             }
-            if(kind=="update-nvidia-driver"){
+            if(kind==CommandId.UpdateNvidiaDriver){
                 if(DateTime.UtcNow-lastReport>TimeSpan.FromSeconds(15)){
                     progress("Game Ready · проверка окна распаковки и состава установщика");
                     lastReport=DateTime.UtcNow;
@@ -393,7 +395,7 @@ internal static partial class Program {
     record Step(string Id,string[] Titles,string[] Names,string? Requires=null);
     static readonly string[] NvidiaDriver=["NVIDIA Installer","Программа установки NVIDIA"];
     static readonly string[] NvidiaApp=["NVIDIA App","NVIDIA app Installer","NVIDIA Installer","Программа установки NVIDIA"];
-    static bool NativeAppTitle(string kind,string title)=>kind=="update-nvidia-app"&&title=="NVIDIA";
+    static bool NativeAppTitle(string kind,string title)=>kind==CommandId.UpdateNvidiaApp&&title=="NVIDIA";
     static bool NativeAppPath(string? path,string root)=>string.Equals(path,Path.Combine(root,"NVIDIA","NVAPP2","setup.exe"),StringComparison.OrdinalIgnoreCase);
     static string InstallerProgress(int living,int windows,HashSet<string> done){
         if(living==0)return "FlaUI · проверка завершения процессов установщика";
@@ -403,8 +405,8 @@ internal static partial class Program {
     static readonly string[] GHub=["Logitech G HUB","Logitech G HUB Installer","G HUB","G HUB Installer"];
     static bool AllowedTitle(string kind,string title)=>CentralAssets.AllowedTitle(kind,title);
     static Step[] Steps(string kind)=>kind switch{
-        "update-nvidia-driver"=>[new("Далее",NvidiaDriver,["ДАЛЕЕ","NEXT"]),new("Закрыть",NvidiaDriver,["ЗАКРЫТЬ","CLOSE"],"Далее")],
-        "update-nvidia-app"=>[new("Обновить версию",NvidiaApp,["UPGRADE","ОБНОВИТЬ ВЕРСИЮ"]),
+        CommandId.UpdateNvidiaDriver=>[new("Далее",NvidiaDriver,["ДАЛЕЕ","NEXT"]),new("Закрыть",NvidiaDriver,["ЗАКРЫТЬ","CLOSE"],"Далее")],
+        CommandId.UpdateNvidiaApp=>[new("Обновить версию",NvidiaApp,["UPGRADE","ОБНОВИТЬ ВЕРСИЮ"]),
             new("Установка",NvidiaApp,["INSTALL","УСТАНОВИТЬ"]),new("Готово",NvidiaApp,["DONE","ГОТОВО","CLOSE","ЗАКРЫТЬ"],"Установка")],
         _=>[new("Обновление",GHub,["UPDATE","ОБНОВИТЬ","INSTALL","УСТАНОВИТЬ"]),new("Готово",GHub,["DONE","ГОТОВО","CLOSE","ЗАКРЫТЬ"],"Обновление")]
     };

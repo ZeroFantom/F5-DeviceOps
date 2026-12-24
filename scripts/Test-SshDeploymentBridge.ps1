@@ -1,7 +1,7 @@
 # CI: parse the fixed embedded SSH script; reject malformed metadata without touching services.
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
-$source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Server/SshDeployment.cs') -Raw
+$source=Get-Content -LiteralPath (Join-Path $root 'src/F5.Server/Services/Deployment/SshDeployment.cs') -Raw
 foreach($bridge in @('Bridge','ProbeBridge','DiagnosticBridge','UpdaterTransitionBridge')){
 $m=[regex]::Match($source,('(?s)const string '+$bridge+'="""\r?\n(.*?)\r?\n""";'))
 if(-not $m.Success){throw 'SSH bridge source missing'}

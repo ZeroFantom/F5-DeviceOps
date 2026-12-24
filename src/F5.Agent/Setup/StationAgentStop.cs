@@ -1,3 +1,4 @@
+using StationFiles = F5.Shared.DeviceOpsDefaults.Station;
 using System.Diagnostics;
 using System.Management;
 using System.Reflection;
@@ -10,7 +11,7 @@ namespace F5.AgentInternal.Setup;
 sealed partial class SetupForm {
     // All Agent modes share one executable. Installer, Worker and Studio must never be stopped as a tray client.
     static class StationAgent {
-        static readonly string Image=Path.Combine(Agent,"F5.Agent.exe");
+        static readonly string Image=Path.Combine(Agent,StationFiles.AgentExecutable);
         static bool OurImage(string? image,int pid)=>pid!=Environment.ProcessId&&
             string.Equals(image,Image,StringComparison.OrdinalIgnoreCase);
         static bool ClientMode(string[] args)=>args is [] or ["--tray"] or ["--managed"] or
@@ -181,7 +182,7 @@ sealed partial class SetupForm {
 
         public static void SelfTest(){
             var otherPid=Environment.ProcessId+1;
-            if(OurImage(Image,Environment.ProcessId)||OurImage(Path.Combine(Agent,"other","F5.Agent.exe"),otherPid)||
+            if(OurImage(Image,Environment.ProcessId)||OurImage(Path.Combine(Agent,"other",StationFiles.AgentExecutable),otherPid)||
                 OurImage(Image+".old",otherPid)||!OurImage(Image.ToUpperInvariant(),otherPid)||
                 !ClientMode([])||!ClientMode(["--tray","--managed"])||!ClientMode(["--managed","--tray"])||
                 ClientMode(["--worker"])||ClientMode(["--tray","--studio"])||ClientMode(["--station-upgrade"])||
@@ -195,7 +196,7 @@ sealed partial class SetupForm {
                 bool Allowed(string? image,string? command)=>ReviewClient(image,otherPid,()=>ClientCommand(command));
                 if(!Allowed(Image,prefix)||!Allowed(Image,prefix+" --tray")||!Allowed(Image,prefix+" --managed")||
                    !Allowed(Image,prefix+" --managed --tray")||!Allowed(Image,prefix+" --tray --managed")||
-                   Allowed(null,prefix)||Allowed(Path.Combine(Agent,"other","F5.Agent.exe"),prefix+" --tray")||
+                   Allowed(null,prefix)||Allowed(Path.Combine(Agent,"other",StationFiles.AgentExecutable),prefix+" --tray")||
                    Allowed(Image,null)||Allowed(Image,"")||Allowed(Image,prefix+" --unknown")||
                    Allowed(Image,prefix+" --worker")||Allowed(Image,prefix+" --studio")||
                    Allowed(Image,prefix+" --worker-job "+Guid.NewGuid().ToString("N"))||Allowed(Image,prefix+" --setup"))

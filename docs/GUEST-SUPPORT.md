@@ -28,7 +28,7 @@
 
 ### Подготовка Chrome
 
-На Windows x64 установите системный Google Chrome в `%ProgramFiles%\Google\Chrome\Application`. Selenium WebDriver входит в агент. При подключении к серверу по HTTPS после завершения установки или обновления и затем каждые 10 минут служба F5 сверяет первые три компонента версии Chrome со [списком проверенных выпусков](../src/F5.Shared/BrowserAutomation.cs). Подходящий драйвер из Chrome for Testing загружается с `storage.googleapis.com`. Контрольные суммы SHA-256 проверяются у архива и у извлечённого файла.
+На Windows x64 установите системный Google Chrome в `%ProgramFiles%\Google\Chrome\Application`. Selenium WebDriver входит в агент. При подключении к серверу по HTTPS после завершения установки или обновления и затем каждые 10 минут служба F5 сверяет первые три компонента версии Chrome со [списком проверенных выпусков](../src/F5.Shared/Commands/BrowserAutomation.cs). Подходящий драйвер из Chrome for Testing загружается с `storage.googleapis.com`. Контрольные суммы SHA-256 проверяются у архива и у извлечённого файла.
 
 Событие `chrome-driver-ready` подтверждает установку. При ошибке `chrome-driver-failed` проверьте доступность хранилища и журнал службы. Лабораторный режим исключён из автоматической установки.
 

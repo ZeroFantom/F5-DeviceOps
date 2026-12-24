@@ -1,6 +1,6 @@
 // Run with Node 22.18+ from the repository root.
 import assert from 'node:assert/strict';
-import {segments} from '../src/F5.Web/src/chartGeometry.ts';
+import {segments} from '../src/F5.Web/src/shared/charts/chartGeometry.ts';
 
 const id=x=>x;
 const rows=Array.from({length:1440},(_,t)=>({

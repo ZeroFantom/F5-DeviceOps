@@ -1,6 +1,6 @@
 // Run from the repository root with Node 22.18+.
 import assert from 'node:assert/strict';
-import {policyTargets,toggleTargets} from '../src/F5.Web/src/PolicyTargets.ts';
+import {policyTargets,toggleTargets} from '../src/F5.Web/src/features/policies/PolicyTargets.ts';
 
 const station=(id,club='Север')=>({id,name:'ПК '+id,club});
 const stations=['a','b','c','d','e'].map(id=>station(id));

@@ -1,3 +1,4 @@
+using StationFiles = F5.Shared.DeviceOpsDefaults.Station;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -11,7 +12,7 @@ using Microsoft.Win32;
 namespace F5.AgentInternal.Setup;
 
 sealed partial class SetupForm {
-    static string StationServiceImage=>Path.Combine(Root,"bin","F5.Service.exe");
+    static string StationServiceImage=>Path.Combine(Root,"bin",StationFiles.ServiceExecutable);
 
     static bool ValidRegistration(RegisteredStation? cfg){
         if(cfg==null||!LocalTls.ValidPin(cfg.TlsPin))return false;
@@ -22,7 +23,7 @@ sealed partial class SetupForm {
 
     // Missing or malformed settings are distinct from an inaccessible or linked installation.
     static bool RegisteredStationSettingsValid(){
-        var file=Path.Combine(Root,"settings.json");
+        var file=Path.Combine(Root,AgentDefaults.Files.Settings);
         if(UpdaterPathAbsent(Root))return false;
         NoLink(Root);
         if(UpdaterPathAbsent(file))return false;
@@ -198,11 +199,11 @@ sealed partial class SetupForm {
         if(!OwnStationService(image,"LocalSystem",16)||!OwnStationService("\""+image.ToLowerInvariant()+"\"","LocalSystem",16)||
            OwnStationService(image,"LocalService",16)||OwnStationService(image,"LocalSystem",32))
             throw new Exception("Invalid station service identity");
-        foreach(var unexpected in new[]{null,"","F5.Service.exe",image+" --run",image+".old","\""+image+"\" --run",
-            Path.Combine(Root,"bin","F5.Server.exe"),Path.Combine(Root,"F5.Service.exe")})
+        foreach(var unexpected in new[]{null,"",StationFiles.ServiceExecutable,image+" --run",image+".old","\""+image+"\" --run",
+            Path.Combine(Root,"bin","F5.Server.exe"),Path.Combine(Root,StationFiles.ServiceExecutable)})
             if(OwnStationService(unexpected,"LocalSystem",16))throw new Exception("Unexpected service accepted");
         if(!IsStationImage(image.ToLowerInvariant())||IsStationImage(image+".old")||
-           IsStationImage(Path.Combine(Root,"backup","F5.Service.exe"))||IsStationImage(Path.Combine(Root,"bin","F5.Server.exe")))
+           IsStationImage(Path.Combine(Root,"backup",StationFiles.ServiceExecutable))||IsStationImage(Path.Combine(Root,"bin","F5.Server.exe")))
             throw new Exception("Station process path mismatch");
         if(OperatingSystem.IsWindows()){
             // Exercise the real handle and image lookup without touching any service.

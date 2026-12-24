@@ -1,0 +1,289 @@
+import test from 'node:test';
+import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { join, sep } from 'node:path';
+import ts from 'typescript';
+import assert from 'node:assert/strict';
+import { commandId } from '../src/config/commands.ts';
+import { elevatedUpdates, scenarioUpdates } from '../src/config/updateKinds.ts';
+import { releaseVersion } from '../src/config/release.ts';
+import { compareVersions, minimum, supportsLighting, supportsVersion } from '../src/config/compatibility.ts';
+import { hubEvents, routes } from '../src/config/protocol.ts';
+import { limits, timing } from '../src/config/runtime.ts';
+import { zapretChecks } from '../src/features/stations/commands/zapretChecks.ts';
+import { submitBatch } from '../src/features/stations/commands/batch.ts';
+import { jsonResponse } from '../src/shared/api/http.ts';
+import {
+  ApiError,
+  login,
+  readAdmin,
+  restore,
+  writeAdmin,
+  deleteAdmin,
+  adminTransfer,
+} from '../src/shared/api/api.ts';
+import { SignalFrames, encode } from '../src/shared/realtime/protocol.ts';
+import { resourcePolicy } from '../src/shared/realtime/resourcePolicy.ts';
+import { RealtimeConnection } from '../src/shared/realtime/connection.ts';
+
+const complete = encode({ type: 3, invocationId: 'subscribe', result: true });
+const event = (target) => encode({ type: 1, target });
+
+test('release checks use all three version components', () => {
+  assert.ok(compareVersions('1.2.1', '1.1.43') > 0);
+  assert.ok(compareVersions('1.2.9', '1.2.10') < 0);
+  assert.equal(compareVersions('1.1.26', '1.1.26'), 0);
+  assert.equal(supportsVersion('1.1.18.0', minimum.noticeDuration, true), true);
+  assert.equal(supportsLighting(releaseVersion, releaseVersion), true);
+  assert.equal(supportsLighting('1.1.43', releaseVersion), true);
+  assert.equal(supportsLighting('1.1.25', releaseVersion), false);
+  assert.equal(supportsLighting('1.1.99', releaseVersion), false);
+  assert.equal(supportsLighting(releaseVersion, '1.1.43'), false);
+  assert.equal(supportsLighting('99.9.9', releaseVersion), false);
+  for (const version of [null, undefined, '', '1.02.1', '1.2', '1.2.1.3', '1.2.1-beta', '1.1.28bad']) {
+    assert.equal(supportsVersion(version, minimum.rgbSdk), false);
+    assert.equal(supportsLighting(version, releaseVersion), false);
+  }
+});
+
+test('scenario updates do not imply an elevated installer for Steam', () => {
+  for (const kind of [commandId.UpdateGhub, commandId.UpdateNvidiaDriver, commandId.UpdateNvidiaApp]) {
+    assert.ok(elevatedUpdates.has(kind) && scenarioUpdates.has(kind));
+  }
+  assert.ok(scenarioUpdates.has(commandId.UpdateSteam));
+  assert.equal(elevatedUpdates.has(commandId.UpdateSteam), false);
+  assert.equal(scenarioUpdates.has(commandId.AppDiscord), false);
+});
+
+test('mixed fleets warn for older services only', () => {
+  const status = (versions) => zapretChecks(versions.map((serviceVersion) => ({ serviceVersion })));
+  assert.match(status(['1.1.33']), /только по Discord/);
+  assert.match(status(['1.1.42']), /без подтверждения ответа/);
+  assert.doesNotMatch(status(['1.1.43', releaseVersion]), /обновите службу/);
+  const mixed = status([releaseVersion, null, '1.1.43', '1.1.42']);
+  assert.match(mixed, /2 из 4 ПК · На одном ALT/);
+  assert.match(mixed, /1 из 4 ПК · Версия службы неизвестна/);
+});
+
+test('fragmented SignalR handshake, subscription, multiple frames and event allowlist', () => {
+  const reader = new SignalFrames();
+  assert.deepEqual([...reader.receive('{')], []);
+  assert.deepEqual([...reader.receive('}\x1e' + event(hubEvents.events))], ['subscribe']);
+  const frames =
+    complete + event(hubEvents.job) + event(hubEvents.fleet) + event(hubEvents.events) + encode({ type: 6 });
+  assert.deepEqual([...reader.receive(frames)], ['ready', hubEvents.fleet, hubEvents.events]);
+  assert.equal(reader.ready, true);
+  assert.deepEqual([...reader.receive(complete)], ['close']);
+});
+
+test('invalid SignalR data and refused subscriptions close the socket', () => {
+  for (const data of [
+    'bad\x1e',
+    '[]\x1e',
+    null,
+    'x'.repeat(limits.hubBuffer + 1),
+    encode({ error: 'denied' }),
+    complete,
+  ]) {
+    assert.deepEqual([...new SignalFrames().receive(data)], ['close']);
+  }
+  const refused = encode({ type: 3, invocationId: 'subscribe', result: false });
+  assert.deepEqual(
+    [...new SignalFrames().receive(encode({}) + refused + event(hubEvents.fleet))],
+    ['subscribe', 'close'],
+  );
+});
+
+test('hub hints only refresh matching projections', () => {
+  const fleet = resourcePolicy('/agents?club=test');
+  assert.equal(fleet.matches(hubEvents.fleet), true);
+  assert.equal(fleet.matches(hubEvents.events), false);
+  assert.equal(fleet.throttle, timing.refresh.urgent);
+  const log = resourcePolicy('/agents/1/events');
+  assert.ok(log.matches(hubEvents.fleet) && log.matches(hubEvents.events));
+  assert.equal(resourcePolicy('/my-account').matches(hubEvents.fleet), false);
+  assert.equal(resourcePolicy('/guest-tickets').throttle, timing.refresh.normal);
+});
+
+test('a reconnect refreshes projections and retired sockets cannot receive hints', (t) => {
+  const old = { window: globalThis.window, location: globalThis.location, WebSocket: globalThis.WebSocket };
+  t.after(() => Object.assign(globalThis, old));
+  let socket;
+  const send = [],
+    events = [],
+    ready = [],
+    timers = new Set();
+  globalThis.window = {
+    setInterval: (timer) => timers.add(timer) && timer,
+    clearInterval: (id) => timers.delete(id),
+    setTimeout: (timer) => timers.add(timer) && timer,
+    clearTimeout: (id) => timers.delete(id),
+  };
+  globalThis.location = { protocol: 'https:', host: 'test.invalid' };
+  globalThis.WebSocket = class {
+    static OPEN = 1;
+    readyState = 1;
+    constructor(url) {
+      this.url = url;
+      socket = this;
+    }
+    send(frame) {
+      send.push(JSON.parse(frame.slice(0, -1)));
+    }
+    close() {
+      this.onclose?.();
+    }
+  };
+  const connection = new RealtimeConnection(
+    'test-only',
+    (hint) => events.push(hint),
+    (state) => ready.push(state),
+  );
+  assert.equal(socket.url, 'wss://test.invalid' + routes.hub);
+  socket.onopen();
+  socket.onmessage({ data: encode({}) });
+  assert.equal(send[0].protocol, 'json');
+  assert.deepEqual(send[1].arguments, ['test-only']);
+  socket.onmessage({ data: complete });
+  assert.deepEqual(ready, [true]);
+  assert.deepEqual(events, [hubEvents.fleet, hubEvents.events]);
+  const previous = socket;
+  previous.onerror();
+  assert.deepEqual(ready, [true, false]);
+  assert.equal(timers.size, 1);
+  const retry = [...timers][0];
+  timers.delete(retry);
+  retry();
+  assert.notEqual(socket, previous);
+  socket.onopen();
+  socket.onmessage({ data: encode({}) + complete });
+  previous.onmessage({ data: event(hubEvents.fleet) });
+  previous.onclose();
+  assert.deepEqual(ready, [true, false, true]);
+  assert.deepEqual(events, [hubEvents.fleet, hubEvents.events, hubEvents.fleet, hubEvents.events]);
+  connection.stop();
+  socket.onmessage({ data: event(hubEvents.fleet) });
+  assert.equal(events.length, 4);
+  assert.equal(timers.size, 0);
+});
+
+test('admin, setup and file requests share transport, preserve payload and never replay writes', async (t) => {
+  const session = { token: 'f5-session:unit', role: 'admin', expiresAt: null };
+  const responses = [
+    Response.json(session),
+    Response.json([]),
+    Response.json({ error: 'blocked', code: 'denied' }, { status: 403 }),
+    new Response('body'),
+    new Response('', { status: 401 }),
+    Response.json({ ...session, expiresAt: '2000-01-01' }),
+    Response.json({ missing: ['storage'] }, { status: 409 }),
+    new Response(null, { status: 204 }),
+  ];
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    calls.push({ path, options });
+    assert.equal(options.credentials, 'same-origin');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.redirect, 'error');
+    return responses.shift();
+  });
+  assert.deepEqual(await login('user', 'test-only'), session);
+  assert.equal(calls[0].path, routes.auth + '/session');
+  assert.deepEqual(await readAdmin('/agents', session), []);
+  assert.equal(calls[1].options.headers.get('Authorization'), 'Bearer ' + session.token);
+  await assert.rejects(
+    writeAdmin('/jobs/batch', session, { kind: 'example' }),
+    (error) => error instanceof ApiError && error.status === 403 && error.code === 'denied',
+  );
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].options.body, '{"kind":"example"}');
+  const upload = new Blob(['exact']);
+  assert.equal(
+    await (await adminTransfer('/storage/upload', session.token, { method: 'POST', body: upload })).text(),
+    'body',
+  );
+  assert.equal(calls[3].options.body, upload);
+  const signal = new AbortController().signal;
+  assert.equal(await restore(signal), null);
+  assert.equal(calls[4].options.signal, signal);
+  assert.equal(calls[4].options.headers.get('X-F5-Session'), 'restore');
+  await assert.rejects(restore(signal), /Некорректная сессия/);
+  const setup = await jsonResponse(routes.setup + '/validate', { method: 'POST', body: { storage: null } });
+  assert.equal(setup.status, 409);
+  assert.deepEqual(await setup.json(), { missing: ['storage'] });
+  assert.equal(calls[6].options.headers.get('Authorization'), null);
+  assert.equal(calls[6].options.headers.get('Content-Type'), 'application/json');
+  assert.equal(await deleteAdmin('/example', session), null);
+  assert.equal(calls[7].options.method, 'DELETE');
+});
+
+test('batch commands validate targets, keep explicit consent and reject partial responses', async (t) => {
+  const session = { token: 'f5-session:unit', role: 'admin', expiresAt: null };
+  const command = { agentIds: ['one', 'two'], kind: commandId.Inventory };
+  const responses = [
+    [
+      { id: 'two', status: 'blocked', jobId: null },
+      { id: 'one', status: 'queued', jobId: 'job-1' },
+    ],
+    [{ id: 'one', status: 'queued' }],
+    [
+      { id: 'one', status: 'offline' },
+      { id: 'one', status: 'offline' },
+    ],
+    [
+      { id: 'one', status: 'offline' },
+      { id: 'other', status: 'queued' },
+    ],
+  ];
+  const mock = t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, routes.admin + '/jobs/batch');
+    assert.deepEqual(JSON.parse(options.body), command);
+    return Response.json(responses.shift());
+  });
+  await assert.rejects(submitBatch(session, { ...command, agentIds: ['one', 'one'] }));
+  await assert.rejects(submitBatch(session, { ...command, agentIds: [] }));
+  const overflow = Array.from({ length: limits.stationBatch + 1 }, (_, index) => String(index));
+  await assert.rejects(submitBatch(session, { ...command, agentIds: overflow }));
+  assert.equal(mock.mock.callCount(), 0);
+  assert.equal((await submitBatch(session, command))[1].jobId, 'job-1');
+  for (let i = 0; i < 3; i++) await assert.rejects(submitBatch(session, command), /Ответ неполный/);
+  assert.equal(mock.mock.callCount(), 4);
+});
+
+test('station and policy modules refer to generated command IDs', () => {
+  const root = fileURLToPath(new URL('../src/', import.meta.url));
+  const names = new Map(Object.entries(commandId).map(([field, value]) => [value, field]));
+  const duplicates = [];
+  for (const folder of ['features/stations', 'features/policies', 'shared/stations']) {
+    const dir = join(root, folder);
+    for (const file of readdirSync(dir, { recursive: true })) {
+      if (!/\.tsx?$/.test(file)) continue;
+      const text = readFileSync(join(dir, file), 'utf8');
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+      function check(node) {
+        if (ts.isStringLiteralLike(node) && names.has(node.text)) {
+          const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+          duplicates.push(`${folder}/${file}:${line + 1} -> commandId.${names.get(node.text)}`);
+        }
+        ts.forEachChild(node, check);
+      }
+      check(source);
+    }
+  }
+  assert.deepEqual(duplicates, []);
+});
+
+test('shared modules do not import application pages or features', () => {
+  const dir = fileURLToPath(new URL('../src/shared/', import.meta.url));
+  const violations = [];
+  for (const file of readdirSync(dir, { recursive: true })) {
+    if (!/\.tsx?$/.test(file)) continue;
+    const source = readFileSync(join(dir, file), 'utf8');
+    for (const { fileName } of ts.preProcessFile(source).importedFiles) {
+      if (fileName.split('/').some((part) => part === 'features' || part === 'app')) {
+        violations.push(`${file.split(sep).join('/')} -> ${fileName}`);
+      }
+    }
+  }
+  assert.deepEqual(violations, []);
+});
