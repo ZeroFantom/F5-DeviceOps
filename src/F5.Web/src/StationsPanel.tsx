@@ -70,7 +70,7 @@ function msiIssue(p:Pc,key:string){
   return '';
  }
  if(!key.startsWith('rgb-msi-'))return '';
- if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34','1.1.35','1.1.36'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+ if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34','1.1.35','1.1.36','1.1.37'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
  if(!managed&&key!=='rgb-msi-board'&&liveLighting(p)&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
  return '';
 }
@@ -116,6 +116,10 @@ const names=new Map<string,string>(commands.map(([label,kind])=>[kind,label]));
 groupSearch['rgb-pc']='OpenRGB PawnIO MSI Center Mystic Light DRAM MB материнская плата оперативная память FlaUI';
 for(const option of lightingOptions.slice(1))names.set(option.value,option.value.startsWith('rgb-openrgb-')?option.label:'MSI Center · '+option.label);
 names.set('update-rgb-sdk','Библиотеки подсветки');
+names.set('update-keyboard-check','Проверка клавиатуры и ПО Redragon');
+names.set('update-keyboard-cache','Загрузка пакетов клавиатуры в кэш');
+names.set('rgb-keyboard','Временный цвет клавиатуры');
+names.set('rgb-keyboard-restore','Возврат эффекта клавиатуры');
 const browsers=[['all','Все браузеры'],['edge','Microsoft Edge'],['yandex','Яндекс Браузер'],['firefox','Firefox'],['chrome','Google Chrome']] as const;
 for(const [key,label] of browsers){names.set('browser-'+key+'-force',label+' · принудительное инкогнито');names.set('browser-'+key+'-normal',label+' · обычный режим');}
 const jobStates:Record<string,string>={'region-blocked':'Для внешнего IP не подтверждён регион Россия',queued:'В очереди',delivered:'Выполняется',unknown:'Задание отсутствует в истории',completed:'Завершено',failed:'Ошибка',declined:'Отклонено',expired:'Истекло',cancelled:'Отменено',busy:'Занят',offline:'Не в сети','service-offline':'Служба не в сети','old-service':'Требуется совместимая служба','old-agent':'Обновите агент','automation-not-ready':'FlaUI не готов','not-ready':'Обслуживание недоступно','firmware-unavailable':'Вход в UEFI не подтверждён','network-profile-not-ready':'Нет проверенного профиля Zapret на ПК или пакета клуба на сервере','warp-profile-not-ready':'Проверьте пакеты Zapret и WARP в network-profiles на сервере','not-found':'ПК не найден','admin-required':'Нужен администратор'};

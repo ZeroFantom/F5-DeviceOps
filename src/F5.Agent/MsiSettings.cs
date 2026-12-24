@@ -17,7 +17,7 @@ internal static partial class MsiSettings {
     internal static string Configure(int pid,long started,IntPtr hwnd,Func<bool> allowed,CancellationToken ct,string? color=null,string? targetKind=null){
         try{
             using var app=Process.GetProcessById(pid);
-            if(!GuestAppPilot.Trusted(app,"msi",true))return "unsupported";
+            if(!GuestAppPilot.TrustedMsiLighting(app))return "unsupported";
             void Guard(){
                 ct.ThrowIfCancellationRequested();
                 if(!allowed()||app.HasExited||app.StartTime.ToUniversalTime().Ticks!=started||

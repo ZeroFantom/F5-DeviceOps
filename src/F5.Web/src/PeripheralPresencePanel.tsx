@@ -4,7 +4,9 @@ import {date,type useResource} from './TelemetryUi';
 import type {Asset} from './PeripheralAssetsPanel';
 interface Device {instance:string;kind:string;name:string;errorCode:number|null}
 export interface Presence {at:string|null;state:string;devices:Device[];changes:{at:string;kind:string;device:Device}[]}
-type Observation=ReturnType<typeof useResource<Presence>>;
+export type Observation=ReturnType<typeof useResource<Presence>>;
+export const ucalKeyboard=(device:Device)=>device.kind==='keyboard'&&
+ (device.name==='Redragon Ucal Pro · K673RGB-PRO'||device.name==='Redragon Ucal Pro · K673RGB-PRO-MAX');
 export function recentObservation(r:Observation){
  const age=Date.now()-Date.parse(r.data?.at||'');
  return !r.loading&&!r.error&&r.data?.state==='observed'&&age>=-5000&&age<=120000;
@@ -20,9 +22,14 @@ function DeviceName({device:d,assets,stationId}:{device:Device;assets:Asset[]|nu
  const matches=assets?.filter(a=>matchesPassport(stationId,d,a));
  const linked=matches?.length===1?matches[0]:null;
  const kind=kinds[d.kind]||d.kind;
+ if(ucalKeyboard(d))return <>
+  <strong>{kind} · {d.name}</strong>
+  <small className="hw-model-confirmed"><BadgeCheck size={14} aria-hidden/>Модель определена по коду HID</small>
+  {linked&&<small>Паспорт · {linked.tag}{linked.model.trim()&&linked.model!==d.name?' · '+linked.model:''}</small>}
+ </>;
  if(linked?.model.trim()&&(d.kind!=='keyboard'||!genericKeyboard(linked.model)))return <>
   <strong>{kind} · {linked.model}</strong>
-  <small className="hw-model-confirmed"><BadgeCheck size={14} aria-hidden/>Модель подтверждена · {linked.tag}</small>
+  <small className="hw-model-confirmed"><BadgeCheck size={14} aria-hidden/>Модель по паспорту · {linked.tag}</small>
   <small>Windows · {d.name}</small>
  </>;
  if(d.kind==='keyboard'&&genericKeyboard(d.name))return <>
@@ -31,6 +38,7 @@ function DeviceName({device:d,assets,stationId}:{device:Device;assets:Asset[]|nu
   <small className="hw-model-hint">{!assets?'Нет актуальных данных паспорта.':linked||matches!.length>1?
    'Проверьте модель и привязку в паспортах периферии.':'Сверьте наклейку и привяжите этот экземпляр в паспорте ниже.'}</small>
  </>;
+ if(d.kind==='keyboard')return <><strong>{kind} · {d.name}</strong><small>Название устройства из Windows</small></>;
  return <>{kind} · {d.name}</>;
 }
 export function PeripheralPresencePanel({observation:r,stationId,assets}:{observation:Observation;stationId:string;assets:Asset[]|null}){

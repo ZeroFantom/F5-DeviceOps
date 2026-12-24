@@ -44,13 +44,16 @@ public static partial class PeripheralNames {
         var id=Encoding.Unicode.GetString(data,0,(int)size).TrimEnd('\0');
         return id.StartsWith(ModelCollection,StringComparison.OrdinalIgnoreCase)&&!id.Any(char.IsControl)?id:null;
     }
-    static string? ReadUcal(string main,Guid container){
+    static string[] HidPaths(){
         var hid=new Guid("4d1e55b2-f16f-11cf-88cb-001111000030");
-        if(SizeOfConnectedHid(out var size,ref hid,IntPtr.Zero,0)!=0||size is <2 or >262144)return null;
+        if(SizeOfConnectedHid(out var size,ref hid,IntPtr.Zero,0)!=0||size is <2 or >262144)return [];
         var list=new ushort[size];
-        if(ConnectedHid(ref hid,IntPtr.Zero,list,size,0)!=0)return null;
+        if(ConnectedHid(ref hid,IntPtr.Zero,list,size,0)!=0)return [];
+        return new string(MemoryMarshal.Cast<ushort,char>(list)).Split('\0',StringSplitOptions.RemoveEmptyEntries);
+    }
+    static string? ReadUcal(string main,Guid container,Action<SafeFileHandle,string>? connected=null){
         string? target=null;
-        foreach(var path in new string(MemoryMarshal.Cast<ushort,char>(list)).Split('\0',StringSplitOptions.RemoveEmptyEntries)){
+        foreach(var path in HidPaths()){
             if(!path.StartsWith(@"\\?\HID#VID_258A&PID_010C&MI_01&COL06#",StringComparison.OrdinalIgnoreCase)||
                CollectionInstance(path) is not {} current||ContainerId(current)!=container)continue;
             if(target!=null)return null;
@@ -70,7 +73,22 @@ public static partial class PeripheralNames {
         var reply=new byte[ReportSize];reply[0]=6;
         if(!HidD_SetFeature(handle,request,ReportSize)||!HidD_GetFeature(handle,reply,ReportSize)||
            ContainerId(main)!=container)return null;
-        return DecodeUcal(reply);
+        var model=DecodeUcal(reply);
+        if(model!=null)connected?.Invoke(handle,model);
+        return model;
+    }
+    internal static string? WithVerifiedUcal(Action<SafeFileHandle,string> use){
+        if(!OperatingSystem.IsWindows())return null;
+        var main=HidPaths().Where(x=>x.StartsWith(@"\\?\hid#vid_258a&pid_010c&mi_00#",StringComparison.OrdinalIgnoreCase)).ToArray();
+        if(main.Length!=1)return null;
+        var key=new PropertyKey(new("78c34fc8-104a-4aca-9ea4-524d52996e57"),256);
+        var bytes=new byte[1024];uint size=(uint)bytes.Length;
+        if(CM_Get_Device_Interface_PropertyW(main[0],ref key,out var type,bytes,ref size,0)!=0||
+            type!=18||size is <4 or >1024||size%2!=0)return null;
+        var instance=Encoding.Unicode.GetString(bytes,0,(int)size).TrimEnd('\0');
+        if(!instance.StartsWith(MainKeyboard,StringComparison.OrdinalIgnoreCase)||ContainerId(instance) is not {} id||
+            id==Guid.Empty||id==new Guid("00000000-0000-0000-ffff-ffffffffffff"))return null;
+        return ReadUcal(instance,id,use);
     }
     static readonly object UcalGate=new();
     static readonly Dictionary<Guid,(long At,Task<string?> Result)> UcalLookups=[];
@@ -95,6 +113,7 @@ public static partial class PeripheralNames {
         catch(AggregateException){return null;}
     }
     static void UcalSelfTest(){
+        UcalLighting.SelfTest();
         var data=new byte[ReportSize];IdentityHeader.CopyTo(data);data[8]=3;data[13]=0xba;
         if(DecodeUcal(data)!="Redragon Ucal Pro · K673RGB-PRO-MAX"||DecodeUcal(data.AsSpan(0,14))!=null)
             throw new InvalidOperationException("K673 Pro Max profile");

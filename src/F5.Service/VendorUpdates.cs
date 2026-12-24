@@ -20,18 +20,8 @@ static partial class VendorUpdates {
     sealed class DriverRestartRequired():Exception("Windows требует перезагрузки для видеокарты (код 14). Перезагрузка выполняется только по отдельной подтверждённой команде. После неё повторите проверку NVIDIA.");
     static VendorUpdates(){Http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) F5DeviceOps/"+ReleaseVersion.Current);}
     static void CheckUri(Uri u,string[] hosts) {
-        if(!u.IsAbsoluteUri||u.Scheme!="https"||!u.IsDefaultPort||u.UserInfo.Length!=0||u.Fragment.Length!=0||!hosts.Contains(u.IdnHost,StringComparer.OrdinalIgnoreCase))throw new InvalidDataException("Недопустимый адрес производителя: "+u.Host);
+        if(!u.IsAbsoluteUri||u.Scheme!="https"||!u.IsDefaultPort||u.UserInfo.Length!=0||u.Fragment.Length!=0||!hosts.Contains(u.IdnHost,StringComparer.OrdinalIgnoreCase))throw new InvalidDataException("Недопустимый адрес производителя.");
     }
-    static async Task<HttpResponseMessage> Get(Uri u,string[] hosts,CancellationToken ct){
-        for(int i=0;i<5;i++){CheckUri(u,hosts);var r=await Http.GetAsync(u,HttpCompletionOption.ResponseHeadersRead,ct);
-            if((int)r.StatusCode is >=300 and <400){var next=r.Headers.Location;r.Dispose();if(next==null)throw new IOException("Redirect without location");u=new Uri(u,next);continue;}
-            if(!r.IsSuccessStatusCode){var code=r.StatusCode;r.Dispose();throw new IOException($"Производитель: HTTP {(int)code}");}return r;
-        }throw new IOException("Слишком много перенаправлений.");
-    }
-    static Task<string> Text(string url,string[] hosts,CancellationToken cancel)=>
-        JobCancellation.Download(TimeSpan.FromSeconds(45),cancel,async ct=>{
-            using var r=await Get(new Uri(url),hosts,ct);if(r.Content.Headers.ContentLength>8*1024*1024)throw new IOException("Каталог слишком большой");using var stream=await r.Content.ReadAsStreamAsync(ct);using var mem=new MemoryStream();var b=new byte[32768];int n;while((n=await stream.ReadAsync(b,ct))>0){if(mem.Length+n>8*1024*1024)throw new IOException("Каталог слишком большой");mem.Write(b,0,n);}return System.Text.Encoding.UTF8.GetString(mem.ToArray());
-        });
     static async Task<Gpu> Detect(){
         var system=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0");
         var si=new ProcessStartInfo(Path.Combine(system,"powershell.exe")){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=System.Text.Encoding.UTF8};
@@ -112,13 +102,13 @@ static partial class VendorUpdates {
         if(RuntimeInformation.OSArchitecture!=Architecture.X64||!OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))throw new PlatformNotSupportedException("Только Windows 10/11 x64 (1809+)");
         var g=await Detect();cancel.ThrowIfCancellationRequested();var name=Normalize(g.Name);var current=g.Current;
         progress($"{g.Name} · {CurrentStatus(current)} · поиск Game Ready WHQL");
-        var doc=XDocument.Parse(await Text("https://www.nvidia.com/Download/API/lookupValueSearch.aspx?TypeID=3",NvidiaHosts,cancel));
+        var doc=XDocument.Parse(await Text("https://www.nvidia.com/Download/API/lookupValueSearch.aspx?TypeID=3",NvidiaHosts,cancel,"NVIDIA · каталог видеокарт",progress));
         string? Value(XElement x,string field)=>x.Elements().FirstOrDefault(y=>y.Name.LocalName==field)?.Value??x.Attributes().FirstOrDefault(y=>y.Name.LocalName==field)?.Value;
         var matches=doc.Descendants().Where(x=>x.Name.LocalName=="LookupValue"&&Normalize(Value(x,"Name")??"")==name).Select(x=>(Series:Value(x,"ParentID"),Product:Value(x,"Value"))).Distinct().ToArray();
         if(matches.Length!=1||!int.TryParse(matches[0].Series,out var sid)||sid<=0||!int.TryParse(matches[0].Product,out var pid)||pid<=0)throw new InvalidDataException("Нет однозначного совпадения в каталоге NVIDIA: "+g.Name);
         int os=Environment.OSVersion.Version.Build>=22000?135:57;
         var endpoint=$"https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid={sid}&pfid={pid}&osID={os}&languageCode=1033&beta=0&isWHQL=1&dch=1&dtcid=1&sort1=0&numberOfResults=1";
-        using var json=JsonDocument.Parse(await Text(endpoint,NvidiaHosts,cancel));var root=json.RootElement;
+        using var json=JsonDocument.Parse(await Text(endpoint,NvidiaHosts,cancel,"NVIDIA · поиск Game Ready WHQL",progress));var root=json.RootElement;
         if(root.GetProperty("Success").ToString()!="1"||root.GetProperty("IDS").GetArrayLength()!=1)throw new InvalidDataException("Каталог не вернул единственный драйвер");
         var d=root.GetProperty("IDS")[0].GetProperty("downloadInfo");string S(string k)=>d.GetProperty(k).ToString();
         if(S("IsDC")!="1"||S("IsCRD")!="0"||S("DownloadTypeID")!="1"||S("IsBeta")!="0"||S("IsWHQL")!="1"||S("IsActive")!="1"||S("Is64Bit")!="1")throw new InvalidDataException("Драйвер не прошёл фильтр WHQL/x64");
@@ -180,8 +170,8 @@ static partial class VendorUpdates {
         return found.SingleOrDefault();
     }
     static async Task<VendorReleases.Release> Lookup(bool logi,CancellationToken cancel){
-        var result=logi?VendorReleases.Logitech(await Text(VendorReleases.GHubNotes,LogitechHosts,cancel))
-                       :VendorReleases.Nvidia(await Text(VendorReleases.NvidiaPage,NvidiaHosts,cancel));
+        var result=logi?VendorReleases.Logitech(await Text(VendorReleases.GHubNotes,LogitechHosts,cancel,"Каталог G HUB"))
+                       :VendorReleases.Nvidia(await Text(VendorReleases.NvidiaPage,NvidiaHosts,cancel,"Каталог NVIDIA App"));
         return result??throw new InvalidDataException("Не удалось подтвердить актуальную версию на сайте производителя. Установка отменена.");
     }
     // Display.NvApp in this desktop package has continueOnFailure="true".
@@ -301,9 +291,16 @@ static partial class VendorUpdates {
         var dir=Path.Combine(Operations.Root,"packages",jobId);
         Directory.CreateDirectory(dir);var file=Path.Combine(dir,"installer.exe");
         try{
-            var sha=await central.Download(kind,jobId,url,file,progress,cancel:cancel);
-            LauncherWorkflow.RequireOrdinaryFile(file);
-            await central.FetchScenario(kind,jobId,sha,dir,progress,cancel);
+            string sha;
+            var stage=CacheStage;
+            try{
+                sha=await central.Download(kind,jobId,url,file,progress,cancel:cancel);
+                LauncherWorkflow.RequireOrdinaryFile(file);
+                stage=ScenarioStage;
+                await central.FetchScenario(kind,jobId,sha,dir,progress,cancel);
+            }catch(Exception e) when(!cancel.IsCancellationRequested&&NetworkFailure(e)){
+                throw NetworkMessage(stage,e);
+            }
             cancel.ThrowIfCancellationRequested();
             // Downloads can take longer than the interactive Worker lease. Start it only once the package is ready.
             if(driver!=null){
@@ -368,6 +365,7 @@ static partial class VendorUpdates {
         Console.WriteLine("PASS: Game Ready bundle, incomplete App, independent driver and App verification");
     }
     internal static void SelfTest(){
+        CatalogNetworkSelfTest().GetAwaiter().GetResult();
         GHubSelfTest();
         MouseHubSelfTest().GetAwaiter().GetResult();
         var url="https://us.download.nvidia.com/nvapp/client/11.0.9.603/x64/NVIDIA_app_v11.0.9.603_x64.exe";

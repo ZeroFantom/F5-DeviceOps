@@ -542,8 +542,9 @@ sealed partial class Store {
         if(req.ConfirmNvidiaBundle&&(origin!="admin-api"||req.Kind!="update-nvidia-driver"||!req.ConfirmInstallation))return Status("not-ready");
         if(req.ConfirmGHubBeforeMouse&&(origin!="admin-api"||req.Kind!="rgb-mouse"||!req.ConfirmInstallation||
             !MaintenanceJobs.Valid(req.Kind,req.Color)))return Status("not-ready");
-        var usb=MaintenanceJobs.UsbReconnect(req.Kind);
-        if(usb&&(origin!="admin-api"||!MaintenanceJobs.ConfirmedUsbReconnect(req)))return Status("not-ready");
+        var usb=MaintenanceJobs.UsbReconnect(req.Kind)||MaintenanceJobs.KeyboardSupport(req.Kind);
+        if(MaintenanceJobs.KeyboardLight(req.Kind)&&(origin!="admin-api"||!MaintenanceJobs.KeyboardLightRequest(req)))return Status("not-ready");
+        if(usb&&(origin!="admin-api"||!(MaintenanceJobs.ConfirmedUsbReconnect(req)||MaintenanceJobs.ConfirmedKeyboardSupport(req))))return Status("not-ready");
         if(MaintenanceJobs.NetworkStop(req.Kind)&&(!req.ConfirmNetwork||origin!="admin-api"))return Status("not-ready");
         if((req.Kind==RgbSdkProvisioning.Command||req.Kind==MaintenanceJobs.Faceit)&&(origin!="admin-api"||!req.ConfirmInstallation||req.AgentIds.Length!=1))return Status("not-ready");
         if(DesktopApps.Valid(req.Kind)&&(req.AgentIds.Length!=1||DesktopApps.Network(req.Kind)&&!req.ConfirmNetwork||DesktopApps.Upgrade(req.Kind)&&!req.ConfirmInstallation))return Status("not-ready");
@@ -585,7 +586,7 @@ sealed partial class Store {
         QueueCore(id,kind,color,origin,actor,urgentRestart,restartReason,silentRestart,browserChanges,false);
     // Only Batch has the operator's confirmation and the complete target list.
     Job? QueueCore(string id,string kind,string? color,string? origin,string? actor,bool urgentRestart,string? restartReason,bool silentRestart,BrowserChange[]? browserChanges,bool usbConfirmed,bool confirmNvidiaBundle=false,bool confirmGHubBeforeMouse=false) { lock(gate) { var a=records.Find(a=>a.Id==id); if(a==null)return null; a=ExpiredCopy(a); if(PendingConflict(a,kind)||RecordingActive?.Invoke(id)==true)return new("",kind,DateTimeOffset.UtcNow,"busy"); if(kind==BrowserModes.OverrideCommand&&(origin!="admin-api"||!ServiceOnline(a)||!BrowserModes.CanOverride(a.BrowserModes,browserChanges)))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
-        if(MaintenanceJobs.UsbReconnect(kind)){
+        if(MaintenanceJobs.UsbReconnect(kind)||MaintenanceJobs.KeyboardSupport(kind)){
             if(!usbConfirmed||origin!="admin-api"||color!=null||browserChanges!=null||LinuxStation(a))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
             if(!ServiceOnline(a))return new("",kind,DateTimeOffset.UtcNow,"service-offline");
             if(a.ServiceVersion!=ReleaseVersion.Current)return new("",kind,DateTimeOffset.UtcNow,"old-service");
@@ -610,8 +611,14 @@ sealed partial class Store {
         if(MaintenanceJobs.MsiColor(kind)){
             if(origin is not ("admin-api" or "telegram")||LinuxStation(a)||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
                 return new("",kind,DateTimeOffset.UtcNow,"not-ready");
-            if(a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36")||a.Snapshot.Rgb?.SetupAvailable!=true)
+            if(a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36" or "1.1.37")||a.Snapshot.Rgb?.SetupAvailable!=true)
                 return new("",kind,DateTimeOffset.UtcNow,"old-agent");
+        }
+        if(MaintenanceJobs.KeyboardLight(kind)){
+            if(origin!="admin-api"||browserChanges!=null||LinuxStation(a)||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
+                return new("",kind,DateTimeOffset.UtcNow,"not-ready");
+            if(a.Snapshot?.AgentVersion!=ReleaseVersion.Current)return new("",kind,DateTimeOffset.UtcNow,"old-agent");
+            if(a.LastSeen is not {} last||DateTimeOffset.UtcNow-last>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");
         }
         if(MaintenanceJobs.LightingSetup(kind)){
             if(origin is not ("admin-api" or "telegram")||color!=null||LinuxStation(a)||!PolicyRgbReady(a))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
@@ -641,7 +648,7 @@ sealed partial class Store {
         if(MaintenanceJobs.StartsZapret(kind)&&!ZapretAllowed(id))return new("",kind,DateTimeOffset.UtcNow,"region-blocked");
         if(BrowserModes.Command(kind)){if(!ServiceOnline(a)||!BrowserModes.Valid(a.BrowserModes))return new("",kind,DateTimeOffset.UtcNow,"old-service");if(!BrowserModes.ReadyForCommand(kind,a.BrowserModes))return new("",kind,DateTimeOffset.UtcNow,"not-ready");} if(kind=="update-steam"||LauncherWorkflow.FromKind(kind)!=null&&(origin!="admin-api"||!LauncherPilotAllowed(a,kind)))return new("",kind,DateTimeOffset.UtcNow,"not-ready"); var consent=MaintenanceJobs.Restart(kind)&&origin is ("admin-api" or "telegram")?(silentRestart?"silent":urgentRestart?"urgent":"ask"):null; if(consent=="ask"&&!a.RestartConsentReady)return new("",kind,DateTimeOffset.UtcNow,"old-service"); if(silentRestart&&(!a.RestartConsentReady||!Version.TryParse(a.ServiceVersion,out var serviceVersion)||serviceVersion<new Version(1,1,7)))return new("",kind,DateTimeOffset.UtcNow,"old-service"); if((silentRestart||urgentRestart)&&(consent is not ("urgent" or "silent")||origin!="admin-api"||string.IsNullOrWhiteSpace(restartReason)||restartReason.Length>200||restartReason.Any(char.IsControl)))return new("",kind,DateTimeOffset.UtcNow,"not-ready"); if(a.Jobs.Any(j=>j.State is "queued" or "delivered"))return new("",kind,DateTimeOffset.UtcNow,"busy"); if(kind==OpenRgbCommand.Kind){if(a.LastSeen is not {} rgbTime||DateTimeOffset.UtcNow-rgbTime>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(!a.RemoteCommands&&(!PinConfigured(a)||!a.PinProtection||a.Snapshot?.MaintenanceAllowed!=true)||!OpenRgbCommand.Ready(a.Snapshot?.Rgb,color,DateTimeOffset.UtcNow))return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(MaintenanceJobs.SignalRgb(kind)){if(a.LastSeen is not {} rgbSeen||DateTimeOffset.UtcNow-rgbSeen>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(!a.RemoteCommands&&(!PinConfigured(a)||!a.PinProtection||a.Snapshot?.MaintenanceAllowed!=true)||!SignalReady(a.Snapshot))return new("",kind,DateTimeOffset.UtcNow,"old-agent");} string? gameWindow=null; if(GameRecovery.Guide(kind)!=null){if(GameRecovery.UpdateGame(kind)!=null&&(origin!="admin-api"||!UpdateAllowed(a,kind)))return new("",kind,DateTimeOffset.UtcNow,"not-ready");if(a.Jobs.Any(GameRecoveryEvidence.NeedsReview))return new("",kind,DateTimeOffset.UtcNow,"review-required");gameWindow=GameMaintenanceWindow?.Invoke(id);if(gameWindow==null)return new("",kind,DateTimeOffset.UtcNow,"maintenance-blocked");if(a.LastSeen is not {} seenRecovery||DateTimeOffset.UtcNow-seenRecovery>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(a.Snapshot?.GameRecoveryReady!=true||!a.RemoteCommands&&(!PinConfigured(a)||!a.PinProtection))return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(LauncherReview.Valid(kind)){if(a.LastSeen is not {} last||DateTimeOffset.UtcNow-last>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(!LauncherReview.SupportsKind(kind,a.Snapshot?.AgentVersion))return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(kind=="agent-fullscreen") { if(a.LastSeen is not {} fullSeen || DateTimeOffset.UtcNow-fullSeen>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(!MaintenanceJobs.SupportsFullscreen(a.Snapshot?.AgentVersion))return new("",kind,DateTimeOffset.UtcNow,"old-agent"); } if(kind=="device-test-local"){if(a.LastSeen is not {} seenLocal||DateTimeOffset.UtcNow-seenLocal>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");if(a.Snapshot?.PeripheralHealthReady!=true||!a.RemoteCommands&&(!PinConfigured(a)||!a.PinProtection))return new("",kind,DateTimeOffset.UtcNow,"old-agent");} if(kind=="device-test") { if(a.LastSeen is not {} seen || DateTimeOffset.UtcNow-seen>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline"); if(!DeviceTests.Supports(a.Snapshot?.AgentVersion))return new("",kind,DateTimeOffset.UtcNow,"old-agent"); }
         var audit=confirmNvidiaBundle||BrowserAutomation.Command(kind)||OpenRgbMachine.ColorJob(kind)||kind is "update-ghub" or "rgb-pc" or "rgb-mouse" or RgbSdkProvisioning.Command or MaintenanceJobs.Faceit||
-            MaintenanceJobs.UsbReconnect(kind)||MaintenanceJobs.MsiColor(kind)||MaintenanceJobs.LightingSetup(kind)||MaintenanceJobs.NetworkFix(kind)||MaintenanceJobs.NetworkStop(kind)||
+            MaintenanceJobs.UsbReconnect(kind)||MaintenanceJobs.KeyboardSupport(kind)||MaintenanceJobs.KeyboardLight(kind)||MaintenanceJobs.MsiColor(kind)||MaintenanceJobs.LightingSetup(kind)||MaintenanceJobs.NetworkFix(kind)||MaintenanceJobs.NetworkStop(kind)||
             MaintenanceJobs.Restart(kind)||LauncherWorkflow.FromKind(kind)!=null||DesktopApps.Valid(kind)||GameRecovery.UpdateGame(kind)!=null;
         var j=new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,Color:color,Origin:audit?origin:null,Actor:audit?actor:null,
             RestartConsent:consent,RestartReason:urgentRestart||silentRestart?restartReason:null,GameMaintenanceWindowId:gameWindow,BrowserChanges:browserChanges,
@@ -722,13 +729,19 @@ sealed partial class Store {
             }
             Save(a);return null;
         }
+        if(!service&&(job??(n>=0?a.Jobs[n]:null)) is {} keyboard&&MaintenanceJobs.KeyboardLight(keyboard.Kind)&&
+            (keyboard.Origin!="admin-api"||!MaintenanceJobs.Valid(keyboard.Kind,keyboard.Color)||LinuxStation(a)||
+             a.Snapshot?.AgentVersion!=ReleaseVersion.Current||!PolicyRgbReady(a))){
+            if(job==null&&n>=0)a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Для управления клавиатурой нужен актуальный агент Windows и разрешение на подсветку.",Updated=DateTimeOffset.UtcNow};
+            Save(a);Changed?.Invoke();return null;
+        }
         if(!service&&OpenRgbMachine.ColorJob(job?.Kind??(n>=0?a.Jobs[n].Kind:null))&&
             (LinuxStation(a)||a.Snapshot?.Rgb?.PcLighting==null)){
             if(job==null&&n>=0)a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Агент не поддерживает переключение OpenRGB.",Updated=DateTimeOffset.UtcNow};
             Save(a);Changed?.Invoke();return null;
         }
         if(!service&&MaintenanceJobs.MsiColor(job?.Kind??(n>=0?a.Jobs[n].Kind:null))&&
-           (LinuxStation(a)||a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36")||a.Snapshot.Rgb?.SetupAvailable!=true)){
+           (LinuxStation(a)||a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36" or "1.1.37")||a.Snapshot.Rgb?.SetupAvailable!=true)){
             if(job==null&&n>=0)a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Агент не поддерживает управление MSI Center.",Updated=DateTimeOffset.UtcNow};
             Save(a);Changed?.Invoke();return null;
         }
@@ -755,12 +768,12 @@ sealed partial class Store {
             }else Save(a);
             return null;
         }
-        if(service&&(job??(n>=0?a.Jobs[n]:null)) is {} usb&&MaintenanceJobs.UsbReconnect(usb.Kind)&&
+        if(service&&(job??(n>=0?a.Jobs[n]:null)) is {} usb&&(MaintenanceJobs.UsbReconnect(usb.Kind)||MaintenanceJobs.KeyboardSupport(usb.Kind))&&
            (a.ServiceVersion!=ReleaseVersion.Current||LinuxStation(a)||usb.Origin!="admin-api"||
             usb.Color!=null||usb.BrowserChanges!=null||usb.RestartConsent!=null||usb.RestartReason!=null)){
             // A delivered job may already be executing. Withhold it without rewriting the result.
             if(job==null){
-                a.Jobs[n]=usb with{State="declined",Result="Для переподключения USB нужны подтверждение администратора и актуальная служба F5 для Windows.",Updated=DateTimeOffset.UtcNow};
+                a.Jobs[n]=usb with{State="declined",Result="Для обслуживания устройства нужны подтверждение администратора и актуальная служба F5 для Windows.",Updated=DateTimeOffset.UtcNow};
                 Changed?.Invoke();
             }
             Save(a);return null;

@@ -73,11 +73,17 @@ internal sealed partial class LocalWindow {
         var modes=new (string title,string job)[]{
             ("ПК · доступные зоны MSI","rgb-pc"),("MSI · материнская плата",MaintenanceJobs.MsiBoard),
             ("MSI · память",MaintenanceJobs.MsiRam),("MSI · плата и память",MaintenanceJobs.MsiBoth),
-            ("ПК · OpenRGB",OpenRgbMachine.Command),("Мышь · G HUB","rgb-mouse")};
+            ("ПК · OpenRGB",OpenRgbMachine.Command),("Мышь · G HUB","rgb-mouse"),(UcalLabel,UcalMode)};
         var target=new ComboBox{ItemsSource=modes.Select(x=>x.title).ToArray(),SelectedIndex=0,MinWidth=248,Margin=new(0,0,12,6)};
         Avalonia.Automation.AutomationProperties.SetName(target,"Куда применить цвет");
         var validation=Label("Введите цвет в формате #RRGGBB.",13,Brush.Parse("#FFAA94"));
-        var apply=Btn("Применить цвет",()=>Local("Применяем подсветку",async()=>{
+        int keyboard=Array.FindIndex(modes,x=>x.job==UcalMode);
+        var keyboardNote=Label("Временный цвет действует, пока работает F5 Agent. Можно вернуть свой эффект раньше.",13,Muted);
+        var keyboardInfo=new StackPanel{Spacing=4,Children={keyboardNote,keyboardResult}};
+        var restore=Btn("Вернуть свой эффект",()=>RunUcal(true,null));
+        var apply=Btn("Применить цвет",()=>target.SelectedIndex==keyboard
+            ?RunUcal(false,color.Text)
+            :Local("Применяем подсветку",async()=>{
                 if(target.SelectedIndex<0||target.SelectedIndex>=modes.Length)throw new InvalidOperationException("Выберите устройство");
                 var kind=modes[target.SelectedIndex].job;
                 if(active!=null||serviceJob!=null)throw new InvalidOperationException("Дождитесь завершения задания");
@@ -87,22 +93,36 @@ internal sealed partial class LocalWindow {
                     kind=="rgb-mouse"?EventCodes.MouseLightingFailed:"local-rgb-failed");
             }),true);
         void SyncColor(){
+            var ucal=target.SelectedIndex==keyboard;
+            keyboardInfo.IsVisible=restore.IsVisible=ucal;
+            var label=ucal?"Временный цвет":"Применить цвет";
+            if(apply.Content is TextBlock caption)caption.Text=label;
+            else apply.Content=label;
+            Avalonia.Automation.AutomationProperties.SetName(apply,label);
             var valid=MaintenanceJobs.Valid("rgb-pc",color.Text);
             apply.IsEnabled=valid;validation.IsVisible=!valid;
             foreach(var (hex,swatch) in swatches)
                 swatch.BorderBrush=string.Equals(hex,color.Text,StringComparison.OrdinalIgnoreCase)?Portal.Ink:Brushes.Transparent;
-            if(!valid){deviceArt.Preview(null,false,false,false);return;}
+            if(!valid){deviceArt.Preview(null,false,false,false,ucal);return;}
             var c=Color.Parse(color.Text!);
             if(c!=picker.Color)picker.Color=c;
             if(target.SelectedIndex<0||target.SelectedIndex>=modes.Length)return;
             var kind=modes[target.SelectedIndex].job;
-            deviceArt.Preview(Brush.Parse(color.Text!),kind is not (MaintenanceJobs.MsiRam or "rgb-mouse"),
-                kind is not (MaintenanceJobs.MsiBoard or "rgb-mouse"),kind=="rgb-mouse");
+            deviceArt.Preview(Brush.Parse(color.Text!),!ucal&&kind is not (MaintenanceJobs.MsiRam or "rgb-mouse"),
+                !ucal&&kind is not (MaintenanceJobs.MsiBoard or "rgb-mouse"),kind=="rgb-mouse",ucal);
         }
+        selectUcal=control=>{
+            target.SelectedIndex=keyboard;
+            if(control==UcalControl.Restore)restore.Focus();
+            else{color.Focus();color.SelectAll();}
+        };
+        adminBody.PropertyChanged+=(_,e)=>{
+            if(e.Property==IsVisibleProperty&&!adminBody.IsVisible)keyboardResult.Text="";
+        };
         target.SelectionChanged+=(_,_)=>{if(target.SelectedIndex>=0)SyncColor();};
         color.TextChanged+=(_,_)=>SyncColor();SyncColor();
         var palette=new StackPanel{Spacing=8,Children={
-            colorRow,validation,colors,new WrapPanel{Children={target,apply}},rgbWatchLabel}};
+            colorRow,validation,colors,new WrapPanel{Children={target,apply,restore}},keyboardInfo,rgbWatchLabel}};
         var preview=new StackPanel{Spacing=6,Children={art,Label("Предпросмотр цвета",12,Muted)}};
         var body=new Grid{ColumnDefinitions=new("3*,2*"),ColumnSpacing=18,Children={palette,preview}};
         Grid.SetColumn(preview,1);

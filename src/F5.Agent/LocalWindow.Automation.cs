@@ -187,13 +187,13 @@ internal sealed partial class LocalWindow {
             hubReceipt=new(offer.Id,"hub-busy");
             return;
         }
-        if(AgentElevated()||!GuestUiAutomation.GuestDesktop()){
+        if(!GHubSettings.UpdateDesktop()){
             hubReceipt=new(offer.Id,"hub-session");
             return;
         }
         var stop=lifetime.Token;
         void Check(){
-            if(!ReadPermission(()=>HubDesktopReady(offer),stop)||!GuestUiAutomation.GuestDesktop()||GuestResources.GameRunning())
+            if(!ReadPermission(()=>HubDesktopReady(offer),stop)||!GHubSettings.UpdateDesktop()||GuestResources.GameRunning())
                 throw new OperationCanceledException();
         }
         // Do not expose a general Worker or accept a filename from the pipe.

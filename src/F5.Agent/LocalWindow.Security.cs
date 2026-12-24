@@ -38,6 +38,7 @@ internal sealed partial class LocalWindow {
 
     async Task RevokePin(string token){try{using var response=await Send(HttpMethod.Post,"admin-pin/logout",new AdminPinSession(token));}catch{/* local lock is already effective; server lease expires independently */}}
     void LockAdmin(){
+        pendingUcal=null;
         LeavePeripheralTest();peripheralStatus.Text="";peripheralStatus.IsVisible=false;
         var previousSession=adminSession;
         recoveryAutomation?.Cancel();
@@ -66,6 +67,7 @@ internal sealed partial class LocalWindow {
             adminSession=grant.Session;adminExpires=grant.ExpiresAt;pinConfigured=true;
             guest.SetAdministratorMode(true);
             testResumeUntil=default;Navigate(testing?"Периферия":transferPending?"Передача файлов":"Обзор");adminBody.IsEnabled=true;adminBody.IsVisible=true;pinOverlay.IsVisible=false;
+            OpenRequestedUcal();
             if(transferPending&&!testing&&transfers!=null){try{await transfers.Refresh();}catch{}}
         }catch{pinHint.Text="Нет связи с сервером. Административный доступ закрыт.";}
         finally{checkingPin=false;}

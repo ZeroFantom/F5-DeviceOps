@@ -151,7 +151,7 @@ internal sealed partial class LocalWindow : Window {
         void SyncAccess(){
             bool guestPage=guest.GuestHost.IsVisible;
             pinCard.IsVisible=pinCard.IsEnabled=!guestPage;
-            if(guestPage)pinBox.Text="";
+            if(guestPage){pinBox.Text="";pendingUcal=null;}
             notices.IsVisible=!guestPage||guest.IsAccountPage;
             role.Content=PinValid?"Завершить сеанс":guestPage?"Администратор":"Гостевой режим";
             role.IsVisible=!remotePanel.IsVisible&&(PinValid||guestPage||guest.GuestEntryAvailable);
@@ -260,6 +260,7 @@ internal sealed partial class LocalWindow : Window {
         if(Unlocked)stage.Text="Сводка скопирована";
     }
     void RefreshOverview(){
+        ObserveUcalError();
         overviewConnection.Text=connected?"В сети":cfg==null?"Ожидание настройки":"Переподключение";
         overviewConnection.Foreground=connected?Green:cfg==null?Muted:Violet;
         overviewEndpoint.Text=cfg!=null&&Uri.TryCreate(cfg.Server,UriKind.Absolute,out var origin)?origin.Authority:"Сервер ещё не определён";
@@ -285,7 +286,19 @@ internal sealed partial class LocalWindow : Window {
         b.Click+=async(_,_)=>{if(executing)return;executing=true;try{if(guard)RequirePin();await run();}catch(Exception e){stage.Text=e.Message;WriteLog(e.GetType().Name);}finally{executing=false;}};return b;}
     CancellationTokenSource? recoveryAutomation;
     internal bool HasTray=>tray!=null;
-    internal void InitTray(){try{using var stream=typeof(LocalWindow).Assembly.GetManifestResourceStream("F5.Agent.f5.ico");if(stream==null)return;tray=new TrayIcon{Icon=new WindowIcon(stream),ToolTipText="F5 DeviceOps",IsVisible=true};var menu=new NativeMenu();var open=new NativeMenuItem("Открыть F5 Agent");open.Click+=(_,_)=>Reveal();menu.Items.Add(open);var hide=new NativeMenuItem("Свернуть в трей");hide.Click+=(_,_)=>MinimizeToTray();menu.Items.Add(hide);tray.Menu=menu;tray.Clicked+=(_,_)=>Reveal();TrayIcon.SetIcons(Avalonia.Application.Current!,new TrayIcons{tray});}catch{tray=null;}}
+    internal void InitTray(){
+        try{
+            using var stream=typeof(LocalWindow).Assembly.GetManifestResourceStream("F5.Agent.f5.ico");
+            if(stream==null)return;
+            tray=new TrayIcon{Icon=new WindowIcon(stream),ToolTipText="F5 DeviceOps",IsVisible=true};
+            var menu=new NativeMenu();
+            var open=new NativeMenuItem("Открыть F5 Agent");open.Click+=(_,_)=>Reveal();menu.Items.Add(open);
+            menu.Items.Add(UcalMenu());
+            var hide=new NativeMenuItem("Свернуть в трей");hide.Click+=(_,_)=>MinimizeToTray();menu.Items.Add(hide);
+            tray.Menu=menu;tray.Clicked+=(_,_)=>Reveal();
+            TrayIcon.SetIcons(Avalonia.Application.Current!,new TrayIcons{tray});
+        }catch{tray=null;}
+    }
     internal void Reveal(){if(!Dispatcher.UIThread.CheckAccess()){Dispatcher.UIThread.Post(Reveal);return;}if(exiting||!desktopAvailable||TryActivateProtectedAutomation())return;if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;if(!IsVisible)Show();Activate();}
     void MinimizeToTray(){if(exiting)return;LockAdmin();if(tray!=null){Hide();}else if(WindowState!=WindowState.Minimized){WindowState=WindowState.Minimized;}}
     void StopForShutdown(){

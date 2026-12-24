@@ -103,7 +103,7 @@ internal static partial class GuestAppPilot
             if(GetWindowThreadProcessId(candidate,out var id)==0)continue;
             try{
                 using var p=Process.GetProcessById(id);
-                if(!Trusted(p,"msi",false)){
+                if(!TrustedMsiLighting(p)){
                     if(!Automation.FreeWindowPolicy.Allowed(p,out var elevated)&&elevated)
                         return new VendorWindow(0,IntPtr.Zero,true){Elevated=true};
                     continue;
@@ -126,9 +126,21 @@ internal static partial class GuestAppPilot
             Same(path,Path.Combine(root,"Steam","bin","cef","cef.win7","steamwebhelper.exe")),
         _=>false};
 
+    // Only the explicit Mystic Light settings/colour flow may use the native
+    // desktop on a console that has no split tokens. Guest discovery and
+    // recording always use Trusted and retain the ordinary-window rule.
+    internal static bool TrustedMsiLighting(Process target){
+        if(Automation.FreeWindowPolicy.Allowed(target,out var elevated))
+            return TrustedIdentity(target,"msi",true);
+        if(!elevated||!UnsplitConsole.Matches(target)||!F5.Shared.RecordingProtocol.AllowedApplication(target.ProcessName))return false;
+        return TrustedIdentity(target,"msi",true);
+    }
     internal static bool Trusted(Process target,string kind,bool verifySignature)
     {
         if(!Supports(kind)||!Automation.FreeWindowPolicy.Allowed(target))return false;
+        return TrustedIdentity(target,kind,verifySignature);
+    }
+    static bool TrustedIdentity(Process target,string kind,bool verifySignature){
         using var handle=OpenProcess(0x1000,false,target.Id);
         if(handle.IsInvalid||!OpenProcessToken(handle,8,out var token))return false;
         using(token)

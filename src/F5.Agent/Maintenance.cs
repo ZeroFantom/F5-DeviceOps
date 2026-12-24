@@ -20,6 +20,7 @@ static class Maintenance {
     static readonly string Journal=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","maintenance-jobs");
     /// <summary>Выполняет разрешённую RGB-операцию после сохранения маркера и возвращает прежний результат при повторной доставке.</summary>
     public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null,Func<bool>? cancelRequested=null,Func<bool>? allowMsiUi=null,CancellationToken ct=default) {
+        if(KeyboardLighting.Command(j.Kind))return await KeyboardLighting.Run(j,Journal,permitted,cancelRequested,ct);
         if((j.Kind is not ("rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board)&&!MaintenanceJobs.MsiColor(j.Kind)&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
         return await DurableJobJournal.Run(Journal,j.Id,async () =>
         {
@@ -70,6 +71,7 @@ static partial class Lighting {
     static int Percentage(byte value)=>(int)Math.Round(value*100.0/255);
     internal static void SdkContractSelfTest(){
         GHubMouse.SelfTest().GetAwaiter().GetResult();
+        KeyboardLighting.SelfTest();
         if(MsiCategory("MSI_MB")!="MB"||MsiCategory("MSI_DRAM")!="DRAM")throw new Exception("MSI zone aliases");
         if(MouseDeviceType!=3||AllLightingCapabilities!=7||Percentage(0)!=0||Percentage(128)!=50||Percentage(255)!=100)
             throw new InvalidOperationException("Logitech RGB channel contract");

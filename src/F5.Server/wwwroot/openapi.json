@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.36",
-    "description": "REST API 1.1.36: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.37",
+    "description": "REST API 1.1.37: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -552,6 +552,30 @@
                   "additionalProperties": false
                 },
                 "allOf": [
+                  {
+                    "if": {"properties": {"kind": {"enum": ["rgb-keyboard", "rgb-keyboard-restore"]}}},
+                    "then": {
+                      "description": "Временный цвет проводной Redragon Ucal Pro или Pro Max и возврат управления клавиатуре. Только администратор и один актуальный агент Windows.",
+                      "properties": {"agentIds": {"maxItems": 1}},
+                      "if": {"properties": {"kind": {"const": "rgb-keyboard"}}},
+                      "then": {"required": ["color"], "properties": {"color": {"type": "string", "pattern": "^#[A-Fa-f0-9]{6}$"}}},
+                      "else": {"properties": {"color": {"type": "null"}}}
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {"kind": {"enum": ["update-keyboard-check", "update-keyboard-cache"]}}
+                    },
+                    "then": {
+                      "description": "Проверка модели и утилиты либо подготовка пакета для подключённой клавиатуры без установки. Один ПК Windows с актуальной службой. Срок доставки 2 минуты.",
+                      "required": ["confirmServicing"],
+                      "properties": {
+                        "agentIds": {"maxItems": 1},
+                        "confirmServicing": {"const": true},
+                        "color": {"type": "null"}
+                      }
+                    }
+                  },
                   {
                     "if": {
                       "required": ["confirmGHubBeforeMouse"],

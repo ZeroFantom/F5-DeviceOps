@@ -152,7 +152,7 @@ internal sealed partial class LocalWindow {
         };
         dashboard.Children.Add(hero);
         dashboard.Children.Add(NeonUi.AdaptiveGrid(235,
-            Shortcut("Подсветка","ПК и мышь","#C4A5FF"),Shortcut("ПО и игры","Проверка и ремонт","#71DCC4"),
+            Shortcut("Подсветка","ПК, мышь и клавиатура","#C4A5FF"),Shortcut("ПО и игры","Проверка и ремонт","#71DCC4"),
             Shortcut("Обслуживание","Драйверы и система","#89BEFF")));
         overviewDevices.FontSize=15;overviewDevices.Foreground=Portal.Accent;
         var devices=NeonUi.Section("Устройства",new StackPanel{Spacing=10,Children={

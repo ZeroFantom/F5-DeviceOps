@@ -65,6 +65,23 @@
 .hw-presence .record-table td .hw-model-confirmed{display:flex;align-items:center;gap:4px;color:#85dfc1}
 .hw-model-confirmed svg{flex:none}
 .hw-presence .record-table td .hw-model-hint{color:#f2cc93}
+.hw-keyboard-tasks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px}
+.hw-keyboard-tasks>div{display:grid;min-width:0;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--inset)}
+.hw-keyboard-tasks button{justify-self:start;max-width:100%;white-space:normal}
+.hw-keyboard-tasks button svg{flex:none}
+.hw-keyboard-tasks small{line-height:1.45}
+.hw-keyboard [role=status]:empty{display:none}
+.hw-keyboard-status{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:10px;font-size:13px;line-height:1.45;white-space:pre-line}
+.hw-keyboard-status progress{width:100%;height:5px;accent-color:var(--lit)}
+.hw-keyboard-light{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}
+.hw-keyboard-light .rgb-hex{min-width:105px;max-width:126px}
+.hw-keyboard-light .rgb-main button{min-height:44px;justify-content:center;white-space:normal}
+.hw-keyboard-light .hw-keyboard-issue{color:#f2cc93}
+@container (max-width:480px){
+ .hw-keyboard-tasks button,.hw-keyboard-light .rgb-main button{width:100%;justify-content:center}
+ .hw-keyboard-light .rgb-hex{max-width:none}
+ .hw-keyboard-light .rgb-native input[type=color]{width:70px}
+}
 @container(max-width:570px){
  .hw-presence>.records .record-table.table-scroll :is(table,tbody){display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
  .hw-presence>.records .record-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
