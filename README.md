@@ -6,7 +6,7 @@
 
 **Управляй парком. Не отвлекай игроков.**
 
-![Version](https://img.shields.io/badge/version-1.1.41-B3A0FF?style=flat-square&labelColor=171622)
+![Version](https://img.shields.io/badge/version-1.1.42-B3A0FF?style=flat-square&labelColor=171622)
 ![Windows](https://img.shields.io/badge/Windows-x64-FF654F?style=flat-square&labelColor=171622)
 ![.NET](https://img.shields.io/badge/.NET-10-7864D8?style=flat-square&labelColor=171622)
 ![Avalonia](https://img.shields.io/badge/UI-Avalonia-B3A0FF?style=flat-square&labelColor=171622)
@@ -18,6 +18,14 @@
 </div>
 
 ---
+
+## [Выпуск 1.1.42 для Windows x64](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.42)
+
+В разделе **Подсветка** выберите цвет и одну из четырёх зон — **Плата**, **Память**, **Мышь** или **Клавиатура**. Для группы ПК те же зоны доступны в командах и политиках. После перезагрузки агент получит сохранённые цвета при входе в Windows.
+
+Для платы и памяти агент сначала пробует MSI Center. Если изменение не удалось подтвердить, F5 закрывает процессы и службы MSI Center и проверяет, что они остановлены. Затем запускает OpenRGB в трее. Если остановить MSI Center не удалось, резервный сервер останется выключенным. При следующем применении цвета F5 снова начнёт с MSI Center.
+
+Мышью Logitech управляет G HUB через SDK, проводными клавиатурами Redragon Ucal Pro и Pro Max — агент F5 через USB. [Как устроены переключение, автозапуск, подготовка PawnIO и диагностика по событиям](docs/WINDOWS-LIGHTING.md).
 
 ## [Выпуск 1.1.41 для Windows x64](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.41)
 
@@ -391,8 +399,8 @@ Agent читает локальные манифесты и проверяет �
 | Команда | Как проверить результат |
 | --- | --- |
 | Подсветка мыши через Logitech G HUB | Проверьте статус [настроек G HUB](docs/MAINTENANCE.md) и число принятых зон. Проверьте цвет на самой мыши. |
-| Подсветка ПК через MSI Mystic Light | Выберите плату, память или обе зоны. Agent открывает MSI Center, переключает вкладки устройств и проверяет RGB в полях. Сверьте цвет на самих устройствах. |
-| Подсветка через OpenRGB | Выберите обнаруженное устройство в Direct Mode. Agent сверяет устройство перед записью и читает цвета всех LED после неё. |
+| Плата и память | Выберите зону и цвет. Агент проверит результат в Mystic Light или воспользуется резервным контроллером OpenRGB. |
+| Клавиатура | Для проводных [Redragon Ucal](examples/scenarios/Ucal.md) можно сохранить цвет в F5 или временно изменить его до выхода из агента. |
 | Поиск и оглавление через Selenium | Для гостевого сценария нужен Chrome и совместимый ChromeDriver с закреплённым SHA-256. Доступны поиск по русской Википедии, список разделов и переход к разделу. [Настройка](docs/GUEST-MCP.md) |
 
 ## Возможности
@@ -401,7 +409,7 @@ Agent читает локальные манифесты и проверяет �
 | :--- | :--- |
 | **Компьютерный парк** | Обнаружение станций, статусы подключения, группы и диапазоны ПК, массовые задания |
 | **Оборудование** | Информация о системе, CPU, RAM, GPU, диагностика периферии |
-| **Подсветка** | MSI Center через FlaUI, Logitech G HUB через SDK и OpenRGB через локальный сервер |
+| **Подсветка** | Плата и память через MSI Center с резервом OpenRGB, мышь через G HUB, проводная клавиатура Redragon Ucal через USB |
 | **Программы и игры** | Инвентаризация C/D, единый Launcher Manager для восьми клиентов, целевой ремонт/обновление выбранной игры; без фонового управления игровым контентом D: |
 | **Обслуживание Windows** | Перезагрузка, независимые машинные политики Chrome, Edge, Firefox и Яндекс Браузера, просмотр процессов по запросу и штатное закрытие окон |
 | **Автоматизация** | Scenario Studio, подписанные сценарии FlaUI, изолированный worker, watchdog, согласие гостя и журнал этапов; экспериментальный режим до физической приёмки |
@@ -483,14 +491,14 @@ flowchart TD
 
 ### 1. Выбрать файлы для своей системы
 
-Скачайте установщик и контрольную сумму из [выпуска 1.1.41](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.41). Предыдущая стабильная версия доступна [отдельно](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.40).
+Скачайте установщик и контрольную сумму из [выпуска 1.1.42](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.42). Предыдущая стабильная версия доступна [отдельно](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.40).
 
 | Файл | Назначение |
 | :--- | :--- |
-| `F5-DeviceOps-1.1.41-win-x64-Server.exe` | Административный ПК |
+| `F5-DeviceOps-1.1.42-win-x64-Server.exe` | Административный ПК |
 | `SHA256SUMS.txt` | Контрольные суммы выпуска |
 
-**Выпуск 1.1.41 предназначен для Windows x64.** Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.41-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
+**Выпуск 1.1.42 предназначен для Windows x64.** Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.42-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
 
 ### 2. Установить сервер на административном ПК с Windows
 
@@ -613,7 +621,7 @@ CI включает архитектурные проверки, публика�
 
 **F5 DeviceOps** · Разработка: [ZeroFantom](https://github.com/ZeroFantom)
 
-F5 DeviceOps · Windows x64 · 1.1.41 · [PolyForm Noncommercial](LICENSE)
+F5 DeviceOps · Windows x64 · 1.1.42 · [PolyForm Noncommercial](LICENSE)
 
 </div>
 

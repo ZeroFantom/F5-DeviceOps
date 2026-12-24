@@ -71,31 +71,38 @@ internal sealed partial class LocalWindow {
         picker.Margin=new(0,0,10,6);color.Margin=new(0,0,16,6);
         colorRow.Children.Add(picker);colorRow.Children.Add(color);
         var modes=new (string title,string job)[]{
-            ("ПК · доступные зоны MSI","rgb-pc"),("MSI · материнская плата",MaintenanceJobs.MsiBoard),
-            ("MSI · память",MaintenanceJobs.MsiRam),("MSI · плата и память",MaintenanceJobs.MsiBoth),
-            ("ПК · OpenRGB",OpenRgbMachine.Command),("OpenRGB · плата",OpenRgbMachine.Board),
-            ("OpenRGB · память",OpenRgbMachine.Ram),("OpenRGB · плата и память",OpenRgbMachine.Both),
-            ("Мышь · G HUB","rgb-mouse"),(UcalLabel,UcalMode)};
-        var target=new ComboBox{ItemsSource=modes.Select(x=>x.title).ToArray(),SelectedIndex=0,MinWidth=248,Margin=new(0,0,12,6)};
-        Avalonia.Automation.AutomationProperties.SetName(target,"Куда применить цвет");
+            ("Плата",MaintenanceJobs.MsiBoard),("Память",MaintenanceJobs.MsiRam),
+            ("Мышь","rgb-mouse"),("Клавиатура",UcalMode)};
+        var target=new Grid{ColumnDefinitions=new("*,*"),RowDefinitions=new("Auto,Auto"),ColumnSpacing=7,RowSpacing=7};
+        int selectedZone=0;
         var validation=Label("Введите цвет в формате #RRGGBB.",13,Brush.Parse("#FFAA94"));
         int keyboard=Array.FindIndex(modes,x=>x.job==UcalMode);
         var keyboardNote=Label("F5 поддерживает цвет, пока работает агент, и вернёт его после входа. Новый цвет заменит предыдущий. «Вернуть свой эффект» отключит восстановление.",13,Muted);
         var keyboardInfo=new StackPanel{Spacing=4,Children={keyboardNote,keyboardResult}};
         var restore=Btn("Вернуть свой эффект",()=>RunUcal(true,null));
-        var apply=Btn("Применить цвет",()=>target.SelectedIndex==keyboard
+        var apply=Btn("Применить цвет",()=>selectedZone==keyboard
             ?RunUcal(false,color.Text)
             :Local("Применяем подсветку",async()=>{
-                if(target.SelectedIndex<0||target.SelectedIndex>=modes.Length)throw new InvalidOperationException("Выберите устройство");
-                var kind=modes[target.SelectedIndex].job;
+                if(selectedZone<0||selectedZone>=modes.Length)throw new InvalidOperationException("Выберите устройство");
+                var kind=modes[selectedZone].job;
                 if(active!=null||serviceJob!=null)throw new InvalidOperationException("Дождитесь завершения задания");
-                var selected=color.Text;var epoch=lockEpoch;
-                var result=await Task.Run(()=>Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,Color:selected),()=>Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null,allowMsiUi:()=>!guest.ActionRunning));
+                var selected=color.Text;var epoch=lockEpoch;var ct=adminActions.Token;
+                bool Allowed()=>ReadPermission(()=>Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null&&
+                    !guest.ActionRunning&&!remoteJobPending&&!desktopJobPending&&!automationOpen,ct);
+                var result=await Task.Run(()=>Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,Color:selected),Allowed,allowMsiUi:Allowed,ct:ct));
+                if(result.State=="completed"&&result.Summary.StartsWith("OpenRGB ·",StringComparison.Ordinal))journal.Add("rgb-openrgb-fallback");
+                if(!Allowed())return;
                 sdkStatus.Message=Lighting.Status();rgbWatch=null;detail.Text=result.Summary;WriteLog(result.Summary);journal.Add(result.State=="completed"?"local-rgb-applied":
                     kind=="rgb-mouse"?EventCodes.MouseLightingFailed:"local-rgb-failed");
             }),true);
         void SyncColor(){
-            var ucal=target.SelectedIndex==keyboard;
+            for(int i=0;i<target.Children.Count;i++){
+                var button=(Button)target.Children[i];
+                button.Background=i==selectedZone?Portal.Accent:Portal.Field;
+                button.Foreground=i==selectedZone?Portal.Background:Portal.Ink;
+                Avalonia.Automation.AutomationProperties.SetName(button,modes[i].title+(selectedZone==i?" · выбрано":""));
+            }
+            var ucal=selectedZone==keyboard;
             keyboardInfo.IsVisible=restore.IsVisible=ucal;
             var label=ucal?"Сохранить цвет в F5":"Применить цвет";
             if(apply.Content is TextBlock caption)caption.Text=label;
@@ -108,23 +115,28 @@ internal sealed partial class LocalWindow {
             if(!valid){deviceArt.Preview(null,false,false,false,ucal);return;}
             var c=Color.Parse(color.Text!);
             if(c!=picker.Color)picker.Color=c;
-            if(target.SelectedIndex<0||target.SelectedIndex>=modes.Length)return;
-            var kind=modes[target.SelectedIndex].job;
-            deviceArt.Preview(Brush.Parse(color.Text!),!ucal&&kind is not (MaintenanceJobs.MsiRam or OpenRgbMachine.Ram or "rgb-mouse"),
-                !ucal&&kind is not (MaintenanceJobs.MsiBoard or OpenRgbMachine.Board or "rgb-mouse"),kind=="rgb-mouse",ucal);
+            if(selectedZone<0||selectedZone>=modes.Length)return;
+            var kind=modes[selectedZone].job;
+            deviceArt.Preview(Brush.Parse(color.Text!),kind==MaintenanceJobs.MsiBoard,kind==MaintenanceJobs.MsiRam,kind=="rgb-mouse",ucal);
+        }
+        for(int i=0;i<modes.Length;i++){
+            int index=i;
+            var button=Portal.Button(modes[i].title);
+            button.Click+=(_,_)=>{selectedZone=index;SyncColor();};
+            Grid.SetRow(button,index/2);Grid.SetColumn(button,index%2);
+            target.Children.Add(button);
         }
         selectUcal=control=>{
-            target.SelectedIndex=keyboard;
+            selectedZone=keyboard;SyncColor();
             if(control==UcalControl.Restore)restore.Focus();
             else{color.Focus();color.SelectAll();}
         };
         adminBody.PropertyChanged+=(_,e)=>{
             if(e.Property==IsVisibleProperty&&!adminBody.IsVisible)keyboardResult.Text="";
         };
-        target.SelectionChanged+=(_,_)=>{if(target.SelectedIndex>=0)SyncColor();};
         color.TextChanged+=(_,_)=>SyncColor();SyncColor();
         var palette=new StackPanel{Spacing=8,Children={
-            colorRow,validation,colors,new WrapPanel{Children={target,apply,restore}},keyboardInfo,rgbWatchLabel}};
+            target,colorRow,validation,colors,new WrapPanel{Children={apply,restore}},keyboardInfo,rgbWatchLabel}};
         var preview=new StackPanel{Spacing=6,Children={art,Label("Предпросмотр цвета",12,Muted)}};
         var body=new Grid{ColumnDefinitions=new("3*,2*"),ColumnSpacing=18,Children={palette,preview}};
         Grid.SetColumn(preview,1);
@@ -148,28 +160,21 @@ internal sealed partial class LocalWindow {
         foreach(var (mode,label) in new[]{("on","Включить"),("off","Выключить")})signalActions.Children.Add(Btn(label,()=>Local("SignalRGB API",async()=>{if(active!=null||serviceJob!=null)throw new InvalidOperationException("ПК занят");await ApplySignal(mode,0);})));
         var signal=new StackPanel{Spacing=12,Children={
             Label("Яркость для всех устройств SignalRGB, от 0 до 100 %.",13,Muted),signalActions}};
-        var open=new StackPanel{Spacing=8,Children={
-            Label("Включите SDK Server на порту 6742 и выберите устройство в Direct Mode.",13,Muted)}};
-        var sdkDevices=new ComboBox{MinWidth=220};OpenRgbSdk.Device[] sdkList=[];DateTimeOffset sdkAt=default;int sdkEpoch=-1;
-        open.Children.Add(Btn("Найти устройства",()=>Local("OpenRGB SDK",async()=>{
+        var sdkDevices=Label("Плата и память используют резервный сервер, если MSI Center недоступен.",13,Muted);
+        var open=new StackPanel{Spacing=8,Children={sdkDevices}};
+        open.Children.Add(Btn("Проверить устройства",()=>Local("OpenRGB SDK",async()=>{
             if(active!=null||serviceJob!=null)throw new InvalidOperationException("ПК занят");
-            sdkList=[];sdkDevices.ItemsSource=null;sdkEpoch=lockEpoch;
-            var found=await OpenRgbSdk.List();if(OpenRgbProfile.Owned())found=found.Where(d=>OpenRgbSdk.PcTarget(d,"all")).ToArray();if(!Unlocked||sdkEpoch!=lockEpoch)return;sdkList=found;sdkAt=DateTimeOffset.UtcNow;
-            sdkDevices.ItemsSource=found.Select((d,i)=>$"{i+1}. {d.Public.Name} · {d.Public.Leds} LED · {d.Public.Mode}").ToArray();sdkDevices.SelectedIndex=-1;
-            detail.Text=found.Length==0?"SDK доступен; устройств нет":"Выберите устройство из "+found.Length;
+            var epoch=lockEpoch;
+            var found=await OpenRgbSdk.List();
+            if(!Unlocked||epoch!=lockEpoch)return;
+            sdkDevices.Text=found.Length==0?"SDK доступен. Устройств нет.":string.Join(Environment.NewLine,
+                found.Select(d=>$"{d.Public.Name} · {d.Public.Leds} LED · {d.Public.Mode}"));
         })));
-        open.Children.Add(sdkDevices);
-        open.Children.Add(Btn("Применить цвет",()=>Local("OpenRGB SDK",async()=>{
-            if(active!=null||serviceJob!=null||sdkEpoch!=lockEpoch||DateTimeOffset.UtcNow-sdkAt>TimeSpan.FromMinutes(2)||sdkDevices.SelectedIndex<0||sdkDevices.SelectedIndex>=sdkList.Length)throw new InvalidOperationException("ПК занят или требуется заново выбрать устройство");
-            var target=sdkList[sdkDevices.SelectedIndex];var epoch=lockEpoch;
-            detail.Text=await OpenRgbSdk.Apply(target,color.Text??"",()=>Unlocked&&epoch==lockEpoch&&!exiting&&active==null&&serviceJob==null);
-            journal.Add("local-rgb-applied");
-        }),true));
-        rgb.Children.Add(new Expander{Header="Ручная настройка SignalRGB и OpenRGB",
+        rgb.Children.Add(new Expander{Header="Диагностика OpenRGB и яркость SignalRGB",
             Content=NeonUi.AdaptiveGrid(350,NeonUi.Section("SignalRGB",signal),NeonUi.Section("OpenRGB",open)),
             HorizontalAlignment=HorizontalAlignment.Stretch});
         var recovery=new StackPanel{Spacing=10,Children={
-            Label("Перезапускать G HUB в трее после сбоя. Автозапуск OpenRGB определяется выбором подсветки ПК.",13,Muted)}};
+            Label("Перезапускать G HUB в трее после сбоя. При каждом запуске Windows F5 сначала проверит MSI Center.",13,Muted)}};
         var rememberRecovery=new CheckBox{Content="Сохранить разрешение между сеансами Windows и перезапусками агента"};recovery.Children.Add(rememberRecovery);
         recovery.Children.Add(Btn("Разрешить автовосстановление",()=>Local("RGB Watchdog",async()=>{
             if(active!=null||serviceJob!=null)throw new InvalidOperationException("ПК занят");

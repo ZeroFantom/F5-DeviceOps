@@ -66,13 +66,13 @@ export function KeyboardTasks({station,observation,stale,refresh,...props}:PageP
  const blocked=!!reason||busy||!!linuxMode(station);
  const canService=!blocked&&!serviceIssue,canRestore=!blocked&&!agentIssue,canApply=canRestore&&!!model&&valid;
  const installIssue=station.serverHost?'На сервере установка недоступна.':!station.online?'Для установки нужен агент в сети.':
-  release!=='1.1.41'||serviceVersion!==release||station.snapshot?.agentVersion!==release?'Для установки нужны агент и служба Windows версии 1.1.41.':
+  release!=='1.1.42'||serviceVersion!==release||station.snapshot?.agentVersion!==release?'Для установки нужны агент и служба Windows версии 1.1.42.':
   !station.remoteCommands?'Для установки нужно разрешение на удалённые команды.':
   station.appsStatus!=='ready'?'Для установки нужен свободный ПК с доступным рабочим столом.':
   station.snapshot.inventoryError?'Дождитесь успешной проверки оборудования.':'';
  const device=model&&keys?.[0].instance&&/^[a-f0-9]{64}$/.test(keys[0].instance)?keys[0].instance:null;
  // A draft for the next explicit Apply action, never a claim about the stored device profile.
- const supportsPersist=release==='1.1.41'&&station.snapshot?.agentVersion===release&&!!model;
+ const supportsPersist=release==='1.1.42'&&station.snapshot?.agentVersion===release&&!!model;
  const [temporary,setTemporary]=useState(false);
  const persist=supportsPersist&&!temporary;
  useLayoutEffect(()=>setTemporary(false),[id,model,device,supportsPersist,props.session.token]);
@@ -162,7 +162,7 @@ export function KeyboardTasks({station,observation,stale,refresh,...props}:PageP
     disabled={m.busy||!canRestore} onChange={e=>setTemporary(!e.target.checked)}/>Сохранять цвет в F5</label>}
    {supportsPersist&&<small>{persist?
     'Нажмите «Применить» один раз. Пока агент работает, F5 поддерживает выбранный цвет и вернёт его после следующего входа с клавиатурой той же модели.':
-    'Временный режим. После нажатия «Применить» цвет будет действовать до выхода из агента. F5 отключит восстановление ранее сохранённого цвета.'}</small>}
+    'Временный режим. После нажатия «Применить» цвет будет действовать до выхода из агента. При следующем входе F5 вернёт ранее сохранённый цвет, если он задан.'}</small>}
    <small>«Вернуть эффект» отключает сохранение цвета и возвращает управление клавиатуре. F5 не меняет прошивку и профили клавиатуры.</small>
    {(agentIssue||modelIssue)&&<small className="hw-keyboard-issue">{agentIssue||modelIssue}</small>}
    <div className="rgb-main">

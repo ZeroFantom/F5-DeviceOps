@@ -22,7 +22,8 @@ internal sealed class AgentJobControl : IDisposable {
     }
     internal static string OutcomeEvent(string kind,string state)=>
         kind=="rgb-mouse"&&state=="failed"?EventCodes.MouseLightingFailed:
-        OpenRgbMachine.ColorJob(kind)&&state=="failed"?"rgb-switch-failed":"job-"+state;
+        MaintenanceJobs.KeyboardLight(kind)&&state=="failed"?"rgb-keyboard-failed":
+        (OpenRgbMachine.ColorJob(kind)||MaintenanceJobs.MsiColor(kind)||kind=="rgb-pc")&&state=="failed"?"rgb-switch-failed":"job-"+state;
     internal static JobResult Cancelled(string message="Задание отменено до запуска.")=>new("cancelled",message);
     public void Dispose()=>stop.Dispose();
 }
@@ -78,7 +79,9 @@ internal sealed partial class LocalWindow {
                 bool Allowed()=>ReadPermission(()=>keyboard!=null&&cfg?.Id==keyboard.Station&&RemoteJob(job)&&!localBusy&&!testing&&
                     !desktopJobPending&&!InteractionOpen&&!automationOpen&&!transferPending,control.Token)&&
                     Automation.Program.DesktopReady();
-                return await Task.Run(()=>Maintenance.Run(job,Allowed,()=>control.Requested,ct:control.Token,keyboard:keyboard));
+                var result=await Task.Run(()=>Maintenance.Run(job,Allowed,()=>control.Requested,ct:control.Token,keyboard:keyboard));
+                if(result.State=="completed"){keyboardAttempts=0;nextKeyboardRestore=default;}
+                return result;
             }
             if(BrowserAutomation.Command(job.Kind)){
                 if(job.Origin!="admin-api"||job.Color!=null||AgentElevated())return new("declined","Для проверки требуется обычный агент Windows и команда администратора.");
@@ -111,6 +114,8 @@ internal sealed partial class LocalWindow {
                 ()=>LightingPermission(()=>RemoteJob(job)&&job.Origin is ("admin-api" or "telegram")&&
                     !localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen),control.Token));
             if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||OpenRgbMachine.ColorJob(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse")){
+                refreshRgb=true;
+                if(applied.Summary.StartsWith("OpenRGB ·",StringComparison.Ordinal))journal.Add("rgb-openrgb-fallback",job.Id);
                 try{SavedLights().Remember(job,applied.Summary);}
                 catch(Exception e){WriteLog("RGB · "+e.Message);journal.Add("rgb-storage-failed",job.Id);}
             }

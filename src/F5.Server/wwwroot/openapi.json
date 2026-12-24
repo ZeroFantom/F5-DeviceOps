@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.41",
-    "description": "REST API 1.1.41: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.42",
+    "description": "REST API 1.1.42: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/v1/admin/game-trust/{id}": {
@@ -774,8 +774,9 @@
                   {
                     "if": {"properties": {"kind": {"enum": ["rgb-keyboard", "rgb-keyboard-persist", "rgb-keyboard-restore"]}}},
                     "then": {
-                      "description": "Временный или сохранённый в F5 цвет проводной Redragon Ucal Pro или Pro Max и возврат управления клавиатуре. Только администратор и один актуальный агент Windows.",
-                      "properties": {"agentIds": {"maxItems": 1}},
+                      "description": "Временный или сохранённый в F5 цвет проводной Redragon Ucal Pro или Pro Max и возврат управления клавиатуре. Только администратор и актуальные агенты Windows. Сохранить можно на группе, временный цвет и возврат управления действуют на одном ПК.",
+                      "properties": {"agentIds": {"maxItems": 100, "uniqueItems": true}},
+                      "allOf": [{"if": {"properties": {"kind": {"enum": ["rgb-keyboard", "rgb-keyboard-restore"]}}}, "then": {"properties": {"agentIds": {"maxItems": 1}}}}],
                       "if": {"properties": {"kind": {"enum": ["rgb-keyboard", "rgb-keyboard-persist"]}}},
                       "then": {"required": ["color"], "properties": {"color": {"type": "string", "pattern": "^#[A-Fa-f0-9]{6}$"}}},
                       "else": {"properties": {"color": {"type": "null"}}}
@@ -900,7 +901,7 @@
                   },
                   "kind": {
                     "type": "string",
-                    "description": "На Windows с текущим агентом chrome-check проверяет Selenium локально. Команды chrome-check-steam, chrome-check-discord и chrome-check-youtube открывают только соответствующие публичные страницы. Аргументы запрещены. Для управления подсветкой корпуса через OpenRGB в Windows используйте rgb-openrgb-pc или rgb-openrgb-board при наличии отчёта pcLighting. Для rgb-openrgb-dram и rgb-openrgb-both нужны текущий Agent, пакет ready и доступные зоны Direct. При разных правах MSI Center и агента команда цвета может переключиться на OpenRGB с тем же выбором зон. Для MSI Center через FlaUI используйте rgb-msi-board, rgb-msi-dram или rgb-msi-both с color в формате #RRGGBB. Для fix-faceit-ac нужен один ПК с текущей службой Windows и confirmInstallation=true. Для rgb-setup-ghub и rgb-setup-msi нужен один ПК с агентом Windows и флагом setupAvailable. Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
+                    "description": "На Windows с текущим агентом chrome-check проверяет Selenium локально. Команды chrome-check-steam, chrome-check-discord и chrome-check-youtube открывают только соответствующие публичные страницы. Аргументы запрещены. Команды rgb-msi-board (плата) и rgb-msi-dram (память) используют MSI Center, при ошибке автоматически пробуют OpenRGB. Для мыши используется rgb-mouse, для клавиатуры rgb-keyboard-persist. Цвет передавайте в color в формате #RRGGBB. Для fix-faceit-ac нужен один ПК с текущей службой Windows и confirmInstallation=true. Для rgb-setup-ghub и rgb-setup-msi нужен один ПК с агентом Windows и флагом setupAvailable. Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
                   },
                   "color": {
                     "type": [
@@ -26711,7 +26712,7 @@
     },
     "/api/v1/admin/agents/{id}/rgb-targets": {
       "delete": {
-        "summary": "Прекратить восстановление цвета ПК и мыши",
+        "summary": "Сбросить серверные цвета платы, памяти, мыши и клавиатуры",
         "security": [
           {
             "bearerAuth": []
@@ -31675,12 +31676,22 @@
           "pcColor": {
             "type": "string",
             "pattern": "^#[0-9a-fA-F]{6}$",
-            "description": "Цвет подсветки ПК в формате #RRGGBB."
+            "description": "Цвет платы в Windows или ПК в Linux в формате #RRGGBB."
           },
           "mouseColor": {
             "type": "string",
             "pattern": "^#[0-9a-fA-F]{6}$",
             "description": "Цвет подсветки мыши в формате #RRGGBB."
+          },
+          "dramColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Цвет подсветки памяти в формате #RRGGBB."
+          },
+          "keyboardColor": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Цвет подсветки клавиатуры в формате #RRGGBB."
           }
         },
         "required": [
@@ -31690,7 +31701,7 @@
         "if": {"anyOf": [{"required": ["installUcal"]}, {"required": ["confirmInstallation"]}]},
         "then": {
           "required": ["installUcal", "confirmInstallation"],
-          "not": {"anyOf": [{"required": ["browsers"]}, {"required": ["pcColor"]}, {"required": ["mouseColor"]}]}
+          "not": {"anyOf": [{"required": ["browsers"]}, {"required": ["pcColor"]}, {"required": ["mouseColor"]}, {"required": ["dramColor"]}, {"required": ["keyboardColor"]}]}
         },
         "anyOf": [
           {"required": ["installUcal", "confirmInstallation"]},
@@ -31708,7 +31719,9 @@
             "required": [
               "mouseColor"
             ]
-          }
+          },
+          {"required": ["dramColor"]},
+          {"required": ["keyboardColor"]}
         ],
         "additionalProperties": false
       },
@@ -32928,6 +32941,17 @@
                       }
                     ]
                   },
+                  "keyboard": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "mouse": {
                     "anyOf": [
                       {
@@ -33689,6 +33713,17 @@
                     ]
                   },
                   "dram": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "keyboard": {
                     "anyOf": [
                       {
                         "type": "string",

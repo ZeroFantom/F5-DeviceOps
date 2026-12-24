@@ -109,7 +109,7 @@ with sync_playwright() as p:
     page.get_by_text('В очереди',exact=True).wait_for()
     assert page.evaluate('window.calls.at(-1)')=='run:test:p:rgb-setup-ghub:'
     for scope in ('p','g','a'):
-        for action in ('pair','rgb-msi-board','rgb-mouse','rgb-openrgb-pc'):
+        for action in ('rgb-msi-board','rgb-msi-dram','rgb-mouse','rgb-keyboard-persist'):
             page.locator('#rows .row').first.click()
             page.locator('#rows .row').first.click()
             page.get_by_label('Действие').select_option(action)

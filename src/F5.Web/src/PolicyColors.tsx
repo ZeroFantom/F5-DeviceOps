@@ -2,14 +2,31 @@ import {useId} from 'react';
 import {Check,Link2,Unlink,Palette} from 'lucide-react';
 import {FeatureSwitch} from './WorkspaceUi';
 
-type Unit='pc'|'mouse';
+export const zones=[
+ {unit:'pc',label:'Плата',name:'платы',kind:'rgb-msi-board',field:'pcColor'},
+ {unit:'dram',label:'Память',name:'памяти',kind:'rgb-msi-dram',field:'dramColor'},
+ {unit:'mouse',label:'Мышь',name:'мыши',kind:'rgb-mouse',field:'mouseColor'},
+ {unit:'keyboard',label:'Клавиатура',name:'клавиатуры',kind:'rgb-keyboard-persist',field:'keyboardColor'}
+] as const;
+type Unit=typeof zones[number]['unit'];
+export const controllerNotice='При конфликте агент Windows может закрыть сторонние приложения подсветки, включая FURY CTRL и SignalRGB, и отключить их автозапуск.';
+export function supportsBoardAndDram(snapshot?:{agentVersion?:string;rgb?:{setupAvailable?:boolean}|null}|null){
+ const version=/^1\.1\.([1-9]\d+)$/.exec(snapshot?.agentVersion||'');
+ const current=document.documentElement.dataset.release;
+ return !!snapshot?.rgb?.setupAvailable&&!!version&&Number(version[1])>=26&&!!current&&Number(version[1])<=Number(current.split('.')[2]);
+}
+
 type Color={enabled:boolean;value:string};
 export type Lights=Record<Unit,Color>&{linked:boolean};
-export const initialLights:Lights={pc:{enabled:false,value:'#B695FF'},mouse:{enabled:false,value:'#4EE2C2'},linked:false};
+export const initialLights:Lights={
+ pc:{enabled:false,value:'#B695FF'},dram:{enabled:false,value:'#56BBFF'},
+ mouse:{enabled:false,value:'#4EE2C2'},keyboard:{enabled:false,value:'#F787CA'},linked:false
+};
+function together(color:Color):Lights{return {pc:color,dram:color,mouse:color,keyboard:color,linked:true};}
 export const validColor=(value:string)=>/^#[0-9a-f]{6}$/i.test(value);
 const swatches=['#FF666E','#FFA553','#FFDC65','#8BE466','#4EE2C2','#56BBFF','#777FFF','#B695FF','#F787CA','#FFFFFF','#000000'];
 
-// Each device has its own gradients so the two previews also work with different colours.
+// Each device has its own gradients so the previews also work with different colours.
 export function Device({unit,color}:{unit:Unit;color:string}){
  const key=useId().replace(/[^a-z0-9]/gi,'');
  const paint=(name:string)=>'url(#'+key+name+')';
@@ -42,7 +59,28 @@ export function Device({unit,color}:{unit:Unit;color:string}){
    <path d="M21 84 67 98" stroke={color} strokeWidth="1.7"/>
    <g transform="matrix(.94 -.32 0 1 90 48)"><use href={'#'+key+'fan'}/><use href={'#'+key+'fan'} y="22"/><use href={'#'+key+'fan'} y="44"/></g>
    <path d="M38 21 51 18 83 24 70 28Z" fill="#272f43"/><circle cx="92" cy="26" r="1.6" fill={color}/>
-  </>:<g transform="rotate(24 62 61)">
+  </>:unit==='dram'?<g transform="rotate(-14 62 60)">
+   {[0,1].map(i=><g key={i} transform={'translate('+(11+i*5)+' '+(23+i*39)+')'}>
+    <rect x="4" y="12" width="91" height="22" rx="1" fill="#222735" stroke="#52596b"/>
+    <path d="M7 33H47M51 33H92" stroke="#daa768" strokeWidth="3" strokeDasharray="1.5 .6"/>
+    <path d="M2 5 10 1H89L97 5V27H72L67 30H31L26 27H2Z" fill={paint('side')} stroke="#727c90"/>
+    <path d="M4 6 11 3H88L95 6 88 8H12Z" fill={color}/>
+    <path d="M6 10H93L83 21H16Z" fill={paint('glow')}/>
+    <path d="M8 16 15 23H32L37 27H62L67 23H84L91 16" stroke="#858ea6" strokeWidth="1.5" fill="none"/>
+    <path d="M40 17H59" stroke={color} strokeWidth="2"/>
+   </g>)}
+  </g>:unit==='keyboard'?<g transform="matrix(.95 -.18 .11 .94 -4 13)">
+   <rect x="5" y="31" width="114" height="62" rx="7" fill="#0c0f1b" stroke="#555f74"/>
+   <rect x="5" y="28" width="114" height="61" rx="6" fill={paint('side')} stroke="#717990"/>
+   <rect x="8" y="31" width="108" height="55" rx="4" fill={paint('glow')}/>
+   {[0,1,2,3,4].map(y=><g key={y} transform={'translate(11 '+(34+y*10.4)+')'}>
+    {Array.from({length:11},(_,x)=>y===4&&x>2&&x<8?null:<g key={x} transform={'translate('+x*9.4+' 0)'}>
+     <rect width={y===4&&x===2?55:8} height="8" rx="1.4" fill={paint('side')} stroke={color} strokeWidth=".66"/>
+     <path d="M3 3H5" stroke={color}/>
+    </g>)}
+   </g>)}
+   <path d="M14 91H110" stroke={color} strokeWidth="1.6"/>
+  </g>:<g transform="rotate(24 62 61)">
    <ellipse cx="64" cy="66" rx="44" ry="59" fill={paint('glow')}/>
    <path d="M33 59C31 33 37 15 62 15S93 36 92 59C93 78 100 104 66 109Q25 109 33 59Z" fill="#0b1019" stroke="#646D80"/>
    <path d="M35 55C31 28 41 13 62 13C86 13 93 36 90 55Q64 68 35 55" fill={paint('cap')} stroke="#71798D"/>
@@ -60,11 +98,11 @@ export function Device({unit,color}:{unit:Unit;color:string}){
 
 export function PolicyColors({lights,change}:{lights:Lights;change:(next:Lights)=>void}){
  function update(unit:Unit,next:Color){
-  change(lights.linked?{pc:next,mouse:next,linked:true}:{...lights,[unit]:next});
+  change(lights.linked?together(next):{...lights,[unit]:next});
  }
  function link(){
-  const source=lights.pc.enabled?lights.pc:lights.mouse.enabled?lights.mouse:lights.pc;
-  change(lights.linked?{...lights,linked:false}:{pc:{...source,enabled:true},mouse:{...source,enabled:true},linked:true});
+  const source=zones.map(({unit})=>lights[unit]).find(c=>c.enabled)??lights.pc;
+  change(lights.linked?{...lights,linked:false}:together({...source,enabled:true}));
  }
  return <section className="policy-block">
   <div className="policy-title"><h3><Palette size={18}/>Подсветка</h3>
@@ -72,9 +110,9 @@ export function PolicyColors({lights,change}:{lights:Lights;change:(next:Lights)
     {lights.linked?<Link2 size={15}/>:<Unlink size={15}/>}Один цвет
    </button>
   </div>
-  <small>Выберите плату, мышь или обе. Для платы откроется MSI Center. Память останется без изменений.</small>
-  <div className="policy-lights">{(['pc','mouse'] as const).map(unit=>{
-   const label=unit==='pc'?'Плата':'Мышь',name=unit==='pc'?'платы':'мыши',item=lights[unit];
+  <small>Назначьте цвет каждой зоне или свяжите все четыре. Для платы и памяти агент сам подберёт контроллер.</small>
+  <div className="policy-lights">{zones.map(({unit,label,name})=>{
+   const item=lights[unit];
    const valid=validColor(item.value),color=valid?item.value:initialLights[unit].value;
    function input(value:string){update(unit,{enabled:true,value:(value.startsWith('#')?'':'#')+value.toUpperCase()});}
    return <div key={unit} className="policy-light" data-on={item.enabled}>

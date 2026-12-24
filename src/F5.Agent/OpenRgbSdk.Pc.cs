@@ -18,9 +18,10 @@ internal static partial class OpenRgbSdk {
             _=>false
         };
     }
-    // Retain unsupported DIMMs in the explicit selection so that one working
-    // stick cannot produce a success for the entire memory kit.
+    // Retain all members of explicit zones, including unsupported ones.
+    // A partial write cannot count as success for the entire selection.
     static Device[] Group(Device[] devices,string zone)=>devices.Where(d=>zone switch{
+        "board"=>d.Public.Type==0,
         "dram"=>d.Public.Type==1,
         "both"=>d.Public.Type is 0 or 1,
         _=>PcTarget(d,zone)
@@ -91,7 +92,7 @@ internal static partial class OpenRgbSdk {
         bool Ready()=>allowed()&&OpenRgbProfile.Owned()&&PcLighting.Exclusive();
         // OpenRGB's listener can accept connections before the SMBus scan completes.
         Device[] selected=[];
-        bool strict=zone is "dram" or "both",stableGroup=false;
+        bool strict=zone is "board" or "dram" or "both",stableGroup=false;
         for(int i=0,stable=0;i<24;i++){
             if(!Ready())throw new InvalidOperationException("OpenRGB · проверьте сервер и другие контроллеры.");
             Device[] current;
@@ -104,7 +105,8 @@ internal static partial class OpenRgbSdk {
             if(stable>=2&&(zone!="all"||i>=5||current.Any(d=>d.Public.Type==1))){stableGroup=true;break;}
             await Task.Delay(500,ct);
         }
-        if(strict&&!stableGroup)throw new InvalidOperationException(zone=="both"?
+        if(strict&&!stableGroup)throw new InvalidOperationException(zone=="board"?
+            "OpenRGB · не найдена плата с поддержкой Direct. Цвет не отправлен.":zone=="both"?
             "OpenRGB · нужны плата и все модули DRAM с поддержкой Direct. Цвет не отправлен. Проверьте доступ к SMBus.":
             "OpenRGB · не подтверждены модули DRAM с поддержкой Direct. Цвет не отправлен. Проверьте PawnIO и доступ к SMBus.");
         if(selected.Length==0)throw new InvalidOperationException(zone=="dram"?
@@ -117,12 +119,19 @@ internal static partial class OpenRgbSdk {
         await tcp.ConnectAsync(IPAddress.Loopback,6742,ct);
         using var s=tcp.GetStream();await Init(s,ct);
         bool WriteAllowed()=>Ready()&&tcp.Available==0;
+        Task Write(Device active,Action? writing=null)=>WriteAndVerify(s,active,rgb,color,WriteAllowed,ct,()=>{
+            PcLighting.RequireMsiStopped();
+            ct.ThrowIfCancellationRequested();
+            if(!WriteAllowed())throw new InvalidOperationException("OpenRGB · изменились разрешения или контроллеры.");
+            writing?.Invoke();
+        });
+        PcLighting.RequireMsiStopped();
         if(strict){
             await WriteGroup(zone,selected,rgb,device=>SelectDirect(s,device,WriteAllowed,ct),
-                ()=>Enumerate(s,ct),(device,writing)=>WriteAndVerify(s,device,rgb,color,WriteAllowed,ct,writing),WriteAllowed,ct);
+                ()=>Enumerate(s,ct),Write,WriteAllowed,ct);
         }else foreach(var device in selected){
             var active=await SelectDirect(s,device,WriteAllowed,ct);
-            await WriteAndVerify(s,active,rgb,color,WriteAllowed,ct);
+            await Write(active);
         }
         var area=zone=="both"?"MB и DRAM":selected.All(d=>d.Public.Type==1)?"DRAM":selected.Any(d=>d.Public.Type==1)?"ПК и DRAM":"ПК";
         return $"OpenRGB · {area} · {color}. SDK подтвердил цвет. Устройств — {selected.Length}, из них память — {selected.Count(d=>d.Public.Type==1)}.";

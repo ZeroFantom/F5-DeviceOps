@@ -6,7 +6,7 @@ namespace F5.AgentInternal;
 // The profile remembers an instruction for F5, never HID reports or firmware state.
 internal sealed class KeyboardProfile {
     const string Pro="Redragon Ucal Pro · K673RGB-PRO",Max=Pro+"-MAX";
-    sealed record Rule(string Station,string Model,string Color);
+    sealed record Rule(string Station,string Model,string Color,bool Managed=false);
     readonly string path;
     internal string Station {get;}
     readonly Func<string,string?,Func<bool>,CancellationToken,Task<string>> start;
@@ -15,7 +15,11 @@ internal sealed class KeyboardProfile {
     volatile bool checkedProfile,persistent;
     internal bool NeedsResume=>!checkedProfile||persistent&&UcalLighting.LastError!=null;
 
-    internal KeyboardProfile(string folder,string station):this(folder,station,UcalLighting.ApplyVerified,UcalLighting.Restore){}
+    internal KeyboardProfile(string folder,string station):this(folder,station,Start,UcalLighting.Restore){}
+    static async Task<string> Start(string color,string? model,Func<bool> allowed,CancellationToken ct){
+        await PcLighting.PreparePeripheral(allowed,ct);
+        return await UcalLighting.ApplyVerified(color,model,allowed,ct);
+    }
     KeyboardProfile(string folder,string station,Func<string,string?,Func<bool>,CancellationToken,Task<string>> apply,
         Func<CancellationToken,Task<string>> restore){
         if(!Guid.TryParseExact(station,"N",out _))throw new InvalidDataException();
@@ -54,9 +58,11 @@ internal sealed class KeyboardProfile {
     }
 
     internal Task<string> Change(string? color,bool remember,Func<bool> allowed,CancellationToken ct)=>
-        Run(color,remember,false,allowed,ct);
-    internal Task<string> Resume(Func<bool> allowed,CancellationToken ct)=>Run(null,true,true,allowed,ct);
-    async Task<string> Run(string? color,bool remember,bool resume,Func<bool> allowed,CancellationToken ct){
+        Run(color,remember,false,allowed,ct,false);
+    internal Task<string> ChangeFromServer(string? color,bool remember,Func<bool> allowed,CancellationToken ct)=>
+        Run(color,remember,false,allowed,ct,true);
+    internal Task<string> Resume(Func<bool> allowed,CancellationToken ct,string? desired=null)=>Run(desired,true,true,allowed,ct,true);
+    async Task<string> Run(string? color,bool remember,bool resume,Func<bool> allowed,CancellationToken ct,bool managed){
         void Check(){
             ct.ThrowIfCancellationRequested();
             if(!allowed())throw new InvalidOperationException("Сеанс Windows недоступен или станция занята.");
@@ -70,8 +76,10 @@ internal sealed class KeyboardProfile {
                 // A failed reconnect must still be eligible for a later retry.
                 checkedProfile=false;
                 saved=Read();
-                if(saved==null){checkedProfile=true;persistent=false;return "";}
-                color=saved.Color;
+                // A server rule must still be authorized on the next boot. A
+                // local PIN rule (including pre-1.1.42 files) is independent.
+                if(saved is {Managed:false})color=saved.Color;
+                if(color==null){checkedProfile=true;persistent=false;return "";}
             }
             Check();
             if(color==null){
@@ -89,7 +97,8 @@ internal sealed class KeyboardProfile {
                 Check();
                 if(model is not (Pro or Max)||saved!=null&&model!=saved.Model)
                     throw new InvalidOperationException("Модель клавиатуры не подтверждена.");
-                if(!resume)Save(remember?new(Station,model,color):null);
+                if(remember&&(!resume||saved==null||saved.Managed&&saved.Color!=color))
+                    Save(new(Station,model,color,managed));
                 checkedProfile=true;persistent=remember;
             }catch{
                 // A failed commit must not leave an unacknowledged stream running.
@@ -97,7 +106,7 @@ internal sealed class KeyboardProfile {
                 throw;
             }
             return remember?$"{model} · {color}. F5 возобновит цвет при следующем входе с этой моделью. Прошивка не менялась.":
-                $"{model} · {color} до выхода из агента. Автовосстановление цвета F5 отключено.";
+                $"{model} · {color} до выхода из агента. Сохранённый цвет не изменён.";
         }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException){
             throw new InvalidOperationException("Не удалось прочитать или изменить сохранённый цвет клавиатуры в профиле F5.");
         }finally{gate.Release();}
@@ -134,8 +143,7 @@ internal sealed class KeyboardProfile {
             await restarted.Resume(()=>true,default);
             if(writes!=2)throw new Exception("Keyboard restore must run once per process");
             await restarted.Change("#112233",false,()=>true,default);
-            await New(id).Resume(()=>true,default);
-            if(writes!=3||File.Exists(profile.path))throw new Exception("Temporary keyboard color retained a persistent rule");
+            if(writes!=3||restarted.Read()!=new Rule(id,Pro,color))throw new Exception("Temporary keyboard color changed a persistent rule");
             await restarted.Change(color,true,()=>true,default);
             await restarted.Change(null,false,()=>true,default);
             await New(id).Resume(()=>true,default);
@@ -146,10 +154,18 @@ internal sealed class KeyboardProfile {
                 throw new Exception("Revoked keyboard rule was saved");
             }catch(InvalidOperationException){}
             if(stops!=2||writes!=5||File.Exists(profile.path))throw new Exception("Revoked keyboard stream survived");
+            var fresh=New(id);
+            await fresh.Resume(()=>true,default,color);
+            if(writes!=6||fresh.Read()!=new Rule(id,Pro,color,true))throw new Exception("Missing station keyboard target");
+            await New(id).Resume(()=>true,default);
+            if(writes!=6)throw new Exception("Revoked keyboard color replayed");
+            await New(id).ChangeFromServer("#112233",true,()=>true,default);
+            await New(id).Resume(()=>true,default,color);
+            if(writes!=8||fresh.Read()!=new Rule(id,Pro,color,true))throw new Exception("Stale keyboard target");
             File.WriteAllText(profile.path,"{}");
             try{await New(id).Resume(()=>true,default);throw new Exception("Invalid keyboard rule");}
             catch(InvalidOperationException){}
-            if(writes!=5)throw new Exception("Broken keyboard rule reached device");
+            if(writes!=8)throw new Exception("Broken keyboard rule reached device");
             Console.WriteLine("PASS: keyboard profile restart, matching station and model, temporary override and reset");
         }finally{directory.Delete(true);}
     }

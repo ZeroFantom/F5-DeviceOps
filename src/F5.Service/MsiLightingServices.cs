@@ -11,15 +11,25 @@ internal static class MsiLightingServices {
     static string StateFile=>OpenRgbMachine.PausedFile;
     const string Mystic="Mystic_Light_Service",Central="MSI.CentralServer";
     const string Fury="FURYControllerService",FuryService="FURYController_Service";
-    static readonly string[] Names=[Mystic,Central,Fury];
+    const string CenterService="MSI_Center_Service";
     static string BrokerFile=>Path.Combine(OpenRgbMachine.Root,"msi-center-broker.json");
     static bool Same(string? value,string expected)=>string.Equals(value,expected,StringComparison.OrdinalIgnoreCase);
+    static bool CenterPath(string path,string pf,string x86){
+        if(!path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)||path.Split(Path.DirectorySeparatorChar).Any(x=>x is ".." or "."))return false;
+        if(new[]{pf,x86}.Any(root=>root.Length>0&&path.StartsWith(Path.Combine(root,"MSI","MSI Center")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)))return true;
+        var store=Path.Combine(pf,"WindowsApps")+Path.DirectorySeparatorChar;
+        if(pf.Length==0||!path.StartsWith(store,StringComparison.OrdinalIgnoreCase))return false;
+        var package=path[store.Length..].Split(Path.DirectorySeparatorChar)[0];
+        return package.StartsWith("9426MICRO-STARINTERNATION.MSICenter_",StringComparison.OrdinalIgnoreCase)&&
+            package.EndsWith("__kzh8wxbdkxb8p",StringComparison.OrdinalIgnoreCase);
+    }
+    static bool CenterPath(string path)=>CenterPath(path,Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
     static bool Known(string path,string name,string pf,string x86){
         if(!Same(Path.GetFileName(path),name+".exe"))return false;
         if(Same(name,Fury))return x86.Length>0&&Same(path,Path.Combine(x86,"Kingston Fury","FuryCTRL_SDK",Fury+".exe"));
-        return new[]{pf,x86}.Any(root=>root.Length>0&&(Same(name,Central)
-            ?Same(path,Path.Combine(root,"MSI","MSI Center",Central+".exe"))
-            :Same(name,Mystic)&&path.StartsWith(Path.Combine(root,"MSI")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)));
+        return CenterPath(path,pf,x86)||Same(name,Mystic)&&new[]{pf,x86}.Any(root=>root.Length>0&&
+            path.StartsWith(Path.Combine(root,"MSI")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase));
     }
     static bool Trusted(string? path,string name){
         if(path==null||!Known(path,name,Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
@@ -27,15 +37,13 @@ internal static class MsiLightingServices {
         LauncherWorkflow.RequireOrdinaryFile(path);
         return true;
     }
-    // Only a previously validated MSI Center binary without an SCM owner can
-    // be a broker. A shared PID, an unregistered light service or any other
-    // SCM name (in particular MSI_Center_Service) must stop the handoff.
+    // Never touch a shared service host. A Center helper must be in the
+    // verified install tree, and the SCM image must also match before a stop.
     static string? Owner(string process,string[] owners){
-        if(owners.Length==0&&Same(process,Central))return null;
-        if(!Names.Contains(process,StringComparer.OrdinalIgnoreCase)||owners.Length!=1||
-           !Same(owners[0],Same(process,Fury)?FuryService:process))
-            throw new InvalidOperationException("Unexpected lighting service owner.");
-        return owners[0];
+        if(owners.Length==0&&!Same(process,Mystic)&&!Same(process,Fury))return null;
+        if(owners.Length==1&&(Same(owners[0],Same(process,Fury)?FuryService:process)||
+            Same(process,Central)&&Same(owners[0],CenterService)))return owners[0];
+        throw new InvalidOperationException("Unexpected lighting service owner.");
     }
     static bool MatchesImage(string path,string? command){
         if(string.IsNullOrWhiteSpace(command))return false;
@@ -75,8 +83,26 @@ internal static class MsiLightingServices {
         }
         if(errors.Count!=0)throw new AggregateException("Lighting service recovery incomplete.",errors);
     }
+    static bool DisableAuto(string service,string? mode)=>Same(service,FuryService)&&Same(mode,"Auto");
+    // Only the verified, dedicated Kingston lighting service can reserve DRAM
+    // across both controllers. Leave it manually startable in Windows Services.
+    static void ReleaseMemory(string name,string path){
+        if(!Same(name,FuryService))throw new InvalidOperationException("Unexpected RAM service.");
+        ValidateService(name,path);
+        using var entry=new ManagementObject("Win32_Service.Name='"+FuryService+"'");
+        entry.Get();
+        if(!MatchesImage(path,entry["PathName"] as string))throw new InvalidOperationException("Kingston service changed.");
+        if(!DisableAuto(name,entry["StartMode"] as string))return;
+        if(Convert.ToUInt32(entry.InvokeMethod("ChangeStartMode",new object[]{"Manual"}))!=0)
+            throw new InvalidOperationException("Не удалось отключить автозапуск службы FURY CTRL.");
+        entry.Get();
+        if(!Same(entry["StartMode"] as string,"Manual"))throw new InvalidOperationException("FURY CTRL startup unchanged.");
+    }
     static void Restore(Dictionary<string,string> stopped){
         RestoreEach(stopped,(name,path)=>{
+            // Older versions journaled FURY along with MSI. Re-enabling it
+            // during an MSI retry would immediately reclaim the memory.
+            if(Same(name,FuryService)){ReleaseMemory(name,path);return;}
             ValidateService(name,path);
             using var svc=new ServiceController(name);
             if(!Same(svc.ServiceName,name))throw new InvalidOperationException("Service changed.");
@@ -88,51 +114,90 @@ internal static class MsiLightingServices {
         File.Delete(BrokerFile);
         File.Delete(StateFile);
     }
-    static void Pause(Dictionary<string,string> stopped,CancellationToken ct){
-        using var search=new ManagementObjectSearcher("SELECT Name, ProcessId FROM Win32_Service WHERE ProcessId > 0");
+    static List<(int Pid,string Path,int Session)> Candidates(bool memoryOnly){
+        // WMI can see the SYSTEM brokers that an unelevated desktop cannot.
+        var filter=memoryOnly?"Name='FURYControllerService.exe'":
+            "Name='FURYControllerService.exe' OR Name='Mystic_Light_Service.exe' OR Name='MSI.CentralServer.exe' OR Name='MSI_Center_Service.exe' OR ExecutablePath LIKE '%MSI Center%' OR ExecutablePath LIKE '%MICRO-STARINTERNATION.MSICenter%'";
+        using var search=new ManagementObjectSearcher("SELECT ProcessId,ExecutablePath,SessionId,Name FROM Win32_Process WHERE "+filter);
+        using var matches=search.Get();
+        List<(int,string,int)> found=[];
+        foreach(ManagementObject row in matches){
+            using(row){
+                var path=row["ExecutablePath"] as string??throw new InvalidOperationException("Cannot verify controller path.");
+                var key=Path.GetFileNameWithoutExtension((string)row["Name"]);
+                if(!CenterPath(path)&&!Same(key,Central)&&!Same(key,Mystic)&&!Same(key,CenterService)&&!Same(key,Fury))continue;
+                if(!Trusted(path,key)||CenterPath(path)&&OpenRgbMachine.IsMsiMaintenance(path))throw new InvalidOperationException("Unexpected or busy controller image.");
+                found.Add((Convert.ToInt32(row["ProcessId"]),path,Convert.ToInt32(row["SessionId"])));
+            }
+        }
+        return found;
+    }
+    static string? OwnerForPid(int pid,string key){
+        using var search=new ManagementObjectSearcher("SELECT Name FROM Win32_Service WHERE ProcessId = "+pid);
         using var services=search.Get();
-        var rows=services.Cast<ManagementObject>().Select(s=>(Name:(string)s["Name"],Pid:Convert.ToInt32(s["ProcessId"]))).ToArray();
-        Dictionary<int,long> brokers=[];
-        foreach(var key in Names){
-            var processes=Process.GetProcessesByName(key);
-            try{
-                foreach(var proc in processes){
-                    ct.ThrowIfCancellationRequested();
-                    if(proc.SessionId!=0)continue;
-                    var path=proc.MainModule?.FileName;
-                    if(!Trusted(path,key))throw new InvalidOperationException("Unexpected lighting process path.");
-                    var name=Owner(key,rows.Where(s=>s.Pid==proc.Id).Select(s=>s.Name).ToArray());
+        return Owner(key,services.Cast<ManagementObject>().Select(s=>(string)s["Name"]).ToArray());
+    }
+    static void Pause(Dictionary<string,string> stopped,CancellationToken ct,bool memoryOnly=false){
+        var candidates=Candidates(memoryOnly);
+        // Stop owned services first so they cannot recreate brokers while closing.
+        foreach(bool helpers in new[]{false,true}){
+            foreach(var (pid,path,session) in candidates){
+                ct.ThrowIfCancellationRequested();
+                if(session!=0)continue; // desktop processes belong to the agent
+                Process proc;
+                try{proc=Process.GetProcessById(pid);}catch(ArgumentException){continue;}
+                using(proc){
+                    _=proc.SafeHandle;
+                    if(proc.HasExited)continue;
+                    var key=Path.GetFileNameWithoutExtension(path);
+                    if(proc.SessionId!=0||!Same(proc.MainModule?.FileName,path)||!Trusted(path,key))
+                        throw new InvalidOperationException("Controller process changed.");
+                    var name=OwnerForPid(pid,key);
+                    if(proc.HasExited||helpers!=(name==null))continue;
                     if(name==null){
-                        // A limited desktop token may not see a SYSTEM image.
-                        // Bind this observation to the PID and creation time, not PID alone.
-                        brokers.Add(proc.Id,proc.StartTime.ToUniversalTime().Ticks/10);
+                        if(!CenterPath(path)||OpenRgbMachine.IsMsiMaintenance(path))
+                            throw new InvalidOperationException("MSI Center is busy.");
+                        ct.ThrowIfCancellationRequested();
+                        proc.Kill(entireProcessTree:false);
+                        if(!proc.WaitForExit(3000))throw new InvalidOperationException("MSI Center helper is still active.");
                         continue;
                     }
-                    ValidateService(name,path!);
+                    ValidateService(name,path);
                     using var svc=new ServiceController(name);
                     if(proc.HasExited)continue;
                     if(!Same(svc.ServiceName,name)||svc.Status!=ServiceControllerStatus.Running||!svc.CanStop)
                         throw new InvalidOperationException("Lighting service busy.");
-                    PauseOne(stopped,name,path!,()=>Save(stopped),()=>{
-                        // Do not stop dependent services or modify start types.
+                    void Stop(){
                         ct.ThrowIfCancellationRequested();
                         svc.Stop(stopDependentServices:false);
                         svc.WaitForStatus(ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(6));
-                    });
+                    }
+                    if(Same(name,FuryService)){
+                        Stop();
+                        ReleaseMemory(name,path);
+                    }else PauseOne(stopped,name,path,()=>Save(stopped),Stop);
                 }
-            }finally{foreach(var p in processes)p.Dispose();}
+            }
         }
-        if(brokers.Count>0){
+        ct.ThrowIfCancellationRequested();
+        if(Candidates(memoryOnly).Count!=0)throw new InvalidOperationException("A controller is still active.");
+        if(!memoryOnly){
+            // Keep a rollback marker even on stations with no registered
+            // MSI service, in case startup fails before SDK ownership is known.
             if(stopped.Count==0)Save(stopped);
-            Write(BrokerFile,brokers);
-        }else File.Delete(BrokerFile);
+            File.Delete(BrokerFile);
+        }
     }
     internal static async Task<bool> Switch(bool open,CancellationToken ct){
         if(!await Gate.WaitAsync(0,ct))return false;
         try{
             if(open&&!OpenRgbMachine.Installed())return false;
             var paused=File.Exists(StateFile)?JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(StateFile))! :new();
-            if(!open){if(paused.Count>0||File.Exists(BrokerFile)||File.Exists(StateFile))Restore(paused);return true;}
+            if(!open){
+                if(paused.Count>0||File.Exists(BrokerFile)||File.Exists(StateFile))Restore(paused);
+                Pause(paused,ct,memoryOnly:true);
+                return true;
+            }
             try{
                 Pause(paused,ct);
                 ct.ThrowIfCancellationRequested();
@@ -147,15 +212,21 @@ internal static class MsiLightingServices {
         var central=Path.Combine(x86,"MSI","MSI Center",Central+".exe");
         var fury=Path.Combine(x86,"Kingston Fury","FuryCTRL_SDK",Fury+".exe");
         var mystic=Path.Combine(pf,"MSI","Mystic Light",Mystic+".exe");
+        if(!DisableAuto(FuryService,"Auto")||DisableAuto(FuryService,"Manual")||DisableAuto(FuryService,"Disabled")||
+           DisableAuto(Mystic,"Auto")||DisableAuto(Central,"Auto")||DisableAuto("Other","Auto"))
+            throw new Exception("Invalid FURY startup scope");
         if(!Known(central,Central,pf,x86)||!Known(mystic,Mystic,pf,x86)||!Known(fury,Fury,pf,x86)||
            Known(central.Replace("MSI Center","other"),Central,pf,x86)||Known(fury.Replace("FuryCTRL_SDK","other"),Fury,pf,x86)||
            Known(fury.Replace(x86,pf),Fury,pf,x86)||Known(fury,Mystic,pf,x86)||
-           Owner(Central,[])!=null||Owner(Mystic,[Mystic])!=Mystic||Owner(Fury,[FuryService])!=FuryService||
+           Owner(Central,[])!=null||Owner(Central,[CenterService])!=CenterService||Owner(CenterService,[CenterService])!=CenterService||
+           !CenterPath(Path.Combine(pf,"WindowsApps","9426MICRO-STARINTERNATION.MSICenter_1.0_x64__kzh8wxbdkxb8p","DCv2.exe"),pf,x86)||
+           CenterPath(Path.Combine(pf,"MSI","MSI Center extra","helper.exe"),pf,x86)||
+           Owner(Mystic,[Mystic])!=Mystic||Owner(Fury,[FuryService])!=FuryService||
            !MatchesImage(fury,"\""+fury+"\"")||!MatchesImage(fury,"\""+fury+"\" --service")||
            MatchesImage(fury,"\""+fury+"\"other")||MatchesImage(fury,fury+".old"))
             throw new Exception("RGB service image or broker policy");
         foreach(var (process,owners) in new (string,string[])[]{
-            (Mystic,[]),(Fury,[]),(Central,["MSI_Center_Service"]),(Fury,["other"]),
+            (Mystic,[]),(Fury,[]),(Central,["Other"]),(Fury,["other"]),
             (Mystic,[FuryService]),(Central,[Central,Central]),(Fury,[FuryService,Mystic])}){
             try{Owner(process,owners);}
             catch(InvalidOperationException){continue;}
@@ -181,6 +252,6 @@ internal static class MsiLightingServices {
         RestoreEach(stopped,(name,path)=>sequence.Add("resume-"+name),Persist);
         if(stopped.Count!=0||!sequence.TakeLast(2).SequenceEqual(["resume-"+FuryService,"save0"]))
             throw new Exception("Lighting retry failed");
-        Console.WriteLine("PASS: MSI broker exclusion, exact FURY service and per-service recovery");
+        Console.WriteLine("PASS: MSI broker shutdown scope, exact FURY service and per-service recovery");
     }
 }

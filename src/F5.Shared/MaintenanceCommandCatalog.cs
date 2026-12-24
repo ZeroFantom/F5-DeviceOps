@@ -15,7 +15,7 @@ public static class MaintenanceCommandCatalog {
         Agent(OpenRgbMachine.Ram,"rgb"),Agent(OpenRgbMachine.Both,"rgb"),
         Agent(MaintenanceJobs.MsiBoard,"rgb"),Agent(MaintenanceJobs.MsiRam,"rgb"),Agent(MaintenanceJobs.MsiBoth,"rgb"),
         Agent("rgb-setup-ghub",targets:1,minutes:3),Agent("rgb-setup-msi",targets:1,minutes:3),
-        Agent("rgb-keyboard","rgb",1,2),Agent("rgb-keyboard-persist","rgb",1,2),Agent("rgb-keyboard-restore",targets:1,minutes:2),
+        Agent("rgb-keyboard","rgb",1,2),Agent("rgb-keyboard-persist","rgb",minutes:2),Agent("rgb-keyboard-restore",targets:1,minutes:2),
         Agent("rgb-signal-on",targets:1,route:"signal-rgb"),Agent("rgb-signal-off",targets:1,route:"signal-rgb"),
         Agent("rgb-signal-brightness","brightness",targets:1,route:"signal-rgb"),
         Service("restart-pc","restart",minutes:2),Service("restart-firmware","restart",targets:1,minutes:2),

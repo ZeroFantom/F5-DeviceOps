@@ -67,11 +67,21 @@ internal sealed partial class GuestMcp {
             if(Has(s,"fixnet")||Has(s,"фикснет")||Has(s,"фикс нет"))actions.Add(new("fixnet_launch",null,"Запустить Fixnet"));
             if(Has(s,"zapret")||Has(s,"запрет"))actions.Add(new("zapret_start",null,"Включить Zapret"));
             if(Has(s,"подсвет")||Has(s,"rgb")){
-                var hex=Regex.Match(text,@"(?i)#[0-9a-f]{6}(?![0-9a-f])").Value.ToUpperInvariant();
-                var colors=Colors.Where(c=>Has(s,c.Stem)).Select(c=>c.Hex).Distinct().ToArray();
-                if(hex.Length==0&&colors.Length==1)hex=colors[0];
-                if(hex.Length==0||colors.Length>1)return (null,"Пожалуйста, укажите один цвет подсветки, например синий.");
-                actions.Add(new(Has(s,"мыш")?"rgb_mouse":"rgb_pc",hex,(Has(s,"мыш")?"Изменить подсветку мыши: ":"Изменить подсветку ПК: ")+hex));
+                var colors=Colors.Where(c=>Has(s,c.Stem)).Select(c=>c.Hex)
+                    .Concat(Regex.Matches(text,@"(?i)#[0-9a-f]{6}(?![0-9a-f])").Select(m=>m.Value.ToUpperInvariant()))
+                    .Distinct().ToArray();
+                if(colors.Length!=1)return (null,"Пожалуйста, укажите один цвет подсветки, например синий.");
+                var hex=colors[0];
+                bool board=Has(s,"плат")||Has(s,"материн")||Has(s,"motherboard");
+                bool memory=Has(s,"памят")||Has(s,"оператив")||Has(s,"озу")||Has(s,"ram");
+                bool keyboard=Has(s,"клав")||Has(s,"redragon")||Has(s,"reddragon")||Has(s,"keyboard");
+                bool mouse=Has(s,"мыш")||Has(s,"mouse");
+                if(keyboard&&(mouse||board||memory)||mouse&&(board||memory))
+                    return (null,"Выберите одну зону подсветки — плату, память, мышь или клавиатуру.");
+                var (name,zone)=keyboard?("rgb_keyboard","клавиатуры до выхода из профиля"):
+                    mouse?("rgb_mouse","мыши"):board&&!memory?("rgb_board","платы"):
+                    memory&&!board?("rgb_memory","памяти"):("rgb_pc","платы и памяти");
+                actions.Add(new(name,hex,$"Изменить подсветку {zone} на {hex}"));
             }
             if(actions.Count>1)return (null,"Пожалуйста, попросите выполнить только одно действие за раз.");
             return actions.Count==1?(actions[0],null):(null,null);

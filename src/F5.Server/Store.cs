@@ -411,7 +411,7 @@ sealed partial class Store {
     public bool ClearColors(string id){
         lock(gate){
             var a=records.Find(x=>x.Id==id);
-            if(a==null||PolicyPending(a,k=>k is "rgb-pc" or "rgb-mouse")||a.Jobs.Any(j=>j.Kind.StartsWith("rgb-")&&j.State is "queued" or "delivered"))return false;
+            if(a==null||PolicyPending(a,k=>k.StartsWith("rgb-",StringComparison.Ordinal))||a.Jobs.Any(j=>j.Kind.StartsWith("rgb-")&&j.State is "queued" or "delivered"))return false;
             Save(a with{DesiredRgb=null});Changed?.Invoke();return true;
         }
     }
@@ -612,7 +612,7 @@ sealed partial class Store {
         if(req.ConfirmGHubBeforeMouse&&(origin!="admin-api"||req.Kind!="rgb-mouse"||!req.ConfirmInstallation||
             !MaintenanceJobs.Valid(req.Kind,req.Color)))return Status("not-ready");
         var usb=MaintenanceJobs.UsbReconnect(req.Kind)||MaintenanceJobs.KeyboardSupport(req.Kind);
-        if(MaintenanceJobs.KeyboardLight(req.Kind)&&(origin!="admin-api"||!MaintenanceJobs.KeyboardLightRequest(req)))return Status("not-ready");
+        if(MaintenanceJobs.KeyboardLight(req.Kind)&&(!MaintenanceJobs.KeyboardLightOrigin(req.Kind,origin)||!MaintenanceJobs.KeyboardLightRequest(req)))return Status("not-ready");
         if(usb&&(origin!="admin-api"||!(MaintenanceJobs.ConfirmedUsbReconnect(req)||MaintenanceJobs.ConfirmedKeyboardSupport(req))))return Status("not-ready");
         if(MaintenanceJobs.NetworkStop(req.Kind)&&(!req.ConfirmNetwork||origin!="admin-api"))return Status("not-ready");
         if((req.Kind==RgbSdkProvisioning.Command||req.Kind==MaintenanceJobs.Faceit)&&(origin!="admin-api"||!req.ConfirmInstallation||req.AgentIds.Length!=1))return Status("not-ready");
@@ -692,11 +692,11 @@ sealed partial class Store {
         if(MaintenanceJobs.MsiColor(kind)){
             if(origin is not ("admin-api" or "telegram")||LinuxStation(a)||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
                 return new("",kind,DateTimeOffset.UtcNow,"not-ready");
-            if(a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36" or "1.1.37" or "1.1.38" or "1.1.39" or "1.1.40" or "1.1.41")||a.Snapshot.Rgb?.SetupAvailable!=true)
+            if(!BoardZonesAvailable(a))
                 return new("",kind,DateTimeOffset.UtcNow,"old-agent");
         }
         if(MaintenanceJobs.KeyboardLight(kind)){
-            if(origin!="admin-api"||browserChanges!=null||LinuxStation(a)||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
+            if(!MaintenanceJobs.KeyboardLightOrigin(kind,origin)||browserChanges!=null||LinuxStation(a)||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
                 return new("",kind,DateTimeOffset.UtcNow,"not-ready");
             if(a.Snapshot?.AgentVersion!=ReleaseVersion.Current)return new("",kind,DateTimeOffset.UtcNow,"old-agent");
             if(a.LastSeen is not {} last||DateTimeOffset.UtcNow-last>=TimeSpan.FromSeconds(45))return new("",kind,DateTimeOffset.UtcNow,"offline");
@@ -825,7 +825,7 @@ sealed partial class Store {
             Save(a);return null;
         }
         if(!service&&(job??(n>=0?a.Jobs[n]:null)) is {} keyboard&&MaintenanceJobs.KeyboardLight(keyboard.Kind)&&
-            (keyboard.Origin!="admin-api"||!MaintenanceJobs.Valid(keyboard.Kind,keyboard.Color)||LinuxStation(a)||
+            (!MaintenanceJobs.KeyboardLightOrigin(keyboard.Kind,keyboard.Origin)||!MaintenanceJobs.Valid(keyboard.Kind,keyboard.Color)||LinuxStation(a)||
              a.Snapshot?.AgentVersion!=ReleaseVersion.Current||!PolicyRgbReady(a))){
             if(job==null&&n>=0)a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Для управления клавиатурой нужен актуальный агент Windows и разрешение на подсветку.",Updated=DateTimeOffset.UtcNow};
             Save(a);Changed?.Invoke();return null;
@@ -838,8 +838,8 @@ sealed partial class Store {
             Save(a);Changed?.Invoke();return null;
         }
         if(!service&&MaintenanceJobs.MsiColor(job?.Kind??(n>=0?a.Jobs[n].Kind:null))&&
-           (LinuxStation(a)||a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36" or "1.1.37" or "1.1.38" or "1.1.39" or "1.1.40" or "1.1.41")||a.Snapshot.Rgb?.SetupAvailable!=true)){
-            if(job==null&&n>=0)a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Агент не поддерживает управление MSI Center.",Updated=DateTimeOffset.UtcNow};
+           (LinuxStation(a)||!BoardZonesAvailable(a))){
+            if(job==null&&n>=0)a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Обновите агент для управления платой и памятью.",Updated=DateTimeOffset.UtcNow};
             Save(a);Changed?.Invoke();return null;
         }
         // An older Linux agent may reconnect while a colour change is pending.
@@ -944,13 +944,14 @@ sealed partial class Store {
             CancelRequested=r.State=="cancelled",Progress=null,Updated=DateTimeOffset.UtcNow};
         var done=a.Jobs[i];
         if(!LinuxStation(a)&&done is {State:"completed",Origin:"admin-api" or "telegram"}&&
-           (OpenRgbMachine.ColorJob(done.Kind)||MaintenanceJobs.MsiColor(done.Kind)||done.Kind is "rgb-pc" or "rgb-mouse")&&MaintenanceJobs.Valid(done.Kind,done.Color)){
+           (OpenRgbMachine.ColorJob(done.Kind)||MaintenanceJobs.MsiColor(done.Kind)||done.Kind is "rgb-pc" or "rgb-mouse" or "rgb-keyboard-persist" or "rgb-keyboard-restore")&&MaintenanceJobs.Valid(done.Kind,done.Color)){
             var targets=a.DesiredRgb??new RgbTargets();
             if(done.Kind=="rgb-mouse")targets=targets with{Mouse=done.Color};
+            if(done.Kind is "rgb-keyboard-persist" or "rgb-keyboard-restore")targets=targets with{Keyboard=done.Color};
             if(OpenRgbMachine.PcWritten(done.Kind,r.Summary)||done.Kind is "rgb-pc" or MaintenanceJobs.MsiBoard or MaintenanceJobs.MsiBoth)targets=targets with{Pc=done.Color};
             if(OpenRgbMachine.RamWritten(done.Kind,r.Summary)||done.Kind is MaintenanceJobs.MsiRam or MaintenanceJobs.MsiBoth||done.Kind=="rgb-pc"&&r.Summary.StartsWith("MSI Center · MB и DRAM ·",StringComparison.Ordinal))
                 targets=targets with{Dram=done.Color};
-            a=a with{DesiredRgb=targets};
+            a=a with{DesiredRgb=targets==new RgbTargets()?null:targets};
         }
         var mouseQueued=ContinueMouse(a,job,done);
         Save(a);Changed?.Invoke();if(mouseQueued)Queued?.Invoke(id,false);return true; } }

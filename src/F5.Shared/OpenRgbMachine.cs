@@ -21,6 +21,14 @@ public static class OpenRgbMachine {
     public static string Exe=>Path.Combine(Folder,"OpenRGB.exe");
     public static string PausedFile=>Path.Combine(Root,"rgb-stopped-msi.json");
     public static string StatusFile=>Path.Combine(Root,"package-state.txt");
+    // Installers and firmware updaters may run from within MSI Center itself.
+    // Block the handoff instead of interrupting them, even for nested helpers.
+    static readonly string[] MaintenanceMarkers=[
+        "setup","install","unins","msiexec","update","upgrade","patch","hotfix","repair","rollback",
+        "maintenance","bootstrap","deploy","redist","firmware","flash","squirrel","обновлен","установщ"
+    ];
+    public static bool IsMsiMaintenance(string path)=>MaintenanceMarkers.Any(marker=>
+        path.Contains(marker,StringComparison.OrdinalIgnoreCase));
     public static bool Installed(){
         try{
             LauncherWorkflow.RequireOrdinaryFile(Exe);
@@ -39,7 +47,8 @@ public static class OpenRgbMachine {
     }
     public static bool Valid(PcLightingReport? report)=>report==null||
         report.Mode is "msi" or "openrgb"&&report.Package is "ready" or "reboot" or "driver" or "failed" or "preparing";
-    public static bool IsSwitch(LocalAgentRequest r)=>r.Method=="RGB"&&r.Path is "msi" or "openrgb"&&r.Id==""&&r.Token==""&&
-        r.Body==null&&r.GuestToken==null&&r.WorkerAvailable==null&&r.WorkerDeclined==null&&!r.AppsSupported&&r.AppResult==null&&r.AppsStatus==null&&r.GameStatus==null;
+    public static bool IsSwitch(LocalAgentRequest r)=>r.Path is "msi" or "openrgb" or "prepare"&&
+        r==new LocalAgentRequest("","","RGB",r.Path,null);
+
 }
 public record PcLightingReport(string Mode,string Package);

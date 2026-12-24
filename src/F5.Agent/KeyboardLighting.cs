@@ -7,17 +7,17 @@ internal static class KeyboardLighting {
     const string Apply="rgb-keyboard",Persist="rgb-keyboard-persist",Restore="rgb-keyboard-restore";
     internal static bool Command(string kind)=>MaintenanceJobs.KeyboardLight(kind);
 
-    static bool Valid(Job job)=>job is {Kind:Apply or Persist or Restore,State:"delivered",Origin:"admin-api",
+    static bool Valid(Job job)=>job is {Kind:Apply or Persist or Restore,State:"delivered",
         MouseAfterGHub:null,BrowserChanges:null,ConfirmNvidiaBundle:false,ConfirmNvidiaAppTerms:false,RestartConsent:null,RestartReason:null,
         GameMaintenanceWindowId:null,GameDeliveredAt:null,GameUpdatePermitAt:null,GameReview:null}&&
-        Guid.TryParseExact(job.Id,"N",out _)&&MaintenanceJobs.Valid(job.Kind,job.Color);
+        MaintenanceJobs.KeyboardLightOrigin(job.Kind,job.Origin)&&Guid.TryParseExact(job.Id,"N",out _)&&MaintenanceJobs.Valid(job.Kind,job.Color);
 
     internal static Task<JobResult> Run(Job job,string journal,Func<bool>? permitted,Func<bool>? cancelled,CancellationToken ct,KeyboardProfile? profile){
-        if(!Valid(job))return Task.FromResult(new JobResult("declined","Управление клавиатурой доступно только по команде администратора из веб-панели."));
+        if(!Valid(job))return Task.FromResult(new JobResult("declined","Управление клавиатурой доступно только по команде администратора."));
         // Preserve a previously committed outcome even on a cancelled redelivery.
         return DurableJobJournal.Run(journal,job.Id,
             ()=>profile==null?Task.FromResult(new JobResult("declined","Не подтверждена регистрация станции.")):
-                Execute(job,permitted,cancelled,ct,profile.Change),
+                Execute(job,permitted,cancelled,ct,profile.ChangeFromServer),
             ()=>job.CancelRequested||cancelled?.Invoke()==true?AgentJobControl.Cancelled():null);
     }
 
@@ -46,8 +46,8 @@ internal static class KeyboardLighting {
         var job=new Job(Guid.NewGuid().ToString("N"),Apply,DateTimeOffset.UtcNow,"delivered",Color:"#00cDEF",Origin:"admin-api");
         var reset=job with{Kind=Restore,Color=null};
         var persistent=job with{Kind=Persist};
-        if(!Valid(job)||!Valid(reset)||!Valid(persistent))throw new Exception("Keyboard lighting catalog");
-        foreach(var bad in new[]{job with{Origin=null},job with{Origin="guest"},reset with{Origin="telegram"},
+        if(!Valid(job)||!Valid(reset)||!Valid(persistent)||!Valid(persistent with{Origin="telegram"}))throw new Exception("Keyboard lighting catalog");
+        foreach(var bad in new[]{job with{Origin=null},job with{Origin="guest"},reset with{Origin="telegram"},job with{Origin="telegram"},
             job with{State="queued"},job with{Color=null},job with{Color="#00000G"},reset with{Color="#FFFFFF"},
             persistent with{Color=null},persistent with{Origin="guest"},persistent with{ConfirmNvidiaAppTerms=true},
             job with{ConfirmNvidiaBundle=true},job with{BrowserChanges=[]},job with{Kind="rgb-mouse"},job with{Id="bad"}})

@@ -9,7 +9,7 @@ import {writeAdmin} from './api';
 import {linuxLighting,linuxMode,openRgbSetup} from './LinuxStation';
 import type {Group} from './GroupsPanel';
 import {policyTargets,toggleTargets,type PolicyLayout} from './PolicyTargets';
-import {PolicyColors,initialLights,validColor} from './PolicyColors';
+import {PolicyColors,controllerNotice,initialLights,validColor,zones} from './PolicyColors';
 import {PolicyDesktop,emptyDesktop} from './PolicyDesktop';
 import {exactBlock,exactNotice,transferTitle} from './DesktopTransfer';
 import {buildReview,submitReview,browsers,emptyModes,modeText,ongoing,type BrowserDraft,type ActionReport,
@@ -19,7 +19,7 @@ import './PolicyPanel.css';
 const modes=['skip','normal','forced'] as const;
 const stateLabel:Record<string,string>={waiting:'Ожидает',queued:'В очереди',delivered:'Выполняется',completed:'Выполнено',
  failed:'Ошибка',expired:'Истекло',declined:'Отклонено',cancelled:'Отменено'};
-const devices:Record<string,string>={'rgb-pc':'Подсветка платы','rgb-mouse':'Подсветка мыши'};
+const devices:Record<string,string>={'rgb-pc':'Подсветка платы',...Object.fromEntries(zones.map(z=>[z.kind,'Подсветка '+z.name]))};
 const zoneLabel={group:'Группа',map:'Зона карты',tariff:'Тарифная зона'};
 const icons={group:Layers,map:MapPin,tariff:Tag};
 const order=new Intl.Collator('ru',{numeric:true});
@@ -92,9 +92,10 @@ function Summary({review}:{review:Review}){
    <strong>{s.title}</strong><span>{s.hex&&<svg width="14" height="14" aria-hidden><circle fill={s.hex} stroke="#ffffff44" cx="7" cy="7" r="6"/></svg>}{s.detail}</span>
    <b>{s.count} ПК</b>
   </div>)}</div>
+  {review.recipients.some(r=>r.color)&&<small>{controllerNotice}</small>}
   {review.desk.transfer==='exact'&&review.recipients.some(r=>r.layout)&&<p className="desktop-sync-notice">{exactNotice(review.archive)}</p>}
   <div className="policy-review-list">{review.recipients.map(r=><div key={r.id}>
-   <strong>{r.name}</strong><span>{[r.install&&'Redragon 2.0 при обнаружении',r.browser&&'Браузеры',r.color&&'Подсветка',r.layout&&'Сетка',r.wall&&'Обои'].filter(Boolean).join(' · ')||'Пропускаем'}</span>
+   <strong>{r.name}</strong><span>{[r.install&&'Redragon 2.0 при обнаружении',r.browser&&'Браузеры',r.colors.map(z=>z.label).join(', '),r.layout&&'Сетка',r.wall&&'Обои'].filter(Boolean).join(' · ')||'Пропускаем'}</span>
    {r.notes.length>0&&<small>{r.notes.join(' · ')}</small>}
   </div>)}</div>
   {review.recipients.some(r=>r.color||r.browser)&&<small>Браузеры и подсветка дождутся ПК до 24 ч. Личные исключения браузеров сохранятся. Новый режим действует после перезапуска браузера.</small>}
@@ -119,12 +120,13 @@ export function PolicyPanel(props:Props){
  const targets=rows.filter(r=>selected.includes(r.id));
  const saved=layouts.data?.profiles.find(p=>p.sourceId===desk.sourceId);
  const selectedPlan=buildReview(targets,plans.data||[],layouts.data,keyboard?{ucal:true}:{modes:draft,lights,desk});
- const hasPolicy=selectedPlan.updates.length||lights.pc.enabled||lights.mouse.enabled;
+ const hasLights=zones.some(({unit})=>lights[unit].enabled);
+ const hasPolicy=selectedPlan.updates.length||hasLights;
  const needDesk=!!desk.sourceId||!!desk.image;
  const reason=!fresh?'Ожидаем список ПК':targets.length!==selected.length?'Список ПК изменился. Обновите выбор':
   !targets.length?'Выберите получателей':
   keyboard?(!plans.data||plans.error?'Нет свежих данных о назначениях':
-   document.documentElement.dataset.release!=='1.1.41'?'Для установки нужна версия панели 1.1.41':
+   document.documentElement.dataset.release!=='1.1.42'?'Для установки нужна версия панели 1.1.42':
    !selectedPlan.count?'Нет доступных ПК с Windows без активных назначений':
    confirm?.ucal&&confirm.recipients.some(p=>!selectedPlan.recipients.some(r=>r.id===p.id&&r.name===p.name&&r.install===p.install))?'Список ПК изменился. Проверьте назначение заново':null):
   desk.uploading?'Подготавливаем обои…':!hasPolicy&&!needDesk?'Выберите настройки для назначения':
@@ -132,7 +134,7 @@ export function PolicyPanel(props:Props){
   needDesk&&(!layouts.data||layouts.error)?'Нет свежих данных о рабочих столах':
   desk.sourceId&&(!saved||!rows.some(r=>r.id===desk.sourceId)||(!desk.skipGrid&&!saved.grid.icons.length)||(desk.skipGrid&&!desk.profileBackgrounds)||saved.capturedAt!==desk.capturedAt||desk.transfer!=='positions'&&!saved.canCopy)?'Обновите выбор эталона':
   desk.transfer==='exact'&&(!saved||desk.skipGrid||exactBlock(saved))?'Для точной синхронизации нужен полный эталон':
-  [lights.pc,lights.mouse].some(c=>c.enabled&&!validColor(c.value))?'Проверьте значения цветов':null;
+  zones.some(({unit})=>lights[unit].enabled&&!validColor(lights[unit].value))?'Проверьте значения цветов':null;
  const list=[...(plans.data||[])].sort((a,b)=>Number(active(b))-Number(active(a))||Date.parse(b.created)-Date.parse(a.created));
  const tasks=[...(layouts.data?.tasks||[])].reverse().sort((a,b)=>Number(ongoing(b.state))-Number(ongoing(a.state)));
  const pending=list.filter(active).length+tasks.filter(t=>ongoing(t.state)).length;
@@ -173,7 +175,7 @@ export function PolicyPanel(props:Props){
     <div className="policy-pages" role="group" aria-label="Параметры назначения">
      {[
       {title:'Браузеры',changed:Object.values(draft).some(m=>m!=='skip')},
-      {title:'Подсветка',changed:lights.pc.enabled||lights.mouse.enabled},
+      {title:'Подсветка',changed:hasLights},
       {title:'Рабочий стол',changed:!!(desk.sourceId||desk.image||desk.uploading)},
       {title:'Клавиатура',changed:false}
      ].map(({title,changed})=><button key={title} className="secondary" aria-pressed={section===title}
@@ -185,13 +187,13 @@ export function PolicyPanel(props:Props){
     {keyboard&&<section className="policy-block">
      <h3><Keyboard size={18} aria-hidden/>Redragon 2.0 при обнаружении</h3>
      <p>В течение 24 часов F5 дождётся свободного ПК с подключённой по USB клавиатурой UCAL K673RGB-PRO или PRO-MAX. Модель должна точно совпасть по коду HID.</p>
-     <small>Нужны агент и служба Windows 1.1.41. F5 проверит кэш, установит утилиту только при её отсутствии и проверит результат. Если условия не выполнены за сутки, назначение истечёт.</small>
+     <small>Нужны агент и служба Windows 1.1.42. F5 проверит кэш, установит утилиту только при её отсутствии и проверит результат. Если условия не выполнены за сутки, назначение истечёт.</small>
      <UcalPackage/>
      <small>Отдельное однократное назначение. Изменения браузеров, подсветки и рабочего стола останутся в черновике. Отменить ожидание можно в «Назначениях».</small>
     </section>}
    </div>
   </div>
-  <div className="policy-action">
+  <div className="policy-action" data-lighting={section==='Подсветка'}>
    <div><strong>Выбрано ПК · {targets.length}</strong>
     <small>{reason||selectedPlan.summary.map(s=>s.title+' · '+s.count).join('   /   ')}</small></div>
    <button aria-label="Проверить назначение" disabled={!!reason||m.busy} onClick={()=>{m.setError('');review(selectedPlan);}}>Проверить назначение <ArrowRight size={17}/></button>

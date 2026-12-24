@@ -28,7 +28,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         using var http=new HttpClient(LocalTls.Handler(u,cfg.TlsPin)){Timeout=TimeSpan.FromSeconds(10)};
         Task<HttpResponseMessage> Post(string path,object body)=>ServiceTransport.Post(http,u,cfg,path,body,stoppingToken);
         var journal=new EventJournal(Path.Combine(Operations.Root,"journal"),code=>log.LogWarning("Local event journal: {Code}",code));journal.Bind(cfg.Id);bool connected=false; var hardwareCollector=new HardwareMonitor(cfg.Id);
-        var localWake=new LocalWake();var localBridge=LocalAgentBridge.Run(u,cfg.Id,cfg.Token,http,localWake,stoppingToken,log,code=>journal.Add(code));
+        var localWake=new LocalWake();var localBridge=LocalAgentBridge.Run(u,cfg.Id,cfg.Token,http,localWake,stoppingToken,log,code=>journal.Add(code),cfg.AllowInsecureLab);
         using var central=new CentralClient(u,cfg.Id,cfg.Token,cfg.TlsPin);
         FileStream? operationGate=null;
         using var wake=new SemaphoreSlim(0,1);

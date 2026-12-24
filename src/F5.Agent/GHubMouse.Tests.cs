@@ -146,7 +146,9 @@ internal static partial class GHubMouse {
         }catch(InvalidOperationException e) when(e.InnerException is NotReady){}
         if(starts!=3||AgentJobControl.OutcomeEvent("rgb-mouse","failed")!=EventCodes.MouseLightingFailed||
             !EventCodes.Valid(EventCodes.MouseLightingFailed)||AgentJobControl.OutcomeEvent("rgb-mouse","cancelled")!="job-cancelled"||
-            AgentJobControl.OutcomeEvent("rgb-pc","failed")!="job-failed")
+            AgentJobControl.OutcomeEvent("rgb-pc","failed")!="rgb-switch-failed"||
+            AgentJobControl.OutcomeEvent("rgb-keyboard-persist","failed")!="rgb-keyboard-failed"||
+            !EventCodes.Valid("rgb-keyboard-failed")||!EventCodes.Valid("rgb-restore-keyboard-failed"))
             throw new Exception("Failed launch budget or event contract");
         Console.WriteLine("PASS: G HUB tray launch, read-only settings, independent SDK retries, boot budget, cancellation and failure event");
     }

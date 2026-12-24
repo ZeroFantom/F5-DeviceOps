@@ -42,11 +42,26 @@ internal sealed partial class GuestMcp {
                     return new(true,"Открываю браузер. Пожалуйста, проверьте окно.");
                 case "rgb_pc":
                 case "rgb_mouse":
-                    // The RGB worker checks consent again before switching methods.
-                    // The guest permission predicate reads the active Avalonia window.
+                case "rgb_board":
+                case "rgb_memory":
+                case "rgb_keyboard":{
+                    // Use the narrow guest paths. No install, service reconfiguration,
+                    // startup edits or persistence of the guest's choice.
                     bool RgbAllowed()=>!ct.IsCancellationRequested&&Dispatcher.UIThread.Invoke(allowed,DispatcherPriority.Send,ct,TimeSpan.FromSeconds(1));
-                    var result=await Maintenance.Run(new Job(Guid.NewGuid().ToString("N"),a.Name=="rgb_pc"?"rgb-pc":"rgb-mouse",DateTimeOffset.UtcNow,Color:a.Value),RgbAllowed,allowMsiUi:RgbAllowed,ct:ct);
-                    return result.State=="completed"?new(true,"Запрос на изменение подсветки выполнен. Пожалуйста, проверьте цвет."):new(false,"К сожалению, изменить подсветку не удалось. Пожалуйста, обратитесь к администратору.");
+                    await Task.Run(async()=>{
+                        if(!RgbAllowed())throw new InvalidOperationException();
+                        if(a.Name=="rgb_keyboard"){
+                            await PcLighting.PreparePeripheral(RgbAllowed,ct,guest:true);
+                            await UcalLighting.ApplyGuest(keyboardOwner,a.Value!,RgbAllowed,ct);
+                        }else if(a.Name=="rgb_mouse"){
+                            await Lighting.ApplyMouse(a.Value!,RgbAllowed,ct:ct,guest:true);
+                        }else{
+                            var target=a.Name switch{"rgb_board"=>MaintenanceJobs.MsiBoard,"rgb_memory"=>MaintenanceJobs.MsiRam,_=>"rgb-pc"};
+                            await PcLighting.Apply(target,a.Value!,RgbAllowed,ct,guest:true);
+                        }
+                    },ct);
+                    return new(true,a.Name=="rgb_keyboard"?"Цвет клавиатуры изменён до выхода из профиля.":"Цвет изменён. Проверьте подсветку.");
+                }
                 case "fixnet_launch":
                     var fix=Path.Combine(pf,"Fixnet","Fixnet.exe");
                     if(!File.Exists(fix))return new(false,"Fixnet не найден. Пожалуйста, обратитесь к администратору.");

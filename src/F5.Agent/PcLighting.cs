@@ -5,17 +5,14 @@ namespace F5.AgentInternal;
 
 internal static partial class PcLighting {
     static readonly SemaphoreSlim Gate=new(1,1);
-    internal static bool PreferredOpen{
+    static bool LastOpen{
         get{
             if(!OperatingSystem.IsWindows())return false;
             using var state=Registry.CurrentUser.OpenSubKey(Settings);
             return state?.GetValue("Controller") as string=="openrgb";
         }
     }
-    internal static bool WholeCase{
-        get{using var state=Registry.CurrentUser.OpenSubKey(Settings);return state?.GetValue("WholeCase") is 1;}
-    }
-    internal static PcLightingReport Report()=>new(PreferredOpen?"openrgb":"msi",OpenRgbMachine.Status());
+    internal static PcLightingReport Report()=>new(LastOpen?"openrgb":"msi",OpenRgbMachine.Status());
     internal static bool Exclusive()=>RgbLocal.Observe().Processes.All(p=>p.Key switch{
         "ghub"=>true,"openrgb"=>p.State=="observed",_=>p.State=="not-observed"
     });
@@ -23,10 +20,9 @@ internal static partial class PcLighting {
         ct.ThrowIfCancellationRequested();
         if(!allowed()||!LightingSetup.Interactive())throw new OperationCanceledException("Сеанс управления подсветкой завершён.");
     }
-    static void Remember(bool open,string? zone){
+    static void Remember(bool open){
         Startup(open);
         using var state=Registry.CurrentUser.CreateSubKey(Settings);
-        if(!open||zone!="dram")state.SetValue("WholeCase",open&&zone is "all" or "case"?1:0,RegistryValueKind.DWord);
         state.SetValue("Controller",open?"openrgb":"msi");
     }
     // Keep ownership transitions ordered. Never start or write to a second
@@ -34,44 +30,84 @@ internal static partial class PcLighting {
     static async Task Handoff(bool open,bool running,Func<string,Task> close,Func<bool,Task> services,
         Action verify,Func<Task> start){
         foreach(var app in SignalApps)await close(app);
-        // Mystic Light skips DRAM reserved by FURY CTRL. OpenRGB needs exclusive access.
-        if(open)foreach(var app in FuryApps)await close(app);
+        foreach(var app in FuryApps)await close(app);
         if(!open||!running)await close("OpenRGB");
         if(open){
             foreach(var app in MsiApps)await close(app);
             await services(true);
             verify();
-            if(!running)await start();
+            if(!running){
+                await start();
+                verify();
+            }
         }else{
             verify();
             await services(false);
         }
     }
-    static async Task Prepare(bool open,Func<bool> allowed,CancellationToken ct){
+    internal static async Task PreparePeripheral(Func<bool> allowed,CancellationToken ct,bool guest=false){
+        await Gate.WaitAsync(ct);
+        try{
+            Check(allowed,ct);
+            if(guest){RgbLocal.CheckControllers("ghub");return;}
+            Startup(false,conflictsOnly:true,peripheral:true);
+            foreach(var app in SignalApps)await Close(app,allowed,ct);
+            // The managed tray server has mouse and keyboard detectors disabled.
+            if(!OpenRgbProfile.Owned())await Close("OpenRGB",allowed,ct);
+            Check(allowed,ct);
+            RgbLocal.CheckControllers("ghub");
+        }finally{Gate.Release();}
+    }
+    static bool ShouldPrepare(string? zone,string status,bool installed)=>
+        status!="reboot"&&(!installed||status!="ready"||zone is "dram" or "both");
+    static async Task EnsurePackage(string? zone,Func<bool> allowed,CancellationToken ct){
+        bool Installed()=>OpenRgbMachine.Installed()&&File.Exists(Path.Combine(OpenRgbMachine.Folder,"PawnIOLib.dll"))&&
+            File.Exists(Path.Combine(OpenRgbMachine.Folder,"platforms","qwindows.dll"));
+        // The persisted ready flag can outlive a stopped PawnIO driver.
+        if(ShouldPrepare(zone,OpenRgbMachine.Status(),Installed()))
+            await ServiceRequest("prepare",ct);
         Check(allowed,ct);
-        if(open&&!OpenRgbMachine.Installed())
-            throw new InvalidOperationException("Служба ещё не подготовила OpenRGB. Проверьте состояние пакета.");
+        if(!Installed())throw new InvalidOperationException("Служба F5 не подготовила пакет OpenRGB.");
+        var status=OpenRgbMachine.Status();
+        if(zone is "dram" or "both"&&status!="ready")
+            throw new InvalidOperationException(status=="reboot"?"Для доступа к памяти через PawnIO нужна перезагрузка.":
+                "Служба F5 не подтвердила готовность PawnIO для управления памятью.");
+    }
+    static async Task Prepare(bool open,Func<bool> allowed,CancellationToken ct,string? zone=null){
+        Check(allowed,ct);
+        if(open)await EnsurePackage(zone,allowed,ct);
+        Startup(open,conflictsOnly:true);
+        bool fury=!open&&RgbLocal.ReserveMemory(RgbLocal.Observe());
         void Verify(){
             Check(allowed,ct);
             if(!open){RgbLocal.CheckControllers("msi");return;}
+            RequireMsiStopped();
             var remaining=RgbLocal.Observe().Processes.Where(p=>
                 (p.Key is "msi" or "signalrgb" or "fury-ctrl")&&p.State!="not-observed").ToArray();
             if(remaining.Length!=0)throw new InvalidOperationException("Не удалось освободить подсветку для OpenRGB. Проверьте "+string.Join(", ",remaining.Select(p=>p.Key))+".");
         }
         async Task ServiceSwitch(bool pause){
             Check(allowed,ct);
-            if(pause||PreferredOpen||File.Exists(OpenRgbMachine.PausedFile))await Services(pause,ct);
+            if(pause)await CloseHelpers(allowed,ct);
+            Check(allowed,ct);
+            if(pause||fury||LastOpen||File.Exists(OpenRgbMachine.PausedFile)||RgbLocal.ReserveMemory(RgbLocal.Observe()))
+                await ServiceRequest(pause?"openrgb":"msi",ct);
         }
-        await Handoff(open,OpenRgbProfile.Owned(),name=>Close(name,allowed,ct),ServiceSwitch,Verify,()=>OpenRgbProfile.Start(allowed,ct));
+        // Also check during startup. MSI can relaunch between the SCM stop,
+        // creating the tray process and the SDK accepting its first connection.
+        bool CanLaunch(){Verify();return true;}
+        await Handoff(open,OpenRgbProfile.Owned(),name=>Close(name,allowed,ct),ServiceSwitch,Verify,()=>OpenRgbProfile.Start(CanLaunch,ct));
         Check(allowed,ct);
+        if(!open&&zone is "dram" or "both"&&RgbLocal.ReserveMemory(RgbLocal.Observe()))
+            throw new InvalidOperationException("Не удалось освободить память от FURY CTRL.");
     }
     static async Task RestoreNative(){
-        using var rollback=new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        using var rollback=new CancellationTokenSource(TimeSpan.FromSeconds(100));
         if(OpenRgbProfile.Owned()||File.Exists(OpenRgbMachine.PausedFile))
             await Close("OpenRGB",()=>true,rollback.Token);
         if(File.Exists(OpenRgbMachine.PausedFile)){
             RgbLocal.CheckControllers("msi");
-            await Services(false,rollback.Token);
+            await ServiceRequest("msi",rollback.Token);
         }
     }
     static async Task<JobResult> WithRollback(Func<Task<JobResult>> run,Func<Task> rollback){
@@ -92,30 +128,32 @@ internal static partial class PcLighting {
         var issue=await Restore();
         return issue==null?result:result with{Summary=result.Summary+issue};
     }
-    static async Task<JobResult> Switch(bool open,Func<bool> allowed,Func<Task<JobResult>> apply,CancellationToken ct,string? zone=null){
+    // One lock for both attempts so another request cannot race the handoff.
+    static async Task<JobResult> Switch(Func<bool> allowed,Func<Task<JobResult>> apply,CancellationToken ct,bool guest=false){
         await Gate.WaitAsync(ct);
         try{
-            bool previous=PreferredOpen;
+            Check(allowed,ct);
+            // The guest may use the available controller but never perform a
+            // handoff, install software, or run its recovery path.
+            if(guest)return await apply();
+            bool previous=OpenRgbProfile.Owned();
+            bool cancelled=false;
             return await WithRollback(async()=>{
-                await Prepare(open,allowed,ct);
-                var result=await apply();
-                if(result.State=="completed"){
-                    Check(allowed,ct);
-                    Remember(open,zone);
-                }
-                return result;
+                try{return await apply();}
+                catch(OperationCanceledException){cancelled=true;throw;}
             },async()=>{
-                if(previous==open)return;
                 if(!previous)await RestoreNative();
-                else if(!ct.IsCancellationRequested&&allowed()){
-                    using var rollback=new CancellationTokenSource(TimeSpan.FromSeconds(35));
+                else if(!cancelled&&!OpenRgbProfile.Owned()&&!ct.IsCancellationRequested&&allowed()){
+                    using var rollback=new CancellationTokenSource(TimeSpan.FromSeconds(100));
                     await Prepare(true,allowed,rollback.Token);
                 }
             });
         }finally{Gate.Release();}
     }
     internal static string Zone(string kind,string? scope)=>kind switch{
-        OpenRgbMachine.Board=>"board",OpenRgbMachine.Ram=>"dram",OpenRgbMachine.Both=>"both",
+        OpenRgbMachine.Board or MaintenanceJobs.MsiBoard=>"board",
+        OpenRgbMachine.Ram or MaintenanceJobs.MsiRam=>"dram",
+        OpenRgbMachine.Both or MaintenanceJobs.MsiBoth=>"both",
         _=>scope??"all"
     };
     static string? Alternative(string kind)=>kind switch{
@@ -124,36 +162,100 @@ internal static partial class PcLighting {
         MaintenanceJobs.MsiBoth or "rgb-pc"=>OpenRgbMachine.Both,
         _=>null
     };
-    internal static async Task<string> Apply(string kind,string color,Func<bool> allowed,CancellationToken ct,string? zone=null){
-        try{return await ApplyOnce(kind,color,allowed,ct,zone);}
-        // Only this typed error is raised before any Mystic Light colour write.
-        // Never replay a partial write, a permission revocation or a cancellation.
-        catch(LightingSetup.MsiWindowUnavailable) when(Alternative(kind)!=null&&OpenRgbMachine.Status()=="ready"){
-            Check(allowed,ct);
+    // Existing jobs and persisted per-zone targets may still name the old controller.
+    // They describe the destination, never a preference for the next operation.
+    static string Primary(string kind,string? scope)=>kind switch{
+        OpenRgbMachine.Board or MaintenanceJobs.MsiBoard=>MaintenanceJobs.MsiBoard,
+        OpenRgbMachine.Ram or MaintenanceJobs.MsiRam=>MaintenanceJobs.MsiRam,
+        OpenRgbMachine.Both or MaintenanceJobs.MsiBoth or "rgb-pc"=>MaintenanceJobs.MsiBoth,
+        OpenRgbMachine.Command when scope=="board"=>MaintenanceJobs.MsiBoard,
+        OpenRgbMachine.Command when scope=="dram"=>MaintenanceJobs.MsiRam,
+        OpenRgbMachine.Command when scope=="both"=>MaintenanceJobs.MsiBoth,
+        OpenRgbMachine.Command when scope is null or "all" or "case"=>OpenRgbMachine.Command,
+        _=>throw new InvalidDataException("Неизвестная зона подсветки.")
+    };
+    static async Task<string> Auto(string kind,string color,string? scope,Action check,Func<string,Task<string>> apply){
+        if(!OpenRgbCommand.ValidColor(color))throw new InvalidDataException("Проверьте цвет.");
+        string first=Primary(kind,scope);
+        check();
+        if(Alternative(first) is not {} second)return await apply(first);
+        try{return await apply(first);}
+        catch(Exception msi)when(msi is not (OperationCanceledException or OutOfMemoryException)){
+            check();
             try{
-                var result=await ApplyOnce(Alternative(kind)!,color,allowed,ct,null);
-                return result+" Выбран OpenRGB из-за разных прав MSI Center и агента.";
-            }catch(InvalidOperationException e){
-                throw new InvalidOperationException("MSI Center запущен с повышенными правами. OpenRGB · "+e.Message,e);
+                var result=await apply(second);
+                return result+" Резервный режим. "+msi.Message;
+            }catch(Exception open)when(open is not (OperationCanceledException or OutOfMemoryException)){
+                check();
+                var area=first==MaintenanceJobs.MsiBoard?"платы":first==MaintenanceJobs.MsiRam?"памяти":"платы и памяти";
+                throw new InvalidOperationException($"Изменение подсветки {area} не подтверждено. MSI Center · {msi.Message} OpenRGB · {open.Message}",open);
             }
         }
     }
-    static async Task<string> ApplyOnce(string kind,string color,Func<bool> allowed,CancellationToken ct,string? zone){
-        bool open=OpenRgbMachine.ColorJob(kind);
-        zone=Zone(kind,zone);
-        var result=await Switch(open,allowed,async()=>new JobResult("completed",await (open
-            ?OpenRgbSdk.ApplyPc(zone,color,allowed,ct)
-            :LightingSetup.BoardColor(color,allowed,"MSI Center.",kind=="rgb-pc"?null:kind))),ct,zone);
+    internal static async Task<string> Apply(string kind,string color,Func<bool> allowed,CancellationToken ct,string? zone=null,bool guest=false){
+        var target=Primary(kind,zone);
+        if(guest&&target==OpenRgbMachine.Command)throw new InvalidDataException("Гостю доступна только подсветка платы и памяти.");
+        if(!OpenRgbCommand.ValidColor(color))throw new InvalidDataException("Проверьте цвет.");
+        bool revoked=false;
+        bool Authorized(){
+            if(Volatile.Read(ref revoked))return false;
+            try{
+                if(allowed()&&LightingSetup.Interactive())return true;
+            }catch{
+                Volatile.Write(ref revoked,true);
+                throw;
+            }
+            Volatile.Write(ref revoked,true);
+            return false;
+        }
+        void Validate(){
+            Check(Authorized,ct);
+            if(target!=OpenRgbMachine.Command){
+                try{Lighting.RequireMsiTargets(target);}
+                catch{Volatile.Write(ref revoked,true);throw;}
+            }
+        }
+        Validate();
+        bool open=false;
+        async Task<string> Attempt(string controller){
+            open=OpenRgbMachine.ColorJob(controller);
+            string scope=Zone(controller,zone);
+            if(!guest)await Prepare(open,Authorized,ct,scope);
+            else if(open){
+                if(!OpenRgbProfile.Owned()||!Exclusive())throw new InvalidOperationException("Сервер подсветки недоступен. Обратитесь к администратору.");
+                RequireMsiStopped();
+            }else{
+                var watch=RgbLocal.CheckControllers("msi");
+                if(target!=MaintenanceJobs.MsiBoard&&RgbLocal.ReserveMemory(watch))
+                    throw new InvalidOperationException("Память занята другим контроллером.");
+            }
+            Validate();
+            if(!open)return await LightingSetup.BoardColor(color,Authorized,controller,ct);
+            try{return await OpenRgbSdk.ApplyPc(scope,color,Authorized,ct);}
+            catch(OperationCanceledException)when(!ct.IsCancellationRequested&&Authorized()){
+                throw new TimeoutException("Время ожидания ответа SDK OpenRGB истекло.");
+            }
+        }
+        var result=await Switch(Authorized,async()=>{
+            var summary=await Auto(kind,color,zone,Validate,Attempt);
+            Validate();
+            if(!guest)Remember(open);
+            return new JobResult("completed",summary);
+        },ct,guest);
         return result.Summary;
     }
     internal static Task<JobResult> MsiSettings(Func<bool> allowed,CancellationToken ct)=>
-        Switch(false,allowed,()=>LightingSetup.Run("rgb-setup-msi",allowed,ct),ct);
+        Switch(allowed,async()=>{
+            await Prepare(false,allowed,ct);
+            var result=await LightingSetup.Run("rgb-setup-msi",allowed,ct);
+            if(result.State=="completed"){Check(allowed,ct);Remember(false);}
+            return result;
+        },ct);
     internal static async Task Boot(Func<bool> allowed,CancellationToken ct){
         await Gate.WaitAsync(ct);
         try{
-            var open=PreferredOpen;
-            await Prepare(open,allowed,ct);
-            Startup(open);
+            await Prepare(false,allowed,ct);
+            Remember(false);
         }finally{Gate.Release();}
     }
 }

@@ -13,27 +13,29 @@ internal sealed partial class LocalWindow {
     readonly TextBlock keyboardResult=Label("",13,Muted);
     KeyboardProfile? keyboardProfile;
     DateTimeOffset nextKeyboardRestore;
+    int keyboardAttempts;
     KeyboardProfile? CurrentKeyboardProfile(){
         var id=cfg?.Id;
         if(!Guid.TryParseExact(id,"N",out _))return null;
         if(keyboardProfile?.Station!=id){
             keyboardProfile=new(folder,id);
-            nextKeyboardRestore=default;
+            nextKeyboardRestore=default;keyboardAttempts=0;
         }
         return keyboardProfile;
     }
 
-    async Task ResumeKeyboard(){
+    async Task ResumeKeyboard(string? desired){
         if(CurrentKeyboardProfile() is not {NeedsResume:true} profile||DateTimeOffset.UtcNow<nextKeyboardRestore)return;
         bool Ready()=>LightingPermission(()=>cfg?.Id==profile.Station&&RemoteReady&&!AgentElevated()&&
-            active==null&&work==null&&serviceJob==null&&!guest.ActionRunning&&!guest.HasGuestSession&&
+            active==null&&work==null&&serviceJob==null&&!guest.ActionRunning&&currentTargets?.Keyboard==desired&&
             !testing&&!InteractionOpen&&!automationOpen&&!desktopJobPending&&!transferPending&&!remoteJobPending&&
             lastHeartbeatSuccess is {} last&&DateTimeOffset.UtcNow-last<TimeSpan.FromSeconds(20))&&
             Automation.Program.DesktopReady();
         if(!Ready())return;
         localBusy=true;
         try{
-            var result=await profile.Resume(Ready,lifetime.Token);
+            var result=await Task.Run(()=>profile.Resume(Ready,lifetime.Token,desired));
+            keyboardAttempts=0;nextKeyboardRestore=default;
             if(result.Length>0){
                 WriteLog("Redragon Ucal · цвет восстановлен по профилю F5.");
                 keyboardResult.Text=result;
@@ -44,7 +46,10 @@ internal sealed partial class LocalWindow {
         catch(Exception e) when(e is not OutOfMemoryException){
             // A disconnected keyboard or another model must not receive a frame.
             // Keep the preference for a later login or reconnection.
-            nextKeyboardRestore=DateTimeOffset.UtcNow.AddMinutes(2);
+            if(!Ready())return;
+            keyboardAttempts++;
+            if(keyboardAttempts==3)journal.Add("rgb-restore-keyboard-failed");
+            nextKeyboardRestore=DateTimeOffset.UtcNow.AddSeconds(keyboardAttempts<3?4:120);
             WriteLog("Redragon Ucal · цвет не восстановлен · "+e.GetType().Name);
             keyboardResult.Text=e is InvalidOperationException?e.Message:"Не удалось восстановить цвет клавиатуры.";
             keyboardResult.Foreground=Brush.Parse("#FFAA94");
@@ -112,7 +117,8 @@ internal sealed partial class LocalWindow {
                 var profile=CurrentKeyboardProfile()??throw new InvalidOperationException("Не подтверждена регистрация станции.");
                 bool Allowed()=>ReadPermission(()=>Current()&&cfg?.Id==profile.Station&&desktopAvailable,ct)&&
                     Automation.Program.DesktopReady();
-                var result=await profile.Change(restore?null:hex,!restore,Allowed,ct);
+                var result=await Task.Run(()=>profile.Change(restore?null:hex,!restore,Allowed,ct));
+                keyboardAttempts=0;nextKeyboardRestore=default;
                 journal.Add("local-rgb-applied");
                 ShowResult(result,false);
             }catch(OperationCanceledException)when(ct.IsCancellationRequested){

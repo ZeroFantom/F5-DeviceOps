@@ -43,7 +43,9 @@ internal sealed partial class GuestExperience {
         if(wasVisible&&GuestEntryAvailable)ShowAccount(Destination.Profile);
     }
     void ClearGuestAccount(){
-        guestAccount=null;CloseGuestPages();CloseLanSurfaces();guestTimer.Stop();active?.Cancel();preparation?.Cancel();extraCancel?.Cancel();explorationConsent?.TrySetResult(false);displayConsent?.TrySetResult(false);ClearAction();
+        guestAccount=null;
+        _=mcp.ReleaseKeyboard();
+        CloseGuestPages();CloseLanSurfaces();guestTimer.Stop();active?.Cancel();preparation?.Cancel();extraCancel?.Cancel();explorationConsent?.TrySetResult(false);displayConsent?.TrySetResult(false);ClearAction();
         lastUiResult=null;lastUiResultAt=default;if(history!=null)history.Text="";if(question!=null)question.Text="";
         animationEpoch++;chatAnimating=false;if(widget!=null){Render(false);PlaceChat();}
         _=Suspend();

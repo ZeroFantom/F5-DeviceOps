@@ -2,13 +2,13 @@ import {ApiError,messageOf,writeAdmin,type Session} from './api';
 import type {Station} from './TelemetryUi';
 import {emptyDesktop,type DesktopDraft,type DesktopData} from './PolicyDesktop';
 import {transferTitle} from './DesktopTransfer';
-import {initialLights,type Lights} from './PolicyColors';
+import {initialLights,supportsBoardAndDram,zones,type Lights} from './PolicyColors';
 import {linuxLighting,linuxMode} from './LinuxStation';
 
 export interface PolicyStation extends Station {
  policyBrowsers?:string[];policyRgbReady?:boolean;serviceVersion?:string|null;serverHost?:boolean;
  remoteCommands?:boolean;stationToolsReady?:boolean;
- snapshot?:{agentVersion?:string;maintenanceAllowed?:boolean}|null;
+ snapshot?:{agentVersion?:string;maintenanceAllowed?:boolean;rgb?:{setupAvailable?:boolean}|null}|null;
  jobs:{id:string;state:string;cancelRequested?:boolean;result?:string}[];
  browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]|null;
 }
@@ -30,7 +30,8 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
  const source=desk.sourceId&&layouts?.profiles.find(p=>p.sourceId===desk.sourceId);
  const sourcePc=targets.find(s=>s.id===desk.sourceId);
  const updates=browsers.flatMap(([key])=>modes[key]==='skip'?[]:[{key,state:modes[key]}]);
- const hasLights=lights.pc.enabled||lights.mouse.enabled;
+ const enabled=zones.filter(({unit})=>lights[unit].enabled);
+ const hasLights=enabled.length>0;
  const deskBusy=new Set(layouts?.tasks.filter(t=>ongoing(t.state)).map(t=>t.agentId));
  const pending=new Set(plans.filter(active).map(p=>p.id));
  const recipients=targets.map(p=>{
@@ -43,10 +44,18 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
   if(browser&&updates.some(u=>!p.policyBrowsers?.includes(u.key))){
    browser=false;notes.push('Нет отчёта о режиме браузеров');
   }
-  let color=!busy&&hasLights;
-  if(color&&(!p.policyRgbReady||linux&&!linuxLighting(p))){
-   color=false;notes.push('Нет совместимого агента или разрешения на подсветку');
-  }
+  const rgbReady=p.policyRgbReady&&(!linux||linuxLighting(p));
+  if(!busy&&hasLights&&!rgbReady)notes.push('Нет совместимого агента или разрешения на подсветку');
+  const current=!linux&&!!p.snapshot?.agentVersion&&p.snapshot.agentVersion===document.documentElement.dataset.release;
+  const colors=busy||!rgbReady?[]:enabled.filter(({unit,label})=>{
+   if(unit==='keyboard'&&!current){notes.push(label+' · нужен актуальный агент Windows');return false;}
+   if(unit==='dram'&&linux){notes.push('Память · доступно только на Windows');return false;}
+   if(!linux&&(unit==='pc'||unit==='dram')&&!supportsBoardAndDram(p.snapshot)){
+    notes.push(label+' · обновите агент Windows и дождитесь отчёта о подсветке');return false;
+   }
+   return true;
+  });
+  const color=colors.length>0;
   const useSource=!linux&&!!desk.sourceId&&desk.sourceId!==p.id;
   let layout=useSource&&!desk.skipGrid,wall=!linux&&!!desk.image||useSource&&!!desk.profileBackgrounds;
   if(desk.sourceId===p.id)notes.push('Эталон · свои настройки пропускаем');
@@ -61,11 +70,11 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
   const install=ucal&&!linux&&!busy&&!p.serverHost;
   const waits=(browser&&!p.serviceOnline)||(color&&!p.online)||(install&&(!p.online||!p.serviceOnline));
   if(waits)notes.push('После подключения');
-  if(install&&(p.serviceVersion!=='1.1.41'||p.snapshot?.agentVersion!=='1.1.41'))notes.push('Потребуются агент и служба 1.1.41');
+  if(install&&(p.serviceVersion!=='1.1.42'||p.snapshot?.agentVersion!=='1.1.42'))notes.push('Потребуются агент и служба 1.1.42');
   if(install&&!p.remoteCommands)notes.push('Потребуется разрешение на удалённые команды');
   if((install||browser||color)&&p.jobs.some(j=>ongoing(j.state)))notes.push('После текущего задания');
   if(browser&&p.browserModes?.some(b=>b.override&&updates.some(u=>u.key===b.key)))notes.push('Личные исключения сохранятся');
-  return {id:p.id,name:p.name,browser,color,layout,wall,install,notes,waits,send:install||browser||color||layout||wall};
+  return {id:p.id,name:p.name,browser,color,colors,layout,wall,install,notes,waits,send:install||browser||color||layout||wall};
  });
  const count=(field:'browser'|'color'|'layout'|'wall'|'send')=>recipients.filter(r=>r[field]).length;
  const summary:{title:string;detail:string;count:number;hex?:string}[]=[];
@@ -76,8 +85,10 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
   const detail=all?modeText[updates[0].state]:updates.map(u=>browsers.find(b=>b[0]===u.key)?.[1]+' · '+modeText[u.state]).join(', ');
   summary.push({title,detail,count:count('browser')});
  }
- if(lights.pc.enabled)summary.push({title:'Подсветка платы',detail:lights.pc.value,hex:lights.pc.value,count:count('color')});
- if(lights.mouse.enabled)summary.push({title:'Подсветка мыши',detail:lights.mouse.value,hex:lights.mouse.value,count:count('color')});
+ for(const zone of enabled){
+  const hex=lights[zone.unit].value;
+  summary.push({title:'Подсветка '+zone.name,detail:hex,hex,count:recipients.filter(r=>r.colors.includes(zone)).length});
+ }
  if(source&&!desk.skipGrid)summary.push({title:transferTitle[desk.transfer],detail:source.sourceName,count:count('layout')});
  if(source&&desk.profileBackgrounds)summary.push({title:'Фоны из эталона',detail:source.sourceName+' · '+({desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'})[desk.profileBackgrounds],count:count('wall')});
  if(desk.image)summary.push({title:'Обои',detail:desk.file+' · '+({desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'})[desk.screen],count:count('wall')});
@@ -117,11 +128,19 @@ export async function submitReview(review:Review,session:Session,report:(row:Act
  if(review.ucal){
   return policy('Redragon 2.0 при обнаружении',recipients.filter(r=>r.install),{installUcal:true,confirmInstallation:true});
  }
- for(const [browser,color] of [[true,true],[true,false],[false,true]]){
+ // Group only identical capabilities. Each station still receives one plan.
+ const groups=new Map<string,Row[]>();
+ for(const row of recipients){
+  if(!row.browser&&!row.color)continue;
+  const key=[row.browser,...row.colors.map(z=>z.unit)].join('/');
+  const list=groups.get(key);
+  if(list)list.push(row);else groups.set(key,[row]);
+ }
+ for(const rows of groups.values()){
+  const {browser,color,colors}=rows[0];
   const action=browser&&color?'Браузеры и подсветка':browser?'Браузеры':'Подсветка';
-  await policy(action,recipients.filter(r=>r.browser===browser&&r.color===color),{
-    browsers:browser?updates:undefined,pcColor:color&&lights.pc.enabled?lights.pc.value:undefined,
-    mouseColor:color&&lights.mouse.enabled?lights.mouse.value:undefined});
+  await policy(action,rows,{browsers:browser?updates:undefined,
+    ...Object.fromEntries(colors.map(({field,unit})=>[field,lights[unit].value]))});
  }
  // The reference PC may get wallpaper, but must never receive its own shortcut layout.
  for(const layout of [true,false]){

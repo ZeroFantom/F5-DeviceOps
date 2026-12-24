@@ -5,12 +5,13 @@ using System.Text.Json.Serialization;
 // permissions or silently replays the operator's last action.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 sealed record StationPolicyRequest(bool Confirm,string[] AgentIds,BrowserChange[]? Browsers=null,
-    string? PcColor=null,string? MouseColor=null,bool InstallUcal=false,bool ConfirmInstallation=false){
+    string? PcColor=null,string? MouseColor=null,bool InstallUcal=false,bool ConfirmInstallation=false,
+    string? DramColor=null,string? KeyboardColor=null){
     internal PolicyStep[]? Steps(){
         if(!Confirm||AgentIds is not {Length:>0 and <=100}||AgentIds.Any(x=>!Guid.TryParseExact(x,"N",out _))||
            AgentIds.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=AgentIds.Length)return null;
         if(InstallUcal||ConfirmInstallation)
-            return InstallUcal&&ConfirmInstallation&&Browsers==null&&PcColor==null&&MouseColor==null
+            return InstallUcal&&ConfirmInstallation&&Browsers==null&&PcColor==null&&MouseColor==null&&DramColor==null&&KeyboardColor==null
                 ?[new(MaintenanceJobs.KeyboardInstall)]:null;
         var steps=new List<PolicyStep>();
         if(Browsers!=null){
@@ -21,7 +22,9 @@ sealed record StationPolicyRequest(bool Confirm,string[] AgentIds,BrowserChange[
             else foreach(var b in Browsers)steps.Add(new(Mode(b.Key,b.State)));
         }
         if(PcColor!=null)steps.Add(new("rgb-pc",PcColor));
+        if(DramColor!=null)steps.Add(new(MaintenanceJobs.MsiRam,DramColor));
         if(MouseColor!=null)steps.Add(new("rgb-mouse",MouseColor));
+        if(KeyboardColor!=null)steps.Add(new("rgb-keyboard-persist",KeyboardColor));
         return steps.Count>0&&steps.All(x=>x.Valid()&&MaintenanceCommandCatalog.Find(x.Kind)!.MaxTargets>=AgentIds.Length)
             ?steps.ToArray():null;
     }
@@ -30,7 +33,7 @@ sealed record StationPolicyRequest(bool Confirm,string[] AgentIds,BrowserChange[
 sealed record CancelStationPolicy(string Id,string PlanId,bool Confirm);
 sealed record PolicyReceipt(string Id,string Status,string? PlanId=null);
 sealed record PolicyStep(string Kind,string? Color=null,string State="waiting",string? JobId=null){
-    internal bool Valid()=>(BrowserModes.Command(Kind)||Kind is "rgb-pc" or "rgb-mouse" or MaintenanceJobs.KeyboardInstall)&&MaintenanceJobs.Valid(Kind,Color);
+    internal bool Valid()=>(BrowserModes.Command(Kind)||Kind is "rgb-pc" or "rgb-mouse" or MaintenanceJobs.MsiRam or "rgb-keyboard-persist" or MaintenanceJobs.KeyboardInstall)&&MaintenanceJobs.Valid(Kind,Color);
 }
 sealed record StationPolicyPlan(string PlanId,DateTimeOffset Created,string Actor,PolicyStep[] Steps,bool Telegram=false){
     internal PolicyStep[] Status(AgentRecord station,DateTimeOffset now){
@@ -65,16 +68,30 @@ sealed partial class Store {
         var keyboards=devices.Where(d=>d.Class=="Keyboard"&&d.Status=="OK").Take(2).ToArray();
         return keyboards is [{Name:"Redragon Ucal Pro · K673RGB-PRO" or "Redragon Ucal Pro · K673RGB-PRO-MAX"}];
     }
-    static bool PolicyReady(AgentRecord a,PolicyStep step)=>step.Kind==MaintenanceJobs.KeyboardInstall?
-        step.Valid()&&!LinuxStation(a)&&!a.ServerHost:step.Valid()&&(BrowserModes.Command(step.Kind)
-        ? !LinuxStation(a)&&BrowserModes.ReadyForCommand(step.Kind,a.BrowserModes) : PolicyRgbReady(a));
+    static bool BoardZonesAvailable(AgentRecord a)=>a.Snapshot is {AgentVersion:{} v,Rgb.SetupAvailable:true}&&
+        ReleaseVersion.StableV1(v)&&Version.TryParse(v,out var version)&&version>=new Version(1,1,26);
+    static bool PolicyReady(AgentRecord a,PolicyStep step){
+        if(!step.Valid())return false;
+        if(step.Kind==MaintenanceJobs.KeyboardInstall)return !LinuxStation(a)&&!a.ServerHost;
+        if(BrowserModes.Command(step.Kind))return !LinuxStation(a)&&BrowserModes.ReadyForCommand(step.Kind,a.BrowserModes);
+        if(!PolicyRgbReady(a))return false;
+        return step.Kind switch{
+            "rgb-keyboard-persist"=>!LinuxStation(a)&&a.Snapshot?.AgentVersion==ReleaseVersion.Current,
+            "rgb-pc"=>LinuxStation(a)||BoardZonesAvailable(a),
+            MaintenanceJobs.MsiRam=>!LinuxStation(a)&&BoardZonesAvailable(a),
+            _=>true
+        };
+    }
 
     static bool PolicyPending(AgentRecord station,Func<string,bool>? filter=null)=>
         station.Policy?.Status(station,DateTimeOffset.UtcNow).Any(s=>
             s.State is "waiting" or "queued" or "delivered" && (filter==null||filter(s.Kind)))==true;
 
-    static bool PendingConflict(AgentRecord station,string kind)=>(kind is "rgb-pc" or "rgb-mouse"||MaintenanceJobs.MsiColor(kind)||OpenRgbMachine.ColorJob(kind))
-        ? PolicyPending(station,k=>k==kind||k=="rgb-pc"&&(MaintenanceJobs.MsiColor(kind)||OpenRgbMachine.ColorJob(kind)))
+    static bool PendingConflict(AgentRecord station,string kind)=>MaintenanceJobs.KeyboardLight(kind)
+        ? PolicyPending(station,k=>MaintenanceJobs.KeyboardLight(k)||k==MaintenanceJobs.KeyboardInstall)
+        : kind=="rgb-mouse"?PolicyPending(station,k=>k==kind)
+        : kind=="rgb-pc"||MaintenanceJobs.MsiColor(kind)||OpenRgbMachine.ColorJob(kind)
+        ? PolicyPending(station,k=>k is "rgb-pc" or MaintenanceJobs.MsiRam)
         : (BrowserModes.Command(kind)||kind is "browser-normal" or "browser-private" or "browser-no-private" or
             "fix-browser-privacy" or MaintenanceJobs.BrowserRollback)&&PolicyPending(station,BrowserModes.Command);
 
@@ -152,9 +169,8 @@ sealed partial class Store {
         if(!PolicyReady(a,step))steps[index]=step with{State="declined"};
         else{
             // A policy targets the board, never the independent DRAM zone.
-            var kind=step.Kind=="rgb-pc"&&!LinuxStation(a)&&a.Snapshot?.AgentVersion==ReleaseVersion.Current&&
-                a.Snapshot.Rgb?.SetupAvailable==true?
-                (a.Snapshot.Rgb.PcLighting?.Mode=="openrgb"?OpenRgbMachine.Board:MaintenanceJobs.MsiBoard):step.Kind;
+            var kind=step.Kind=="rgb-pc"&&!LinuxStation(a)?
+                MaintenanceJobs.MsiBoard:step.Kind;
             var job=new Job(Guid.NewGuid().ToString("N"),kind,now,Color:step.Color,Origin:plan.Telegram?"telegram":"admin-api",Actor:plan.Actor);
             a.Jobs.Add(job);
             TrimJobs(a.Jobs);

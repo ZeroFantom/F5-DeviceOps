@@ -144,22 +144,16 @@ internal sealed partial class LocalWindow {
             var after=rgbRecovery.Report;if(after!=before){rgbRecoveryLabel.Text=after==null?"Автовосстановление выключено":"Watchdog: "+after.Controller+" · "+after.State+" · попытки "+after.Attempts+"/2";rgbWatch=null;}
         }
         if(exiting)return;
-        if(exiting)return;
-        await ApplyGHubDefaults(data);
-        if(exiting)return;
-        if(data is {Job:null,Inspection:null,Recording:null,ServiceJob:null}&&work==null&&!localBusy)
-            await ResumeKeyboard();
-        if(exiting)return;
-        if(data is {Job:null,Inspection:null,Recording:null}&&work==null&&!localBusy&&DateTimeOffset.UtcNow>=checkColorsAfter){
-            checkColorsAfter=DateTimeOffset.UtcNow.AddSeconds(45);
-            await RestoreLighting(data.DesiredRgb);
-        }
+        // Downloads and vendor UI must not hold up the heartbeat, job cancellation or guest updates.
+        currentTargets=data?.DesiredRgb;
+        if(data is {Job:null,Inspection:null,Recording:null,ServiceJob:null}&&work==null&&!localBusy&&lightingWork is not {IsCompleted:false})
+            lightingWork=RestoreCycle(data);
         if(data?.Inspection is {} lease){var canClose=RemoteReady&&!guest.ActionRunning&&!localBusy&&active==null&&serviceJob==null&&data.Job==null;var ct=lifetime.Token;var report=lease.StudioDialog is {} dialog
                 ?await InspectStudio(lease.Id,dialog,ct)
                 :lease.Startup?await Task.Run(()=>StartupInspection.Read(lease,()=>canClose&&RemoteReady&&!guest.ActionRunning&&!ct.IsCancellationRequested))
                 :await Task.Run(()=>LiveInspection.Read(lease,canClose,ct));using var r=await Send(HttpMethod.Post,"process-view",report);}
         if(exiting)return;
-        if(active==null&&data?.Job is {} j&&(!guest.ActionRunning||j.Kind=="inventory"||AgentJobControl.Matches(j,data))){
+        if(active==null&&lightingWork is not {IsCompleted:false}&&data?.Job is {} j&&(!guest.ActionRunning||j.Kind=="inventory"||AgentJobControl.Matches(j,data))){
             active=j;resultRetry.Reset();
             jobControl=new AgentJobControl(j,lifetime.Token);jobControl.Observe(data);
             journal.Add("job-started",j.Id);

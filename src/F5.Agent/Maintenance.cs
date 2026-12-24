@@ -76,11 +76,11 @@ static partial class Lighting {
         if(MouseDeviceType!=3||AllLightingCapabilities!=7||Percentage(0)!=0||Percentage(128)!=50||Percentage(255)!=100)
             throw new InvalidOperationException("Logitech RGB channel contract");
     }
-    internal static async Task<string> ApplyMouse(string hex,Func<bool>? permitted,bool restoring=false,CancellationToken ct=default,Func<bool>? allowSettingsUi=null){
+    internal static async Task<string> ApplyMouse(string hex,Func<bool>? permitted,bool restoring=false,CancellationToken ct=default,Func<bool>? allowSettingsUi=null,bool guest=false){
         await MouseGate.WaitAsync(ct);
         try{
             return await RgbLocal.Native("ghub",()=>GHubMouse.Apply(hex,permitted,restoring,ct,allowSettingsUi),
-                restoring?null:"LogitechLedEnginesWrapper.dll",permitted,ct);
+                restoring?null:"LogitechLedEnginesWrapper.dll",permitted,ct,guest:guest);
         }finally{MouseGate.Release();}
     }
     // A single SDK session attempt. The caller holds MouseGate across startup and retries.

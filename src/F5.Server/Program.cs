@@ -919,8 +919,8 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     if(req.AgentIds.Length>descriptor.MaxTargets)return Results.BadRequest(new{error="Превышено допустимое число ПК для команды."});
     if(MaintenanceJobs.KeyboardLight(req.Kind)){
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-        if(!MaintenanceJobs.KeyboardLightRequest(req))return Results.BadRequest(new{error="Выберите одну станцию и укажите только параметры подсветки клавиатуры."});
-        if(releases.Target(req.AgentIds[0])?.State=="applying")return Results.Conflict(new{error="На ПК применяется выпуск F5."});
+        if(!MaintenanceJobs.KeyboardLightRequest(req))return Results.BadRequest(new{error="Проверьте список станций и параметры подсветки клавиатуры."});
+        if(req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))return Results.Conflict(new{error="На выбранном ПК применяется выпуск F5."});
     }
     if(MaintenanceJobs.KeyboardSupport(req.Kind)){
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();

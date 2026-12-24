@@ -59,7 +59,7 @@
 .policy-link.secondary{min-height:32px;font-size:12px}
 .policy-lights{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .policy-light{background:linear-gradient(108deg,#202638,var(--inset) 57%);border:1px solid var(--line);border-radius:11px;display:grid;
- grid-template-columns:minmax(60px,.85fr) minmax(122px,1.15fr);align-items:center;padding:8px 13px 10px;gap:7px 12px;min-width:0}
+ grid-template-columns:minmax(60px,.85fr) minmax(141px,1.15fr);align-items:center;padding:8px 13px 10px;gap:7px 12px;min-width:0}
 .policy-light[data-on=true]{border-color:#675780}
 .policy-device{display:block;width:100%;height:105px;transition:opacity .2s}
 .policy-light[data-on=false] .policy-device{opacity:.68}
@@ -79,6 +79,8 @@
 .policy-light .policy-palette button:hover{background:#ffffff33}
 .policy-workspace .policy-action{display:flex;position:sticky;bottom:8px;z-index:4;padding:12px 18px;
  background:#202433;border-color:#49465e;box-shadow:0 8px 22px #08080c55}
+/* The second row of colour swatches must remain clickable at short desktop heights. */
+.policy-workspace .policy-action[data-lighting=true]{position:static}
 .policy-action>div{display:grid;gap:2px;flex:1 1 270px;min-width:0}
 .policy-action>button{min-height:42px}
 .policy-dialog{padding:20px;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:16px;
