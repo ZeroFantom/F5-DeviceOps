@@ -38,24 +38,32 @@ internal static partial class Program {
         static bool NativeScope(List<Target> windows,int root)=>windows is [var target]&&
             target.Pid==root&&root>0&&target.Window!=0&&target.Title==NativeTitle;
 
-        // Index by fixed dialog ID. Reject extra children, duplicate IDs, nested
-        // controls, foreign owners and password fields before reading any value.
+        // 621.47 creates its progress bar before extraction. Track its handle,
+        // but never treat this hidden, noninteractive child as an action.
+        static bool ExpectedChild(int id,string cls,bool visible,int style)=>id switch{
+            1201 or 1202 or 1205=>visible&&cls=="Static",
+            1203 or 1204 or 1207=>visible&&cls=="Button",
+            1206=>visible&&cls=="Edit",
+            1208=>!visible&&cls=="msctls_progress32"&&style==0x40000000,
+            _=>false
+        };
+        // Reject extra children, duplicate IDs, nested controls, foreign owners
+        // and password fields before reading any value.
         static nint[]? Handles(Target dialog){
             if(!MsaaInstallerWorker.Valid(dialog)||WindowClass(dialog.Window)!="#32770")return null;
-            var handles=new nint[7];
+            var handles=new nint[8];
             for(var child=GetWindow(dialog.Window,5);child!=0;child=GetWindow(child,2)){
                 var id=GetDlgCtrlID(child);
-                if(id is <1201 or >1207||handles[id-1201]!=0||GetParent(child)!=dialog.Window||GetWindow(child,5)!=0||
-                   GetWindowThreadProcessId(child,out var pid)==0||pid!=dialog.Pid||!IsWindowVisible(child))return null;
-                var expected=id switch{1201 or 1202 or 1205=>"Static",1206=>"Edit",_=>"Button"};
-                if(WindowClass(child)!=expected)return null;
+                if(id is <1201 or >1208||handles[id-1201]!=0||GetParent(child)!=dialog.Window||GetWindow(child,5)!=0||
+                   GetWindowThreadProcessId(child,out var pid)==0||pid!=dialog.Pid||
+                   !ExpectedChild(id,WindowClass(child),IsWindowVisible(child),Style(child,-16)))return null;
                 if(id is 1203 or 1204 or 1206){
                     int style=Style(child,-16);
                     if(!IsWindowEnabled(child)||style==0||(id==1206?(style&0x20)!=0:(style&0xf)>1))return null;
                 }
                 handles[id-1201]=child;
             }
-            return handles.Contains((nint)0)?null:handles;
+            return handles.AsSpan(0,7).Contains((nint)0)?null:handles;
         }
         static Result NativeControls(int pid,Item[] items){
             if(items.Any(i=>InstallerConsent.Required(i.Name,i.Id)))return Result.Consent;
@@ -80,7 +88,7 @@ internal static partial class Program {
                window.Properties.NativeWindowHandle.TryGetValue(out var hwnd)&&(nint)hwnd!=dialog.Window||
                window.Properties.IsOffscreen.TryGetValue(out var hidden)&&hidden||
                window.Properties.IsEnabled.TryGetValue(out var enabled)&&!enabled)return Result.Review;
-            hint=Wait+"не подтверждены семь элементов диалога выбора папки";
+            hint=Wait+"не подтверждён состав окна выбора папки";
             if(Handles(dialog) is not {} handles)return Result.Review;
             var controls=new AutomationElement[6];
             var items=new Item[6];
@@ -153,6 +161,13 @@ internal static partial class Program {
         }
 
         static void NativeDialogSelfTest(){
+            if(!ExpectedChild(1208,"msctls_progress32",false,0x40000000)||
+               ExpectedChild(1208,"msctls_progress32",true,0x40000000)||
+               ExpectedChild(1208,"msctls_progress32",false,0x50000000)||
+               ExpectedChild(1208,"Button",false,0x40000000)||
+               ExpectedChild(1209,"msctls_progress32",false,0x40000000)||
+               ExpectedChild(1203,"Button",false,0)||ExpectedChild(1206,"Static",true,0))
+                throw new InvalidOperationException("Unexpected NVIDIA extraction control");
             Target target=new(1,17,NativeTitle);
             Item[] controls=[new(ControlType.Text,Prompt,"1202",17,true),new(ControlType.Button,"OK","1203",17,true),
                 new(ControlType.Button,"Отмена","1204",17,true),new(ControlType.Text,Label,"1205",17,true),
