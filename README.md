@@ -6,7 +6,7 @@
 
 **Управляй парком. Не отвлекай игроков.**
 
-![Version](https://img.shields.io/badge/version-1.1.39-B3A0FF?style=flat-square&labelColor=171622)
+![Version](https://img.shields.io/badge/version-1.1.40-B3A0FF?style=flat-square&labelColor=171622)
 ![Windows](https://img.shields.io/badge/Windows-x64-FF654F?style=flat-square&labelColor=171622)
 ![.NET](https://img.shields.io/badge/.NET-10-7864D8?style=flat-square&labelColor=171622)
 ![Avalonia](https://img.shields.io/badge/UI-Avalonia-B3A0FF?style=flat-square&labelColor=171622)
@@ -19,7 +19,9 @@
 
 ---
 
-## [Выпуск 1.1.39 для Windows x64](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.39)
+## [Выпуск 1.1.40 для Windows x64](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.40)
+
+Для обновления NVIDIA или G HUB на занятой станции выберите «Выполнить после игры». В течение 30 минут сервер ждёт свежего подтверждения свободного рабочего стола. Задание можно отменить. При коде 21 уже открытый административный сеанс управляемого Agent может выполнить [однократный запуск Worker](docs/AUTOMATION.md) для подтверждённого обновления.
 
 В разделе «Периферия» можно [проверить клавиатуру и загрузить ПО](examples/scenarios/Ucal.md). У проводных Redragon Ucal Pro определяются профили K673RGB-PRO и K673RGB-PRO-MAX. В панели можно сохранить цвет в профиле F5 и автоматически установить приложение Redragon 2.0 на выбранных станциях при обнаружении клавиатуры. Пакет без цифровой подписи требует подтверждения администратора. Служба проверяет две контрольные суммы. Прошивка клавиатуры не меняется.
 
@@ -473,14 +475,14 @@ flowchart TD
 
 ### 1. Выбрать файлы для своей системы
 
-Скачайте установщик и контрольную сумму из [выпуска 1.1.39](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.39). Предыдущая стабильная версия доступна [отдельно](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.38).
+Скачайте установщик и контрольную сумму из [выпуска 1.1.40](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.40). Предыдущая стабильная версия доступна [отдельно](https://github.com/ZeroFantom/F5-DeviceOps/releases/tag/v1.1.39).
 
 | Файл | Назначение |
 | :--- | :--- |
-| `F5-DeviceOps-1.1.39-win-x64-Server.exe` | Административный ПК |
+| `F5-DeviceOps-1.1.40-win-x64-Server.exe` | Административный ПК |
 | `SHA256SUMS.txt` | Контрольные суммы выпуска |
 
-**Выпуск 1.1.39 предназначен для Windows x64.** Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.39-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
+**Выпуск 1.1.40 предназначен для Windows x64.** Сверьте SHA-256 с манифестом выпуска, выполнив `Get-FileHash -Algorithm SHA256 .\F5-DeviceOps-1.1.40-win-x64-Server.exe`. Клиентские компоненты входят в комплект Server.
 
 ### 2. Установить сервер на административном ПК с Windows
 
@@ -603,7 +605,7 @@ CI включает архитектурные проверки, публика�
 
 **F5 DeviceOps** · Разработка: [ZeroFantom](https://github.com/ZeroFantom)
 
-F5 DeviceOps · Windows x64 · 1.1.39 · [PolyForm Noncommercial](LICENSE)
+F5 DeviceOps · Windows x64 · 1.1.40 · [PolyForm Noncommercial](LICENSE)
 
 </div>
 

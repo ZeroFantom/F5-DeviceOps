@@ -68,6 +68,16 @@ public static partial class PeripheralNames {
         return device.Split('&').Contains("MI_01",StringComparer.OrdinalIgnoreCase)&&
             (id=="258A:010C"||id=="046D:C08F"&&role=="KEYBOARD");
     }
+    // This keyboard exposes a mouse collection even when the separate mouse is unplugged.
+    // The Windows class label alone is insufficient. Match the resolved HID product AND
+    // the hardware portion of this collection's own instance, never a sibling's VID/PID.
+    public static bool KeyboardMouse(string? kind,string? instance,string? product){
+        if(!string.Equals(kind,"Mouse",StringComparison.OrdinalIgnoreCase)||
+           !string.Equals(product?.Trim(),"Gaming Keyboard",StringComparison.OrdinalIgnoreCase)||
+           instance is not {Length:>0 and <=1024})return false;
+        if(instance.StartsWith(@"\\?\HID#",StringComparison.OrdinalIgnoreCase))instance=instance[4..].Replace('#','\\');
+        return KeyboardId(instance)=="258A:0049";
+    }
     static bool Generic(string label)=>Regex.IsMatch(label,@"^(?:HID[- ]|USB (?:Composite|Input|Audio Device|Root Hub|PnP Sound Device)|Generic |Стандартн|Составное USB|Устройство (?:ввода USB|HID)|Клавиатура HID|USB-устройство|Корневой USB|HID$|Mouse$|Keyboard$|Мышь$|Клавиатура$)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     static string? Label(byte[] bytes,int size){
         var label=Encoding.Unicode.GetString(bytes,0,size).TrimEnd('\0').Trim();
@@ -277,6 +287,17 @@ public static partial class PeripheralNames {
     }
     public static void SelfTest(){
         UcalSelfTest();
+        const string compositeMouse=@"HID\VID_258A&PID_0049&MI_01&COL02\TEST";
+        if(!KeyboardMouse("Mouse",compositeMouse,"Gaming Keyboard")||
+           !KeyboardMouse("mouse",@"\\?\hid#vid_258a&pid_0049&mi_02#test"," GAMING KEYBOARD ")||
+           KeyboardMouse("Keyboard",compositeMouse,"Gaming Keyboard")||
+           KeyboardMouse("Mouse",compositeMouse,"2.4G Wireless Receiver")||
+           KeyboardMouse("Mouse",compositeMouse,"HID-compliant mouse")||
+           KeyboardMouse("Mouse",compositeMouse,null)||
+           KeyboardMouse("Mouse",@"HID\VID_258A&PID_0048&MI_01\TEST","Gaming Keyboard")||
+           KeyboardMouse("Mouse",@"HID\VID_258A&PID_00490\TEST","Gaming Keyboard")||
+           KeyboardMouse("Mouse",@"HID\VID_046D&PID_C08F\VID_258A&PID_0049","Gaming Keyboard"))
+            throw new InvalidOperationException("Keyboard mouse collection scope");
         const string keyboard=@"HID\VID_258A&PID_010C&MI_00\private";
         const string composite=@"USB\VID_258A&PID_010C&MI_00\private";
         const string physical=@"USB\VID_258A&PID_010C\private";

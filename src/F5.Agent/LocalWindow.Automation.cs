@@ -121,6 +121,8 @@ internal sealed partial class LocalWindow {
     }
 
     internal static string PublicAutomationProgress(string progress)=>
+        progress.StartsWith("FlaUI Worker · код 21.",StringComparison.Ordinal)?
+            "Проверяем доступность административного сеанса F5 для этой установки.":
         progress.StartsWith("FlaUI Worker запущен без прав администратора (код 21).",StringComparison.Ordinal)?
             "Установка ещё не началась. Ожидаем запуска FlaUI Worker с правами администратора (код 21).":
         progress.StartsWith("FlaUI Worker готов.",StringComparison.Ordinal)?"FlaUI Worker готов. Продолжаем выполнение задания.":

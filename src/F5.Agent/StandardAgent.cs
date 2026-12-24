@@ -36,6 +36,7 @@ internal static class StandardAgent {
         string folder,ref StartupInfo startup,out ProcessInfo process);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(SafeProcessHandle process,uint milliseconds);
+    [DllImport("kernel32.dll")] static extern uint GetProcessId(SafeProcessHandle process);
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(SafeProcessHandle process,out uint code);
 
     static bool Admin(WindowsIdentity identity)=>new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
@@ -72,6 +73,12 @@ internal static class StandardAgent {
             using var owner=WindowsIdentity.GetCurrent();
             if(self.SessionId==0||owner.IsSystem||!Admin(owner))return false;
             using var child=Start(installed,owner,suffix);
+            // Only in a managed console which Windows started as administrator.
+            // No change to the scheduled task, account, UAC or the interactive tray.
+            if(suffix==" --tray --managed"){
+                try{ManagedInstallerSession.Attend(GetProcessId(child),()=>WaitForSingleObject(child,1000)!=258);}
+                catch(Exception e) when(e is not OutOfMemoryException){Console.Error.WriteLine("F5 installer session: "+e.GetType().Name);}
+            }
             return true;
         }catch(Exception e) when(e is Win32Exception or UnauthorizedAccessException or System.Security.SecurityException or
             ArgumentException or DllNotFoundException or EntryPointNotFoundException){
@@ -86,6 +93,7 @@ internal static class StandardAgent {
         return Admin(current)?3:0;
     }
     internal static void SelfTest(){
+        ManagedInstallerSession.SelfTest();
         if(Arguments(["--tray","--managed"])!=" --tray --managed"||Arguments(["--managed","--tray"])!=" --tray --managed"||
            Arguments(["--tray","--setup"])!=null||Arguments(["--worker"])!=null||Arguments(["--tray","--tray"])!=null)
             throw new Exception("Client mode isolation");

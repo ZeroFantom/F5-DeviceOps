@@ -21,6 +21,7 @@ internal static partial class GHubSettings
         "unverified" => new(false, code, "Не удалось подтвердить программу или подпись Logitech."),
         "hidden" => new(false, code, "После запроса запуска G HUB главное окно не появилось. Проверьте установку клиента."),
         "windows" => new(false, code, "G HUB показывает дополнительное окно или диалог. Проверьте его на станции."),
+        {} when InstallerProtocol.GHubNoticeFailure(code) is {} message => new(false, code, message),
         "unsupported" => new(false, code, "Интерфейс этой версии G HUB не поддерживает запрошенное действие FlaUI."),
         "blocked" => new(false, code, "Нужен свободный рабочий стол Windows без игры."),
         _ => new(false, "uncertain", "Результат не подтверждён. Проверьте параметры G HUB.")

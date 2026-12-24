@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.39",
-    "description": "REST API 1.1.39: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.40",
+    "description": "REST API 1.1.40: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/v1/admin/game-trust/{id}": {
@@ -757,6 +757,7 @@
                     "confirmInstallation": {"type": "boolean"},
                     "confirmNvidiaBundle": {"const": false},
                     "confirmNvidiaAppTerms": {"const": false},
+                    "waitForDesktop": {"const": false},
                     "confirmGHubBeforeMouse": {"const": false},
                     "confirmNetwork": {"type": "boolean"}
                   },
@@ -824,7 +825,35 @@
                         "agentIds": {"minItems": 1, "maxItems": 1},
                         "confirmInstallation": {"const": true},
                         "confirmNvidiaAppTerms": {"const": true},
+                        "waitForDesktop": {"type": "boolean"},
                         "confirmNvidiaBundle": {"const": false},
+                        "confirmGHubBeforeMouse": {"const": false},
+                        "confirmNetwork": {"const": false},
+                        "confirmServicing": {"const": false},
+                        "confirmRestart": {"const": false},
+                        "silentRestart": {"const": false},
+                        "urgentRestart": {"const": false},
+                        "restartReason": {"type": "null"},
+                        "color": {"type": "null"},
+                        "browserChanges": {"type": "null"}
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  {
+                    "if": {
+                      "required": ["waitForDesktop"],
+                      "properties": {"waitForDesktop": {"const": true}}
+                    },
+                    "then": {
+                      "required": ["kind", "agentIds", "confirmInstallation"],
+                      "properties": {
+                        "waitForDesktop": {"const": true},
+                        "kind": {"enum": ["update-nvidia-app", "update-nvidia-driver", "update-ghub"]},
+                        "agentIds": {"minItems": 1, "maxItems": 1},
+                        "confirmInstallation": {"const": true},
+                        "confirmNvidiaAppTerms": {"type": "boolean"},
+                        "confirmNvidiaBundle": {"type": "boolean"},
                         "confirmGHubBeforeMouse": {"const": false},
                         "confirmNetwork": {"const": false},
                         "confirmServicing": {"const": false},
@@ -881,6 +910,11 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Только для rgb-mouse с confirmInstallation=true. Если свежая опись и каталог Logitech подтверждают новую версию, F5 повторно проверяет её на свободной станции и обновляет уже установленный G HUB через клиент. При отсутствии подтверждения сразу выполняется настройка подсветки. После ошибки начатого обновления цвет не меняется."
+                  },
+                  "waitForDesktop": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Выполнить после игры. Доступно администратору из веб-панели для обновления NVIDIA App, Game Ready или G HUB на одном ПК Windows с актуальными Agent и Service. Требуется confirmInstallation=true. Срок ожидания свободного рабочего стола и завершения игр составляет 30 минут. Команду можно отменить в очереди."
                   },
                   "confirmNvidiaBundle": {
                     "type": "boolean",
@@ -30822,6 +30856,11 @@
               "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
             }
           },
+          "waitForDesktop": {
+            "type": "boolean",
+            "default": false,
+            "description": "Администратор назначил обновление после игры. В очереди задание ожидает свежего подтверждения свободного рабочего стола не более 30 минут с момента создания. После выдачи это поле остаётся в истории."
+          },
           "confirmNvidiaBundle": {
             "type": "boolean",
             "default": false,
@@ -30833,6 +30872,26 @@
             "description": "Администратор подтвердил условия и передачу данных для отдельной установки NVIDIA App в этом задании. Поле отсутствует без явного подтверждения. Результат установки проверяется отдельно."
           }
         },
+        "allOf": [
+          {
+            "if": {
+              "required": ["waitForDesktop"],
+              "properties": {"waitForDesktop": {"const": true}}
+            },
+            "then": {
+              "required": ["origin"],
+              "not": {"required": ["mouseAfterGHub"]},
+              "properties": {
+                "kind": {"enum": ["update-nvidia-app", "update-nvidia-driver", "update-ghub"]},
+                "origin": {"const": "admin-api"},
+                "browserChanges": {"type": "null"},
+                "color": {"type": "null"},
+                "restartConsent": {"type": "null"},
+                "restartReason": {"type": "null"}
+              }
+            }
+          }
+        ],
         "if": {
           "required": ["confirmNvidiaAppTerms"],
           "properties": {"confirmNvidiaAppTerms": {"const": true}}

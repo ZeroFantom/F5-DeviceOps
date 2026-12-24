@@ -55,6 +55,7 @@ static partial class VendorUpdates {
                 throw new IOException("Состояние G HUB изменилось во время проверки. Обновите опись ПО.");
             return $"Logitech G HUB {before}. Приложение сообщает, что обновлений нет.";
         }
+        if(InstallerProtocol.GHubNoticeFailure(code) is {} failure)throw new IOException(failure);
         if(code is not ("download" or "install" or "uncertain" or "checked"))throw new IOException(code switch{
             "hub-session"=>"Не удалось подтвердить одинаковые права Agent и G HUB. Разблокируйте сеанс Windows, закройте G HUB этого пользователя и повторите проверку из панели. Не запускайте G HUB от имени администратора.",
             "hub-busy"=>"Сеанс Agent занят или разрешение на проверку отозвано. Повторное действие не выполнялось.",
@@ -113,7 +114,8 @@ static partial class VendorUpdates {
             !InstallerProtocol.Valid(r)||!InstallerProtocol.GHubClient(r)||InstallerProtocol.GHubClient(r with{BeforeVersion=null})||
             InstallerProtocol.Valid(r with{Kind="update-nvidia-app"})||InstallerProtocol.Valid(r with{ProfileSha256=r.Sha256})||
             InstallerProtocol.Valid(r with{BeforeVersion="unknown"})||InstallerProtocol.Valid(r with{Sha256=""})||
-            new[]{"checked","navigation","updates-tab","updates-page","check-timeout"}.Any(code=>!InstallerProtocol.GHubResult(code))||
+            new[]{"checked","navigation","updates-tab","updates-page","check-timeout","notice-title","notice-buttons","notice-scope","notice-blocked","notice-stuck"}.Any(code=>!InstallerProtocol.GHubResult(code))||
+            InstallerProtocol.GHubResult("notice-other")||
             InstallerProtocol.GHubResult("ok"))throw new Exception("G HUB client request routing");
         Version Observe(params Version?[] values){
             int index=0;

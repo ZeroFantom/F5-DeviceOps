@@ -353,6 +353,10 @@ body,.shell,.sidebar{background:var(--bg)}.sidebar{background:var(--sidebar)}
 .nvidia-app-terms a{color:var(--lit);text-decoration:underline;text-underline-offset:3px}
 .operations-inspector .nvidia-app-terms label{display:flex;align-items:flex-start;gap:9px;cursor:pointer;font-size:13px}
 .operations-inspector .nvidia-app-terms input[type=checkbox]{width:18px;height:18px;min-height:18px;flex:none;margin:1px 0 0;accent-color:var(--lit)}
+.after-game{display:grid;min-width:0;flex-basis:100%;gap:4px;line-height:1.45;overflow-wrap:anywhere}
+.after-game>small{font-size:12px;padding-left:27px}
+:is(.operations-inspector,.hub-actions) .after-game label{display:flex;align-items:center;gap:9px;font-size:14px;cursor:pointer}
+:is(.operations-inspector,.hub-actions) .after-game input[type=checkbox]{flex:none;width:18px;height:18px;min-height:18px;margin:0;accent-color:var(--lit)}
 .command-picker{border:0;border-radius:0;padding:0;background:transparent;gap:12px;min-width:0}
 .command-picker-header{align-items:flex-start}.command-picker-header h3{margin:0;font-size:16px}.command-picker-header input{flex:1 1 180px;min-width:0;max-width:100%}
 .command-categories{display:flex;flex-wrap:wrap;gap:5px}.command-category{max-width:100%;min-height:34px;padding:7px 9px;border-radius:7px;border-color:transparent;background:var(--inset);white-space:normal;text-align:left;overflow-wrap:anywhere;justify-content:flex-start}.command-category span{min-width:0}.command-category svg{flex:none}.command-category small{font-variant-numeric:tabular-nums;flex:none;color:var(--muted)}

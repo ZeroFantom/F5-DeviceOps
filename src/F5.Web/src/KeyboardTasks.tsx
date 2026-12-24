@@ -66,13 +66,13 @@ export function KeyboardTasks({station,observation,stale,refresh,...props}:PageP
  const blocked=!!reason||busy||!!linuxMode(station);
  const canService=!blocked&&!serviceIssue,canRestore=!blocked&&!agentIssue,canApply=canRestore&&!!model&&valid;
  const installIssue=station.serverHost?'На сервере установка недоступна.':!station.online?'Для установки нужен агент в сети.':
-  release!=='1.1.39'||serviceVersion!==release||station.snapshot?.agentVersion!==release?'Для установки нужны агент и служба Windows версии 1.1.39.':
+  release!=='1.1.40'||serviceVersion!==release||station.snapshot?.agentVersion!==release?'Для установки нужны агент и служба Windows версии 1.1.40.':
   !station.remoteCommands?'Для установки нужно разрешение на удалённые команды.':
   station.appsStatus!=='ready'?'Для установки нужен свободный ПК с доступным рабочим столом.':
   station.snapshot.inventoryError?'Дождитесь успешной проверки оборудования.':'';
  const device=model&&keys?.[0].instance&&/^[a-f0-9]{64}$/.test(keys[0].instance)?keys[0].instance:null;
  // A draft for the next explicit Apply action, never a claim about the stored device profile.
- const supportsPersist=release==='1.1.39'&&station.snapshot?.agentVersion===release&&!!model;
+ const supportsPersist=release==='1.1.40'&&station.snapshot?.agentVersion===release&&!!model;
  const [temporary,setTemporary]=useState(false);
  const persist=supportsPersist&&!temporary;
  useLayoutEffect(()=>setTemporary(false),[id,model,device,supportsPersist,props.session.token]);

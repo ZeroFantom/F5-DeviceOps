@@ -311,7 +311,7 @@ internal static partial class GHubSettings
             Guard();
             return "applied";
         }
-        catch(WhatsNew.Blocked){return "windows";}
+        catch(WhatsNew.Blocked e){return e.Code;}
         catch(OperationCanceledException){return changed?stage:"blocked";}
         catch(Exception e) when(Automation.UiaSupport.Unsupported(e)){return changed?stage:"unsupported";}
         catch{return stage;}

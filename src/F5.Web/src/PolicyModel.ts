@@ -61,7 +61,7 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
   const install=ucal&&!linux&&!busy&&!p.serverHost;
   const waits=(browser&&!p.serviceOnline)||(color&&!p.online)||(install&&(!p.online||!p.serviceOnline));
   if(waits)notes.push('После подключения');
-  if(install&&(p.serviceVersion!=='1.1.39'||p.snapshot?.agentVersion!=='1.1.39'))notes.push('Потребуются агент и служба 1.1.39');
+  if(install&&(p.serviceVersion!=='1.1.40'||p.snapshot?.agentVersion!=='1.1.40'))notes.push('Потребуются агент и служба 1.1.40');
   if(install&&!p.remoteCommands)notes.push('Потребуется разрешение на удалённые команды');
   if((install||browser||color)&&p.jobs.some(j=>ongoing(j.state)))notes.push('После текущего задания');
   if(browser&&p.browserModes?.some(b=>b.override&&updates.some(u=>u.key===b.key)))notes.push('Личные исключения сохранятся');

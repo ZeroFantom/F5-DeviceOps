@@ -15,7 +15,17 @@ public static class InstallerProtocol {
     // A native G HUB check is bound to the installed, signed executable instead of a downloaded installer.
     public static bool GHubClient(InstallerRequest r)=>r.Kind=="update-ghub"&&r.BeforeVersion!=null;
     public static bool NvidiaClient(InstallerRequest r)=>r.Kind=="update-nvidia-driver"&&r.NvidiaTarget!=null;
-    public static bool GHubResult(string? code)=>code is "download" or "install" or "current" or "checked" or
+    // The agent reports a closed reason code. Neither the dialog text nor a
+    // vendor-controlled identifier crosses the local channel.
+    public static string? GHubNoticeFailure(string? code)=>code switch{
+        "notice-title"=>"G HUB · окно «Что нового» открыто. Не удалось распознать номер версии.",
+        "notice-buttons"=>"G HUB · не удалось однозначно определить «Ясно» и ссылку на заметки о выпуске.",
+        "notice-scope"=>"G HUB · не удалось отделить окно «Что нового» от остальных элементов приложения.",
+        "notice-blocked"=>"G HUB · в окне обнаружены посторонние или защищённые элементы. Нажатие отменено.",
+        "notice-stuck"=>"G HUB · после нажатия «Ясно» окно осталось открытым. Повторного нажатия не было.",
+        _=>null
+    };
+    public static bool GHubResult(string? code)=>GHubNoticeFailure(code)!=null||code is "download" or "install" or "current" or "checked" or
         "navigation" or "updates-tab" or "updates-page" or "check-timeout" or "not-running" or
         "unverified" or "hidden" or "blocked" or "locked" or "game" or "windows" or "changed" or "ambiguous" or "timeout" or "unsupported" or "uncertain";
     public static bool Valid(InstallerRequest? r){

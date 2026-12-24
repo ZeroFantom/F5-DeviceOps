@@ -3,7 +3,7 @@ using F5.Shared;
 sealed partial class ClubAnalytics {
     readonly Database db;
     const int Retention=90;
-    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null,string? RecoveryWindow=null);
+    sealed record Previous(DateTimeOffset At,string RunId,long Sequence,string[] Running,string? Foreground,Cs2MapSample? Cs2Map=null,DotaMatchSample? DotaMatch=null,string? RecoveryWindow=null,bool DesktopReady=false);
     public sealed record UsageRank(string Name,bool Game,long RunningSeconds,long ActiveSeconds,long ObservedStarts,int Stations);
     public sealed record TrafficRank(string Id,string Name,long DownloadBytes,long UploadBytes,double PeakDownloadMbps,double PeakUploadMbps,long MeasuredSeconds);
     public sealed record StationActivity(string Id,string Name,long ActiveSeconds,long GameSeconds);
@@ -52,6 +52,10 @@ sealed partial class ClubAnalytics {
         return sample?.Running!=null&&sample.At<=now&&now-sample.At<=TimeSpan.FromSeconds(25)?sample:null;
     }
     internal string? RecoveryWindow(string id,DateTimeOffset now)=>FreshUsage(id,now)?.RecoveryWindow;
+    // An earlier idle sample or a maintenance declaration cannot release a queued installer.
+    // Legacy RecoveryWindow alone may be based on input idle time.
+    internal bool DesktopReadyAfter(string id,DateTimeOffset queued,DateTimeOffset now)=>
+        FreshUsage(id,now) is {DesktopReady:true,RecoveryWindow:not null} sample&&sample.At>queued;
     internal string GameActivity(string id,DateTimeOffset now){
         var sample=FreshUsage(id,now);
         if(sample==null)return "unknown";
@@ -134,7 +138,9 @@ sealed partial class ClubAnalytics {
         bool noGame=!names.Any(n=>n.StartsWith("game:",StringComparison.Ordinal));
         var recoveryWindow=noGame&&(sample.GameRecoveryAvailable??sample.MaintenanceIdle)
             ? (continuous?old?.RecoveryWindow:null)??Guid.NewGuid().ToString("N") : null;
-        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map,dota,recoveryWindow))));t.Commit();
+        Database.Execute(c,t,"INSERT INTO analytics_usage_state(id,payload) VALUES($id,$p) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",("$id",id),
+            ("$p",Database.Json(new Previous(now,sample.RunId,sample.Sequence,names,foreground,map,dota,recoveryWindow,
+                DesktopReady:noGame&&sample.GameRecoveryAvailable==true))));t.Commit();
     }
     public sealed record FramePoint(DateTimeOffset At,string StationId,string Station,int Frames,double Fps,double MeanFrameMs,double P99FrameMs,double Low1Fps,double? Low01Fps);
     internal FramePoint[] ReadFrames(AgentView[] stations,string name,int hours,DateTimeOffset now){

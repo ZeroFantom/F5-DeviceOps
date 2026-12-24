@@ -6,7 +6,7 @@ import {ApiError,readAdmin,writeAdmin} from './api';
 import {useResource,type PageProps,type Station} from './TelemetryUi';
 
 type Trust={owner:boolean;observed:string|null;approved:string|null;sourceId:string|null;matched:boolean;configured:boolean};
-type Props=PageProps&{pc:Station&{serviceVersion?:string|null;serverHost?:boolean};complete:boolean;fresh:boolean;busy:boolean};
+type Props=PageProps&{pc:Station&{serviceVersion?:string|null;serverHost?:boolean};complete:boolean;fresh:boolean;busy:boolean;launching:boolean};
 const sha=(value:unknown):value is string=>typeof value==='string'&&/^[0-9A-F]{64}$/.test(value);
 const same=(a:Trust,b:Trust)=>a.owner===b.owner&&a.observed===b.observed&&a.approved===b.approved&&
  a.sourceId===b.sourceId&&a.matched===b.matched&&a.configured===b.configured;
@@ -17,7 +17,7 @@ function valid(t:Trust|null):t is Trust{
   t.matched===!!(t.observed&&t.approved&&t.observed===t.approved);
 }
 
-export function GameTrust({pc,complete,fresh,busy,...props}:Props){
+export function GameTrust({pc,complete,fresh,busy,launching,...props}:Props){
  const path='/game-trust/'+encodeURIComponent(pc.id);
  const resource=useResource<Trust>(path,props,15000),m=useMutation(props);
  const trust=!resource.error&&!resource.loading&&valid(resource.data)?resource.data:null;
@@ -66,11 +66,14 @@ export function GameTrust({pc,complete,fresh,busy,...props}:Props){
    }finally{resource.refresh();}
   });
  }
+ // A running game launch pauses inventory. A redacted hash alone never establishes a match.
+ const waitingAfterLaunch=launching&&trust?.owner&&trust.configured&&!trust.matched&&!trust.observed;
  const title=resource.loading?'Проверяем статус…':!trust?'Статус недоступен':
   !trust.configured?'Эталон не задан':reason?'Проверка недоступна':
   trust.matched?'Сборка совпадает с эталоном':!trust.owner?'Совпадение не подтверждено':
-  !trust.observed?'Ожидаем SHA-256':'Сборка отличается от эталона';
- const detail=reason||(!trust?.owner?'Изменять эталон может только владелец клуба.':
+  waitingAfterLaunch?'Идёт запуск GTA 6':!trust.observed?'Ожидаем SHA-256':'Сборка отличается от эталона';
+ const detail=reason||(waitingAfterLaunch?'Агент временно приостановил опись ПО. Ждём свежие данные после запуска.':
+   !trust?.owner?'Изменять эталон может только владелец клуба.':
    !trust.observed?'Ожидаем SHA-256 полного комплекта от станции.':
    trust.matched&&trust.sourceId===pc.id?'Этот ПК выбран источником эталона.':'');
  return <section className="game-trust" aria-label="Доверие клуба к GTA 6">
