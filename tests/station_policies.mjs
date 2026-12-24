@@ -37,7 +37,7 @@ async function create() {
   peers.push(pc);
   return pc;
 }
-const version = '1.1.38';
+const version = '1.1.39';
 const modes = ['edge','chrome','firefox','yandex'].map(key=>({key,state:'normal',clubState:'normal'}));
 const snapshot = {machine:'TEST',os:'Windows fixture',devices:[],agentVersion:version,maintenanceAllowed:false};
 const agent = (p,extra={}) => call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot,remoteCommands:true,pinProtection:true,...extra});

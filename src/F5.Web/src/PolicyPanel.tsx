@@ -124,7 +124,7 @@ export function PolicyPanel(props:Props){
  const reason=!fresh?'Ожидаем список ПК':targets.length!==selected.length?'Список ПК изменился. Обновите выбор':
   !targets.length?'Выберите получателей':
   keyboard?(!plans.data||plans.error?'Нет свежих данных о назначениях':
-   document.documentElement.dataset.release!=='1.1.38'?'Для установки нужна версия панели 1.1.38':
+   document.documentElement.dataset.release!=='1.1.39'?'Для установки нужна версия панели 1.1.39':
    !selectedPlan.count?'Нет доступных ПК с Windows без активных назначений':
    confirm?.ucal&&confirm.recipients.some(p=>!selectedPlan.recipients.some(r=>r.id===p.id&&r.name===p.name&&r.install===p.install))?'Список ПК изменился. Проверьте назначение заново':null):
   desk.uploading?'Подготавливаем обои…':!hasPolicy&&!needDesk?'Выберите настройки для назначения':
@@ -185,7 +185,7 @@ export function PolicyPanel(props:Props){
     {keyboard&&<section className="policy-block">
      <h3><Keyboard size={18} aria-hidden/>Redragon 2.0 при обнаружении</h3>
      <p>В течение 24 часов F5 дождётся свободного ПК с подключённой по USB клавиатурой UCAL K673RGB-PRO или PRO-MAX. Модель должна точно совпасть по коду HID.</p>
-     <small>Нужны агент и служба Windows 1.1.38. F5 проверит кэш, установит утилиту только при её отсутствии и проверит результат. Если условия не выполнены за сутки, назначение истечёт.</small>
+     <small>Нужны агент и служба Windows 1.1.39. F5 проверит кэш, установит утилиту только при её отсутствии и проверит результат. Если условия не выполнены за сутки, назначение истечёт.</small>
      <UcalPackage/>
      <small>Отдельное однократное назначение. Изменения браузеров, подсветки и рабочего стола останутся в черновике. Отменить ожидание можно в «Назначениях».</small>
     </section>}

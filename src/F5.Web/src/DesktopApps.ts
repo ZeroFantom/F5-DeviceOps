@@ -25,7 +25,7 @@ export function localLaunchIssue(pc:DesktopTarget){
  if(!pc.serviceOnline)return 'Нет связи со службой F5.';
  if(!pc.online)return 'Агент не в сети.';
  const snapshot=pc.snapshot;
- const release=document.documentElement.dataset.release||'1.1.38';
+ const release=document.documentElement.dataset.release||'1.1.39';
  if(!snapshot||typeof snapshot!=='object'||!('agentVersion' in snapshot)||snapshot.agentVersion!==release||pc.serviceVersion!==release)
   return 'Нужны Agent и Service версии '+release+'.';
  if(pc.appsStatus==='shell'||('elevated' in snapshot&&snapshot.elevated===true))

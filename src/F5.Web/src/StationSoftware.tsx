@@ -1,4 +1,5 @@
 import {askConfirm} from './ActionDialog';
+import {GameTrust} from './GameTrust';
 import {useSoftwareScan,type ScanSource} from './SoftwareScan';
 import {appReady,launcherStatus,appHelp,appCommands,localLaunchers,localLaunchHelp,localLaunchIssue} from './DesktopApps';
 import {Wrench,ClipboardCheck,Info,ChevronDown,Play,Globe,Download,BookOpen,History,FileCheck2,Gamepad2} from 'lucide-react';
@@ -19,9 +20,13 @@ interface Assessment {key:string;state:string;label:string;available?:string|nul
 interface Game {name:string;launcher:string;drive?:string|null;productId?:string|null;buildVersion?:string|null}
 const [vodka,gta]=localLaunchers;
 const matchesLocal=(g:Game,entry:typeof localLaunchers[number])=>g.name===entry.name&&g.launcher===entry.launcher;
-const warmup='Агент сверит SHA-256 с локальным разрешением. Если кэш шейдеров не готов, прогрев займёт до 60 минут. При ошибке игра не запустится.';
-function LocalLaunchControls({games,pc,fresh,busy,open,gameOnly=false}:{
- games:Game[];pc:Station;fresh:boolean;busy:boolean;open:(kind:string)=>void;gameOnly?:boolean;
+const warmup='Агент сверит SHA-256 с эталоном клуба или локальным разрешением. Если кэш шейдеров не готов, прогрев займёт до 60 минут. При ошибке игра не запустится.';
+const terminalGame:Record<string,string>={completed:'Запуск завершён',failed:'Ошибка запуска',declined:'Запуск отклонён',cancelled:'Запуск отменён',expired:'Срок запуска истёк'};
+const refusal:Record<string,string>={'admin-required':'Нужно войти в панель как администратор.',busy:'На ПК уже выполняется задание.',
+ offline:'Агент не в сети.','service-offline':'Служба F5 не в сети.','old-agent':'Обновите агент Windows.','old-service':'Обновите службу Windows.',
+ 'not-ready':'Проверьте доступность обычного сеанса Windows и версии агента и службы.','not-found':'ПК больше не зарегистрирован.'};
+function LocalLaunchControls({games,pc,fresh,busy,open,gameOnly=false,terminal,...props}:PageProps&{
+ games:Game[];pc:Station;fresh:boolean;busy:boolean;open:(kind:string)=>void;gameOnly?:boolean;terminal?:ScanSource['jobs'][number];
 }){
  const [client,game]=localLaunchers.map(entry=>games.filter(g=>matchesLocal(g,entry)));
  if(!gameOnly&&!client.length&&!game.length)return null;
@@ -29,7 +34,7 @@ function LocalLaunchControls({games,pc,fresh,busy,open,gameOnly=false}:{
  return <section className="local-launchers" aria-label={gameOnly?'Локальная игра GTA 6':'Локальный запуск VODKA'}>
   <h4>{gameOnly?'GTA 6 через VODKA':'Локальный запуск'}</h4>
   <small>{gameOnly?warmup:'Нужен установленный клиент VODKA. '+localLaunchHelp}</small>
-  <small>Разрешение на запуск выдаётся на ПК через Setup Center → «Доверие к VODKA и GTA 6».</small>
+  <small>Локальное доверие действует отдельно. На ПК откройте Setup Center → «Доверие к VODKA и GTA 6».</small>
   {(gameOnly?[gta]:localLaunchers).map(entry=>{
    const isGame=entry.kind==='app-open-gta6',matches=isGame?game:client;
    const note=!fresh?'Обновите опись ПО':!matches.length?'Нет в описи':matches.length>1?'Найдено несколько копий':
@@ -44,6 +49,13 @@ function LocalLaunchControls({games,pc,fresh,busy,open,gameOnly=false}:{
    </div>;
   })}
   {issue&&<small role="status">{issue}</small>}
+  {terminal&&terminalGame[terminal.state]&&<section className="game-outcome" role="status" data-ok={terminal.state==='completed'}>
+   <b>GTA 6 · {terminalGame[terminal.state]}</b>
+   {terminal.result&&<span>{terminal.result}</span>}
+   <small>Задание {terminal.id.slice(0,8)}{terminal.created&&' · '+date(terminal.updated||terminal.created)}</small>
+  </section>}
+  {gameOnly&&<GameTrust key={pc.id} {...props} pc={pc} fresh={fresh} busy={busy}
+   complete={client.length===1&&game.length===1&&['C:','D:'].includes(game[0].drive||'')&&client[0].drive===game[0].drive}/>}
  </section>;
 }
 interface GameDiagnostic {key:string;name:string;state:string;label:string;evidence:string[];next:string}
@@ -215,11 +227,16 @@ export function StationSoftware({pc,gameStatus,fleetFresh,...props}:PageProps&{p
  const showGta=filtered.some(g=>matchesLocal(g,gta))||(!search&&filter==='all'&&games.some(g=>matchesLocal(g,vodka)));
  // Keep the launch locked between the POST response and the first matching fleet update.
  const [waitingGame,setWaitingGame]=useState('');
+ const [submittedGame,setSubmittedGame]=useState('');
+ const gameJobs=pc.jobs.filter(j=>j.kind===gta.kind);
+ const activeGame=gameJobs.find(j=>j.state==='queued'||j.state==='delivered');
  useEffect(()=>{
+  if(activeGame&&!waitingGame)setSubmittedGame(activeGame.id);
   if(waitingGame&&pc.jobs.some(j=>j.id===waitingGame&&j.kind===gta.kind))setWaitingGame('');
- },[waitingGame,pc.jobs]);
+ },[waitingGame,pc.jobs,activeGame?.id]);
+ const terminal=!waitingGame&&!activeGame&&(submittedGame?gameJobs.find(j=>j.id===submittedGame):gameJobs.at(-1))||undefined;
  const localBusy=m.busy||!!waitingGame||!!gameStatus||scanStatus.busy||pc.jobs.some(j=>j.state==='queued'||j.state==='delivered');
- const localProps={pc,games,fresh:fresh&&fleetFresh,busy:localBusy,open:(kind:string)=>void desktopApp(kind)};
+ const localProps={...props,pc,games,terminal,fresh:fresh&&fleetFresh,busy:localBusy,open:(kind:string)=>void desktopApp(kind)};
  const size=12,current=Math.min(page,Math.max(0,Math.ceil(filtered.length/size)-1));
  function clientLocated(c:Component){return fresh&&c.state==='installed'&&['C:','D:'].includes(c.installDrive||'');}
  function canUpdate(c:Component){return !workerReason(pc)&&pc.launcherWorkflowReady===true&&age<=180000&&clientLocated(c)&&!!c.version;}
@@ -261,8 +278,11 @@ export function StationSoftware({pc,gameStatus,fleetFresh,...props}:PageProps&{p
   if(!label||m.busy||!appReady(pc,kind)||!pc.online||!pc.serviceOnline||!(await askConfirm(label+' · '+pc.name+'\n'+help)))return;
   await m.run(async()=>{
    const [r]=await writeAdmin<{id:string;status:string;jobId:string|null}[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,confirmInstallation:kind.startsWith('app-refresh-')});
-   if(r?.id!==pc.id||r.status!=='queued'||!r.jobId){m.setError('Команда не принята. Проверьте готовность станции и историю заданий.');return;}
-   if(kind===gta.kind)setWaitingGame(r.jobId);
+   if(r?.id!==pc.id||r.status!=='queued'||!r.jobId){
+    const reason=r?.id===pc.id&&refusal[r.status];
+    m.setError('Команда не принята. '+(reason||'Проверьте готовность станции и историю заданий.'));return;
+   }
+   if(kind===gta.kind){setSubmittedGame(r.jobId);setWaitingGame(r.jobId);}
    m.setNotice(label+' · команда поставлена в очередь. Результат появится в заданиях ПК.');
   });
  }
@@ -304,7 +324,8 @@ export function StationSoftware({pc,gameStatus,fleetFresh,...props}:PageProps&{p
  return <div className="settings-stack"><div className="section-heading"><div><h3>Программы и игры</h3>
   <small>{sample?(fresh?'Сведения на ':'Последний отчёт · ')+date(sample.at):'Ожидаем отчёт службы'}{!pc.serviceOnline?' · Нет связи':''}</small></div>
   <button type="button" className="secondary" disabled={!pc.serviceOnline||m.busy||scanStatus.busy} onClick={()=>void scan()}>Проверить ПО</button></div>
- <Feedback error={resource.error||m.error||(!m.notice?scanStatus.error:undefined)} notice={m.notice||(!m.error?scanStatus.notice:undefined)}/>
+ <Feedback error={resource.error||m.error||(!m.notice?scanStatus.error:undefined)}
+  notice={terminal&&m.notice.startsWith('Открыть · '+gta.label)?undefined:m.notice||(!m.error?scanStatus.notice:undefined)}/>
  {(!sample||section!=='Лаунчеры')&&gameStatus}
  {!view?<p role="status">{resource.loading?'Чтение отчёта…':'Отчёт недоступен.'}</p>:!sample?<p>После проверки службой здесь появится список программ.</p>:<>
  <Sections label="Установленное ПО" value={section} onChange={setSection} items={['Лаунчеры','Программы','Игры','Античиты','Восстановление']}/>

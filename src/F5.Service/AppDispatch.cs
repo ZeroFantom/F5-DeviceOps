@@ -131,7 +131,7 @@ internal static class AppDispatch {
     // confirm that the launcher loaded its profile or even reached its main view.
     static string? ReceiptText(string kind,string code){
         if(code=="opened"&&DesktopApps.LocalGame(kind))
-            return (kind==DesktopApps.Vodka?"VODKA":"GTA 6 через VODKA")+" · SHA-256 совпал с локальным разрешением. Процесс работает. Загрузка главного меню не проверена.";
+            return (kind==DesktopApps.Vodka?"VODKA":"GTA 6 через VODKA")+" · Комплект проверен по SHA-256. Процесс работает. Загрузка главного меню не проверена.";
         if(code!="opened"||!kind.StartsWith("app-open-",StringComparison.Ordinal)||DesktopApps.Product(kind) is not {} product)
             return DesktopApps.Explain(code);
         var hint=product.Key=="tlauncher"?" При ошибке доступа проверьте права пользователя на папку .tlauncher\\starter.":"";
