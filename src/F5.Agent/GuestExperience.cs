@@ -145,7 +145,10 @@ internal sealed partial class GuestExperience {
             if(widget==null){
                 widget=WindowBase(64,64);
                 widget.Title="F5 · ИИ-помощник";
-                widget.Closing+=(_,e)=>{if(!stopping){e.Cancel=true;HideDesktopChat();}};
+                widget.Closing+=(_,e)=>{
+                    if(stopping||e.CloseReason is Avalonia.Controls.WindowCloseReason.OSShutdown or Avalonia.Controls.WindowCloseReason.ApplicationShutdown)return;
+                    e.Cancel=true;HideDesktopChat();
+                };
             }
             if(!widget.IsVisible){Render(false);widget.Show();PlaceChat();}
             if(desktop&&widget.WindowState==WindowState.Minimized){widget.WindowState=WindowState.Normal;PlaceChat();}

@@ -31,7 +31,8 @@ assert all(x in network for x in ('PublicIp','CountryCode','Region','Zapret','Wa
 for part in ('LocalWindow.Applications','LocalWindow.Playback','LocalWindow.Maintenance','TransferPanel.Picker'):
  code=(agent/(part+'.cs')).read_text(encoding='utf-8-sig')
  assert 'ShowInteractionAsync(' in code and 'new Window' not in code and '.ShowDialog' not in code,part
-assert 'guest.TimerBadge' in shell and 'DismissAllInteractions()' in shell
+assert 'guest.TimerBadge' in shell and 'shutdown.Step("interactions",DismissAllInteractions)' in shell
+assert 'shutdown.Commit(StopForShutdown)' in shell
 assert 'New("Браузеры")' in (agent/'LocalWindow.Pages.cs').read_text(encoding='utf-8-sig')
 launcher=(agent/'GuestLanWindow.cs').read_text(encoding='utf-8-sig')
 assert 'GuestLanWindow : UserControl' in launcher and 'Content=BuildShell(' in launcher
