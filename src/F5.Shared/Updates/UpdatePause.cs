@@ -1,6 +1,7 @@
 namespace F5.Shared;
 /// <summary>Краткосрочный запрос приостановки агента для замены компонентов станции.</summary>
 public record UpdatePause(string Id,DateTimeOffset ExpiresAt,bool Installer=false){
+    /// <summary>Имя файла запроса на приостановку агента при обновлении.</summary>
     public const string FileName=".f5-update-pause.json";
     // Only the admin-writable installation directory can carry an explicit setup request.
     /// <summary>Проверяет, разрешено ли закрыть агент с учётом активных передач и типа установки.</summary>

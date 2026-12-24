@@ -8,29 +8,43 @@ namespace F5.Shared;
 [AttributeUsage(AttributeTargets.Field, AllowMultiple = false)]
 public sealed class McpCommandAttribute(string name, string description) : Attribute
 {
+    /// <summary>Уникальное имя инструмента для обращения из клиента MCP.</summary>
     public string Name { get; } = name;
+    /// <summary>Описание назначения инструмента, передаваемое клиенту вместе со схемой.</summary>
     public string Description { get; } = description;
+    /// <summary>Имя единственного строкового параметра для простых запросов.</summary>
     public string? Argument { get; init; }
+    /// <summary>Признак зависимости инструмента от сетевого подключения.</summary>
     public bool NetworkRequired { get; init; }
+    /// <summary>Формат аргумента, определяющий правила проверки входных данных.</summary>
     public McpArgumentKind ArgumentKind { get; init; }
+    /// <summary>Категория воздействия, которую клиент показывает перед использованием инструмента.</summary>
     public McpRisk Risk { get; init; } = McpRisk.ChangesState;
 }
 
 /// <summary>Форма аргумента инструмента, по которой строится схема входного JSON.</summary>
 public enum McpArgumentKind
 {
+    /// <summary>Инструмент не принимает аргументов.</summary>
     None,
+    /// <summary>Параметр содержит текст.</summary>
     Text,
+    /// <summary>Параметр содержит адрес с протоколом HTTPS.</summary>
     HttpsUrl,
+    /// <summary>Параметр задаёт цвет в формате RGB.</summary>
     RgbColor,
+    /// <summary>Запрос проверяется по отдельной схеме со структурированными данными.</summary>
     Structured
 }
 
 /// <summary>Характер воздействия инструмента для подсказок клиенту MCP.</summary>
 public enum McpRisk
 {
+    /// <summary>Инструмент может изменить состояние приложения или станции.</summary>
     ChangesState,
+    /// <summary>Инструмент может изменить сетевое подключение.</summary>
     NetworkChange,
+    /// <summary>Инструмент предназначен для чтения данных без изменений.</summary>
     ReadOnly
 }
 

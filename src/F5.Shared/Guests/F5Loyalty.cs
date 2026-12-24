@@ -20,6 +20,7 @@ public static class F5Loyalty {
     static decimal Round(decimal x)=>decimal.Round(x,0,MidpointRounding.AwayFromZero);
     static GuestBonusResult No(string s)=>new(false,null,s);
     static string F(decimal n)=>n.ToString("0.##",CultureInfo.GetCultureInfo("ru-RU"));
+    /// <summary>Доля суммы покупки, которую можно оплатить бонусами.</summary>
     public const decimal MaxBonusShare=0.5m;
     // Quote a prospective payment. Do not reject or alter historical transactions.
     /// <summary>Вычисляет предельную сумму списания бонусов для этой оплаты.</summary>

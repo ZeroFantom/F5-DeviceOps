@@ -6,6 +6,7 @@ public sealed record WebsitePolicy(long Revision,string[] Domains);
 public sealed record WebsitePolicyReport(long Revision,string State,string? Reason=null,string? Browser=null,DateTimeOffset? CheckedAt=null);
 /// <summary>Проверяет домены правил и формирует фильтры для браузера.</summary>
 public static class WebsiteDomains {
+    /// <summary>Максимальное количество доменов в наборе правил доступа.</summary>
     public const int Limit=1000;
     // Chrome/Edge URLBlocklist: plain host matches the host and all descendants.
     // A leading dot would disable subdomain matching; never generate it.

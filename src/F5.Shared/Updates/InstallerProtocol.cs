@@ -16,7 +16,9 @@ public record WorkerDemand(string Id,string Kind,DateTimeOffset Expires){
 public record InstallerReply(bool Finished,string Detail);
 /// <summary>Задаёт формат обмена службы с установщиком и проверяет допустимость сообщений.</summary>
 public static class InstallerProtocol {
+    /// <summary>Эталонная контрольная сумма SHA-256 установщика NVIDIA App 11.0.9.603.</summary>
     public const string NvidiaApp1109603="AE929F36C07A3D3EBF73CDF6DE275326300A255F32AC07CE23259D8981443E31";
+    /// <summary>Эталонная контрольная сумма SHA-256 драйвера NVIDIA Game Ready 621.47.</summary>
     public const string GameReady62147="8B85D8D1B3012B98B153FA7709E807656C44FDCCF7EA470F68B02399CD8D7CD5";
     // A native G HUB check is bound to the installed, signed executable instead of a downloaded installer.
     /// <summary>Определяет обновление через уже установленный клиент G HUB.</summary>

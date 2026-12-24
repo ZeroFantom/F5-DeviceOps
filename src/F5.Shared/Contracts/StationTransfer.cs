@@ -41,7 +41,10 @@ public record TransferChunk(long Offset, byte[] Data);
 /// <summary>Ограничения на размеры, идентификаторы и имена файлов для обмена между станциями.</summary>
 public static class TransferPolicy
 {
-    public const int ChunkBytes = 128 * 1024, MaxBytes = 16 * 1024 * 1024;
+    /// <summary>Размер полной порции данных при передаче файла в байтах.</summary>
+    public const int ChunkBytes = 128 * 1024;
+    /// <summary>Максимальный размер пересылаемого файла в байтах.</summary>
+    public const int MaxBytes = 16 * 1024 * 1024;
 
     /// <summary>Проверяет шестнадцатеричный формат контрольной суммы файла.</summary>
     public static bool Hash(string? s) => s is { Length: 64 } && s.All(Uri.IsHexDigit);

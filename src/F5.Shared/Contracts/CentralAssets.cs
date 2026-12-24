@@ -20,6 +20,7 @@ public record RecordedScenario(int Schema, string Kind, string Sha256, RecordedS
 /// <summary>Общие ограничения на расположение установщиков и допустимые шаги их интерфейса.</summary>
 public static class CentralAssets
 {
+    /// <summary>Предельный размер одного пакета в байтах.</summary>
     public const long MaxPackage = 2L * 1024 * 1024 * 1024;
 
     /// <summary>Проверяет формат SHA-256 в виде 64 шестнадцатеричных цифр.</summary>

@@ -8,7 +8,9 @@ namespace F5.Shared;
 
 /// <summary>Separate signed transport artifact for an administrative Updater migration.</summary>
 public static class UpdaterTransitionKit {
+    /// <summary>Предельный размер загружаемого архива Updater в байтах.</summary>
     public const long MaxArchive=1073741824;
+    /// <summary>Предельный суммарный размер распакованных файлов Updater в байтах.</summary>
     public const long MaxExpanded=2147483648;
     /// <summary>Состав и контрольные значения комплекта перехода на новую версию Updater.</summary>
     public sealed record Manifest(int Schema,string Purpose,string Version,string Architecture,long Size,string Sha256,string UpdaterHash);

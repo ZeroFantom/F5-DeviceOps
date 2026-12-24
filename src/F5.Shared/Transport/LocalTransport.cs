@@ -5,7 +5,17 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 namespace F5.Shared;
 /// <summary>Этапы проверки, подготовки шейдеров и запуска игры, распознаваемые локальной службой.</summary>
-public enum GameStage { Checking=1, Preparing=2, Cached=3, Launching=4 }
+public enum GameStage
+{
+    /// <summary>Проверка установки игры и состояния кеша шейдеров.</summary>
+    Checking=1,
+    /// <summary>Подготовка кеша шейдеров перед запуском игры.</summary>
+    Preparing=2,
+    /// <summary>Пригодный кеш уже найден, повторный прогрев не требуется.</summary>
+    Cached=3,
+    /// <summary>Запуск игры после проверки или подготовки кеша.</summary>
+    Launching=4
+}
 
 // The service constructs the displayed text itself. No engine output, paths or
 // command arguments cross the local pipe. An unavailable I/O counter is not zero.

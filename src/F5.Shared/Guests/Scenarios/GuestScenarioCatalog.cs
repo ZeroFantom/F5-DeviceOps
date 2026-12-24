@@ -4,7 +4,16 @@ namespace F5.Shared;
 // Built-in catalog: no remote executable content, no installer scenarios, no arbitrary UI selectors.
 /// <summary>Каталог разрешённых диалогов Windows и подписей элементов для сценариев гостя.</summary>
 public static class GuestScenarioCatalog {
-    public const int Revision=1, MaxSteps=4, MaxNodes=160, MaxDepth=8, MaxCandidates=24;
+    /// <summary>Ревизия каталога разрешённых диалогов и действий.</summary>
+    public const int Revision=1;
+    /// <summary>Максимальное число шагов линейного сценария.</summary>
+    public const int MaxSteps=4;
+    /// <summary>Предел числа узлов при обходе дерева элементов интерфейса.</summary>
+    public const int MaxNodes=160;
+    /// <summary>Наибольшая глубина поиска внутри окна приложения.</summary>
+    public const int MaxDepth=8;
+    /// <summary>Максимальное число подходящих элементов для выбора действия.</summary>
+    public const int MaxCandidates=24;
     /// <summary>Описание диалога, необходимого разрешения, вкладок и кнопок.</summary>
     public sealed record Dialog(string Id,string Name,string Policy,string[] Titles,string[] Tabs,string[] Buttons);
     /// <summary>Возвращает разрешённый диалог по стабильному идентификатору.</summary>

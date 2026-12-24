@@ -10,7 +10,10 @@ namespace F5.Shared;
 // Guest navigation only. No package installers, filesystem paths, commands or arbitrary selectors.
 /// <summary>Определяет формат линейных гостевых сценариев и проверку их происхождения.</summary>
 public static class SignedGuestScenarios {
-    public const int Schema=1, MaxBytes=16*1024;
+    /// <summary>Версия формата линейного гостевого сценария.</summary>
+    public const int Schema=1;
+    /// <summary>Ограничение размера сериализованного сценария в байтах.</summary>
+    public const int MaxBytes=16*1024;
     /// <summary>Одно разрешённое действие в диалоге из каталога.</summary>
     public sealed record Step(string Kind,string Name);
     /// <summary>Неподписанная последовательность шагов для проверки редактором.</summary>

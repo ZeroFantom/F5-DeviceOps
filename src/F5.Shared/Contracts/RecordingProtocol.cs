@@ -42,7 +42,9 @@ public sealed record RecordingPlan(string Application, RecordingStep[] Steps);
 /// <summary>Единые правила записи, передачи и повторного запуска действий в интерфейсе станции.</summary>
 public static class RecordingProtocol
 {
+    /// <summary>Максимальное число шагов одной записи сценария.</summary>
     public const int Limit = 40;
+    /// <summary>Ограничение длительности сеанса записи в минутах.</summary>
     public const int Minutes = 15;
 
     /// <summary>Определяет цели, для которых шаги дополнительно проверяются как действия установщика.</summary>
@@ -64,6 +66,7 @@ public static class RecordingProtocol
     /// <summary>Проверяет непустую подпись ограниченной длины без управляющих символов.</summary>
     static bool Label(string? value, int limit) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= limit && !value.Any(char.IsControl);
+    /// <summary>Метка свободного сценария с переходами между окнами приложений.</summary>
     public const string MultiWindow = "Несколько окон";
 
     /// <summary>Ограничивает формат имени приложения и исключает системные окна входа и хранилища паролей.</summary>

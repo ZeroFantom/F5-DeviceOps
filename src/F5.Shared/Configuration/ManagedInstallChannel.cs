@@ -11,6 +11,7 @@ public sealed record ManagedInstallGrant(string Machine,string Server,string Id,
 /// <summary>Канал передачи параметров регистрации дочернему установщику без секретов в аргументах запуска.</summary>
 public static class ManagedInstallChannel {
     const int MaxBytes=8192;
+    /// <summary>Имя маркера незавершённой первичной установки, позволяющего продолжить регистрацию.</summary>
     public const string PendingFile="first-install.pending";
     // No grants or tokens on disk. A matching marker resumes an interrupted first install.
     /// <summary>Проверяет, можно ли продолжить прерванную первичную установку для этого идентификатора.</summary>

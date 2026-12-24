@@ -36,7 +36,21 @@ public static class LauncherWorkflow {
         (p.PackageBytes is null or >0 and <=CentralAssets.MaxPackage)&&(p.AllowCli||p.AllowUi||p.AllowReinstall)&&p.PackageType is ("exe" or "msi")&&
         (p.TargetClientVersion==null||p.TargetClientVersion.Length is >0 and <=128&&!p.TargetClientVersion.Any(char.IsControl));
     /// <summary>Исход отдельного этапа обновления, определяющий допустимость перехода к следующему способу.</summary>
-    public enum Result { Unavailable, CleanNoChange, Updated, Current, Reinstalled, Uncertain }
+    public enum Result
+    {
+        /// <summary>Способ обслуживания недоступен для этого лаунчера.</summary>
+        Unavailable,
+        /// <summary>Попытка не изменила установку, можно перейти к следующему способу.</summary>
+        CleanNoChange,
+        /// <summary>Установлено обновление игрового клиента.</summary>
+        Updated,
+        /// <summary>Клиент уже соответствует требуемой версии.</summary>
+        Current,
+        /// <summary>Клиент переустановлен из проверенного пакета.</summary>
+        Reinstalled,
+        /// <summary>Исход действия неизвестен, автоматическое продолжение небезопасно.</summary>
+        Uncertain
+    }
     /// <summary>Последовательно пробует CLI, интерфейс клиента и переустановку. При успехе или неопределённом результате останавливается.</summary>
     public static async Task<Result> Execute(Func<Task<Result>> cli,Func<int,Task<Result>> ui,Func<Task<Result>> reinstall,Action<string> progress){
         progress("CLI: проверка штатного метода");

@@ -20,12 +20,14 @@ public static class BrowserModes
 {
     /// <summary>Системный ключ браузера, его подпись и расположение политики приватного режима в реестре.</summary>
     public record Spec(string Key, string Label, string Path, string Name);
+    /// <summary>Каталог браузеров, для которых станция умеет применять политики.</summary>
     public static readonly Spec[] Browsers = [
         new("edge", "Microsoft Edge", @"SOFTWARE\Policies\Microsoft\Edge", "InPrivateModeAvailability"),
         new("yandex", "Яндекс Браузер", @"SOFTWARE\Policies\YandexBrowser", "IncognitoModeAvailability"),
         new("firefox", "Firefox", @"SOFTWARE\Policies\Mozilla\Firefox", "PrivateBrowsingModeAvailability"),
         new("chrome", "Google Chrome", @"SOFTWARE\Policies\Google\Chrome", "IncognitoModeAvailability")
     ];
+    /// <summary>Идентификатор задания на переопределение режимов отдельных браузеров.</summary>
     public const string OverrideCommand = CommandId.BrowserOverrides;
 
     /// <summary>Проверяет поддерживаемые состояния и исключает повтор одного браузера в пакете изменений.</summary>

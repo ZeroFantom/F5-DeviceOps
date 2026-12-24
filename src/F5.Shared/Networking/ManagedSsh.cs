@@ -3,11 +3,21 @@ using System.Text.Json;
 namespace F5.Shared;
 /// <summary>Ошибка подготовки OpenSSH с кодом этапа, пригодным для журнала станции.</summary>
 public sealed class SshSetupException(int stage):IOException(InstallationStatus.SshIssueText(InstallationStatus.SshIssue(stage))){
+    /// <summary>Код ошибки установки станции для учётной записи, конфликта или общего сбоя SSH.</summary>
     public int Code {get;}=stage is InstallationStatus.SshAccount or InstallationStatus.SshConflict?stage:InstallationStatus.SshSetup;
+    /// <summary>Идентификатор причины для журнала и подсказки оператору.</summary>
     public string Issue {get;}=InstallationStatus.SshIssue(stage);
 }
 /// <summary>Варианты состояния службы после проверки управляемой установки.</summary>
-public enum SshResult {Managed,External,Stopped}
+public enum SshResult
+{
+    /// <summary>Служба OpenSSH находится под управлением F5.</summary>
+    Managed,
+    /// <summary>Обнаружена работающая установка OpenSSH без маркера управления F5.</summary>
+    External,
+    /// <summary>После проверки служба OpenSSH не запущена.</summary>
+    Stopped
+}
 /// <summary>Выполняет встроенный сценарий обслуживания OpenSSH с параметрами станции.</summary>
 public static class ManagedSsh {
     // A parent pwsh may export incompatible Security and Management modules to Windows PowerShell.

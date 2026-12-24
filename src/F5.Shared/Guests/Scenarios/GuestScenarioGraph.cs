@@ -7,7 +7,16 @@ namespace F5.Shared;
 // Authoring/simulation only. Intentionally incompatible with the signed v1 execution envelope.
 /// <summary>Проверяет граф гостевого сценария и моделирует его на предоставленных наблюдениях без управления окнами.</summary>
 public static class GuestScenarioGraph {
-    public const int Schema=2,MaxNodes=12,MaxActions=4,MaxPathTimeoutMs=60000,MaxBytes=16384;
+    /// <summary>Версия формата графа, ожидаемая при чтении сценария.</summary>
+    public const int Schema=2;
+    /// <summary>Максимальное число узлов в одном графе.</summary>
+    public const int MaxNodes=12;
+    /// <summary>Предел числа действий на одном маршруте по графу.</summary>
+    public const int MaxActions=4;
+    /// <summary>Предельная сумма тайм-аутов на одном маршруте в миллисекундах.</summary>
+    public const int MaxPathTimeoutMs=60000;
+    /// <summary>Максимальный размер данных графа в байтах.</summary>
+    public const int MaxBytes=16384;
     /// <summary>Один шаг графа с условиями перехода к следующим шагам.</summary>
     public sealed record Node(string Id,string Kind,SignedGuestScenarios.Step? Element=null,int? TimeoutMs=null,string? Next=null,string? OnFailure=null,string? OnTimeout=null,string? WhenTrue=null,string? WhenFalse=null,string? Result=null);
     /// <summary>Редактируемое определение графа перед проверкой и подписанием.</summary>

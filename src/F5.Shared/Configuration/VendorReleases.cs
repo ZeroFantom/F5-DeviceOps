@@ -6,8 +6,11 @@ namespace F5.Shared;
 
 /// <summary>Shared, fixed official application release sources for the server catalogue and station preflight.</summary>
 public static class VendorReleases {
+    /// <summary>Страница Logitech для проверки доступной версии G HUB.</summary>
     public const string GHubNotes="https://marketplace.logi.com/releasenotes/ghub/en";
+    /// <summary>Адрес штатного установщика G HUB на сервере Logitech.</summary>
     public const string GHubInstaller="https://download01.logi.com/web/ftp/pub/techsupport/gaming/lghub_installer.exe";
+    /// <summary>Страница NVIDIA App для поиска выпуска издателя.</summary>
     public const string NvidiaPage="https://www.nvidia.com/en-us/software/nvidia-app/";
     /// <summary>Версия программы и адрес установщика, полученные из каталога издателя.</summary>
     public record Release(Version Version,Uri Installer);

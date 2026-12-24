@@ -8,8 +8,14 @@ namespace F5.Shared;
 /// <summary>Exact Chrome for Testing releases approved for Windows x64. No remote manifest controls installed binaries.</summary>
 public static class BrowserAutomation
 {
-    public const string Verify = CommandId.ChromeCheck, Steam = CommandId.ChromeCheckSteam,
-        Discord = CommandId.ChromeCheckDiscord, YouTube = CommandId.ChromeCheckYoutube;
+    /// <summary>Проверка запуска Chrome и совместимости с ChromeDriver.</summary>
+    public const string Verify = CommandId.ChromeCheck;
+    /// <summary>Проверка доступности Steam в браузере.</summary>
+    public const string Steam = CommandId.ChromeCheckSteam;
+    /// <summary>Проверка веб-интерфейса Discord в Chrome.</summary>
+    public const string Discord = CommandId.ChromeCheckDiscord;
+    /// <summary>Проверка доступности YouTube в Chrome.</summary>
+    public const string YouTube = CommandId.ChromeCheckYoutube;
 
     /// <summary>Распознаёт поддерживаемые проверки Chrome и целевых веб-сервисов.</summary>
     public static bool Command(string? kind) => kind is Verify or Steam or Discord or YouTube;

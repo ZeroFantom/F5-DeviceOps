@@ -6,7 +6,10 @@ namespace F5.Shared;
 /// <summary>Проверенное буквальное имя из списка наблюдения за загрузками конкретной игры.</summary>
 public sealed record DownloadName(string Game, string Name)
 {
-    public const int ManualLimit = 200, FeedLimit = 200;
+    /// <summary>Максимальное число имён файлов, добавленных вручную.</summary>
+    public const int ManualLimit = 200;
+    /// <summary>Максимальное число имён файлов из внешнего списка.</summary>
+    public const int FeedLimit = 200;
 
     /// <summary>Составляет ключ, сохраняющий название правила вместе с кодом игры.</summary>
     [JsonIgnore]

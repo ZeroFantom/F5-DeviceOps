@@ -64,6 +64,7 @@ public static class MaintenanceJobs
 
     /// <summary>Распознаёт обычную перезагрузку и переход в настройки прошивки.</summary>
     public static bool Restart(string? kind) => kind is CommandId.RestartPc or CommandId.RestartFirmware;
+    /// <summary>Установка подготовленного пакета ПО клавиатуры с подтверждением оператора.</summary>
     public const string KeyboardInstall = CommandId.UpdateKeyboardInstall;
 
     /// <summary>Объединяет проверку, кеширование и установку ПО для клавиатуры.</summary>
@@ -141,8 +142,11 @@ public static class MaintenanceJobs
 
     /// <summary>Выделяет диагностику игровой сети и доступности сервисов.</summary>
     public static bool GameNetwork(string? kind) => kind == CommandId.FixGameNetworkDiagnose;
+    /// <summary>Восстановление настроек браузеров из выбранной резервной копии.</summary>
     public const string BrowserRollback = CommandId.FixBrowserPrivacyRollback;
+    /// <summary>Восстановление клиента FACEIT Anti-Cheat.</summary>
     public const string Faceit = CommandId.FixFaceitAc;
+    /// <summary>Повторное получение отчёта о готовности станции.</summary>
     public const string PreparationRecheck = CommandId.PreparationRecheck;
 
     /// <summary>Определяет, применяется ли к операции общий порядок диагностики и исправления неисправностей.</summary>
@@ -154,7 +158,12 @@ public static class MaintenanceJobs
     public static bool Privileged(string kind) => kind == Faceit || UsbReconnect(kind) || NetworkStop(kind) ||
         DesktopApps.Valid(kind) || kind == PreparationRecheck || Restart(kind) || Fix(kind) ||
         kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
-    public const string MsiBoard = CommandId.RgbMsiBoard, MsiRam = CommandId.RgbMsiDram, MsiBoth = CommandId.RgbMsiBoth;
+    /// <summary>Команда изменения цвета подсветки системной платы.</summary>
+    public const string MsiBoard = CommandId.RgbMsiBoard;
+    /// <summary>Команда изменения цвета подсветки модулей памяти.</summary>
+    public const string MsiRam = CommandId.RgbMsiDram;
+    /// <summary>Команда одновременного изменения цвета платы и памяти.</summary>
+    public const string MsiBoth = CommandId.RgbMsiBoth;
 
     /// <summary>Выделяет команды подсветки системной платы, памяти или обеих зон сразу.</summary>
     public static bool MsiColor(string? kind) => kind is MsiBoard or MsiRam or MsiBoth;

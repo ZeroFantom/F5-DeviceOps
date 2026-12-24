@@ -5,6 +5,7 @@ namespace F5.Shared;
 // command lines, credentials, user input or application profiles cross this boundary.
 /// <summary>Предложение службе обслужить конкретное задание установщика в заданном клиентском процессе.</summary>
 public sealed record ManagedInstallerOffer(string Id,string Kind,uint Client,DateTimeOffset Expires){
+    /// <summary>Имя файла с предложением службе продолжить установку.</summary>
     public const string FileName="managed-installer.json";
     /// <summary>Определяет, обслуживается ли этот продукт через управляемую установку.</summary>
     public static bool Vendor(string kind)=>kind is CommandId.UpdateNvidiaDriver or CommandId.UpdateNvidiaApp or CommandId.UpdateGhub;
