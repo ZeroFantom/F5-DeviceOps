@@ -38,6 +38,8 @@ public sealed record WorkerStartReport(string Id,int ExitCode){
 public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body,string? GuestToken=null,bool? WorkerAvailable=null,string? WorkerDeclined=null,bool AppsSupported=false,AppReceipt? AppResult=null,string? AppsStatus=null,GameProgressReport? GameStatus=null,WorkerStartReport? WorkerStart=null,bool HubSupported=false);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record HubClientOffer(string Id,string Sha256){
+    // Intermediate heartbeats must never acknowledge completion of an offer.
+    public const string Checking="hub-checking",Downloading="hub-downloading";
     public bool Matches(Job? job)=>Guid.TryParseExact(Id,"N",out _)&&CentralAssets.HashValid(Sha256)&&
         job is {Kind:"update-ghub",State:"delivered",Origin:"admin-api",Color:null,CancelRequested:false,ConfirmNvidiaBundle:false,ConfirmNvidiaAppTerms:false}&&
         job.Id==Id&&(job.MouseAfterGHub==null||MouseContinuation.Authorized(job));

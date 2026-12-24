@@ -63,8 +63,33 @@ internal static partial class PcLighting {
         if(elevated)throw new InvalidOperationException($"{key} запущено с повышенными правами. Закройте его в сеансе Windows.");
         if(!sameUser||current==0||session!=current)throw new InvalidOperationException($"Не подтверждён пользователь или сеанс {key}.");
     }
+    // These signed releases run at the console's native integrity level even on
+    // a console without split tokens. Never widen the agent's Windows rights.
+    static (string File,string Hash)? TrayRelease(string key)=>key switch{
+        "OpenRGB"=>(OpenRgbMachine.Exe,OpenRgbMachine.ExeHash),
+        "DCv2"=>(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            @"WindowsApps\9426MICRO-STARINTERNATION.MSICenter_2.0.74.0_x64__kzh8wxbdkxb8p\DCv2\DCv2.exe"),
+            "73A6D51482360560B414B91E25B23F26F9F29F06FF69F9DE871E409F26B4FAC7"),
+        "FURYCTRL"=>(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            @"WindowsApps\KingstonTechnologyCompany.FURYCTRL_2.0.66.0_neutral__5myjd26we8sq4\FURYCTRL.exe"),
+            "FF3A673AB8E28790AE3348491E9FE820F70B351F1B6A4A62B53ABDCBCE4C85C0"),
+        "LEDKeeper2"=>(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            @"MSI\MSI Center\Mystic Light\LEDKeeper2.exe"),
+            "990C65F31038AA6DCA39ABBE33735E42424B37696FB56D5B58D6EEA05FBB8159"),
+        _=>null
+    };
+    static bool KnownRelease(string key,string path,Func<string,string> digest)=>
+        TrayRelease(key) is {} release&&Path.IsPathFullyQualified(release.File)&&
+        string.Equals(release.File,path,StringComparison.OrdinalIgnoreCase)&&digest(path)==release.Hash;
+    static string Digest(string path){
+        LauncherWorkflow.RequireOrdinaryFile(path);
+        using var file=File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file));
+    }
+    static bool NativeTray(bool same,int actual,int session,int elevationType,object? lua)=>
+        same&&actual==session&&session>0&&elevationType==1&&lua is 0;
     static void CheckToken(SafeProcessHandle process,string key,int session){
-        const int TokenElevation=20,TokenSessionId=12;
+        const int TokenElevation=20,TokenSessionId=12,TokenElevationType=18;
         const uint TokenQuery=8;
         if(!OpenProcessToken(process,TokenQuery,out var token))throw new Win32Exception();
         using(token){
@@ -75,7 +100,16 @@ internal static partial class PcLighting {
             }
             using var owner=new WindowsIdentity(token.DangerousGetHandle());
             using var me=WindowsIdentity.GetCurrent();
-            RequireOwner(key,Read(TokenElevation)!=0,me.User!=null&&me.User==owner.User,Read(TokenSessionId),session);
+            var raised=Read(TokenElevation)!=0;
+            var sameUser=me.User!=null&&me.User==owner.User;
+            var actual=Read(TokenSessionId);
+            if(raised&&TrayRelease(key)!=null&&LightingSetup.Interactive()){
+                using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
+                using var policy=machine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System");
+                if(NativeTray(sameUser,actual,session,Read(TokenElevationType),policy?.GetValue("EnableLUA"))&&
+                    KnownRelease(key,ImagePath(process),Digest))return;
+            }
+            RequireOwner(key,raised,sameUser,actual,session);
         }
     }
     // Process.CloseMainWindow does not expose the WM_CLOSE error. A rejected

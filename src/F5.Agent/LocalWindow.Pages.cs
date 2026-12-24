@@ -73,12 +73,14 @@ internal sealed partial class LocalWindow {
         var modes=new (string title,string job)[]{
             ("ПК · доступные зоны MSI","rgb-pc"),("MSI · материнская плата",MaintenanceJobs.MsiBoard),
             ("MSI · память",MaintenanceJobs.MsiRam),("MSI · плата и память",MaintenanceJobs.MsiBoth),
-            ("ПК · OpenRGB",OpenRgbMachine.Command),("Мышь · G HUB","rgb-mouse"),(UcalLabel,UcalMode)};
+            ("ПК · OpenRGB",OpenRgbMachine.Command),("OpenRGB · плата",OpenRgbMachine.Board),
+            ("OpenRGB · память",OpenRgbMachine.Ram),("OpenRGB · плата и память",OpenRgbMachine.Both),
+            ("Мышь · G HUB","rgb-mouse"),(UcalLabel,UcalMode)};
         var target=new ComboBox{ItemsSource=modes.Select(x=>x.title).ToArray(),SelectedIndex=0,MinWidth=248,Margin=new(0,0,12,6)};
         Avalonia.Automation.AutomationProperties.SetName(target,"Куда применить цвет");
         var validation=Label("Введите цвет в формате #RRGGBB.",13,Brush.Parse("#FFAA94"));
         int keyboard=Array.FindIndex(modes,x=>x.job==UcalMode);
-        var keyboardNote=Label("Временный цвет действует, пока работает F5 Agent. Можно вернуть свой эффект раньше.",13,Muted);
+        var keyboardNote=Label("F5 поддерживает цвет, пока работает агент, и вернёт его после входа. Новый цвет заменит предыдущий. «Вернуть свой эффект» отключит восстановление.",13,Muted);
         var keyboardInfo=new StackPanel{Spacing=4,Children={keyboardNote,keyboardResult}};
         var restore=Btn("Вернуть свой эффект",()=>RunUcal(true,null));
         var apply=Btn("Применить цвет",()=>target.SelectedIndex==keyboard
@@ -95,7 +97,7 @@ internal sealed partial class LocalWindow {
         void SyncColor(){
             var ucal=target.SelectedIndex==keyboard;
             keyboardInfo.IsVisible=restore.IsVisible=ucal;
-            var label=ucal?"Временный цвет":"Применить цвет";
+            var label=ucal?"Сохранить цвет в F5":"Применить цвет";
             if(apply.Content is TextBlock caption)caption.Text=label;
             else apply.Content=label;
             Avalonia.Automation.AutomationProperties.SetName(apply,label);
@@ -108,8 +110,8 @@ internal sealed partial class LocalWindow {
             if(c!=picker.Color)picker.Color=c;
             if(target.SelectedIndex<0||target.SelectedIndex>=modes.Length)return;
             var kind=modes[target.SelectedIndex].job;
-            deviceArt.Preview(Brush.Parse(color.Text!),!ucal&&kind is not (MaintenanceJobs.MsiRam or "rgb-mouse"),
-                !ucal&&kind is not (MaintenanceJobs.MsiBoard or "rgb-mouse"),kind=="rgb-mouse",ucal);
+            deviceArt.Preview(Brush.Parse(color.Text!),!ucal&&kind is not (MaintenanceJobs.MsiRam or OpenRgbMachine.Ram or "rgb-mouse"),
+                !ucal&&kind is not (MaintenanceJobs.MsiBoard or OpenRgbMachine.Board or "rgb-mouse"),kind=="rgb-mouse",ucal);
         }
         selectUcal=control=>{
             target.SelectedIndex=keyboard;

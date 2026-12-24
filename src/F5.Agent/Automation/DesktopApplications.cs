@@ -234,6 +234,25 @@ internal static partial class Program {
            WaitForAdminWorker(new System.ComponentModel.Win32Exception(1223))||WaitForAdminWorker(new IOException()))
             throw new Exception("Worker startup must distinguish unavailable elevation from cancelled consent");
         if(OperatingSystem.IsWindows()){
+            // Inspect the plan only. A self-test must not create a Worker or prompt for UAC.
+            var image=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent","F5.Agent.exe");
+            var request=Guid.NewGuid().ToString("N");
+            var worker=HelperStartInfo(request,true,false,image);
+            var localWorker=HelperStartInfo(request,false,false,image);
+            if(!worker.UseShellExecute||worker.Verb!="runas"||worker.FileName!=image||
+               worker.WorkingDirectory!=Path.GetDirectoryName(image)||!worker.ArgumentList.SequenceEqual(["--worker-job",request])||
+               localWorker.UseShellExecute||!string.IsNullOrEmpty(localWorker.Verb))
+                throw new Exception("Worker elevation must use the installed executable and the Windows runas verb");
+            foreach(var invalid in new[]{(request,image+".other"),(request+" --tray",image)}){
+                try{HelperStartInfo(invalid.Item1,true,false,invalid.Item2);}
+                catch(InvalidOperationException){continue;}
+                throw new Exception("Invalid worker activation accepted");
+            }
+            var waiting=LocalWindow.PublicAutomationProgress("FlaUI Worker запущен без прав администратора (код 21). private");
+            var resumed=LocalWindow.PublicAutomationProgress("FlaUI Worker готов. private");
+            if(!waiting.Contains("код 21")||!waiting.Contains("не началась")||waiting.Contains("private")||
+               !resumed.Contains("готов")||resumed.Contains("код 21")||resumed.Contains("private"))
+                throw new Exception("Locked Agent must report the worker elevation requirement without raw progress");
             const string parent=@"D:\Apps";
             if(ClientTarget(parent,@"1.2.3\EA Desktop","EADesktop.exe")!=@"D:\Apps\1.2.3\EA Desktop\EADesktop.exe"||
                ClientTarget(parent,@"D:\Launcher","EpicGamesLauncher.exe")!=@"D:\Launcher\EpicGamesLauncher.exe"||

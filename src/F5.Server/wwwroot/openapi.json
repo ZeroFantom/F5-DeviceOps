@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.1.37",
-    "description": "REST API 1.1.37: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
+    "version": "1.1.38",
+    "description": "REST API 1.1.38: описанные маршруты и ограничения; перечень не исчерпывает все внутренние операции. Непредвиденное исключение до начала ответа: HTTP 500 с полями error и errorId, заголовком X-F5-Error-Id. Штатные ошибки отдельных маршрутов сохраняют существующий формат. Полнота спецификации проверяется отдельно от инвентаризации исходников."
   },
   "paths": {
     "/api/health": {
@@ -554,13 +554,24 @@
                 },
                 "allOf": [
                   {
-                    "if": {"properties": {"kind": {"enum": ["rgb-keyboard", "rgb-keyboard-restore"]}}},
+                    "if": {"properties": {"kind": {"enum": ["rgb-keyboard", "rgb-keyboard-persist", "rgb-keyboard-restore"]}}},
                     "then": {
-                      "description": "Временный цвет проводной Redragon Ucal Pro или Pro Max и возврат управления клавиатуре. Только администратор и один актуальный агент Windows.",
+                      "description": "Временный или сохранённый в F5 цвет проводной Redragon Ucal Pro или Pro Max и возврат управления клавиатуре. Только администратор и один актуальный агент Windows.",
                       "properties": {"agentIds": {"maxItems": 1}},
-                      "if": {"properties": {"kind": {"const": "rgb-keyboard"}}},
+                      "if": {"properties": {"kind": {"enum": ["rgb-keyboard", "rgb-keyboard-persist"]}}},
                       "then": {"required": ["color"], "properties": {"color": {"type": "string", "pattern": "^#[A-Fa-f0-9]{6}$"}}},
                       "else": {"properties": {"color": {"type": "null"}}}
+                    }
+                  },
+                  {
+                    "if": {"properties": {"kind": {"const": "update-keyboard-install"}}},
+                    "then": {
+                      "description": "Автоматическая установка проверенного по SHA-256 пакета Redragon K673RGB-PRO 2.0 без цифровой подписи только при точном совпадении модели. Один свободный ПК с актуальными Agent и Service.",
+                      "required": ["confirmServicing", "confirmInstallation"],
+                      "properties": {
+                        "agentIds": {"maxItems": 1}, "color": {"type": "null"},
+                        "confirmServicing": {"const": true}, "confirmInstallation": {"const": true}
+                      }
                     }
                   },
                   {
@@ -643,7 +654,7 @@
                   },
                   "kind": {
                     "type": "string",
-                    "description": "На Windows с текущим агентом chrome-check проверяет Selenium локально. Команды chrome-check-steam, chrome-check-discord и chrome-check-youtube открывают только соответствующие публичные страницы. Аргументы запрещены. Для управления подсветкой корпуса через OpenRGB в Windows используйте rgb-openrgb-pc или rgb-openrgb-board при наличии отчёта pcLighting. Для MSI Center через FlaUI используйте rgb-msi-board, rgb-msi-dram или rgb-msi-both с color в формате #RRGGBB. Для fix-faceit-ac нужен один ПК с текущей службой Windows и confirmInstallation=true. Для rgb-setup-ghub и rgb-setup-msi нужен один ПК с агентом Windows и флагом setupAvailable. Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
+                    "description": "На Windows с текущим агентом chrome-check проверяет Selenium локально. Команды chrome-check-steam, chrome-check-discord и chrome-check-youtube открывают только соответствующие публичные страницы. Аргументы запрещены. Для управления подсветкой корпуса через OpenRGB в Windows используйте rgb-openrgb-pc или rgb-openrgb-board при наличии отчёта pcLighting. Для rgb-openrgb-dram и rgb-openrgb-both нужны текущий Agent, пакет ready и доступные зоны Direct. При разных правах MSI Center и агента команда цвета может переключиться на OpenRGB с тем же выбором зон. Для MSI Center через FlaUI используйте rgb-msi-board, rgb-msi-dram или rgb-msi-both с color в формате #RRGGBB. Для fix-faceit-ac нужен один ПК с текущей службой Windows и confirmInstallation=true. Для rgb-setup-ghub и rgb-setup-msi нужен один ПК с агентом Windows и флагом setupAvailable. Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
                   },
                   "color": {
                     "type": [
@@ -30683,6 +30694,8 @@
       "StationPolicyRequest": {
         "type": "object",
         "properties": {
+          "installUcal": {"type": "boolean", "const": true, "description": "Однократно за 24 часа при обнаружении точной модели Redragon на выбранных ПК."},
+          "confirmInstallation": {"type": "boolean", "const": true, "description": "Подтверждение установки конкретного неподписанного пакета Redragon 2.0 с фиксированным SHA-256."},
           "confirm": {
             "type": "boolean",
             "const": true
@@ -30791,7 +30804,13 @@
           "confirm",
           "agentIds"
         ],
+        "if": {"anyOf": [{"required": ["installUcal"]}, {"required": ["confirmInstallation"]}]},
+        "then": {
+          "required": ["installUcal", "confirmInstallation"],
+          "not": {"anyOf": [{"required": ["browsers"]}, {"required": ["pcColor"]}, {"required": ["mouseColor"]}]}
+        },
         "anyOf": [
+          {"required": ["installUcal", "confirmInstallation"]},
           {
             "required": [
               "browsers"

@@ -7,10 +7,14 @@ namespace F5.Shared;
 public static class OpenRgbMachine {
     public const string Command="rgb-openrgb-pc";
     public const string Board="rgb-openrgb-board";
+    public const string Ram="rgb-openrgb-dram",Both="rgb-openrgb-both";
+    public static bool RequiresRam(string? kind)=>kind is Ram or Both;
     public static bool PcType(int type)=>type is 0 or 1 or 2 or 3 or 4 or 14 or 15;
-    public static bool ColorJob(string? kind)=>kind is Command or Board;
-    public static bool PcWritten(string? kind,string summary)=>kind==Board||kind==Command&&summary.StartsWith("OpenRGB · ПК",StringComparison.Ordinal);
-    public static bool RamWritten(string? kind,string summary)=>kind==Command&&(summary.StartsWith("OpenRGB · ПК и DRAM ·",StringComparison.Ordinal)||summary.StartsWith("OpenRGB · DRAM ·",StringComparison.Ordinal));
+    public static bool ColorJob(string? kind)=>kind is Command or Board or Ram or Both;
+    public static bool PcWritten(string? kind,string summary)=>kind is Board or Both||kind==Command&&summary.StartsWith("OpenRGB · ПК",StringComparison.Ordinal);
+    public static bool RamWritten(string? kind,string summary)=>RequiresRam(kind)||
+        kind=="rgb-pc"&&summary.StartsWith("OpenRGB · MB и DRAM ·",StringComparison.Ordinal)||
+        kind==Command&&(summary.StartsWith("OpenRGB · ПК и DRAM ·",StringComparison.Ordinal)||summary.StartsWith("OpenRGB · DRAM ·",StringComparison.Ordinal));
     public const string ExeHash="E26AE71162795A8ABCFB90C05C1572A00BA06CA63B886ACA57392A0138963B1E";
     public static string Root=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-RGB");
     public static string Folder=>Path.Combine(Root,"OpenRGB-1.1-x64");

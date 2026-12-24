@@ -4,8 +4,8 @@ using Microsoft.Win32;
 using Outcome=KeyboardDrivers.Outcome;
 using Status=KeyboardDrivers.Status;
 
-internal static class KeyboardSupport {
-    internal const string Cache="update-keyboard-cache",Check="update-keyboard-check";
+internal static partial class KeyboardSupport {
+    internal const string Cache="update-keyboard-cache",Check="update-keyboard-check",Install="update-keyboard-install";
     const string Product="Redragon K673RGB-PRO";
     const string Pro="Redragon Ucal Pro · K673RGB-PRO",Max=Pro+"-MAX";
     const string RegistryPath=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{76530E21-07FB-47B8-B210-97D89A04DAC3}_is1";
@@ -48,6 +48,7 @@ internal static class KeyboardSupport {
     static bool Allowed(Job job)=>job is {Kind:Cache or Check,Origin:"admin-api",Color:null,MouseAfterGHub:null,
         BrowserChanges:null,ConfirmNvidiaBundle:false,RestartConsent:null,RestartReason:null}&&Guid.TryParseExact(job.Id,"N",out _);
     internal static Task<JobResult> Run(Job job,Action<string> progress,CancellationToken cancel)=>
+        job.Kind==Install?InstallProgram(job,progress,cancel,UcalSoftware.ServiceContext,Probe,Inspect,UcalSoftware.Stage):
         Execute(job,progress,cancel,KeyboardDrivers.Attached,id=>PeripheralNames.UcalModel(id,true),
             Installed,UcalSoftware.Prepare,KeyboardDrivers.DownloadFor);
 
@@ -106,6 +107,7 @@ internal static class KeyboardSupport {
     internal static void SelfTest(){
         KeyboardDrivers.SelfTest();
         UcalSoftware.SelfTest();
+        InstallSelfTest();
         var job=new Job(Guid.NewGuid().ToString("N"),Cache,DateTimeOffset.UtcNow,Origin:"admin-api");
         int probes=0,reads=0,checks=0,caches=0,drivers=0;
         string? name=Max;

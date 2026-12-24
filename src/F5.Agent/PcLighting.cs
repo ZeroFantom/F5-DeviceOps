@@ -114,9 +114,33 @@ internal static partial class PcLighting {
             });
         }finally{Gate.Release();}
     }
+    internal static string Zone(string kind,string? scope)=>kind switch{
+        OpenRgbMachine.Board=>"board",OpenRgbMachine.Ram=>"dram",OpenRgbMachine.Both=>"both",
+        _=>scope??"all"
+    };
+    static string? Alternative(string kind)=>kind switch{
+        MaintenanceJobs.MsiBoard=>OpenRgbMachine.Board,
+        MaintenanceJobs.MsiRam=>OpenRgbMachine.Ram,
+        MaintenanceJobs.MsiBoth or "rgb-pc"=>OpenRgbMachine.Both,
+        _=>null
+    };
     internal static async Task<string> Apply(string kind,string color,Func<bool> allowed,CancellationToken ct,string? zone=null){
+        try{return await ApplyOnce(kind,color,allowed,ct,zone);}
+        // Only this typed error is raised before any Mystic Light colour write.
+        // Never replay a partial write, a permission revocation or a cancellation.
+        catch(LightingSetup.MsiWindowUnavailable) when(Alternative(kind)!=null&&OpenRgbMachine.Status()=="ready"){
+            Check(allowed,ct);
+            try{
+                var result=await ApplyOnce(Alternative(kind)!,color,allowed,ct,null);
+                return result+" Выбран OpenRGB из-за разных прав MSI Center и агента.";
+            }catch(InvalidOperationException e){
+                throw new InvalidOperationException("MSI Center запущен с повышенными правами. OpenRGB · "+e.Message,e);
+            }
+        }
+    }
+    static async Task<string> ApplyOnce(string kind,string color,Func<bool> allowed,CancellationToken ct,string? zone){
         bool open=OpenRgbMachine.ColorJob(kind);
-        zone??=kind==OpenRgbMachine.Board?"board":"all";
+        zone=Zone(kind,zone);
         var result=await Switch(open,allowed,async()=>new JobResult("completed",await (open
             ?OpenRgbSdk.ApplyPc(zone,color,allowed,ct)
             :LightingSetup.BoardColor(color,allowed,"MSI Center.",kind=="rgb-pc"?null:kind))),ct,zone);

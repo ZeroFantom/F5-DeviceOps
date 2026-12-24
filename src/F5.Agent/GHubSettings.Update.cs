@@ -49,6 +49,30 @@ internal static partial class GHubSettings
         offer.Width>0&&later.Width>0&&action.Width>0&&offer.Right<=later.Left&&later.Right<=action.Left&&
         Math.Max(offer.Top,Math.Max(later.Top,action.Top))<Math.Min(offer.Bottom,Math.Min(later.Bottom,action.Bottom));
 
+    static bool FirmwareMarker(string value)=>value.Contains("firmware",StringComparison.OrdinalIgnoreCase)||
+        value.Contains("прошив",StringComparison.OrdinalIgnoreCase)||value.Contains("микропрограмм",StringComparison.OrdinalIgnoreCase);
+
+    // G HUB can present the same action on the software version page and in the
+    // bottom bar. Use only the validated bar, as on the home screen.
+    // Never use a second button as a fallback if Invoke fails.
+    static UpdateStep BannerWithPage(string offer,string later,string action,bool downloaded,
+        UpdateStep[] page,bool softwareVersion,bool firmware)
+    {
+        if(firmware)return UpdateStep.Ambiguous;
+        if(page.Length>0){
+            var raw=BannerStep(offer,later,action,false);
+            if(!softwareVersion||raw==UpdateStep.Wait||page.Length!=1||page[0]!=raw)return UpdateStep.Ambiguous;
+        }
+        return BannerStep(offer,later,action,downloaded);
+    }
+
+    static bool AmbiguityExpired(ref TimeSpan? since,TimeSpan elapsed,UpdateStep step)
+    {
+        if(step!=UpdateStep.Ambiguous){since=null;return false;}
+        since??=elapsed;
+        return elapsed-since.Value>=TimeSpan.FromSeconds(10);
+    }
+
     static bool SoftwareVersion(string? label)
     {
         label=BannerText(label);
@@ -141,7 +165,7 @@ internal static partial class GHubSettings
     static bool UpdateDialog(AutomationElement e)=>e.Properties.IsDialog.ValueOrDefault||
         Same(e.Properties.AriaRole.ValueOrDefault,"dialog")||Same(e.Properties.AriaRole.ValueOrDefault,"alertdialog");
 
-    static (UpdateStep Step,AutomationElement? Target) UpdateTarget(AutomationElement root,int pid,bool settings,bool updates,bool downloaded,bool checkedOnce)
+    static (UpdateStep Step,AutomationElement? Target) UpdateTarget(AutomationElement root,int pid,bool settings,bool updates,bool downloaded,bool checkedOnce,WhatsNew? notice=null)
     {
         if(!SettingsRoot(root,pid))
             return (UpdateStep.Ambiguous,null);
@@ -150,9 +174,10 @@ internal static partial class GHubSettings
         // substring conditions, and can expose the version on a Group instead of Text.
         var controls=root.FindAllDescendants();
         if(controls.Length>512)return (UpdateStep.Ambiguous,null);
+        if(notice?.Handle(controls)==true)return (UpdateStep.Wait,null);
         var matches=new List<(UpdateStep Step,AutomationElement Target)>();
         List<AutomationElement> offers=[],defer=[],buttons=[];
-        bool appScope=false; // Re-establish from the current view, never from a previous click.
+        bool appScope=false,softwareVersion=false,firmware=false; // Always re-establish from the current view.
         foreach(var e in controls){
             var offscreen=Offscreen(e);
             if(offscreen==true)continue;
@@ -162,15 +187,18 @@ internal static partial class GHubSettings
                 or ControlType.CheckBox or ControlType.RadioButton or ControlType.Text or ControlType.Header))continue;
             if(e.Properties.ProcessId.ValueOrDefault!=pid||e.Properties.IsPassword.ValueOrDefault)return (UpdateStep.Ambiguous,null);
             var name=e.Properties.Name.ValueOrDefault??"";
-            if(Automation.InstallerConsent.Required(name,Automation.UiaSupport.OptionalId(e)))return (UpdateStep.Ambiguous,null);
+            var id=Automation.UiaSupport.OptionalId(e);
+            if(Automation.InstallerConsent.Required(name,id))return (UpdateStep.Ambiguous,null);
+            firmware|=FirmwareMarker(name)||FirmwareMarker(id);
             if(offscreen==null)continue;
             if(type==ControlType.Group){
-                appScope|=SoftwareVersion(name)||Automation.UiaSupport.OptionalId(e)=="settings-updates-app-version";
+                softwareVersion|=SoftwareVersion(name)||id=="settings-updates-app-version";
                 continue;
             }
             if(type is ControlType.Text or ControlType.Header){
                 if(Named(name,DownloadOffers)||Named(name,InstallOffers))offers.Add(e);
-                appScope|=SoftwareVersion(name)||Named(name,UpToDate);
+                softwareVersion|=SoftwareVersion(name);
+                appScope|=Named(name,UpToDate);
                 settings|=Named(name,Settings)||Named(name,GeneralTitles);
             }
             if(!e.Properties.IsEnabled.ValueOrDefault)continue;
@@ -185,17 +213,19 @@ internal static partial class GHubSettings
                 appScope=true;
             if(step!=UpdateStep.Wait)matches.Add((step,e));
         }
+        appScope|=softwareVersion;
+        var page=matches.Where(m=>m.Step is UpdateStep.Download or UpdateStep.Install or UpdateStep.Current)
+            .Select(m=>m.Step).ToArray();
         if(offers.Count>0){
-            if(offers.Count!=1||defer.Count>1||buttons.Count>1||
-                matches.Any(m=>m.Step is UpdateStep.Download or UpdateStep.Install or UpdateStep.Current))
-                return (UpdateStep.Ambiguous,null);
-            if(defer.Count!=1||buttons.Count!=1)return (UpdateStep.Wait,null);
+            if(offers.Count!=1||defer.Count>1||buttons.Count>1)return (UpdateStep.Ambiguous,null);
+            if(defer.Count!=1||buttons.Count!=1)return (page.Length==0?UpdateStep.Wait:UpdateStep.Ambiguous,null);
             var (offer,later,button)=(offers[0],defer[0],buttons[0]);
             if(!BannerRow(offer.BoundingRectangle,later.BoundingRectangle,button.BoundingRectangle))
                 return (UpdateStep.Ambiguous,null);
-            var action=BannerStep(offer.Name,later.Name,button.Name,downloaded);
-            return (action,action==UpdateStep.Wait?null:button);
+            var action=BannerWithPage(offer.Name,later.Name,button.Name,downloaded,page,softwareVersion,firmware);
+            return (action,action is UpdateStep.Install or UpdateStep.Download?button:null);
         }
+        if(page.Length>0&&(firmware||buttons.Count>0))return (UpdateStep.Ambiguous,null);
         var next=NextUpdate(matches.Select(m=>m.Step).ToArray(),settings,updates,downloaded,appScope);
         if(next==UpdateStep.Wait&&appScope&&matches.Count(m=>m.Step==UpdateStep.Check)==1&&buttons.Count==0)
             next=checkedOnce?UpdateStep.Checked:UpdateStep.Check;
@@ -247,7 +277,7 @@ internal static partial class GHubSettings
 
     // Only the fixed authenticated update offer uses desktop=true. A desktop with
     // unsplit tokens can target an existing verified window, never launch one.
-    internal static async Task<string> StartUpdateAsync(string sha256,CancellationToken ct,Action beforeStep,Action<string> progress,bool desktop=false)
+    internal static async Task<string> StartUpdateAsync(string sha256,CancellationToken ct,Action beforeStep,Action<string> progress,bool desktop=false,Action<string>? phase=null)
     {
         if(!OperatingSystem.IsWindows())return "unsupported";
         if(!CentralAssets.HashValid(sha256))return "unverified";
@@ -309,20 +339,34 @@ internal static partial class GHubSettings
                 LightingSetup.Activate(hwnd,Ready);
                 failure="navigation";
                 using var automation=new UIA3Automation();
+                var notice=new WhatsNew(automation,pid,hwnd,()=>{
+                    beforeStep();
+                    if(!Ready()||!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid)||GuestResources.GameRunning())
+                        throw new WhatsNew.Blocked();
+                });
                 bool settings=false,updates=false,checkedOnce=false;
                 var watch=Stopwatch.StartNew();
+                TimeSpan? ambiguousSince=null;
+                (UpdateStep Step,AutomationElement? Target) ReadTarget(bool initial=false){
+                    // Chromium can replace nodes between enumeration and reading the
+                    // current labels. Retry reads only, never Invoke or Select.
+                    try{return UpdateTarget(automation.FromHandle(hwnd),pid,settings,updates,sent!=null,checkedOnce,
+                        initial&&sent==null&&!checkedOnce?notice:null);}
+                    catch(FlaUI.Core.Exceptions.ElementNotAvailableException){return (UpdateStep.Ambiguous,null);}
+                    catch(COMException e) when(e.HResult==unchecked((int)0x80040201)){return (UpdateStep.Ambiguous,null);}
+                }
                 while(Ready()&&IsWindowVisible(hwnd)&&MainWindow(hwnd,pid)){
                     beforeStep();
-                    var root=automation.FromHandle(hwnd);
-                    var (step,target)=UpdateTarget(root,pid,settings,updates,sent!=null,checkedOnce);
+                    var (step,target)=ReadTarget(initial:true);
                     if(step==UpdateStep.Ambiguous){
-                        // Chromium briefly exposes both pages during navigation.
-                        if(watch.Elapsed>=TimeSpan.FromSeconds(10))return sent??"ambiguous";
+                        // Start on the first ambiguous frame, not at the previous click.
+                        if(AmbiguityExpired(ref ambiguousSince,watch.Elapsed,step))return sent??"ambiguous";
                         await Task.Delay(400,token).ConfigureAwait(false);
                         continue;
                     }
                     if(step==UpdateStep.Current)return "current";
                     if(step is UpdateStep.Wait or UpdateStep.Checked||step==UpdateStep.Settings&&watch.Elapsed<TimeSpan.FromSeconds(4)){
+                        AmbiguityExpired(ref ambiguousSince,watch.Elapsed,step);
                         if(sent==null&&CheckOutcome(step,settings,updates,checkedOnce,watch.Elapsed) is {} outcome)return outcome;
                         await Task.Delay(sent==null?250:800,token).ConfigureAwait(false);
                         continue;
@@ -334,7 +378,12 @@ internal static partial class GHubSettings
                     if(sent!=null)LauncherWorkflow.RequireOrdinaryFile(App);
                     using var installFile=sent!=null?File.OpenRead(App):null;
                     if(installFile!=null&&!await VerifiedClient(installFile,sha256,token,unsplit).ConfigureAwait(false))return "download";
-                    var fresh=UpdateTarget(automation.FromHandle(hwnd),pid,settings,updates,sent!=null,checkedOnce);
+                    var fresh=ReadTarget();
+                    if(fresh.Step==UpdateStep.Ambiguous){
+                        if(AmbiguityExpired(ref ambiguousSince,watch.Elapsed,fresh.Step))return sent??"ambiguous";
+                        await Task.Delay(400,token).ConfigureAwait(false);
+                        continue;
+                    }
                     if(fresh.Step!=step||fresh.Target==null||!Ready()||!IsWindowVisible(hwnd)||!MainWindow(hwnd,pid))
                         return sent??(Automation.Program.DesktopReady()?"changed":"locked");
                     target=fresh.Target;
@@ -351,6 +400,7 @@ internal static partial class GHubSettings
                         var invoke=target.Patterns.Invoke.Pattern;
                         token.ThrowIfCancellationRequested();beforeStep();
                         if(desktop&&!Ready())return sent??"changed";
+                        if(step==UpdateStep.Install)sent="uncertain";
                         try{invoke.Invoke();}
                         catch when(step==UpdateStep.Download&&app.HasExited){sent="download";return sent;}
                     }else if((step is UpdateStep.Settings or UpdateStep.Updates)&&target.Patterns.SelectionItem.IsSupported){
@@ -364,12 +414,19 @@ internal static partial class GHubSettings
                         sent="download";
                         file.Dispose(); // Allow the vendor updater to replace lghub.exe immediately.
                     }
-                    if(step==UpdateStep.Download)progress("G HUB · загрузка запрошена. Ждём кнопку установки.");
+                    if(step==UpdateStep.Download){
+                        progress("G HUB · загрузка запрошена. Ждём кнопку установки.");
+                        phase?.Invoke(HubClientOffer.Downloading);
+                    }
                     checkedOnce|=step==UpdateStep.Check;
                     settings|=step==UpdateStep.Settings;
                     updates|=step==UpdateStep.Updates;
                     failure=checkedOnce?"check-timeout":updates?"updates-page":settings?"updates-tab":"navigation";
-                    if(step==UpdateStep.Check)progress("G HUB · проверка запрошена. Ожидаем ответ приложения.");
+                    if(step==UpdateStep.Check){
+                        progress("G HUB · проверка запрошена. Ожидаем ответ приложения.");
+                        phase?.Invoke(HubClientOffer.Checking);
+                    }
+                    ambiguousSince=null;
                     watch.Restart();
                     await Task.Delay(2000,token).ConfigureAwait(false);
                 }
@@ -379,7 +436,8 @@ internal static partial class GHubSettings
                 if((hidden||minimized)&&SameClient()&&IsWindowVisible(hwnd)&&MainWindow(hwnd,pid)&&
                    GuestUiAutomation.ForegroundPid()!=pid)ShowWindowAsync(hwnd,hidden?Hide:MinimizeNoActivate);
             }
-        }catch(Automation.InstallerCancellation.ReviewRequired){throw;}
+        }catch(WhatsNew.Blocked){return "windows";}
+        catch(Automation.InstallerCancellation.ReviewRequired){throw;}
         catch(OperationCanceledException){return sent??(!Automation.Program.DesktopReady()?"locked":GuestResources.GameRunning()?"game":"timeout");}
         catch{return sent??failure;}
     }
@@ -405,6 +463,30 @@ internal static partial class GHubSettings
         if(!CheckButton("ПРОВЕРИТЬ, ЕСТЬ ЛИ ОБНОВЛЕНИЯ","settings-updates-check")||CheckButton("Check for updates","device"))throw new InvalidOperationException();
         static UpdateStep Button(string label)=>UpdateControl(ControlType.Button,label,false);
         const string download="Последнее обновление доступно для загрузки!",install="Доступна новая версия G HUB.";
+        static UpdateStep Bar(bool installing,bool downloaded,bool softwareVersion,params UpdateStep[] page)=>
+            installing?BannerWithPage(install,"УСТАНОВИТЬ ПОЗЖЕ","УСТАНОВИТЬ СЕЙЧАС",downloaded,page,softwareVersion,false):
+                BannerWithPage(download,"ПОЗЖЕ","ЗАГРУЗИТЬ",downloaded,page,softwareVersion,false);
+        var downloadButton=Button("ЗАГРУЗИТЬ ОБНОВЛЕНИЕ");
+        var installButton=Button("УСТАНОВИТЬ ОБНОВЛЕНИЕ");
+        if(Bar(false,false,false)!=UpdateStep.Download||Bar(false,true,false)!=UpdateStep.Wait||
+           Bar(true,true,false)!=UpdateStep.Install||Bar(true,false,false)!=UpdateStep.Install||
+           Bar(false,false,true,downloadButton)!=UpdateStep.Download||Bar(false,true,true,downloadButton)!=UpdateStep.Wait||
+           Bar(true,true,true,installButton)!=UpdateStep.Install||Bar(true,false,true,installButton)!=UpdateStep.Install||
+           Bar(true,true,false,installButton)!=UpdateStep.Ambiguous||Bar(false,false,false,downloadButton)!=UpdateStep.Ambiguous||
+           Bar(false,false,true,installButton)!=UpdateStep.Ambiguous||Bar(true,true,true,downloadButton)!=UpdateStep.Ambiguous||
+           Bar(true,true,true,installButton,installButton)!=UpdateStep.Ambiguous||
+           Bar(true,true,true,installButton,UpdateStep.Current)!=UpdateStep.Ambiguous||
+           BannerWithPage(install,"ПОЗЖЕ","УСТАНОВИТЬ СЕЙЧАС",true,[installButton],true,false)!=UpdateStep.Ambiguous||
+           BannerWithPage(install,"УСТАНОВИТЬ ПОЗЖЕ","УСТАНОВИТЬ СЕЙЧАС",true,[installButton],true,
+               FirmwareMarker("Обновление прошивки"))!=UpdateStep.Ambiguous||!FirmwareMarker("device-firmware-install")||
+           FirmwareMarker("Текущая версия программного обеспечения"))
+            throw new InvalidOperationException("G HUB software page and home banner must select one consistent action");
+        TimeSpan? since=null;
+        bool Expired(double seconds,UpdateStep step)=>AmbiguityExpired(ref since,TimeSpan.FromSeconds(seconds),step);
+        if(Expired(12,UpdateStep.Ambiguous)||Expired(12.4,UpdateStep.Install)||since!=null||
+           Expired(25,UpdateStep.Ambiguous)||Expired(34,UpdateStep.Wait)||Expired(35,UpdateStep.Ambiguous)||
+           Expired(44.9,UpdateStep.Ambiguous)||!Expired(45,UpdateStep.Ambiguous))
+            throw new InvalidOperationException("G HUB ambiguity timeout must measure consecutive ambiguous frames");
         if(BannerStep(download,"ПОЗЖЕ","ЗАГРУЗИТЬ",false)!=UpdateStep.Download||
            BannerStep(download,"ПОЗЖЕ","ЗАГРУЗИТЬ",true)!=UpdateStep.Wait||
            BannerStep(install,"УСТАНОВИТЬ ПОЗЖЕ","УСТАНОВИТЬ\r\nСЕЙЧАС",true)!=UpdateStep.Install||

@@ -5,10 +5,13 @@ using System.Text.Json.Serialization;
 // permissions or silently replays the operator's last action.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 sealed record StationPolicyRequest(bool Confirm,string[] AgentIds,BrowserChange[]? Browsers=null,
-    string? PcColor=null,string? MouseColor=null){
+    string? PcColor=null,string? MouseColor=null,bool InstallUcal=false,bool ConfirmInstallation=false){
     internal PolicyStep[]? Steps(){
         if(!Confirm||AgentIds is not {Length:>0 and <=100}||AgentIds.Any(x=>!Guid.TryParseExact(x,"N",out _))||
            AgentIds.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=AgentIds.Length)return null;
+        if(InstallUcal||ConfirmInstallation)
+            return InstallUcal&&ConfirmInstallation&&Browsers==null&&PcColor==null&&MouseColor==null
+                ?[new(MaintenanceJobs.KeyboardInstall)]:null;
         var steps=new List<PolicyStep>();
         if(Browsers!=null){
             if(!BrowserModes.ValidChanges(Browsers)||Browsers.Any(b=>b.State is not ("normal" or "forced")))return null;
@@ -27,7 +30,7 @@ sealed record StationPolicyRequest(bool Confirm,string[] AgentIds,BrowserChange[
 sealed record CancelStationPolicy(string Id,string PlanId,bool Confirm);
 sealed record PolicyReceipt(string Id,string Status,string? PlanId=null);
 sealed record PolicyStep(string Kind,string? Color=null,string State="waiting",string? JobId=null){
-    internal bool Valid()=>(BrowserModes.Command(Kind)||Kind is "rgb-pc" or "rgb-mouse")&&MaintenanceJobs.Valid(Kind,Color);
+    internal bool Valid()=>(BrowserModes.Command(Kind)||Kind is "rgb-pc" or "rgb-mouse" or MaintenanceJobs.KeyboardInstall)&&MaintenanceJobs.Valid(Kind,Color);
 }
 sealed record StationPolicyPlan(string PlanId,DateTimeOffset Created,string Actor,PolicyStep[] Steps,bool Telegram=false){
     internal PolicyStep[] Status(AgentRecord station,DateTimeOffset now){
@@ -54,7 +57,16 @@ sealed partial class Store {
           Version.TryParse(v,out var version)&&version>=new Version(1,1,24)
         : (a.RemoteCommands||a.Snapshot?.MaintenanceAllowed==true)&&
           (a.Snapshot?.AgentVersion=="0.3.0"||DeviceTests.Supports(a.Snapshot?.AgentVersion));
-    static bool PolicyReady(AgentRecord a,PolicyStep step)=>step.Valid()&&(BrowserModes.Command(step.Kind)
+    static bool UcalReady(AgentRecord a){
+        if(LinuxStation(a)||a.ServerHost||!a.RemoteCommands||a.AppsStatus!="ready"||
+           !ServiceOnline(a)||a.ServiceVersion!=ReleaseVersion.Current||
+           a.LastSeen is not {} last||DateTimeOffset.UtcNow-last>=TimeSpan.FromSeconds(45)||
+           a.Snapshot is not {InventoryError:null,Devices:{} devices}||a.Snapshot.AgentVersion!=ReleaseVersion.Current)return false;
+        var keyboards=devices.Where(d=>d.Class=="Keyboard"&&d.Status=="OK").Take(2).ToArray();
+        return keyboards is [{Name:"Redragon Ucal Pro · K673RGB-PRO" or "Redragon Ucal Pro · K673RGB-PRO-MAX"}];
+    }
+    static bool PolicyReady(AgentRecord a,PolicyStep step)=>step.Kind==MaintenanceJobs.KeyboardInstall?
+        step.Valid()&&!LinuxStation(a)&&!a.ServerHost:step.Valid()&&(BrowserModes.Command(step.Kind)
         ? !LinuxStation(a)&&BrowserModes.ReadyForCommand(step.Kind,a.BrowserModes) : PolicyRgbReady(a));
 
     static bool PolicyPending(AgentRecord station,Func<string,bool>? filter=null)=>
@@ -87,6 +99,8 @@ sealed partial class Store {
                 var current=records.Find(x=>x.Id==id);
                 if(current==null)return new PolicyReceipt(id,"not-found");
                 var a=ExpiredCopy(current);
+                if(steps.Any(s=>s.Kind==MaintenanceJobs.KeyboardInstall)&&(telegram||steps.Length!=1))
+                    return new PolicyReceipt(id,"not-ready");
                 if(PolicyPending(a))return new PolicyReceipt(id,"busy");
                 if(!steps.All(x=>PolicyReady(a,x)))return new PolicyReceipt(id,"not-ready");
                 var plan=new StationPolicyPlan(Guid.NewGuid().ToString("N"),now,actor,steps,telegram);
@@ -127,6 +141,14 @@ sealed partial class Store {
         int index=Array.FindIndex(steps,s=>s.State=="waiting"&&MaintenanceJobs.Privileged(s.Kind)==service);
         if(index<0)return a with{Policy=plan with{Steps=steps}};
         var step=steps[index];
+        if(step.Kind==MaintenanceJobs.KeyboardInstall){
+            if(plan.Telegram||steps.Length!=1||!step.Valid()){
+                steps[index]=step with{State="declined"};
+                return a with{Policy=plan with{Steps=steps}};
+            }
+            // The service verifies the hardware independently at execution time.
+            if(!service||!UcalReady(a))return a;
+        }
         if(!PolicyReady(a,step))steps[index]=step with{State="declined"};
         else{
             // A policy targets the board, never the independent DRAM zone.

@@ -69,6 +69,7 @@ internal static class LightingSetup {
     }
 
     const string ElevatedMsi="MSI Center запущен с правами администратора. Для управления подсветкой нужен обычный сеанс Windows без повышения прав.";
+    internal sealed class MsiWindowUnavailable():InvalidOperationException(ElevatedMsi);
     static async Task<string> MsiSession(Func<bool> allowed,CancellationToken ct,string? color=null,string? targetKind=null){
         if(!allowed())return "blocked";
         bool opened=false;
@@ -122,7 +123,7 @@ internal static class LightingSetup {
         if(result=="board-absent")return $"MSI Center · MB · {color}. Вкладка DRAM отсутствует.";
         if(result=="board-incomplete")throw new InvalidOperationException($"MSI Center · MB · {color} применён. Память DRAM не подтверждена.");
         string? navigation=result switch{
-            "elevated"=>ElevatedMsi,
+            "elevated"=>throw new MsiWindowUnavailable(),
             "empty-tree" or "navigation"=>"В окне MSI Center не найдены элементы навигации.",
             "features" or "module"=>"Не удалось открыть «Функции → Mystic Light». Проверьте установку модуля.",
             "tabs"=>"В Mystic Light после выбора профиля не появились кнопки устройств.",

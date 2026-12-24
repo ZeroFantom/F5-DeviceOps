@@ -77,7 +77,7 @@ internal static partial class OpenRgbSdk {
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(8));var ct=timeout.Token;using var tcp=new TcpClient(AddressFamily.InterNetwork);await tcp.ConnectAsync(IPAddress.Loopback,6742,ct);using var s=tcp.GetStream();await Init(s,ct);
         return await WriteAndVerify(s,chosen,rgb,hex,()=>permitted()&&RgbLocal.OpenRgbExclusive()&&tcp.Available==0,ct);
     }
-    static async Task<string> WriteAndVerify(Stream s,Device chosen,uint rgb,string hex,Func<bool> permitted,CancellationToken ct){
+    static async Task<string> WriteAndVerify(Stream s,Device chosen,uint rgb,string hex,Func<bool> permitted,CancellationToken ct,Action? writing=null){
         var matches=(await Enumerate(s,ct)).Where(d=>d.Identity==chosen.Identity).ToArray();
         if(matches.Length!=1||!matches[0].Public.Direct||!permitted())
             throw new InvalidOperationException("OpenRGB: устройство или режим изменились");
@@ -85,7 +85,10 @@ internal static partial class OpenRgbSdk {
         var confirmed=Parse(target.Index,await Query(s,(uint)target.Index,1,Word(Protocol),ct));
         if(confirmed.Identity!=target.Identity||!confirmed.Public.Direct||confirmed.Public.Leds!=target.Public.Leds||!permitted())
             throw new InvalidOperationException("OpenRGB: состояние изменилось перед записью");
-        await Send(s,(uint)target.Index,1050,ColorPacket(target.Public.Leds,rgb),ct);
+        var packet=ColorPacket(target.Public.Leds,rgb);
+        ct.ThrowIfCancellationRequested();
+        writing?.Invoke();
+        await Send(s,(uint)target.Index,1050,packet,ct);
         // Some controllers update their SDK cache asynchronously. Never repeat the write.
         for(int attempt=0;;attempt++){
             var read=Parse(target.Index,await Query(s,(uint)target.Index,1,Word(Protocol),ct));

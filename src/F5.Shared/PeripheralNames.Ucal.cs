@@ -51,7 +51,9 @@ public static partial class PeripheralNames {
         if(ConnectedHid(ref hid,IntPtr.Zero,list,size,0)!=0)return [];
         return new string(MemoryMarshal.Cast<ushort,char>(list)).Split('\0',StringSplitOptions.RemoveEmptyEntries);
     }
-    static string? ReadUcal(string main,Guid container,Action<SafeFileHandle,string>? connected=null){
+    // Caller holds the shared reservation through the end of the optional stream.
+    static string? ReadUcal(string main,Guid container,CancellationToken token,Action<SafeFileHandle,string>? connected=null){
+        token.ThrowIfCancellationRequested();
         string? target=null;
         foreach(var path in HidPaths()){
             if(!path.StartsWith(@"\\?\HID#VID_258A&PID_010C&MI_01&COL06#",StringComparison.OrdinalIgnoreCase)||
@@ -60,6 +62,7 @@ public static partial class PeripheralNames {
             target=path;
         }
         if(target==null||ContainerId(main)!=container)return null;
+        token.ThrowIfCancellationRequested();
         using var handle=CreateFileW(target,0,3,IntPtr.Zero,3,0,IntPtr.Zero);
         var attr=new HidAttributes{Size=(uint)Marshal.SizeOf<HidAttributes>()};
         if(handle.IsInvalid||!HidD_GetAttributes(handle,ref attr)||attr.Vendor!=0x258a||attr.Product!=0x010c||
@@ -71,14 +74,20 @@ public static partial class PeripheralNames {
         if(ContainerId(CollectionInstance(target))!=container)return null;
         var request=new byte[ReportSize];IdentityHeader.CopyTo(request);
         var reply=new byte[ReportSize];reply[0]=6;
+        token.ThrowIfCancellationRequested();
         if(!HidD_SetFeature(handle,request,ReportSize)||!HidD_GetFeature(handle,reply,ReportSize)||
            ContainerId(main)!=container)return null;
+        token.ThrowIfCancellationRequested();
         var model=DecodeUcal(reply);
-        if(model!=null)connected?.Invoke(handle,model);
+        if(model!=null&&connected!=null){
+            using var active=UcalControl.Shared.DisplayWhileConnected(container,model);
+            connected(handle,model);
+        }
         return model;
     }
-    internal static string? WithVerifiedUcal(Action<SafeFileHandle,string> use){
+    internal static string? WithVerifiedUcal(Action<SafeFileHandle,string> use,CancellationToken token){
         if(!OperatingSystem.IsWindows())return null;
+        using var lease=UcalControl.Shared.ForStream(token);
         var main=HidPaths().Where(x=>x.StartsWith(@"\\?\hid#vid_258a&pid_010c&mi_00#",StringComparison.OrdinalIgnoreCase)).ToArray();
         if(main.Length!=1)return null;
         var key=new PropertyKey(new("78c34fc8-104a-4aca-9ea4-524d52996e57"),256);
@@ -88,32 +97,21 @@ public static partial class PeripheralNames {
         var instance=Encoding.Unicode.GetString(bytes,0,(int)size).TrimEnd('\0');
         if(!instance.StartsWith(MainKeyboard,StringComparison.OrdinalIgnoreCase)||ContainerId(instance) is not {} id||
             id==Guid.Empty||id==new Guid("00000000-0000-0000-ffff-ffffffffffff"))return null;
-        return ReadUcal(instance,id,use);
+        return ReadUcal(instance,id,token,use);
     }
-    static readonly object UcalGate=new();
-    static readonly Dictionary<Guid,(long At,Task<string?> Result)> UcalLookups=[];
     // Keep the inventory loop responsive even if an unplugged HID miniport stalls.
     // A cache entry applies only to an observed container and never authorizes a download.
-    public static string? UcalModel(string? instance,bool refresh=false){
+    public static string? UcalModel(string? instance,bool refresh=false)=>UcalModel(instance,refresh,default);
+    public static string? UcalModel(string? instance,bool refresh,CancellationToken token){
+        token.ThrowIfCancellationRequested();
         if(!OperatingSystem.IsWindows()||instance==null||!instance.StartsWith(MainKeyboard,StringComparison.OrdinalIgnoreCase)||
            ContainerId(instance) is not {} container||container==Guid.Empty||container==new Guid("00000000-0000-0000-ffff-ffffffffffff"))return null;
-        Task<string?> work;
-        lock(UcalGate){
-            var now=Environment.TickCount64;
-            foreach(var row in UcalLookups.Where(x=>x.Value.Result.IsCompleted&&(now-x.Value.At>=60_000||refresh&&x.Key==container)).ToArray())
-                UcalLookups.Remove(row.Key);
-            if(!UcalLookups.TryGetValue(container,out var entry)){
-                if(UcalLookups.Count>=8)return null;
-                entry=(now,Task.Run(()=>ReadUcal(instance,container)));
-                UcalLookups.Add(container,entry);
-            }
-            work=entry.Result;
-        }
-        try{return work.Wait(800)&&ContainerId(instance)==container?work.Result:null;}
-        catch(AggregateException){return null;}
+        var model=UcalControl.Shared.Probe(container,refresh,ct=>ReadUcal(instance,container,ct),token);
+        return model!=null&&ContainerId(instance)==container?model:null;
     }
     static void UcalSelfTest(){
         UcalLighting.SelfTest();
+        UcalControl.SelfTest();
         var data=new byte[ReportSize];IdentityHeader.CopyTo(data);data[8]=3;data[13]=0xba;
         if(DecodeUcal(data)!="Redragon Ucal Pro · K673RGB-PRO-MAX"||DecodeUcal(data.AsSpan(0,14))!=null)
             throw new InvalidOperationException("K673 Pro Max profile");

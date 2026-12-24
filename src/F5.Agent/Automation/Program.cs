@@ -20,16 +20,18 @@ internal static partial class Program {
     }
     static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Service");
     static string Queue=>Path.Combine(Root,"automation");
-    internal static Process StartHelper(string id,bool elevate,bool recording){
+    static ProcessStartInfo HelperStartInfo(string id,bool elevate,bool recording,string? caller){
         var exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent","F5.Agent.exe");
-        if(!Guid.TryParseExact(id,"N",out _)||!string.Equals(Environment.ProcessPath,exe,StringComparison.OrdinalIgnoreCase))
+        if(!Guid.TryParseExact(id,"N",out _)||!string.Equals(caller,exe,StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Для автоматизации нужен установленный Agent.");
         var start=new ProcessStartInfo(exe){UseShellExecute=elevate,WorkingDirectory=Path.GetDirectoryName(exe)!};
         if(elevate)start.Verb="runas";
         start.ArgumentList.Add(recording?"--record-window":"--worker-job");
         start.ArgumentList.Add(id);
-        return Process.Start(start)??throw new IOException("Windows не запустила FlaUI.");
+        return start;
     }
+    internal static Process StartHelper(string id,bool elevate,bool recording)=>
+        Process.Start(HelperStartInfo(id,elevate,recording,Environment.ProcessPath))??throw new IOException("Windows не запустила FlaUI.");
     internal sealed class WorkerStartupFailure(int code):IOException(code switch{
         2=>"FlaUI не подтвердил условия запуска. Проверьте версию агента.",
         21=>"Windows запустила Worker без прав администратора. На свободном ПК выберите «Запустить FlaUI Worker» в Setup Center от имени администратора.",

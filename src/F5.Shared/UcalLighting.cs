@@ -21,23 +21,34 @@ public static class UcalLighting {
         for(int i=0;i<96;i++)rgb.CopyTo(data,8+3*i);
         return data;
     }
+    static bool Matches(string actual,string? expected)=>actual is
+        ("Redragon Ucal Pro · K673RGB-PRO" or "Redragon Ucal Pro · K673RGB-PRO-MAX")&&
+        (expected==null||actual==expected);
+    static void SendFrames(Func<bool> write,Action started,Func<int,bool> pause,CancellationToken token){
+        int sent=0;
+        while(!token.IsCancellationRequested){
+            // A rejected frame ends this stream. Never retry writes in a loop.
+            if(!write())throw new InvalidOperationException("Клавиатура перестала принимать цвет. Проверьте USB и другие контроллеры подсветки.");
+            if(sent<3&&++sent==3)started();
+            if(pause(sent<3?100:250))break;
+        }
+    }
     sealed class Session {
         internal readonly CancellationTokenSource Stop=new();
         internal readonly TaskCompletionSource<string> Started=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Task Pump=Task.CompletedTask;
-        internal void Run(string color,byte[] data){
+        internal void Run(string? expected,Func<bool> permitted,byte[] data){
             try{
                 var token=Stop.Token;
                 token.ThrowIfCancellationRequested();
                 var name=PeripheralNames.WithVerifiedUcal((handle,model)=>{
-                    int sent=0;
-                    while(!token.IsCancellationRequested){
-                        if(!HidD_SetFeature(handle,data,(uint)data.Length))
-                            throw new InvalidOperationException("Клавиатура перестала принимать цвет. Проверьте USB и другие контроллеры подсветки.");
-                        if(++sent==3)Started.TrySetResult($"{model} · передаём {color} до возврата эффекта или выхода из агента.");
-                        if(token.WaitHandle.WaitOne(100))break;
-                    }
-                });
+                    // Bind the decision and the first frame to exactly the handle
+                    // that supplied the model, not a cached inventory observation.
+                    if(!Matches(model,expected))throw new InvalidOperationException("Подключена другая модель клавиатуры. Сохранённый цвет не применён.");
+                    if(!permitted())throw new InvalidOperationException("Нет разрешения на изменение подсветки клавиатуры.");
+                    SendFrames(()=>HidD_SetFeature(handle,data,(uint)data.Length),
+                        ()=>Started.TrySetResult(model),token.WaitHandle.WaitOne,token);
+                },token);
                 if(name==null)throw new InvalidOperationException("Подключите одну Redragon Ucal Pro или Pro Max по USB. Код модели не подтверждён.");
             }catch(Exception error){
                 var failure=error is InvalidOperationException?error:new InvalidOperationException("Не удалось включить подсветку Redragon. Проверьте подключение по USB.");
@@ -57,13 +68,18 @@ public static class UcalLighting {
         lastError=null;
     }
     public static async Task<string> Apply(string color,CancellationToken ct){
+        var model=await ApplyVerified(color,null,()=>true,ct);
+        return $"{model} · передаём {color} до возврата эффекта или выхода из агента.";
+    }
+    public static async Task<string> ApplyVerified(string color,string? expected,Func<bool> permitted,CancellationToken ct){
         var frame=Frame(color);
         await Gate.WaitAsync(ct);
         try{
+            if(!permitted())throw new InvalidOperationException("Нет разрешения на изменение подсветки клавиатуры.");
             await StopCurrent();
             ct.ThrowIfCancellationRequested();
             var next=current=new Session();
-            next.Pump=Task.Run(()=>next.Run(color,frame));
+            next.Pump=Task.Run(()=>next.Run(expected,permitted,frame));
             try{return await next.Started.Task.WaitAsync(TimeSpan.FromSeconds(4),ct);}
             catch(TimeoutException){next.Stop.Cancel();throw new InvalidOperationException("Нет ответа от контроллера Redragon по USB.");}
             catch{next.Stop.Cancel();throw;}
@@ -78,10 +94,28 @@ public static class UcalLighting {
         }finally{Gate.Release();}
     }
     internal static void SelfTest(){
+        const string pro="Redragon Ucal Pro · K673RGB-PRO",max=pro+"-MAX";
+        if(!Matches(pro,null)||!Matches(max,max)||Matches(max,pro)||Matches(pro,max)||Matches("Gaming Keyboard",null))
+            throw new InvalidOperationException("UCAL restore requires the exact model");
         var f=Frame("#13e0A6");
         if(f.Length!=520||!f.AsSpan(0,8).SequenceEqual(new byte[]{6,8,0,0,1,0,122,1})||
             Enumerable.Range(0,96).Any(i=>!f.AsSpan(8+3*i,3).SequenceEqual(new byte[]{19,224,166}))||
             f.Skip(296).Any(n=>n!=0))throw new InvalidOperationException("UCAL direct lighting frame");
+        if(!Frame("#AC38FF").AsSpan(8+35*3,3).SequenceEqual(new byte[]{0xac,0x38,0xff}))
+            throw new InvalidOperationException("UCAL slot 35 must receive the selected RGB");
+        int writes=0,starts=0;
+        List<int> pauses=[];
+        SendFrames(()=>++writes>0,()=>{if(writes!=3)throw new Exception("UCAL startup timing");starts++;},
+            ms=>{pauses.Add(ms);return writes==6;},default);
+        if(starts!=1||!pauses.SequenceEqual([100,100,250,250,250,250]))
+            throw new InvalidOperationException("UCAL direct mode frequency");
+        writes=0;
+        try{
+            SendFrames(()=>++writes<2,()=>throw new Exception("UCAL failed startup"),_=>false,default);
+            throw new Exception("UCAL write failure ignored");
+        }catch(InvalidOperationException){}
+        SendFrames(()=>++writes>0,()=>{},_=>true,new CancellationToken(true));
+        if(writes!=2)throw new Exception("UCAL write after failure or cancellation");
         foreach(string bad in new[]{"","ffffff","#AB00QQ","#1234567"}){
             try{Frame(bad);}catch(InvalidOperationException){continue;}
             throw new InvalidOperationException("UCAL accepted invalid color");

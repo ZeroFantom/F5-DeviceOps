@@ -1,12 +1,12 @@
 import {ApiError,messageOf,writeAdmin,type Session} from './api';
 import type {Station} from './TelemetryUi';
-import type {DesktopDraft,DesktopData} from './PolicyDesktop';
+import {emptyDesktop,type DesktopDraft,type DesktopData} from './PolicyDesktop';
 import {transferTitle} from './DesktopTransfer';
-import type {Lights} from './PolicyColors';
+import {initialLights,type Lights} from './PolicyColors';
 import {linuxLighting,linuxMode} from './LinuxStation';
 
 export interface PolicyStation extends Station {
- policyBrowsers?:string[];policyRgbReady?:boolean;
+ policyBrowsers?:string[];policyRgbReady?:boolean;serviceVersion?:string|null;serverHost?:boolean;
  remoteCommands?:boolean;stationToolsReady?:boolean;
  snapshot?:{agentVersion?:string;maintenanceAllowed?:boolean}|null;
  jobs:{id:string;state:string;cancelRequested?:boolean;result?:string}[];
@@ -23,9 +23,10 @@ export const emptyModes:BrowserDraft={chrome:'skip',edge:'skip',yandex:'skip',fi
 export const modeText={skip:'Не менять',normal:'Обычный',forced:'Инкогнито'};
 export const ongoing=(state:string)=>['waiting','queued','delivered'].includes(state);
 const active=(plan:Plan)=>plan.steps.some(s=>ongoing(s.state));
-export type Draft={modes:BrowserDraft;lights:Lights;desk:DesktopDraft};
+export type Draft={modes:BrowserDraft;lights:Lights;desk:DesktopDraft}|{ucal:true};
 export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts|null,draft:Draft){
- const {modes,lights,desk}=draft;
+ const ucal='ucal' in draft;
+ const {modes,lights,desk}=ucal?{modes:emptyModes,lights:initialLights,desk:emptyDesktop}:draft;
  const source=desk.sourceId&&layouts?.profiles.find(p=>p.sourceId===desk.sourceId);
  const sourcePc=targets.find(s=>s.id===desk.sourceId);
  const updates=browsers.flatMap(([key])=>modes[key]==='skip'?[]:[{key,state:modes[key]}]);
@@ -35,7 +36,7 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
  const recipients=targets.map(p=>{
   const notes:string[]=[];
   const busy=pending.has(p.id);
-  if(busy&&(updates.length||hasLights))notes.push('Ещё выполняется предыдущее назначение');
+  if(busy&&(ucal||updates.length||hasLights))notes.push('Ещё выполняется предыдущее назначение');
   const linux=linuxMode(p);
   if(linux)notes.push('Linux · только подсветка через OpenRGB');
   let browser=!linux&&!busy&&updates.length>0;
@@ -56,14 +57,19 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
     !p.stationToolsReady||!p.remoteCommands?'Рабочий стол недоступен':'';
    if(reason){layout=false;wall=false;notes.push(reason);}
   }
-  const waits=(browser&&!p.serviceOnline)||(color&&!p.online);
+  if(ucal&&p.serverHost)notes.push('Установка на сервере недоступна');
+  const install=ucal&&!linux&&!busy&&!p.serverHost;
+  const waits=(browser&&!p.serviceOnline)||(color&&!p.online)||(install&&(!p.online||!p.serviceOnline));
   if(waits)notes.push('После подключения');
-  if((browser||color)&&p.jobs.some(j=>ongoing(j.state)))notes.push('После текущего задания');
+  if(install&&(p.serviceVersion!=='1.1.38'||p.snapshot?.agentVersion!=='1.1.38'))notes.push('Потребуются агент и служба 1.1.38');
+  if(install&&!p.remoteCommands)notes.push('Потребуется разрешение на удалённые команды');
+  if((install||browser||color)&&p.jobs.some(j=>ongoing(j.state)))notes.push('После текущего задания');
   if(browser&&p.browserModes?.some(b=>b.override&&updates.some(u=>u.key===b.key)))notes.push('Личные исключения сохранятся');
-  return {id:p.id,name:p.name,browser,color,layout,wall,notes,waits,send:browser||color||layout||wall};
+  return {id:p.id,name:p.name,browser,color,layout,wall,install,notes,waits,send:install||browser||color||layout||wall};
  });
  const count=(field:'browser'|'color'|'layout'|'wall'|'send')=>recipients.filter(r=>r[field]).length;
  const summary:{title:string;detail:string;count:number;hex?:string}[]=[];
+ if(ucal)summary.push({title:'Redragon 2.0',detail:'При обнаружении UCAL PRO / PRO-MAX · 24 ч',count:count('send')});
  if(updates.length){
   const all=updates.length===4&&updates.every(u=>u.state===updates[0].state);
   const title=all?'Все браузеры':'Браузеры';
@@ -75,7 +81,7 @@ export function buildReview(targets:PolicyStation[],plans:Plan[],layouts:Layouts
  if(source&&!desk.skipGrid)summary.push({title:transferTitle[desk.transfer],detail:source.sourceName,count:count('layout')});
  if(source&&desk.profileBackgrounds)summary.push({title:'Фоны из эталона',detail:source.sourceName+' · '+({desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'})[desk.profileBackgrounds],count:count('wall')});
  if(desk.image)summary.push({title:'Обои',detail:desk.file+' · '+({desktop:'Рабочий стол',lock:'Экран блокировки',both:'Оба экрана'})[desk.screen],count:count('wall')});
- return {recipients,summary,count:count('send'),updates,desk,lights,sourcePc,archive:source?source.archive:null};
+ return {ucal,recipients,summary,count:count('send'),updates,desk,lights,sourcePc,archive:source?source.archive:null};
 }
 export type Review=ReturnType<typeof buildReview>;
 
@@ -95,13 +101,10 @@ export async function submitReview(review:Review,session:Session,report:(row:Act
    }
   }
  }
- for(const [browser,color] of [[true,true],[true,false],[false,true]]){
-  const action=browser&&color?'Браузеры и подсветка':browser?'Браузеры':'Подсветка';
-  await batches(action,recipients.filter(r=>r.browser===browser&&r.color===color),async list=>{
+ async function policy(action:string,rows:Row[],settings:object){
+  await batches(action,rows,async list=>{
    const agentIds=list.map(p=>p.id);
-   const answer=await writeAdmin<Receipt[]>('/station-policies',session,{agentIds,confirm:true,
-    browsers:browser?updates:undefined,pcColor:color&&lights.pc.enabled?lights.pc.value:undefined,
-    mouseColor:color&&lights.mouse.enabled?lights.mouse.value:undefined});
+   const answer=await writeAdmin<Receipt[]>('/station-policies',session,{agentIds,confirm:true,...settings});
    if(!Array.isArray(answer)||answer.length!==list.length||new Set(answer.map(x=>x.id)).size!==list.length||
      answer.some(x=>!agentIds.includes(x.id)||!x.status||x.status==='accepted'&&!x.planId))throw new Error('Неполный ответ сервера');
    for(const status of new Set(answer.map(x=>x.status))){
@@ -110,6 +113,15 @@ export async function submitReview(review:Review,session:Session,report:(row:Act
       message:status==='accepted'?'Назначено':reasons[status]||'Отклонено'});
    }
   });
+ }
+ if(review.ucal){
+  return policy('Redragon 2.0 при обнаружении',recipients.filter(r=>r.install),{installUcal:true,confirmInstallation:true});
+ }
+ for(const [browser,color] of [[true,true],[true,false],[false,true]]){
+  const action=browser&&color?'Браузеры и подсветка':browser?'Браузеры':'Подсветка';
+  await policy(action,recipients.filter(r=>r.browser===browser&&r.color===color),{
+    browsers:browser?updates:undefined,pcColor:color&&lights.pc.enabled?lights.pc.value:undefined,
+    mouseColor:color&&lights.mouse.enabled?lights.mouse.value:undefined});
  }
  // The reference PC may get wallpaper, but must never receive its own shortcut layout.
  for(const layout of [true,false]){

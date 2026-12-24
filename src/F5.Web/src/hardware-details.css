@@ -76,8 +76,13 @@
 .hw-keyboard-light{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}
 .hw-keyboard-light .rgb-hex{min-width:105px;max-width:126px}
 .hw-keyboard-light .rgb-main button{min-height:44px;justify-content:center;white-space:normal}
-.hw-keyboard-light .hw-keyboard-issue{color:#f2cc93}
+.hw-keyboard .hw-keyboard-issue{color:#f2cc93}
+.hw-keyboard-install{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:14px;border:1px solid var(--line);background:var(--inset);border-radius:12px;font-size:14px;line-height:1.45}
+.hw-keyboard-approval{border-top:1px solid var(--line);padding-top:12px;display:flex;flex-wrap:wrap;align-items:center;gap:12px 22px}
+.hw-keyboard-approval label{flex:1 1 350px}
+.hw-keyboard-approval button{max-width:100%;min-height:42px;white-space:normal;justify-content:center}
 @container (max-width:480px){
+ .hw-keyboard-approval button{width:100%}
  .hw-keyboard-tasks button,.hw-keyboard-light .rgb-main button{width:100%;justify-content:center}
  .hw-keyboard-light .rgb-hex{max-width:none}
  .hw-keyboard-light .rgb-native input[type=color]{width:70px}

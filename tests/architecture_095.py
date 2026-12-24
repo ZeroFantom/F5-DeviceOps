@@ -87,7 +87,7 @@ main_ids=re.findall(r"\['[^']+','([^']+)'\]",entries)
 # Windows OpenRGB commands share the PC colour picker in the primary panel.
 lighting=react.split('const lightingOptions=[',1)[1].split('];',1)[0]
 rgb_windows=re.findall(r"value:'(rgb-openrgb-[^']+)'",lighting)
-assert set(rgb_windows)=={'rgb-openrgb-pc','rgb-openrgb-board'}
+assert set(rgb_windows)=={'rgb-openrgb-pc','rgb-openrgb-board','rgb-openrgb-dram','rgb-openrgb-both'}
 main_ids.extend(rgb_windows)
 legacy_ids=re.findall(r'<option value="([^"]+)">',html.split('id="operation">',1)[1].split('</select>',1)[0])
 scopes={f'browser-{scope}-{mode}' for scope in ('all','edge','yandex','firefox','chrome') for mode in ('force','normal')}

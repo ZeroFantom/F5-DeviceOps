@@ -32,6 +32,14 @@ function DeviceName({device:d,assets,stationId}:{device:Device;assets:Asset[]|nu
   <small className="hw-model-confirmed"><BadgeCheck size={14} aria-hidden/>Модель по паспорту · {linked.tag}</small>
   <small>Windows · {d.name}</small>
  </>;
+ // A shared USB ID is a hint in the current device list only. It must not identify a product for automation.
+ if(d.kind==='keyboard'&&d.errorCode===0&&genericKeyboard(d.name)&&/^[^·]+·\s*USB 258A:0049(?:\s*·\s*REV 0105)?$/i.test(d.name.trim()))return <>
+  <strong>{kind} · модель не определена</strong>
+  <small>Windows · {d.name}</small>
+  <small className="hw-model-hint">Возможная модель · Redragon Elf K649</small>
+  <small>Этот USB-код встречается и у других моделей. Сверьте модель по наклейке на клавиатуре.</small>
+  <small><a href="https://redragon.ru/product/elf" target="_blank" rel="noopener noreferrer">ПО для Elf · K649-RGB 1.6.6</a></small>
+ </>;
  if(d.kind==='keyboard'&&genericKeyboard(d.name))return <>
   <strong>{kind} · модель не определена</strong>
   <small>Windows · {d.name}</small>

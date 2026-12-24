@@ -45,6 +45,9 @@ internal static class OpenRgbProfile {
         }
         var detectors=Part(Part(root,"Detectors"),"detectors");
         foreach(var name in Logitech)detectors[name]=false;
+        // The managed PC profile must not probe the keyboard's feature interface.
+        detectors["Sinowealth Keyboard"]=false;
+        detectors["FL ESPORTS F11"]=false;
         Part(root,"UserInterface")["run_zone_checks"]=false;
         Part(root,"UserInterface")["minimize_on_close"]=true;
         var server=Part(root,"Server");
@@ -106,12 +109,16 @@ internal static class OpenRgbProfile {
         ct.ThrowIfCancellationRequested();
         if(!allowed())throw new OperationCanceledException();
         int expected=0;
-        if(GuestUiAutomation.GuestDesktop()){
+        // On a single-token console the tray agent is deliberately restricted.
+        // Start the pinned controller on the verified interactive desktop, just
+        // as at native startup. Never request elevation or change PawnIO's ACL.
+        bool native=UnsplitConsole.Agent();
+        if(!native&&GuestUiAutomation.GuestDesktop()){
             using var child=Process.Start(new ProcessStartInfo(OpenRgbMachine.Exe,Arguments){
                 WorkingDirectory=OpenRgbMachine.Folder,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden
             })??throw new IOException("Не удалось запустить OpenRGB.");
             expected=child.Id;
-        }else if(!DesktopShell.OpenAsDesktopUser(OpenRgbMachine.Exe,allowed,openRgbTray:true))
+        }else if(!DesktopShell.OpenAsDesktopUser(OpenRgbMachine.Exe,()=>allowed()&&(!native||UnsplitConsole.Agent()),openRgbTray:true))
             throw new IOException("Не удалось запустить OpenRGB в сеансе пользователя.");
         for(int i=0;i<60;i++){
             await Task.Delay(500,ct);

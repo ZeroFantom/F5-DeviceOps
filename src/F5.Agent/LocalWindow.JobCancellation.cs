@@ -67,16 +67,18 @@ internal sealed partial class LocalWindow {
         try{
             if(control.Requested){
                 // If this is a retry of an already committed RGB job the journal wins.
-                if(job.Kind is "rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board||MaintenanceJobs.MsiColor(job.Kind)||MaintenanceJobs.SignalRgb(job.Kind)||KeyboardLighting.Command(job.Kind))
+                if(job.Kind is "rgb-pc" or "rgb-mouse"||OpenRgbMachine.ColorJob(job.Kind)||MaintenanceJobs.MsiColor(job.Kind)||MaintenanceJobs.SignalRgb(job.Kind)||KeyboardLighting.Command(job.Kind))
                     return await Maintenance.Run(job,()=>false,()=>control.Requested);
                 return AgentJobControl.Cancelled();
             }
             if(job.Kind=="inventory")return await RemoteInventory(control.Token);
             if(!RemoteJob(job))return new("declined","Рабочий стол Windows недоступен или станция занята.");
             if(KeyboardLighting.Command(job.Kind)){
-                bool Allowed()=>ReadPermission(()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&
-                    !InteractionOpen&&!automationOpen,control.Token);
-                return await Task.Run(()=>Maintenance.Run(job,Allowed,()=>control.Requested,ct:control.Token));
+                var keyboard=CurrentKeyboardProfile();
+                bool Allowed()=>ReadPermission(()=>keyboard!=null&&cfg?.Id==keyboard.Station&&RemoteJob(job)&&!localBusy&&!testing&&
+                    !desktopJobPending&&!InteractionOpen&&!automationOpen&&!transferPending,control.Token)&&
+                    Automation.Program.DesktopReady()&&(job.Kind=="rgb-keyboard-restore"||!GuestResources.GameRunning());
+                return await Task.Run(()=>Maintenance.Run(job,Allowed,()=>control.Requested,ct:control.Token,keyboard:keyboard));
             }
             if(BrowserAutomation.Command(job.Kind)){
                 if(job.Origin!="admin-api"||job.Color!=null||AgentElevated())return new("declined","Для проверки требуется обычный агент Windows и команда администратора.");
@@ -108,7 +110,7 @@ internal sealed partial class LocalWindow {
             var applied=await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
                 ()=>LightingPermission(()=>RemoteJob(job)&&job.Origin is ("admin-api" or "telegram")&&
                     !localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen),control.Token));
-            if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board)){
+            if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||OpenRgbMachine.ColorJob(job.Kind)||job.Kind is "rgb-pc" or "rgb-mouse")){
                 try{SavedLights().Remember(job,applied.Summary);}
                 catch(Exception e){WriteLog("RGB · "+e.Message);journal.Add("rgb-storage-failed",job.Id);}
             }
