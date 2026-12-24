@@ -699,12 +699,15 @@ with tempfile.TemporaryDirectory() as temp:
                         'expiresAt':(checked+timedelta(minutes=8)).isoformat()}
             observation=dict(state='candidate',ip=target_ssh['ip'],machine='LAB-01',at=checked.isoformat(),probeState='verified',
                              lastProbe=checked.isoformat(),fingerprint='SHA256:'+'A'*43,console=target_ssh)
+            observation['maintenance']={'decision':'observed','service':'running','at':checked.isoformat(),'attempts':[checked.isoformat()]}
             fixtures[ssh_path]=observation
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             console=page.get_by_role('region',name='Консоль SSH')
             command_line=console.get_by_role('textbox',name='Команда SSH')
             ssh_line='ssh -o StrictHostKeyChecking=yes -o PasswordAuthentication=no operator@192.168.10.11'
             expect(command_line).to_have_value(ssh_line)
+            expect(page.locator('.ssh-maintenance')).to_contain_text('Вход проверяется отдельно.')
+            expect(page.locator('.ssh-maintenance')).to_contain_text('1 из 3')
             assert not command_line.is_editable()
             page.evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.savedSSH=text}}})")
             copy_ssh=console.get_by_role('button',name='Копировать команду SSH')
@@ -717,6 +720,8 @@ with tempfile.TemporaryDirectory() as temp:
             copy_ssh.click()
             expect(command_line).to_have_count(0)
             assert page.evaluate('window.savedSSH') is None
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ssh-maintenance')).to_contain_text('Нужно сверить привязку станции.')
             fixtures[ssh_path].update(conflict={'reason':'ip','blocked':False},conflictObservation={**observation,'ip':'192.168.10.45'})
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(console).to_contain_text('192.168.10.11 → 192.168.10.45')

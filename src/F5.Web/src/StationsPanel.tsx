@@ -47,7 +47,7 @@ import {writeAdmin,deleteAdmin} from './api';
 import {useResource,date,number,StationSelect,stationAvailable} from './TelemetryUi';
 import type {PageProps,Station} from './TelemetryUi';
 import {useMutation,Feedback,StationPicker,Pagination} from './AdminUi';
-interface Job {cancelRequested?:boolean;cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
+interface Job {mouseAfterGHub?:{jobId:string;color:string}|null;cancelRequested?:boolean;cancelledBy?:string|null;operatorNote?:string|null;id:string;kind:string;state:string;created:string;updated?:string;result?:string;progress?:string;origin?:string|null;actor?:string|null;restartConsent?:string|null;restartReason?:string|null;findings?:{key:string;state:string}[]}
 interface Pc extends Station {peripheralLinks?:PeripheralLinks|null;updater?:{version?:string|null;state:string;target?:string|null}|null;serverHost?:boolean;networkBadges?:NetworkReport|null;zapretAllowed?:boolean;firmwareRestartReady?:boolean;apexNetworkReady?:boolean;warpFallbackReady?:boolean;networkIssues?:{zapret?:string|null;warp?:string|null}|null;remoteCommands?:boolean;desiredRgb?:{pc?:string;dram?:string;mouse?:string}|null;browserModes?:{key:string;state:string;override?:string|null;clubState?:string|null}[]; lastSeen:string|null;serviceLastSeen:string|null;serviceVersion:string|null;automationReady:boolean;adminPinConfigured:boolean;adminPinReady:boolean;health?:{score:number|null;coverage:number;state:string};snapshot?:{machine:string;os:string;agentVersion?:string;maintenanceAllowed?:boolean;elevated?:boolean;inventoryError?:string;devices:{class:string;name:string;status:string}[];rgb?:{at:string;setupAvailable?:boolean;pcLighting?:{mode:'msi'|'openrgb';package:'preparing'|'ready'|'reboot'|'driver'|'failed'};ghubSettings?:LightingCheck|null;sdks?:SdkReport[]|null;processes?:{key:string;state:string}[];openRgb?:{name:string;type:number;direct:boolean;target?:string|null}[]}};jobs:Job[]}
 interface BatchResult {id:string;status:string;jobId:string|null}
 const msiOptions=[
@@ -59,7 +59,8 @@ const msiOptions=[
 const lightingOptions=[...msiOptions,{value:'rgb-openrgb-pc',label:'OpenRGB · весь ПК'},{value:'rgb-openrgb-board',label:'OpenRGB · плата'}];
 const openRgbHelp='Агент закроет MSI Center, запустит OpenRGB в трее и проверит цвет. Мышь останется под управлением G HUB.';
 const packageLabel={preparing:'Подготовка OpenRGB',ready:'OpenRGB и PawnIO готовы',reboot:'PawnIO · нужна перезагрузка',driver:'PawnIO недоступен · память может не определиться',failed:'Ошибка установки OpenRGB'};
-const mouseHelp='Если G HUB закрыт, агент запустит его в трее. Агент сделает до трёх попыток передать цвет через SDK.';
+const mouseHelp='Агент проверит настройки G HUB до трёх раз. При расхождениях на свободном ПК он включит игровую подсветку и снимет постоянный профиль. На передачу цвета через Logitech LED SDK отводится ещё до трёх попыток.';
+const mouseApproval='На свободных ПК Windows разрешить обновление уже установленного G HUB перед сменой цвета? F5 запустит его при подтверждении новой версии в каталоге Logitech и на станции. Окно G HUB может выйти на передний план. Если обновление не подтверждено, F5 сразу перейдёт к подсветке.';
 const msiHelp='FlaUI откроет MSI Center, если нужно. Цвет выбранной зоны сохранится для восстановления после перезагрузки.';
 function msiIssue(p:Pc,key:string){
  const managed=p.snapshot?.rgb?.pcLighting;
@@ -100,7 +101,8 @@ const preparationNotice='Проверка подготовки назначен�
 const networkFix=new Set(['fix-apex-network','fix-apex-network-restart','fix-apex-warp']);
 const vendorUpdates=new Set(['update-ghub','update-nvidia-app','update-nvidia-driver']);
 const nvidiaBundleScope='Если драйвер актуален, установка не запускается. При наличии актуальной NVIDIA App F5 проверит «Драйверы» и попробует обновить указанную версию Game Ready через приложение. После начала обновления второй установщик не запускается. Для проверенного пакета Game Ready 621.47 Worker выберет драйвер и NVIDIA App, прокрутит соглашение и примет условия. Другие версии и новые условия подтвердите на ПК. При первом запуске F5 выберет Game Ready, отключит автооптимизацию игр и пропустит вход. Старый Worker может запросить подтверждение на ПК.';
-async function approveCommand(kind:string,message:string):Promise<{confirmNvidiaBundle?:true}|null>{
+async function approveCommand(kind:string,message:string,windowsMouse=false):Promise<{confirmNvidiaBundle?:true;confirmGHubBeforeMouse?:true}|null>{
+ if(kind==='rgb-mouse'&&windowsMouse)return await askConfirm(message+'\n\n'+mouseApproval+'\n\n'+mouseHelp)?{confirmGHubBeforeMouse:true}:null;
  if(kind!=='update-nvidia-driver')return await askConfirm(message)?{}:null;
  const consent='Нажимая «Подтвердить» для Game Ready 621.47 и NVIDIA App, вы разрешаете установку на выбранных ПК, принимаете условия лицензии NVIDIA и соглашаетесь передавать NVIDIA данные о конфигурации ПК, приложениях, производительности, регионе и использовании NVIDIA App.';
  if(!(await askConfirm(consent+'\n\n'+message+'\n\n'+nvidiaBundleScope)))return null;
@@ -126,7 +128,7 @@ function currentJob(pc:Pc){
 }
 const activeState=(pc:Pc)=>currentJob(pc)?.state;
 const jobStatus=(job:Job)=>inProgress(job)&&job.cancelRequested?'Отмена запрошена':jobStates[job.state]||job.state;
-const jobTitle=(job:Job)=>names.get(job.kind)||job.kind;
+const jobTitle=(job:Job)=>job.mouseAfterGHub?'G HUB перед подсветкой мыши · '+job.mouseAfterGHub.color:names.get(job.kind)||job.kind;
 const active=(pc:Pc)=>!!activeState(pc);
 const observedUpdater=(p:Pc,fresh:boolean)=>fresh&&p.serviceOnline&&!linuxMode(p)?p.updater?.version:null;
 const updaterMismatch=(p:Pc,fresh:boolean)=>{
@@ -383,9 +385,11 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
  // An expired selection must never silently turn a batch into a different job.
  const missing=selected.length-ids.length;
  const resultRows=result.map(r=>{
-  const station=rows.find(p=>p.id===r.id),job=r.jobId?station?.jobs.find(j=>j.id===r.jobId):undefined;
+  const station=rows.find(p=>p.id===r.id),first=r.jobId?station?.jobs.find(j=>j.id===r.jobId):undefined;
+  const follow=first?.state==='completed'?first.mouseAfterGHub:null;
+  const job=follow?station?.jobs.find(j=>j.id===follow.jobId&&j.kind==='rgb-mouse'):first;
   const state=job?.state||(r.status==='queued'&&!awaiting[r.id]?'unknown':r.status);
-  return {r,station,job,state};
+  return {r,station,job,state,first};
  });
  useEffect(()=>{setFiltersOpen(false);},[simple]);
  useEffect(()=>{setPage(0);},[filter,networkFilter,groupId,search,size]);
@@ -453,9 +457,9 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
   if((urgent||silent)&&(!kind.startsWith('restart-')||ids.length!==1))return;
   const reason=urgent||silent?(await askText('Причина срочной перезагрузки (до 200 символов). Не включайте личные данные гостя.',200))?.trim():null;
   if((urgent||silent)&&(!reason||reason.length>200))return;
-  const approval=await approveCommand(kind,'Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(kind.startsWith('restart-')?'\n'+restartWarning(restartMode):needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special);
+  const approval=await approveCommand(kind,'Команда: '+names.get(kind)+'\nПК: '+targets.map(p=>p.name).join(', ')+(kind.startsWith('restart-')?'\n'+restartWarning(restartMode):needsWorker?'\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.':'\nСохраните изменения перед выполнением команды.')+special,targets.some(p=>!linuxMode(p)));
   if(!approval)return;
-  await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind,...approval,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:kind==='fix-faceit-ac'||kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind)||kind.startsWith('network-stop-'),confirmServicing:usbReconnect||servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
+  await m.run(async()=>{setResult([]);const r=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:ids,kind,...approval,browserChanges:privacy?browserChanges:undefined,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmRestart:kind.startsWith('restart-'),confirmInstallation:!!approval.confirmGHubBeforeMouse||kind==='fix-faceit-ac'||kind.startsWith('app-refresh-')||kind.startsWith('update-')||kind==='fix-network-stage-zapret',confirmNetwork:mediaCommand(kind)||networkFix.has(kind)||kind.startsWith('network-stop-'),confirmServicing:usbReconnect||servicing.has(kind),urgentRestart:urgent,silentRestart:silent,restartReason:reason});
    if(!Array.isArray(r)||r.length!==ids.length||new Set(r.map(x=>x?.id)).size!==ids.length||
       r.some(x=>!x||!ids.includes(x.id)||typeof x.status!=='string'))
     throw new Error('Ответ неполный. Проверьте историю заданий перед повтором.');
@@ -624,11 +628,14 @@ export function StationsPanel(props:PageProps & {simple?:boolean}){
 
  {!processClose&&result.length>0&&<div className="settings-card batch-results">
   <h3>Результат отправки</h3>
-  {resultRows.map(({r,station,job,state})=><article key={r.id} className="batch-result" data-state={state}>
+  {resultRows.map(({r,station,job,state,first})=><article key={r.id} className="batch-result" data-state={state}>
    <p role="status" className={state==='completed'?'online':['queued','delivered','cancelled'].includes(state)?'':'feedback error'}>
     {station?.name||r.id} · {!fresh&&r.status==='queued'?'Нет свежих данных о выполнении':job?jobStatus(job):jobStates[state]||state}
    </p>
    {r.status==='queued'&&<>
+    {fresh&&first?.mouseAfterGHub&&<small>{first.state==='completed'?
+      'G HUB · '+(first.result||'Проверка завершена')+(job?' · Подсветка мыши '+first.mouseAfterGHub.color:' · Не удалось подтвердить задание подсветки'):
+      inProgress(first)?'Проверка G HUB перед подсветкой мыши':'Подсветка мыши не запускалась'}</small>}
     {fresh&&state==='queued'&&!job&&<small>Ожидаем запись задания в истории</small>}
     {fresh&&job&&<>
      {gameLaunch(job)?<GameLaunchStatus job={job}/>:<>
@@ -751,12 +758,12 @@ function StationLighting({pc,blocked,refresh,...props}:PageProps&{pc:Pc;blocked:
  const legacyFury=running('fury-ctrl')&&!(/^1\.1\.\d+$/.test(agent)&&Number(agent.split('.')[2])>=16);
  async function send(kind:string,label:string,params?:object){
   if(busy||kind==='update-ghub'&&!!workerReason(pc))return;
-  const approval=await approveCommand(kind,label+' · '+pc.name+'?');
+  const approval=await approveCommand(kind,label+' · '+pc.name+'?',!linuxMode(pc));
   if(!approval)return;
   await m.run(async()=>{
    if(params)await writeAdmin('/agents/'+pc.id+'/'+kind,props.session,{...params,confirm:true});
    else{
-    const rows=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,...approval,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmInstallation:kind.startsWith('app-refresh-')||kind.startsWith('update-')});
+    const rows=await writeAdmin<BatchResult[]>('/jobs/batch',props.session,{agentIds:[pc.id],kind,...approval,color:kind.startsWith('rgb-')&&kind!=='rgb-setup-ghub'?color:null,confirmInstallation:!!approval.confirmGHubBeforeMouse||kind.startsWith('app-refresh-')||kind.startsWith('update-')});
     if(rows[0]?.status!=='queued')throw Error('Команда не поставлена в очередь · '+(jobStates[rows[0]?.status]||rows[0]?.status||'нет ответа'));
     if(kind==='update-software-scan'){
      if(!rows[0].jobId)throw Error('Сервер не вернул номер проверки.');

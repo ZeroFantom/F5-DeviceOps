@@ -35,11 +35,18 @@ public sealed record WorkerStartReport(string Id,int ExitCode){
     public bool Valid()=>ExitCode==21&&Guid.TryParseExact(Id,"N",out _);
 }
 /// <summary>Один локальный запрос на соединение; маршрут ограничен разрешённым перечнем.</summary>
-public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body,string? GuestToken=null,bool? WorkerAvailable=null,string? WorkerDeclined=null,bool AppsSupported=false,AppReceipt? AppResult=null,string? AppsStatus=null,GameProgressReport? GameStatus=null,WorkerStartReport? WorkerStart=null);
+public record LocalAgentRequest(string Id,string Token,string Method,string Path,string? Body,string? GuestToken=null,bool? WorkerAvailable=null,string? WorkerDeclined=null,bool AppsSupported=false,AppReceipt? AppResult=null,string? AppsStatus=null,GameProgressReport? GameStatus=null,WorkerStartReport? WorkerStart=null,bool HubSupported=false);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record HubClientOffer(string Id,string Sha256){
+    public bool Matches(Job? job)=>Guid.TryParseExact(Id,"N",out _)&&CentralAssets.HashValid(Sha256)&&
+        job is {Kind:"update-ghub",State:"delivered",Origin:"admin-api",Color:null,CancelRequested:false,ConfirmNvidiaBundle:false}&&
+        job.Id==Id&&(job.MouseAfterGHub==null||MouseContinuation.Authorized(job));
+    public static bool Result(string? code)=>InstallerProtocol.GHubResult(code)||code is "hub-session" or "hub-busy";
+}
 /// <summary>Ответ локального посредника: HTTP-подобный код и необязательное JSON-тело.</summary>
 /// <param name="Status">Код результата посредника или сервера.</param>
 /// <param name="Body">Тело ответа; не предназначено для необработанного журналирования.</param>
-public record LocalAgentReply(int Status,string? Body,string? ServerOrigin=null,string? WorkerJob=null,string? AppJob=null);
+public record LocalAgentReply(int Status,string? Body,string? ServerOrigin=null,string? WorkerJob=null,string? AppJob=null,HubClientOffer? Hub=null);
 /// <summary>Контракт локального IPC: little-endian длина и UTF-8 JSON, не более 2 МиБ на обычный кадр, 10 МиБ для переноса рабочего стола.</summary>
 public static class LocalTransport {
     /// <summary>Имя локального канала Agent/Service версии 1.</summary>
@@ -64,6 +71,7 @@ public static class LocalTransport {
     /// <param name="r">Недоверенный запрос, в том числе null.</param>
     /// <returns>Истина только при соответствии формату и перечню маршрутов. Не подтверждает авторизацию.</returns>
     public static bool Valid(LocalAgentRequest? r)=>r!=null&&r.Path!=null&&Guid.TryParseExact(r.Id,"N",out _)&&r.Token is {Length:64}&&r.Token.All(Uri.IsHexDigit)&&
+        (!r.HubSupported||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable!=null)&&
         (r.WorkerStart==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable==true&&r.WorkerDeclined==null&&r.WorkerStart.Valid())&&
         (r.GameStatus==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable!=null&&r.AppResult==null&&r.GameStatus.Valid())&&
         (r.GuestToken==null||RequiresGuestSession(r.Path)&&ValidGuestToken(r.GuestToken))&&(r.Method switch {

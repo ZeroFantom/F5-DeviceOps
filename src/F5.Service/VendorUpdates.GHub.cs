@@ -40,8 +40,14 @@ static partial class VendorUpdates {
                 throw new IOException("Версии файла и записи установки G HUB различаются. Дождитесь окончания обновления на станции.");
             digest=Convert.ToHexString(await SHA256.HashDataAsync(stream,cancel));
         }
-        using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
-        var code=await InteractiveInstall.Run(job.Kind,job.Id,digest,progress,beforeVersion:before.ToString(),cancel:cancel);
+        string code;
+        if(job.Origin=="admin-api"){
+            progress("G HUB · проверка в установленном приложении через обычный Agent, без запуска установщика.");
+            code=await GHubClientDispatch.Run(job,digest,cancel);
+        }else{
+            using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
+            code=await InteractiveInstall.Run(job.Kind,job.Id,digest,progress,beforeVersion:before.ToString(),cancel:cancel);
+        }
         if(code=="checked"&&InstalledGHub(file,before,digest)==before)
             return $"G HUB {before} · проверка запрошена. Приложение не предложило загрузку или установку. Версия не изменилась, актуальность не подтверждена.";
         if(code=="current"){
@@ -50,6 +56,8 @@ static partial class VendorUpdates {
             return $"Logitech G HUB {before}. Приложение сообщает, что обновлений нет.";
         }
         if(code is not ("download" or "install" or "uncertain" or "checked"))throw new IOException(code switch{
+            "hub-session"=>"Нужны обычные процессы Agent и G HUB одного пользователя в разблокированном сеансе Windows. Проверьте права и владельца процессов.",
+            "hub-busy"=>"Сеанс Agent занят или разрешение на проверку отозвано. Повторное действие не выполнялось.",
             "not-running" or "hidden"=>"После запроса запуска главное окно G HUB не появилось. Проверьте Проводник и установку клиента в профиле Windows.",
             "unverified"=>"Не удалось подтвердить подпись, путь или версию файла Logitech G HUB. Обновление не запущено.",
             "locked"=>"Разблокируйте рабочий стол Windows на станции.",
@@ -94,6 +102,7 @@ static partial class VendorUpdates {
     }
 
     static void GHubSelfTest(){
+        GHubClientDispatch.SelfTest().GetAwaiter().GetResult();
         var v=new Version(2026,8,1032158,0);
         var catalog=new Version(2026,8,1032158);
         var next=new Version(2026,8,1032160,0);

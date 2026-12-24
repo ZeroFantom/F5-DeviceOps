@@ -9,6 +9,13 @@ using System.Text.RegularExpressions;
 namespace F5.Shared;
 public record SshProfile(string AdminUser,string PublicKey,bool AllowPreviewMsi=false,bool UseGitHubPackage=true);
 public record ManagementAddress(string? Address,SshProfile? Ssh=null);
+// A single response to the station's own fresh health report. No executable,
+// paths, passwords, user names or keys can be supplied by this command.
+public sealed record SshMaintenanceOrder(string StationId,DateTimeOffset ObservedAt,string Action) {
+    public bool Matches(StationPreparationReport r,DateTimeOffset now)=>
+        StationId==r.StationId&&ObservedAt==r.At&&now>=r.At&&now-r.At<=TimeSpan.FromMinutes(2)&&
+        (Action=="provision"&&r.SshService=="not-detected"||Action=="resume"&&r.SshService=="stopped");
+}
 public static class SshManagement {
     public static bool PrivateIp(string? s){if(s==null||!IPAddress.TryParse(s,out var ip)||ip.AddressFamily!=AddressFamily.InterNetwork||ip.ToString()!=s)return false;var b=ip.GetAddressBytes();return b[0]==10||b[0]==172&&b[1]>=16&&b[1]<=31||b[0]==192&&b[1]==168;}
     public static bool OnLink(string s){

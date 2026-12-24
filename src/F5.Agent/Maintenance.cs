@@ -13,7 +13,7 @@ static class Maintenance {
     internal static async Task<string> Restore(string kind,string hex,Func<bool> permitted){
         if(!MaintenanceJobs.Valid(kind,hex)||!permitted())throw new InvalidOperationException("Нет разрешения RGB.");
         return kind switch{
-            "rgb-mouse"=>await Lighting.ApplyMouse(hex,permitted,restoring:true),
+            "rgb-mouse"=>await Lighting.ApplyMouse(hex,permitted,restoring:true,allowSettingsUi:permitted),
             _=>throw new InvalidOperationException("Неизвестный контроллер")
         };
     }
@@ -31,7 +31,7 @@ static class Maintenance {
                     var target when (MaintenanceJobs.MsiColor(target)||target is "rgb-pc" or OpenRgbMachine.Command or OpenRgbMachine.Board)&&allowMsiUi!=null=>
                         await PcLighting.Apply(target,j.Color!,()=>permitted?.Invoke()==true&&allowMsiUi(),ct),
                     "rgb-pc"=>throw new InvalidOperationException("Для MSI Center нужен свободный рабочий стол."),
-                    "rgb-mouse"=>await Lighting.ApplyMouse(j.Color!,permitted,ct:ct),
+                    "rgb-mouse"=>await Lighting.ApplyMouse(j.Color!,permitted,ct:ct,allowSettingsUi:allowMsiUi),
                     "rgb-signal-on"=>await F5.AgentInternal.RgbLocal.Signal("on",0,permitted),
                     "rgb-signal-off"=>await F5.AgentInternal.RgbLocal.Signal("off",0,permitted),
                     "rgb-signal-brightness"=>await F5.AgentInternal.RgbLocal.Signal("brightness",int.Parse(j.Color!,System.Globalization.CultureInfo.InvariantCulture),permitted),
@@ -74,10 +74,10 @@ static partial class Lighting {
         if(MouseDeviceType!=3||AllLightingCapabilities!=7||Percentage(0)!=0||Percentage(128)!=50||Percentage(255)!=100)
             throw new InvalidOperationException("Logitech RGB channel contract");
     }
-    internal static async Task<string> ApplyMouse(string hex,Func<bool>? permitted,bool restoring=false,CancellationToken ct=default){
+    internal static async Task<string> ApplyMouse(string hex,Func<bool>? permitted,bool restoring=false,CancellationToken ct=default,Func<bool>? allowSettingsUi=null){
         await MouseGate.WaitAsync(ct);
         try{
-            return await RgbLocal.Native("ghub",()=>GHubMouse.Apply(hex,permitted,restoring,ct),
+            return await RgbLocal.Native("ghub",()=>GHubMouse.Apply(hex,permitted,restoring,ct,allowSettingsUi),
                 restoring?null:"LogitechLedEnginesWrapper.dll",permitted,ct);
         }finally{MouseGate.Release();}
     }
@@ -103,7 +103,7 @@ static partial class Lighting {
             var set=Export<LogiSet>(logi,"LogiLedSetLightingForTargetZone");
             int ok=0;for(int z=0;z<3;z++){RequirePermission(permitted);if(set(MouseDeviceType,z,Percentage(c.R),Percentage(c.G),Percentage(c.B)))ok++;}
             if(ok==0)throw new GHubMouse.NotReady("G HUB LED SDK отклонил все зоны мыши. Проверьте G HUB, устройство и разрешения SDK.");
-            return $"G HUB SDK принял {hex}: {ok}/3 вызовов зон мыши. Неподдерживаемые зоны могут быть отклонены; физическое изменение цвета не подтверждается этим API.";
+            return $"G HUB SDK принял {hex} для {ok}/3 зон мыши. API не подтверждает фактическое изменение цвета.";
         }catch{ResetMouseSession();throw;}
     }
     internal static void ResetMouseSession(){if(logi==IntPtr.Zero)return;try{Export<LogiShutdown>(logi,"LogiLedShutdown")();}finally{NativeLibrary.Free(logi);logi=IntPtr.Zero;}}

@@ -43,7 +43,14 @@ static class Package {
             if(repair.ValueKind!=JsonValueKind.String||!Guid.TryParseExact(repair.GetString(),"N",out _))throw new InvalidDataException("Invalid repair identifier");
             repairId=repair.GetString();
         }
-        return new(version.GetString()!,state.GetString()!,busy.GetBoolean(),repairId);
+        DateTimeOffset? since=null;
+        if(root.TryGetProperty("applyingSince",out var started)&&started.ValueKind!=JsonValueKind.Null){
+            if(state.GetString()!="applying"||repairId!=null||started.ValueKind!=JsonValueKind.String||
+               !started.TryGetDateTimeOffset(out var value)||value<=DateTimeOffset.UnixEpoch)
+                throw new InvalidDataException("Invalid interrupted rollout timestamp");
+            since=value;
+        }
+        return new(version.GetString()!,state.GetString()!,busy.GetBoolean(),repairId,since);
     }
     /// <summary>Проверяет сохранённый терминальный отчёт перед его повторной отправкой.</summary>
     internal static Report ReadTerminalReport(string path){

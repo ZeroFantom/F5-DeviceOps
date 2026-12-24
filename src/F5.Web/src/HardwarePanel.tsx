@@ -1,6 +1,6 @@
 import {LiveLoad} from './LiveLoad';
 import {askConfirm} from './ActionDialog';
-import {SshConsole,sshConflict,sshEvidenceIssue,sshRefresh,type SshEvidence} from './SshConsole';
+import {MaintenanceState,SshConsole,sshConflict,sshEvidenceIssue,sshRefresh,type SshEvidence} from './SshConsole';
 import {EventTime,EventType,EventProcess,JobAttribution,type RestartDetail} from './RestartDetails';
 import {DataTable} from './DataTable';
 import {ArrowLeft,ChevronRight,Cpu,Gpu as GpuIcon,MemoryStick,HardDrive,CircuitBoard,Monitor,Mouse,GitCompareArrows,ScanLine,KeyRound,Network} from 'lucide-react';
@@ -242,6 +242,7 @@ function SshCandidatePanel(props:PageProps&{stationId:string}){
  const status=(v:string|null)=>({'checking':'Проверяется','verified':'Вход, GUID и права администратора подтверждены','read-only':'Вход без прав администратора','windows-server':'Это Windows Server, не игровая станция','trust-review':'Требуется проверка существующего доверия','unsupported':'SSH-клиент или ключ недоступен','denied':'Вход или идентичность не подтверждены','invalidated':'Результат отклонён: изменились условия проверки','unconfirmed':'Свежий отчёт не подтверждает SSH; требуется перепроверка станции'} as Record<string,string>)[v||'']||'Не проверено';
  const delayed=r?.probeState==='checking'&&r.lastProbe&&Date.now()-Date.parse(r.lastProbe)>60000;
  return <div className="prep-access">
+  {!result.error&&r?.maintenance&&<MaintenanceState check={r.maintenance} conflict={r.state==='conflict'}/>}
   <div className="prep-access-bar">
    <div><strong>Вход по SSH</strong>
     {result.error?<p role="alert">{result.error}</p>:!r?<small>Получаем данные…</small>:r.state==='not-observed'?<small>Нет подтверждённой привязки ключа станции.</small>:

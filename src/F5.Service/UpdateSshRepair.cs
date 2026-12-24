@@ -1,4 +1,5 @@
 using F5.Shared;
+using System.Net.Http.Json;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -67,7 +68,7 @@ internal sealed class UpdateSshRepair(string root,string station,string version)
         }catch{return false;}
     }
 
-    async Task<string> Install(Uri origin,ServiceSettings cfg,CancellationToken ct){
+    async Task<string> Install(Uri origin,ServiceSettings cfg,CancellationToken ct,string? action=null){
         Task<ManagementAddress?> Policy()=>SshManagement.ResolveManagement(origin,station,cfg.Token,ct,cfg.TlsPin,true);
         var target=await Policy();
         if(target?.Address==null||target.Ssh==null)return "ssh-repair-policy";
@@ -76,7 +77,14 @@ internal sealed class UpdateSshRepair(string root,string station,string version)
         if(await Policy()!=target||ServiceTransport.Load(Path.Combine(root,"settings.json")).Settings!=cfg||
            File.Exists(Path.Combine(root,"migration.json"))||File.Exists(transaction))
             return "ssh-repair-policy";
-        var result=await ManagedSsh.Run(root,"install",target.Address,profile,ct);
+        if(action!=null){
+            var current=await StationPreparation.ObserveSsh(station,ct);
+            var owned=File.Exists(Path.Combine(root,"managed-ssh.json"));
+            if(!MayRepair(action,current.SshService,owned,WorkerLaunch.Status())||await Policy()!=target||
+               ServiceTransport.Load(Path.Combine(root,"settings.json")).Settings!=cfg||
+               File.Exists(transaction)||File.Exists(Path.Combine(root,"migration.json")))return "ssh-repair-policy";
+        }
+        var result=await ManagedSsh.Run(root,action=="resume"?"refresh":"install",target.Address,profile,ct,missingOnly:action=="provision");
         var evidence=await StationPreparation.CaptureRecheck(root,station,ct);
         if(result==SshResult.Stopped)return "ssh-repair-stopped";
         if(result==SshResult.External)return evidence.SshService=="running"?"ssh-repair-external":"ssh-repair-evidence";
@@ -85,9 +93,32 @@ internal sealed class UpdateSshRepair(string root,string station,string version)
             ?"ssh-repair-completed":"ssh-repair-evidence";
     }
 
-    internal async Task Run(Uri origin,ServiceSettings cfg,EventJournal journal,ILogger log,CancellationToken ct){
+    static bool MayRepair(string action,string state,bool owned,string desktop)=>
+        (desktop is "ready" or "on-demand")&&
+        (action=="resume"&&state=="stopped"&&owned||action=="provision"&&state=="not-detected"&&!owned);
+
+    // Uses the existing operation lock, deployment policy, account isolation and
+    // bounded setup script. Never replay an order or infer permission from a timeout.
+    internal async Task Inspect(Uri origin,ServiceSettings cfg,Func<string,object,Task<HttpResponseMessage>> post,
+        EventJournal journal,ILogger log,CancellationToken ct){
+        try{
+            if(origin.Scheme!="https"||cfg.AllowInsecureLab||File.Exists(transaction)||File.Exists(Path.Combine(root,"migration.json")))return;
+            var report=await StationPreparation.ObserveSsh(station,ct);
+            using var response=await post("ssh-observation?maintenance=1",report);
+            if(response.StatusCode!=System.Net.HttpStatusCode.OK)return;
+            var order=await response.Content.ReadFromJsonAsync<SshMaintenanceOrder>(cancellationToken:ct);
+            if(order==null||!order.Matches(report,DateTimeOffset.UtcNow))return;
+            await Run(origin,cfg,journal,log,ct,order.Action);
+            var fresh=await StationPreparation.ObserveSsh(station,ct);
+            using var confirmed=await post("ssh-observation?maintenance=1",fresh);
+            confirmed.EnsureSuccessStatusCode();
+        }catch(OperationCanceledException) when(ct.IsCancellationRequested){}
+        catch(Exception e){log.LogWarning("Scheduled SSH recheck: {Type}",e.GetType().Name);journal.Add("ssh-repair-evidence");}
+    }
+
+    internal async Task Run(Uri origin,ServiceSettings cfg,EventJournal journal,ILogger log,CancellationToken ct,string? action=null){
         string result;
-        try{result=await Install(origin,cfg,ct);}
+        try{result=await Install(origin,cfg,ct,action);}
         catch(OperationCanceledException) when(ct.IsCancellationRequested){return;}
         catch(OperationCanceledException){result="ssh-repair-timeout";}
         catch(SshSetupException e){
@@ -104,6 +135,10 @@ internal sealed class UpdateSshRepair(string root,string station,string version)
     }
 
     internal static void SelfTest(){
+        if(!MayRepair("resume","stopped",true,"on-demand")||!MayRepair("provision","not-detected",false,"ready")||
+           MayRepair("resume","stopped",false,"ready")||MayRepair("resume","stopped",true,"occupied")||
+           MayRepair("provision","running",false,"ready")||MayRepair("provision","not-detected",true,"ready")||
+           MayRepair("other","not-detected",false,"ready"))throw new Exception("Unsafe SSH repair");
         foreach(int stage in new[]{27,28,31,32,33,34,35,36,37,39,43,44}){
             var issue=new SshSetupException(stage).Issue;
             if(RepairEvent(issue)!="ssh-repair-"+issue||InstallationStatus.SshIssueText(issue)==null)

@@ -271,6 +271,9 @@ static partial class VendorUpdates {
         var kind=job.Kind;var jobId=job.Id;
         if(!Guid.TryParseExact(jobId,"N",out _))throw new InvalidDataException("Некорректный номер задания.");
         if(RuntimeInformation.OSArchitecture!=Architecture.X64||!OperatingSystem.IsWindowsVersionAtLeast(10,0,17763))throw new PlatformNotSupportedException("Поддерживаются Windows 10/11 x64");
+        if(job.MouseAfterGHub!=null)
+            return await BeforeMouse(job,InstalledMouseHub,async ct=>(await Lookup(true,ct)).Version,
+                (before,latest)=>NativeGHub(job,before,latest,progress,refreshSoftware,cancel),progress,cancel);
         Driver? driver=null;Uri url;bool logi=kind=="update-ghub";
         Version? before=null,expected=null;
         if(kind is "update-nvidia-driver" or "update-nvidia-check"){
@@ -366,6 +369,7 @@ static partial class VendorUpdates {
     }
     internal static void SelfTest(){
         GHubSelfTest();
+        MouseHubSelfTest().GetAwaiter().GetResult();
         var url="https://us.download.nvidia.com/nvapp/client/11.0.9.603/x64/NVIDIA_app_v11.0.9.603_x64.exe";
         var anchor=$"<a href='{url}'>Windows</a>";
         var app=VendorReleases.Nvidia(anchor+anchor.Replace("x64","arm64"));

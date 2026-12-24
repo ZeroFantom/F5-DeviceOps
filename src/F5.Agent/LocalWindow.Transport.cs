@@ -65,15 +65,17 @@ internal sealed partial class LocalWindow {
     internal static void RequestLifetimeSelfTest(){using var shutdown=new CancellationTokenSource();using var first=RequestDeadline(shutdown.Token);if(first.IsCancellationRequested)throw new InvalidOperationException("Request prematurely cancelled");shutdown.Cancel();using var late=RequestDeadline(shutdown.Token);if(!first.IsCancellationRequested||!late.IsCancellationRequested)throw new InvalidOperationException("Request survived Agent shutdown");}
     Task<HttpResponseMessage> Send(HttpMethod method,string path,object? body=null)=>SendGuest(method,path,body,null);
     async Task<HttpResponseMessage> SendGuest(HttpMethod method,string path,object? body,string? guestToken){var c=cfg??throw new InvalidOperationException("Станция не зарегистрирована");using var timeout=RequestDeadline(lifetime.Token);var ct=timeout.Token;ct.ThrowIfCancellationRequested();await using var pipe=new System.IO.Pipes.NamedPipeClientStream(".",LocalTransport.PipeName,System.IO.Pipes.PipeAccessRights.ReadWrite|System.IO.Pipes.PipeAccessRights.Synchronize,System.IO.Pipes.PipeOptions.Asynchronous,System.Security.Principal.TokenImpersonationLevel.Identification,System.IO.HandleInheritability.None);await pipe.ConnectAsync(2000,ct);var apps=path=="heartbeat"?DesktopAppStatus():null;
-        var receipt=apps!=null?appReceipt:null;
+        var receipt=apps!=null?hubReceipt??appReceipt:null;
         var game=apps!=null&&receipt==null?GameHeartbeat():null;
         bool? available=path=="heartbeat"?CanUseAutomation():null;
         var refused=available!=null&&workerDeclined==workerRequested?workerDeclined:null;
         var issue=available==true&&refused==null&&workerStart?.Id==workerRequested?workerStart:null;
-        await LocalTransport.Write(pipe,new LocalAgentRequest(c.Id,c.Token,method.Method,path,body==null?null:JsonSerializer.Serialize(body,new JsonSerializerOptions(JsonSerializerDefaults.Web)),guestToken,available,refused,apps=="ready",receipt,apps,game,issue),ct);
+        await LocalTransport.Write(pipe,new LocalAgentRequest(c.Id,c.Token,method.Method,path,body==null?null:JsonSerializer.Serialize(body,new JsonSerializerOptions(JsonSerializerDefaults.Web)),guestToken,available,refused,apps=="ready",receipt,apps,game,issue,HubSupported:available!=null),ct);
         var reply=await LocalTransport.Read<LocalAgentReply>(pipe,ct);ct.ThrowIfCancellationRequested();
         if(method==HttpMethod.Post&&path=="heartbeat"&&reply.Status==200){
             ApplyRecoveredOrigin(c,reply.ServerOrigin);workerRequested=reply.WorkerJob;appRequested=reply.AppJob;
+            hubRequested=reply.Hub;
+            if(hubReceipt?.Id!=hubRequested?.Id)hubReceipt=null;
             if(workerStart?.Id!=workerRequested)workerStart=null;
             if(workerDeclined!=workerRequested)workerDeclined=null;
         }

@@ -13,7 +13,7 @@ public static class ManagedSsh {
         start.Environment["PSModulePath"]=Path.Combine(home,"Modules");
     }
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
-    public static async Task<SshResult> Run(string root,string mode,string? ip,SshProfile? profile,CancellationToken ct){
+    public static async Task<SshResult> Run(string root,string mode,string? ip,SshProfile? profile,CancellationToken ct,bool missingOnly=false){
         if(!OperatingSystem.IsWindows()||mode is not ("install" or "refresh" or "disable")||(mode!="disable"&&!SshManagement.PrivateIp(ip)))throw new InvalidDataException("Invalid SSH operation");
         if(mode=="install"&&profile==null)throw new InvalidDataException("Missing SSH policy");
         if(profile!=null)profile=SshManagement.Validate(profile);
@@ -32,7 +32,7 @@ public static class ManagedSsh {
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(mode=="install"?TimeSpan.FromMinutes(15):TimeSpan.FromSeconds(45));
         try{
             var output=process.StandardOutput.ReadToEndAsync(timeout.Token);var errors=process.StandardError.ReadToEndAsync(timeout.Token);
-            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new{mode,ip,profile,root,machine=Environment.MachineName}).AsMemory(),timeout.Token);process.StandardInput.Close();
+            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new{mode,ip,profile,root,machine=Environment.MachineName,missingOnly}).AsMemory(),timeout.Token);process.StandardInput.Close();
             await process.WaitForExitAsync(timeout.Token);_ = await output;_=await errors;
             if(mode=="install"&&process.ExitCode==41)return SshResult.External;
             if(mode=="install"&&process.ExitCode==42)return SshResult.Stopped;

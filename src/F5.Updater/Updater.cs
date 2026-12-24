@@ -34,6 +34,7 @@ sealed partial class Updater {
             Console.WriteLine(sdk.Summary);
         }
         using var http=new HttpClient(LocalTls.Handler(uri,cfg.TlsPin)){BaseAddress=new Uri(uri.GetLeftPart(UriPartial.Authority)+"/api/v1/service/"+cfg.Id+"/release/"),Timeout=TimeSpan.FromMinutes(15)};http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",cfg.Token);http.DefaultRequestHeaders.Add("X-F5-Repair-Protocol","2");
+        http.DefaultRequestHeaders.Add("X-F5-Rollout-Check","1");
         async Task<bool> Fetch(string path,string file,long limit){
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(15));
             return await ReleaseDownload.Fetch(http,path,file,limit,timeout.Token);
@@ -49,6 +50,12 @@ sealed partial class Updater {
             return;
         }var target=Package.ReadTarget(targetPath);var v=target.Version;if(!Package.ValidVersion(v))throw new InvalidDataException("Invalid target version");var previous=Package.ReadText(Current,256).Trim();if(!Package.ValidVersion(previous))throw new InvalidDataException("Invalid installed version");
         async Task Finish(string state,string detail){Save(Result,new Report(v,state,detail.Length>1000?detail[..1000]:detail,target.RepairId));await Flush();}
+        if(target.ApplyingSince!=null){
+            // Only the first poll under run.lock reaches here, after journal recovery and Flush.
+            if(!cfg.AllowInsecureLab&&uri.Scheme=="https"&&CanCheckInterrupted(target,previous))
+                await CheckInterrupted(http,target,previous);
+            return;
+        }
         if(Version.Parse(v)<Version.Parse(previous)){await Finish("failed","Downgrades are not accepted");return;}var sameVersion=v==previous;var repair=target.RepairId!=null;if(repair&&!sameVersion){await Finish("failed","Repair requires the installed version");return;}if(target.State=="applying")throw new IOException("Interrupted rollout requires review");
         Task Wait(string detail)=>Send(new(v,"waiting",detail,target.RepairId));
         if(repair&&RepairWait(SessionEvidenceExitCode()) is {} sessions){await Wait(sessions);return;}

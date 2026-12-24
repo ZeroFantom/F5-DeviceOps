@@ -146,12 +146,15 @@ internal static class GuestBrowserPilot {
             BrowserAutomation.YouTube=>("www.youtube.com","YouTube"),
             _=>("","")
         };
+        var stage="запуск ChromeDriver и Chrome";
         try{
             if(!guard())return AgentJobControl.Cancelled();
             using var service=ChromeDriverService.CreateDefaultService(folder,"chromedriver.exe");
             service.HideCommandPromptWindow=true;service.InitializationTimeout=TimeSpan.FromSeconds(10);
-            var options=new ChromeOptions{BinaryLocation=Chrome,PageLoadStrategy=PageLoadStrategy.Eager};
+            var discord=kind==BrowserAutomation.Discord;
+            var options=new ChromeOptions{BinaryLocation=Chrome,PageLoadStrategy=discord?PageLoadStrategy.None:PageLoadStrategy.Eager};
             options.AddArgument("--headless=new");
+            if(discord)options.AddArgument("--window-size=1440,900");
             options.AddUserProfilePreference("profile.default_content_setting_values.notifications",2);
             options.AddUserProfilePreference("profile.default_content_setting_values.automatic_downloads",2);
             using var browser=new ChromeDriver(service,options,TimeSpan.FromSeconds(18));
@@ -164,19 +167,29 @@ internal static class GuestBrowserPilot {
                 return !guard()?AgentJobControl.Cancelled():passed?new("completed",label+" · ChromeDriver и Selenium готовы. Локальная проверка пройдена."):
                     new("failed",label+" · не удалось прочитать тестовую страницу.");
             }
+            stage="открытие страницы "+target.Item2;
             browser.Navigate().GoToUrl("https://"+target.Item1+"/");
+            if(discord){
+                stage="чтение страницы Discord";
+                var result=await DiscordBrowserCheck.Wait(()=>DiscordBrowserCheck.Read(browser),guard,timer,ct);
+                if(!guard()||result==DiscordBrowserCheck.Status.Cancelled)return AgentJobControl.Cancelled();
+                return result==DiscordBrowserCheck.Status.Ready?
+                    new("completed","Discord · главная страница открылась за "+timer.ElapsedMilliseconds+" мс. "+label+". Клиент и обновления не проверялись."):
+                    new("failed","Discord · "+DiscordBrowserCheck.Explain(result)+" "+label);
+            }
             var ok=Uri.TryCreate(browser.Url,UriKind.Absolute,out var page)&&page.Scheme=="https"&&page.IsDefaultPort&&
                 page.Host==target.Item1&&browser.Title.Contains(target.Item2,StringComparison.OrdinalIgnoreCase);
             if(!guard())return AgentJobControl.Cancelled();
             return ok?new("completed",target.Item2+" · страница открылась за "+timer.ElapsedMilliseconds+" мс. "+label):
                 new("failed",target.Item2+" · сайт или заголовок не подтверждён. Возможна переадресация или проверка доступа.");
-        }catch(WebDriverTimeoutException){return new("failed",label+" · превышено время ожидания браузера или страницы.");}
-        catch(WebDriverException){return new("failed",label+" · проверьте совместимость ChromeDriver, настройки Chrome и подключение к сайту.");}
+        }catch(WebDriverTimeoutException){return new("failed",label+" · превышено время ожидания ("+stage+").");}
+        catch(WebDriverException){return new("failed",label+" · ошибка Selenium ("+stage+"). Проверьте ChromeDriver, настройки Chrome и подключение к сайту.");}
     }
 
     // Не запускает браузер и не использует сеть. Физический пилот отдельный.
     internal static void SelfTest(){
         GuestWebSession.SelfTest();
+        DiscordBrowserCheck.SelfTest();
         if(BrowserAutomation.Match(new Version(159,0,8154,1)) is not {} known||
             BrowserAutomation.Match(new Version(159,0,8155,1))!=null||BrowserAutomation.Match(new Version(159,0))!=null)
             throw new InvalidOperationException("Unexpected ChromeDriver compatibility");

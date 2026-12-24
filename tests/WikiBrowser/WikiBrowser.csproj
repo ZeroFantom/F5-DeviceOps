@@ -8,6 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/F5.Shared/F5.Shared.csproj" />
     <Compile Include="../../src/F5.Agent/WikiBrowser.cs" Link="WikiBrowser.cs" />
+    <Compile Include="../../src/F5.Agent/DiscordBrowserCheck.cs" Link="DiscordBrowserCheck.cs" />
     <PackageReference Include="Selenium.WebDriver" Version="4.55.0" />
   </ItemGroup>
 </Project>

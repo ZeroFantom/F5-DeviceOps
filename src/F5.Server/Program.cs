@@ -26,7 +26,7 @@ if(args is ["--api-diagnostics-self-test"]){await ApiDiagnostics.SelfTestAsync()
 if(args is ["--scenario-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out);return;}
 if(args is ["--peripheral-mcp"]){await ScenarioMcp.Run(Console.In,Console.Out,peripheral:true);return;}
 if(args.Length>0&&args[0] is "--guest-scenario-public-key" or "--guest-scenario-sign" or "--guest-scenario-verify" or "--guest-graph-sign" or "--guest-graph-verify"){Environment.ExitCode=GuestScenarioTool.Run(args);return;}
-if(args is ["--software-status-self-test"]){NetworkPackages.SelfTest();GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();LauncherMaintenance.SelfTest();LauncherWorkflow.SelfTest();Store.LauncherWorkflowSelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();Store.TargetGameUpdateSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();ClubStorage.GameBackupSelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
+if(args is ["--software-status-self-test"]){NetworkPackages.SelfTest();GameDiagnostics.SelfTest();GameRepairCatalog.SelfTest();LauncherMaintenance.SelfTest();LauncherWorkflow.SelfTest();Store.LauncherWorkflowSelfTest();Store.MouseUpdateSelfTest();GameRecoveryEvidence.SelfTest();Store.GameRecoveryReviewSelfTest();Store.TargetGameUpdateSelfTest();GameUpdatePlanner.SelfTest();GameUpdateReservations.SelfTest();ClubStorage.GameBackupSelfTest();RgbRecommendation.SelfTest();Environment.ExitCode=SoftwareStatus.SelfTest()?0:1;return;}
 if(args is ["--updater-release-self-test"]){UpdaterSelfRelease.SelfTest();return;}
 if(args is ["--ssh-deployment-self-test"]){Releases.SelfTest();LanIdentity.SelfTest();NasLocalDns.SelfTest();ClubStorage.TrashSelfTest();ClubStorage.InitializationProbeSelfTest();await ClubStorage.LocalStorageSelfTest();SshDeployment.InitializationIdentitySelfTest();await InitializationTls.SelfTest();LanPeripheralIdentity.SelfTest();LanLabels.SelfTest();LanVendor.SelfTest();SshDeployment.SelfTest();StationSshTrust.SelfTest();RemoteDeployment.SelfTest();OpenSshClientSetup.SelfTest();ServerInitialization.SelfTest();InitializationSession.SelfTest();InitializationOwner.SelfTest();await InitializationEndpoints.SelfTest();BootstrapBundles.SelfTest();await BootstrapLocalTest.Run();StationRecoveryLedger.SelfTest();Store.ClubPinSelfTest();LocalTls.SelfTest();HealthAssessment.SelfTest();AdminAiContext.SelfTest();AdminAiTools.SelfTest();AdminAiStation.SelfTest();AdminAiPerformance.SelfTest();AdminAiModel.SelfTest();AdminAiPolicy.SelfTest();LocalAiMemory.SelfTest();ComponentInventory.SelfTest();EquipmentHistory.PersistenceTest();AutomaticPassport.SelfTest();FleetInventory.SelfTest();PeripheralConfirmation.SelfTest();EquipmentRuntime.SelfTest();MaintenanceTrends.SelfTest();FleetMaintenance.SelfTest();ConfigurationProfiles.SelfTest();ClubMap.SelfTest();HardwareStore.EquipmentSummaryTest();GuestInferencePool.SelfTest();DeviceUseTests.Run();AiTuning.SelfTest();AiPerformance.PersistenceTest();AiDownloadSlots.PersistenceTest();ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();ModelCacheJobs.PersistenceTest();ClubRgbProfiles.PersistenceTest();DesktopLayouts.DispatchSelfTest();StationGroups.SelfTest();WebsitePolicies.SelfTest();await DownloadPolicies.SelfTest();NetworkTrafficStore.SelfTest();AltHistory.SelfTest();RouterTrafficLimits.SelfTest();ClubAnalytics.SelfTest();StationCompatibility.SelfTest();ClubCompatibilityMonitor.SelfTest();ClubCompatibilityPolicy.SelfTest();OperationTracker.SelfTest();GuestTickets.SelfTest();AdminAccounts.SelfTest();SignedGuestScenarios.SelfTest();GuestScenarioGraph.SelfTest();SignedGuestScenarioGraphs.SelfTest();GuestGraphLibrary.SelfTest();GuestScenarioDraftStore.SelfTest();GuestGraphDraftStore.SelfTest();GuestScenarioLibrary.SelfTest();ServerScenarioTrust.SelfTest();GuestFeedback.SelfTest();GuestLanGames.SelfTest();GuestGamePresets.SelfTest();GuestLanRooms.SelfTest();GuestGamingTransfers.SelfTest();PeripheralAssets.SelfTest();PeripheralPresenceStore.SelfTest();AudioStatusStore.SelfTest();PowerControl.SelfTest();GuestAccounts.SelfTest();GuestFriends.SelfTest();await FaceitLinks.SelfTest();return;}
 if(args is ["--telegram-self-test"]){TelegramWidgets.SelfTest();TelegramClub.MenuSelfTest();InitializationTelegram.SelfTest();StaffInvitations.SelfTest();HealthAlerts.PersistenceTest();EquipmentAlerts.PersistenceTest();GuestTicketAlerts.PersistenceTest();if(!TelegramClub.SelfTest()){Environment.ExitCode=1;return;}await TelegramClub.AccountsSelfTest();return;}
@@ -218,6 +218,8 @@ store.LauncherClientPilotReady=(id,kind)=>{
     }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or InvalidDataException or System.Text.Json.JsonException){return false;}
 };
 var vendorCatalog = new VendorCatalog(initializationGate);
+store.GHubUpdateAvailable=id=>software.ReadAssessments(id,vendorCatalog.View(),DateTimeOffset.UtcNow).Assessments
+    .Any(x=>x is {Key:"ghub",State:"update",Source:"catalog",Stale:false}&&x.SourceUrl==VendorReleases.GHubNotes);
 builder.Services.AddSingleton(vendorCatalog);
 if (!string.Equals(Environment.GetEnvironmentVariable("F5_VENDOR_CATALOG"),"false",StringComparison.OrdinalIgnoreCase)) builder.Services.AddHostedService<VendorCatalog>(sp=>sp.GetRequiredService<VendorCatalog>());
 startupStage="https-certificates";
@@ -864,6 +866,13 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
         if(req.Kind!="update-nvidia-driver"||!req.ConfirmInstallation)
             return Results.BadRequest(new {error="Подтверждение комплекта NVIDIA требует команды установки драйвера и подтверждения установки."});
     }
+    if(req.ConfirmGHubBeforeMouse){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(req.Kind!="rgb-mouse"||!req.ConfirmInstallation)
+            return Results.BadRequest(new {error="Обновление установленного G HUB требует подтверждения в команде подсветки мыши."});
+        if(req.AgentIds.Any(id=>releases.Target(id)?.State=="applying"))
+            return Results.Conflict(new{error="На выбранном ПК применяется выпуск F5."});
+    }
     var descriptor=MaintenanceCommandCatalog.Find(req.Kind)!;
     if(req.AgentIds.Length>descriptor.MaxTargets)return Results.BadRequest(new{error="Превышено допустимое число ПК для команды."});
     if(MaintenanceJobs.UsbReconnect(req.Kind)){
@@ -1160,13 +1169,27 @@ service.MapGet("/release", (HttpContext ctx,string id) => {
         releases.QueueAutomatic(id);
     var target=releases.Target(id);if(target==null||target.State is "completed" or "failed" or "rolled-back")return Results.NoContent();
     if(target.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="2")return Results.NoContent();
-    return Results.Ok(new {target.Version,target.State,busy=store.PcBusy(id),target.RepairId,target.RepairExpires});
+    var busy=store.PcBusy(id);
+    var now=DateTimeOffset.UtcNow;
+    if(ctx.Request.IsHttps&&Releases.Interrupted(target,now)){
+        var protocol=ctx.Request.Headers["X-F5-Rollout-Check"].ToString();
+        if(protocol=="1")
+            return Results.Ok(new {target.Version,target.State,busy,target.RepairId,target.RepairExpires,applyingSince=target.Updated});
+        if(protocol.Length==0&&!busy&&Releases.OfferSelfUpdate(target,store.RolloutEvidence(id),now)&&
+           UpdaterSelfKey(id) is {} selfKey&&updaterSelfRelease.Ready(ReleaseVersion.Current,selfKey))
+            return Results.NoContent();
+    }
+    return Results.Ok(new {target.Version,target.State,busy,target.RepairId,target.RepairExpires});
 });
 service.MapGet("/release/{version}/{name}", (HttpContext ctx,string id,string version,string name)=>{
     if(!Releases.Allowed(updatePilot,id))return Results.NotFound();
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();var t=releases.Target(id);if(t==null||t.Version!=version||t.RepairId!=null&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="2"||t.State is "completed" or "failed" or "rolled-back")return Results.NotFound();var path=releases.FilePath(version,name);return path==null?Results.NotFound():Results.File(path,"application/octet-stream",enableRangeProcessing:true);
 });
 service.MapPost("/release/report", (HttpContext ctx,string id,ReleaseReport report)=>{
+    if(report.State=="idle-check"||report.IdleCheck!=null)
+        return store.ServiceWrite(id,Bearer(ctx),()=>
+            ctx.Request.IsHttps&&Releases.Allowed(updatePilot,id)&&ctx.Request.Headers["X-F5-Rollout-Check"].ToString()=="1"&&
+            releases.ConfirmIdle(id,report,store.RolloutEvidence(id),DateTimeOffset.UtcNow)?Results.NoContent():Results.Conflict());
     if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();if(report.RepairId!=null&&report.State is ("waiting" or "downloading" or "applying")&&ctx.Request.Headers["X-F5-Repair-Protocol"].ToString()!="2")return Results.Conflict();if(report.State=="applying"&&store.PcBusy(id))return Results.Conflict();return releases.Report(id,report)?Results.NoContent():Results.Conflict();
 });
 var networkPackages=new NetworkPackages(Path.Combine(dataDir,"network-profiles"));
@@ -1218,10 +1241,17 @@ service.MapPost("/ssh-observation",(HttpContext ctx,string id,StationPreparation
         return Results.BadRequest();
     var (ip,policy)=TrustedSshSource(ctx,id);
     if(ip==null)return Results.StatusCode(403);
+    var automatic=ctx.Request.Query["maintenance"]=="1"&&initializationGate.Ready&&policy!=null&&
+        releases.Target(id)?.State is not ("queued" or "waiting" or "downloading" or "applying")&&!recordings.Busy(id);
     return store.ServiceWrite(id,Bearer(ctx),()=>{
+        var free=automatic&&!store.PcBusy(id);
         using var c=database.Open();using var tx=c.BeginTransaction();
-        StationSshTrust.Observe(c,tx,id,ip,report,policy,DateTimeOffset.UtcNow,initial:false);
-        tx.Commit();signals.Fleet();return Results.NoContent();
+        var now=DateTimeOffset.UtcNow;
+        StationSshTrust.Observe(c,tx,id,ip,report,policy,now,initial:false);
+        var order=automatic?SshMaintenance.Plan(c,tx,id,ip,report,policy!,now,free):null;
+        tx.Commit();signals.Fleet();
+        if(order!=null)return Results.Ok(order);
+        return Results.NoContent();
     });
 });
 service.MapPost("/hardware", (HttpContext ctx,string id,HardwareSample sample) => {

@@ -152,6 +152,7 @@ internal sealed partial class LocalWindow {
             _=>LauncherWorkflow.FromKind(job.Kind)?.Name??"Приложение"
         };
         var summary=job.CancelRequested?"Ожидаем подтверждения остановки от службы.":
+            job.Kind=="update-ghub"&&string.IsNullOrWhiteSpace(job.Progress)?"Проверяем установленную версию G HUB.":
             string.IsNullOrWhiteSpace(job.Progress)?"Подготовка установщика. Проверьте запрос Windows.":
             Unlocked?job.Progress:
             job.Progress.Contains("лицензи",StringComparison.OrdinalIgnoreCase)?"Требуется решение по лицензии в окне установщика.":
@@ -161,6 +162,8 @@ internal sealed partial class LocalWindow {
     }
 
     string? hubLaunchId;
+    HubClientOffer? hubRequested;
+    AppReceipt? hubReceipt;
     // ShowAutomationProgress runs before LaunchRequestedAutomation. The top sheet
     // of this exact job may stay visible, but never dismiss another interaction.
     bool CanPrepareHub(string id)=>!exiting&&serviceJob is {Kind:"update-ghub",State:"delivered",CancelRequested:false} job&&
@@ -171,6 +174,44 @@ internal sealed partial class LocalWindow {
         try{await Task.Run(()=>LightingSetup.StartHubForUpdate(Allowed,lifetime.Token));}
         catch(Exception e) when(e is not OutOfMemoryException){Debug.WriteLine("G HUB startup: "+e.GetType().Name);}
     }
+    bool HubDesktopReady(HubClientOffer offer)=>RemoteReady&&!lifetime.IsCancellationRequested&&
+        !guest.HasGuestSession&&!automationOpen&&!testing&&!remoteJobPending&&!transferPending&&
+        work==null&&replay is not {IsCompleted:false}&&workerRequested==null&&appRequested==null&&
+        lastHeartbeatSuccess is {} last&&DateTimeOffset.UtcNow-last<TimeSpan.FromSeconds(20)&&
+        hubRequested==offer&&offer.Matches(serviceJob)&&CanPrepareHub(offer.Id);
+
+    void LaunchHubClient(PollResponse data,HubClientOffer offer){
+        if(offer.Id==hubLaunchId||!offer.Matches(data.ServiceJob))return;
+        hubLaunchId=offer.Id;
+        if(data.Recording!=null||data.CancelJobId==offer.Id||appTask is {IsCompleted:false}||!HubDesktopReady(offer)){
+            hubReceipt=new(offer.Id,"hub-busy");
+            return;
+        }
+        if(AgentElevated()||!GuestUiAutomation.GuestDesktop()){
+            hubReceipt=new(offer.Id,"hub-session");
+            return;
+        }
+        var stop=lifetime.Token;
+        void Check(){
+            if(!ReadPermission(()=>HubDesktopReady(offer),stop)||!GuestUiAutomation.GuestDesktop()||GuestResources.GameRunning())
+                throw new OperationCanceledException();
+        }
+        // Do not expose a general Worker or accept a filename from the pipe.
+        appTask=Task.Run(async()=>{
+            string code="hub-busy";
+            try{
+                Check();
+                code=await GHubSettings.StartUpdateAsync(offer.Sha256,stop,Check,_=>{},desktop:true);
+            }catch(OperationCanceledException){}
+            catch(Exception e) when(e is not OutOfMemoryException){WriteLog("G HUB · "+e.GetType().Name);}
+            Dispatcher.UIThread.Post(()=>{
+                if(!exiting&&hubRequested==offer){
+                    hubReceipt=new(offer.Id,HubClientOffer.Result(code)?code:"hub-busy");
+                    _=Tick();
+                }
+            });
+        });
+    }
     void LaunchRequestedAutomation(PollResponse? data){
         if(data==null)return;
         if(appRequested is {} nativeId&&NvidiaClientLaunch.Matches(data.ServiceJob,nativeId)&&
@@ -179,7 +220,8 @@ internal sealed partial class LocalWindow {
             lastNvidiaOpen=nativeId;
             if(data.Recording==null&&CanPrepareNvidia(nativeId))_=PrepareNvidia(nativeId);
         }
-        if(data.ServiceJob is {State:"delivered",Kind:"update-ghub",CancelRequested:false} hub&&
+        if(hubRequested is {} offer)LaunchHubClient(data,offer);
+        if(data.ServiceJob is {State:"delivered",Kind:"update-ghub",Origin:"local-service",CancelRequested:false} hub&&
             hub.Id!=hubLaunchId&&!AgentJobControl.Matches(hub,data)&&CanPrepareHub(hub.Id)){
             hubLaunchId=hub.Id;
             _=PrepareHub(hub.Id);

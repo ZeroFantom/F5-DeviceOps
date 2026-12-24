@@ -68,6 +68,9 @@ try{
  assert.equal(declined.state,'declined');assert.match(declined.result,/FlaUI/);
  assert.equal((await serviceState({automationStatus:'ready',automationReady:true})).job,null);
  // Test the three vendor commands end-to-end through both approval paths without running an installer.
+ const mouseUpdate={agentIds:[d.id],kind:'rgb-mouse',color:'#2277AA',confirmGHubBeforeMouse:true,confirmInstallation:true};
+ for(const bad of [{kind:'rgb-pc'},{confirmInstallation:false},{kind:'update-ghub',color:null},{color:null}])
+   await call('admin/jobs/batch','POST',key,{...mouseUpdate,...bad},400);
  const bundle={agentIds:[d.id],kind:'update-nvidia-driver',confirmInstallation:true,confirmNvidiaBundle:true};
  for(const bad of [{confirmInstallation:false},{kind:'update-nvidia-app'},{kind:'update-ghub'},{kind:'update-nvidia-check'}])
    await call('admin/jobs/batch','POST',key,{...bundle,...bad},400);

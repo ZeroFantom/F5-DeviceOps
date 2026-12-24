@@ -167,14 +167,17 @@ internal static class LocalAgentBridge {
             // Only a successful authenticated agent heartbeat advertises this session's address.
             var confirmed=request.Method=="POST"&&request.Path=="heartbeat"&&response.IsSuccessStatusCode?server.AbsoluteUri:null;
             bool trusted=confirmed!=null&&request.WorkerAvailable!=null&&InstalledAgent(pipe,true);
-            if(trusted&&GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var installedPid)){
+            uint installedPid=0;
+            if(trusted&&GetNamedPipeClientProcessId(pipe.SafePipeHandle,out installedPid)){
                 Volatile.Write(ref consolePid,installedPid);Volatile.Write(ref lastConsoleHeartbeat,Environment.TickCount64);
             }
             var launch=trusted?WorkerLaunch.Observe(request.WorkerAvailable==true,request.WorkerDeclined,request.WorkerStart):null;
             var app=trusted?AppDispatch.Observe(request.AppsSupported,request.AppResult,request.AppsStatus,request.GameStatus):null;
             if(trusted&&request.WorkerAvailable==true&&app==null&&launch==null)
                 app=NvidiaClientOffer(body,Path.Combine(Operations.Root,"automation"),DateTimeOffset.UtcNow);
-            await LocalTransport.Write(pipe,new LocalAgentReply((int)response.StatusCode,body,confirmed,launch,app),ct);
+            var hub=trusted&&installedPid!=0&&launch==null&&app==null
+                ?GHubClientDispatch.Observe(installedPid,body,request):null;
+            await LocalTransport.Write(pipe,new LocalAgentReply((int)response.StatusCode,body,confirmed,launch,app,hub),ct);
         }catch(OperationCanceledException) when(stop.IsCancellationRequested){break;}catch(Exception e){Warn(e switch{OperationCanceledException=>"IPC_TIMEOUT",InvalidDataException=>"IPC_INVALID_FRAME",EndOfStreamException=>"IPC_TRUNCATED_FRAME",HttpRequestException=>"IPC_UPSTREAM_FAILED",IOException=>"IPC_IO_FAILED",_=>"IPC_UNEXPECTED_FAILURE"});try{await Task.Delay(500,stop);}catch(OperationCanceledException){break;}}}}
         await Task.WhenAll(Listen(),Listen(),Listen(),Listen());
     }

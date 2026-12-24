@@ -3,10 +3,11 @@ using System.Diagnostics;
 
 namespace F5.AgentInternal;
 
-// This path never binds a window or uses the settings/update UI. A second
-// invocation of lghub.exe can reveal a client which is already in the tray.
+// Start in the tray. Only the signed two-option workflow can open the settings
+// when they differ or cannot be verified, under interactive maintenance permission.
 internal static partial class GHubMouse {
     internal const int Attempts=3;
+    const int PreferenceAttempts=3;
     internal const string BackgroundArgument="--background";
     internal sealed class NotReady(string message):InvalidOperationException(message);
 
@@ -62,7 +63,7 @@ internal static partial class GHubMouse {
         }
     }
 
-    internal static Task<string> Apply(string hex,Func<bool>? permitted,bool restoring,CancellationToken ct){
+    internal static Task<string> Apply(string hex,Func<bool>? permitted,bool restoring,CancellationToken ct,Func<bool>? allowSettingsUi){
         void Check(){
             ct.ThrowIfCancellationRequested();
             if(permitted?.Invoke()==false)throw new OperationCanceledException("Доступ к подсветке мыши отозван.");
@@ -75,14 +76,74 @@ internal static partial class GHubMouse {
             RgbLocal.CheckControllers("ghub");
             return Lighting.Mouse(hex,()=>!ct.IsCancellationRequested&&permitted?.Invoke()!=false);
         }
-        return Run(restoring,Check,Running,Start,AgentStarted,Write,ms=>Task.Delay(ms,ct));
+        GHubPreferences.State ReadPreferences()=>GHubPreferences.Check(()=>{Check();return true;});
+        bool CanConfigure()=>!ct.IsCancellationRequested&&permitted?.Invoke()==true&&allowSettingsUi?.Invoke()==true&&
+            GuestUiAutomation.GuestDesktop()&&DesktopShell.ReadyWithoutGame();
+        async Task<GHubSettings.Result> Configure(){
+            using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(35));
+            try{
+                RgbLocal.CheckControllers("ghub");
+                var result=await GHubSettings.ApplyAsync(CanConfigure,limit.Token,allowOpen:true);
+                Check();
+                // ApplyMouse already holds MouseGate. Reconnect after enabling LED support.
+                if(result.Ok&&result.Code=="applied")Lighting.ResetMouseSession();
+                return result;
+            }catch(OperationCanceledException) when(!ct.IsCancellationRequested&&limit.IsCancellationRequested){
+                return new(false,"timeout","Истекло время настройки G HUB.");
+            }
+        }
+        return Run(restoring,Check,Running,Start,AgentStarted,ReadPreferences,Write,ms=>Task.Delay(ms,ct),
+            new Correction(CanConfigure,Configure));
+    }
+
+    sealed record Correction(Func<bool> Allowed,Func<Task<GHubSettings.Result>> Apply);
+    // Never update the vendor database here. One verified UI workflow at most,
+    // even if SQLite reports an old snapshot again or the SDK needs retries.
+    static async Task<string> InspectPreferences(Action check,Func<GHubPreferences.State> read,Func<int,Task> delay,Correction? correction){
+        var state=GHubPreferences.State.Unknown;
+        GHubSettings.Result? adjusted=null;
+        for(int i=1;i<=PreferenceAttempts;i++){
+            check();
+            state=read();
+            check();
+            if(state==GHubPreferences.State.Matches){
+                var status=adjusted?.Code=="applied"?"исправлены и проверены":"проверены";
+                return $"Настройки G HUB {status} (попытка {i}/{PreferenceAttempts}). Игровая подсветка включена, постоянный профиль не задан.";
+            }
+            // Let a cold database recover once before requesting the UI. Only
+            // the verified client can determine the state of an omitted field.
+            if((state!=GHubPreferences.State.Unknown||i>1)&&adjusted==null&&correction!=null){
+                try{
+                    adjusted=correction.Allowed()?await correction.Apply():
+                        new(false,"blocked","Для автонастройки нужен свободный рабочий стол без игры и разрешение на обслуживание.");
+                }catch(Exception e) when(e is not (OperationCanceledException or OutOfMemoryException)){
+                    adjusted=new(false,"uncertain","Не удалось подтвердить автонастройку G HUB.");
+                }
+                check();
+                if(adjusted.Ok&&i==PreferenceAttempts)return "Настройки проверены в окне G HUB. "+adjusted.Message;
+            }
+            // A verified readback from the live client is meaningful when SQLite
+            // omits the profile, but never override explicitly conflicting values.
+            if(adjusted is {Ok:true}&&state is GHubPreferences.State.LedOnProfileUnknown or GHubPreferences.State.Unknown)
+                return "Настройки проверены в окне G HUB. "+adjusted.Message;
+            if(i<PreferenceAttempts)await delay(500);
+        }
+        var detail=adjusted is {Ok:false}?adjusted.Message+" ":"";
+        if(state==GHubPreferences.State.LedOnProfileUnknown)
+            return $"Предупреждение · {detail}Игровая подсветка включена. Постоянный профиль G HUB не подтверждён.";
+        return state is GHubPreferences.State.Different or GHubPreferences.State.LedOffProfileUnknown
+            ?$"Предупреждение · {detail}Настройки G HUB отличаются после {PreferenceAttempts} проверок. Запустите «G HUB · настройки по умолчанию»."
+            :$"Предупреждение · {detail}За {PreferenceAttempts} проверки настройки G HUB не подтверждены. Проверьте доступ к базе настроек в текущем сеансе Windows.";
     }
 
     // LightingRestore persists its own budget across agent restarts. A boot
     // restore consumes exactly one attempt here, never three nested retries.
     static async Task<string> Run(bool restoring,Action check,Func<bool> running,Action start,
-        Func<bool> agentStarted,Func<Task<string>> write,Func<int,Task> delay){
+        Func<bool> agentStarted,Func<GHubPreferences.State> readPreferences,Func<Task<string>> write,Func<int,Task> delay,
+        Correction? correction=null){
         var budget=restoring?1:Attempts;
+        string? preferences=null;
         for(int attempt=1;;attempt++){
             check();
             try{
@@ -96,13 +157,18 @@ internal static partial class GHubMouse {
                     }
                     if(!running())throw new NotReady("После запуска процессы G HUB не появились в текущем сеансе.");
                 }
+                // Wait for the tray startup before reading the user's database. An SDK
+                // retry must not restart the independent three-read preference budget.
+                preferences??=await InspectPreferences(check,readPreferences,delay,correction);
                 check();
                 var result=await write();
-                return attempt==1?result:$"{result} Попытка {attempt}/{budget}.";
+                var retry=attempt==1?"":$" Попытка SDK {attempt}/{budget}.";
+                return $"{result}{retry} {preferences}";
             }catch(NotReady e){
                 if(attempt>=budget){
-                    if(restoring)throw;
-                    throw new InvalidOperationException($"Не удалось изменить цвет мыши за {budget} попытки. {e.Message}",e);
+                    var details=preferences==null?e.Message:e.Message+" "+preferences;
+                    if(restoring)throw new NotReady(details);
+                    throw new InvalidOperationException($"Не удалось изменить цвет мыши за {budget} попытки. {details}",e);
                 }
                 // Retry a cold or restarting SDK without raising any existing UI.
                 for(int i=0;i<(attempt==1?6:14);i++){

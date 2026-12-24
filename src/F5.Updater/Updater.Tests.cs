@@ -237,7 +237,29 @@ sealed partial class Updater {
             var metadata=Path.Combine(root,"target.json");
             Atomic(metadata,"{\"version\":\""+target+"\",\"state\":\"queued\",\"busy\":false}");
             if(Package.ReadTarget(metadata)!=new Target(target,"queued",false))throw new Exception("Valid target rejected");
+            var interrupted=new Target(target,"applying",true,ApplyingSince:now.AddHours(-2));
+            Save(metadata,interrupted);
+            if(Package.ReadTarget(metadata)!=interrupted||!CanCheckInterrupted(interrupted,previous)||
+               CanCheckInterrupted(interrupted,target)||CanCheckInterrupted(interrupted with{ApplyingSince=null},previous)||
+               CanCheckInterrupted(interrupted with{RepairId=Guid.NewGuid().ToString("N")},previous)||
+               CanCheckInterrupted(interrupted with{State="waiting"},previous))
+                throw new Exception("Interrupted rollout generation or repair gate");
+            var idleRoot=Path.Combine(root,"idle-station");var idleAgent=Path.Combine(root,"idle-agent");
+            Directory.CreateDirectory(Path.Combine(idleRoot,"updater","self-stage"));Directory.CreateDirectory(idleAgent);
+            foreach(var path in new[]{"updater/transaction.json","updater/result.json","updater/self-repair.json",
+                       "updater/self-stage/pending","migration.json",ManagedInstallChannel.PendingFile}){
+                var markerPath=Path.Combine(idleRoot,path);
+                File.WriteAllText(markerPath,"pending");
+                if(JournalsClear(idleRoot,idleAgent))throw new Exception("Pending maintenance accepted as idle");
+                File.Delete(markerPath);
+            }
+            if(!JournalsClear(idleRoot,idleAgent))throw new Exception("Empty transaction directory rejected");
+            File.WriteAllText(Path.Combine(idleAgent,UpdatePause.FileName),"paused");
+            if(JournalsClear(idleRoot,idleAgent))throw new Exception("Paused agent accepted as idle");
             foreach(var bad in new[]{
+                JsonSerializer.Serialize(interrupted with{State="queued"},Package.Json),
+                JsonSerializer.Serialize(interrupted with{RepairId=Guid.NewGuid().ToString("N")},Package.Json),
+                JsonSerializer.Serialize(interrupted with{ApplyingSince=DateTimeOffset.UnixEpoch},Package.Json),
                 "{\"version\":\""+target+"\",\"state\":\"queued\"}",
                 "{\"version\":\""+target+"\",\"state\":\"completed\",\"busy\":false}",
                 "{\"version\":\""+target+"\",\"state\":\"queued\",\"busy\":false,\"Busy\":true}",

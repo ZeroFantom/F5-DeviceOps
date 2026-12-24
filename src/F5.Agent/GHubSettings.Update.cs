@@ -1,7 +1,10 @@
 using F5.Shared;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
@@ -207,9 +210,36 @@ internal static partial class GHubSettings
             await Signed(ct).ConfigureAwait(false);
     }
 
-    // Invoked only by the isolated installer worker. Never start the G HUB client from
-    // this elevated process. Hold a verified file through each action, not the download.
-    internal static async Task<string> StartUpdateAsync(string sha256,CancellationToken ct,Action beforeStep,Action<string> progress)
+    [DllImport("kernel32.dll")]
+    static extern SafeProcessHandle OpenProcess(uint access,bool inherit,int id);
+    [DllImport("advapi32.dll")]
+    static extern bool OpenProcessToken(SafeProcessHandle process,uint access,out SafeAccessTokenHandle token);
+
+    static bool ClientIdentity(string? caller,string? owner,bool ordinary,int session,int expected)=>
+        !string.IsNullOrEmpty(caller)&&caller==owner&&ordinary&&session>0&&session==expected;
+    static bool OrdinaryClient(Process client,int session){
+        try{
+            if(!ProcessMatches(client,session)||!Automation.FreeWindowPolicy.Allowed(client))return false;
+            using var handle=OpenProcess(0x1000,false,client.Id); // PROCESS_QUERY_LIMITED_INFORMATION
+            if(handle.IsInvalid||!OpenProcessToken(handle,8,out var token))return false; // TOKEN_QUERY
+            using(token){
+                using var self=WindowsIdentity.GetCurrent();
+                using var owner=new WindowsIdentity(token.DangerousGetHandle());
+                return ClientIdentity(self.User?.Value,owner.User?.Value,GuestUiAutomation.GuestDesktop(),client.SessionId,session)
+                    &&!client.HasExited;
+            }
+        }catch(Exception e) when(e is not OutOfMemoryException){return false;}
+    }
+    static bool OrdinarySession(int session){
+        var clients=Process.GetProcessesByName("lghub");
+        try{return clients.All(p=>p.HasExited||p.SessionId!=session||OrdinaryClient(p,session));}
+        catch(Exception e) when(e is not OutOfMemoryException){return false;}
+        finally{foreach(var client in clients)client.Dispose();}
+    }
+
+    // Only a normal interactive Agent can use the desktop path. The privileged
+    // installer Worker retains its own existing path and cannot start a child directly.
+    internal static async Task<string> StartUpdateAsync(string sha256,CancellationToken ct,Action beforeStep,Action<string> progress,bool desktop=false)
     {
         if(!OperatingSystem.IsWindows())return "unsupported";
         if(!CentralAssets.HashValid(sha256))return "unverified";
@@ -223,24 +253,34 @@ internal static partial class GHubSettings
             if(!Automation.Program.DesktopReady())return "locked";
             if(GuestResources.GameRunning())return "game";
             using var self=Process.GetCurrentProcess();
+            if(desktop&&(!GuestUiAutomation.GuestDesktop()||!OrdinarySession(self.SessionId)))return "hub-session";
             LauncherWorkflow.RequireOrdinaryFile(App);
             using var file=File.OpenRead(App);
             if(!await VerifiedClient(file,sha256,token).ConfigureAwait(false))return "unverified";
             bool Allowed()=>!token.IsCancellationRequested&&LightingSetup.Interactive();
             bool Check(){beforeStep();return Allowed();}
             Task<bool> ActivateClient(){
+                if(desktop){
+                    if(!Check()||!GuestUiAutomation.GuestDesktop()||!OrdinarySession(self.SessionId))return Task.FromResult(false);
+                    beforeStep();
+                    using var child=Process.Start(new ProcessStartInfo(App){
+                        UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(App)!
+                    });
+                    return Task.FromResult(child!=null);
+                }
                 progress("G HUB · запуск приложения через Проводник пользователя. Ожидаем главное окно.");
                 return Task.FromResult(DesktopShell.OpenAsDesktopUser(App,Check));
             }
             // The desktop Agent gets first chance. If UAC interrupted it, request
             // the verified client via Explorer, never as the elevated installer.
-            var window=await VendorWindow.Wait(()=>LocateWindow(self.SessionId),ActivateClient,Check,token,grace:20);
+            var window=await VendorWindow.Wait(()=>LocateWindow(self.SessionId),ActivateClient,Check,token,grace:desktop?0:20);
             if(window.Blocked)return "windows";
             if(!window.Ready)return "hidden";
             using var app=Process.GetProcessById(window.Pid);
             var hwnd=window.Handle;
             var pid=app.Id;
-            bool SameClient()=>ProcessMatches(app,self.SessionId)&&LocateWindow(self.SessionId)==window;
+            if(desktop&&!OrdinaryClient(app,self.SessionId))return "hub-session";
+            bool SameClient()=>ProcessMatches(app,self.SessionId)&&(!desktop||OrdinaryClient(app,self.SessionId))&&LocateWindow(self.SessionId)==window;
             bool Ready()=>!token.IsCancellationRequested&&Automation.Program.DesktopReady()&&SameClient();
             // This fixed update flow is bound to the exact Logitech client, signed and
             // digest-checked above. Free recordings still require a non-elevated target.
@@ -298,11 +338,13 @@ internal static partial class GHubSettings
                     if((target.ControlType==ControlType.Button||target.ControlType==ControlType.ListItem&&step is UpdateStep.Settings or UpdateStep.Updates)&&target.Patterns.Invoke.IsSupported){
                         var invoke=target.Patterns.Invoke.Pattern;
                         token.ThrowIfCancellationRequested();beforeStep();
+                        if(desktop&&!Ready())return sent??"changed";
                         try{invoke.Invoke();}
                         catch when(step==UpdateStep.Download&&app.HasExited){sent="download";return sent;}
                     }else if((step is UpdateStep.Settings or UpdateStep.Updates)&&target.Patterns.SelectionItem.IsSupported){
                         var selection=target.Patterns.SelectionItem.Pattern;
                         token.ThrowIfCancellationRequested();beforeStep();
+                        if(desktop&&!Ready())return sent??"changed";
                         selection.Select();
                     }else return sent??"unsupported";
                     if(step==UpdateStep.Install){sent="install";return sent;}
@@ -333,6 +375,10 @@ internal static partial class GHubSettings
     static void UpdateSelfTest()
     {
         VendorWindow.SelfTest();
+        if(!ClientIdentity("user","user",true,1,1)||ClientIdentity("user","other",true,1,1)||
+           ClientIdentity("user","user",false,1,1)||ClientIdentity(null,null,true,1,1)||
+           ClientIdentity("user","user",true,0,0)||ClientIdentity("user","user",true,1,2))
+            throw new InvalidOperationException("G HUB desktop owner or session scope");
         if(CheckOutcome(UpdateStep.Checked,true,true,true,TimeSpan.FromSeconds(8))!=null||
            CheckOutcome(UpdateStep.Checked,true,true,true,TimeSpan.FromSeconds(21))!="checked"||
            CheckOutcome(UpdateStep.Wait,true,true,true,TimeSpan.FromSeconds(46))!="check-timeout"||
