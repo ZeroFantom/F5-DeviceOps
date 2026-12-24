@@ -165,7 +165,7 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
         const path='admin/jobs/batch';
         const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
-        const ready={version:'1.1.37',firmwareRestartReady:true,restartConsentReady:true};
+        const ready={version:'1.1.38',firmwareRestartReady:true,restartConsentReady:true};
         await call(path,'POST',pc.token,req,401);
         await call(path,'POST',key,{...req,confirmRestart:false},400);
         await call(path,'POST',key,{...req,agentIds:[pc.id,b.id]},400);
@@ -239,7 +239,7 @@ try{
     const pending=async pc=>(await agent(pc,{})).guest.notices;
     {
         const offline=await call('admin/agents','POST',key,{name:'LAB-Notice',club:'LAB'});
-        await service(offline,{version:'1.1.37'});
+        await service(offline,{version:'1.1.38'});
         assert.equal((await noticeAgent(a,'1.1.18')).guest.enabled,false);
         assert.equal((await noticeAgent(b,'1.1.17')).guest.enabled,false);
         await call(noticePath,'POST',a.token,notice,401);
@@ -395,7 +395,7 @@ try{
                        ['service','batch','none','servicing',1,2]);
     }
     assert.equal(maintenanceCatalog.find(x=>x.kind==='rgb-pc').argument,'rgb');
-    for(const [kind,arg] of [['rgb-keyboard','rgb'],['rgb-keyboard-restore','none']]){
+    for(const [kind,arg] of [['rgb-keyboard','rgb'],['rgb-keyboard-persist','rgb'],['rgb-keyboard-restore','none']]){
       const item=maintenanceCatalog.find(x=>x.kind===kind);
       assert.deepEqual([item.executor,item.route,item.argument,item.maxTargets,item.queueMinutes],['agent','batch',arg,1,2]);
     }

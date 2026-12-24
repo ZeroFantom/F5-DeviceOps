@@ -145,6 +145,9 @@ internal sealed partial class LocalWindow {
         if(exiting)return;
         await ApplyGHubDefaults(data);
         if(exiting)return;
+        if(data is {Job:null,Inspection:null,Recording:null,ServiceJob:null}&&work==null&&!localBusy)
+            await ResumeKeyboard();
+        if(exiting)return;
         if(data is {Job:null,Inspection:null,Recording:null}&&work==null&&!localBusy&&DateTimeOffset.UtcNow>=checkColorsAfter){
             checkColorsAfter=DateTimeOffset.UtcNow.AddSeconds(45);
             await RestoreLighting(data.DesiredRgb);

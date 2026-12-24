@@ -43,7 +43,7 @@ static partial class VendorUpdates {
         string code;
         if(job.Origin=="admin-api"){
             progress("G HUB · проверка в установленном приложении через обычный Agent, без запуска установщика.");
-            code=await GHubClientDispatch.Run(job,digest,cancel);
+            code=await GHubClientDispatch.Run(job,digest,cancel,progress);
         }else{
             using var worker=await WorkerLaunch.Prepare(job,progress,cancel);
             code=await InteractiveInstall.Run(job.Kind,job.Id,digest,progress,beforeVersion:before.ToString(),cancel:cancel);
@@ -74,12 +74,12 @@ static partial class VendorUpdates {
             _=>"Окно G HUB найдено. Не удалось распознать состояние обновления."
         });
         progress(code switch{
-            "download"=>"G HUB · запрошена загрузка. Ждём установки и смены версии.",
+            "download"=>"G HUB · загрузка запрошена. Нажатие установки не подтверждено. Служба проверяет, изменится ли версия.",
             "install"=>"G HUB · запрошена установка. Ждём смены версии.",
             _=>"G HUB · результат действия неясен. Проверяем версию без повторного запуска."
         });
         try{
-            var after=await WaitForGHub(before,()=>InstalledGHub(file,before,digest),()=>Task.Delay(TimeSpan.FromSeconds(4)),150);
+            var after=await WaitForGHub(before,()=>InstalledGHub(file,before,digest),()=>Task.Delay(TimeSpan.FromSeconds(4),cancel),150,cancel);
             return $"Logitech G HUB обновлён через приложение. Версия {before} → {after}.";
         }catch(IOException){
             try{await refresh();}catch(Exception e) when(e is not OutOfMemoryException){}
@@ -87,10 +87,12 @@ static partial class VendorUpdates {
         }
     }
 
-    static async Task<Version> WaitForGHub(Version before,Func<Version?> read,Func<Task> delay,int attempts){
+    static async Task<Version> WaitForGHub(Version before,Func<Version?> read,Func<Task> delay,int attempts,CancellationToken cancel=default){
         Version? last=null;
         for(var i=0;i<attempts;i++){
+            cancel.ThrowIfCancellationRequested();
             if(i!=0)await delay();
+            cancel.ThrowIfCancellationRequested();
             Version? value=null;
             try{value=read();}
             catch(Exception e) when(e is InvalidDataException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){}
@@ -118,6 +120,12 @@ static partial class VendorUpdates {
             return WaitForGHub(v,()=>values[index++],()=>Task.CompletedTask,values.Length).GetAwaiter().GetResult();
         }
         if(Observe(v,null,next,next)!=next)throw new Exception("G HUB version not confirmed");
+        using var stop=new CancellationTokenSource();
+        int reads=0;
+        try{
+            WaitForGHub(v,()=>{reads++;return next;},()=>{stop.Cancel();return Task.CompletedTask;},3,stop.Token).GetAwaiter().GetResult();
+            throw new Exception("Cancelled G HUB observation confirmed an install");
+        }catch(OperationCanceledException e) when(e.CancellationToken==stop.Token&&reads==1){}
         try{Observe(next,null,v,catalog,v);throw new Exception("Unchanged G HUB version accepted");}catch(IOException){}
     }
 }

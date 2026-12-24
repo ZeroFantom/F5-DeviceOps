@@ -11,6 +11,45 @@ internal sealed partial class LocalWindow {
     UcalControl? pendingUcal;
     Action<UcalControl>? selectUcal;
     readonly TextBlock keyboardResult=Label("",13,Muted);
+    KeyboardProfile? keyboardProfile;
+    DateTimeOffset nextKeyboardRestore;
+    KeyboardProfile? CurrentKeyboardProfile(){
+        var id=cfg?.Id;
+        if(!Guid.TryParseExact(id,"N",out _))return null;
+        if(keyboardProfile?.Station!=id){
+            keyboardProfile=new(folder,id);
+            nextKeyboardRestore=default;
+        }
+        return keyboardProfile;
+    }
+
+    async Task ResumeKeyboard(){
+        if(CurrentKeyboardProfile() is not {NeedsResume:true} profile||DateTimeOffset.UtcNow<nextKeyboardRestore)return;
+        bool Ready()=>LightingPermission(()=>cfg?.Id==profile.Station&&RemoteReady&&!AgentElevated()&&
+            active==null&&work==null&&serviceJob==null&&!guest.ActionRunning&&!guest.HasGuestSession&&
+            !testing&&!InteractionOpen&&!automationOpen&&!desktopJobPending&&!transferPending&&!remoteJobPending&&
+            lastHeartbeatSuccess is {} last&&DateTimeOffset.UtcNow-last<TimeSpan.FromSeconds(20))&&
+            Automation.Program.DesktopReady()&&!GuestResources.GameRunning();
+        if(!Ready())return;
+        localBusy=true;
+        try{
+            var result=await profile.Resume(Ready,lifetime.Token);
+            if(result.Length>0){
+                WriteLog("Redragon Ucal · цвет восстановлен по профилю F5.");
+                keyboardResult.Text=result;
+                keyboardResult.Foreground=Green;
+                journal.Add("local-rgb-applied");
+            }
+        }catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
+        catch(Exception e) when(e is not OutOfMemoryException){
+            // A disconnected keyboard or another model must not receive a frame.
+            // Keep the preference for a later login or reconnection.
+            nextKeyboardRestore=DateTimeOffset.UtcNow.AddMinutes(2);
+            WriteLog("Redragon Ucal · цвет не восстановлен · "+e.GetType().Name);
+            keyboardResult.Text=e is InvalidOperationException?e.Message:"Не удалось восстановить цвет клавиатуры.";
+            keyboardResult.Foreground=Brush.Parse("#FFAA94");
+        }finally{localBusy=false;}
+    }
 
     void ObserveUcalError(){
         if(!Unlocked||localBusy||UcalLighting.LastError is not {} error)return;
@@ -49,8 +88,7 @@ internal sealed partial class LocalWindow {
         selectUcal?.Invoke(requested.Value);
     }
 
-    // Only the foreground request belongs to this PIN lease. The SDK owns the
-    // temporary effect for the life of Agent. Never register a lighting restore rule.
+    // Both local controls explicitly replace any persistent web-panel choice.
     async Task RunUcal(bool restore,string? hex){
         RequirePin();
         var epoch=lockEpoch;
@@ -71,7 +109,10 @@ internal sealed partial class LocalWindow {
             if(!Current())return;
             keyboardResult.Foreground=Muted;keyboardResult.Text="Проверяем подключение Redragon Ucal…";
             try{
-                var result=restore?await UcalLighting.Restore(ct):await UcalLighting.Apply(hex!,ct);
+                var profile=CurrentKeyboardProfile()??throw new InvalidOperationException("Не подтверждена регистрация станции.");
+                bool Allowed()=>ReadPermission(()=>Current()&&cfg?.Id==profile.Station&&desktopAvailable,ct)&&
+                    Automation.Program.DesktopReady()&&(restore||!GuestResources.GameRunning());
+                var result=await profile.Change(restore?null:hex,false,Allowed,ct);
                 journal.Add("local-rgb-applied");
                 ShowResult(result,false);
             }catch(OperationCanceledException)when(ct.IsCancellationRequested){

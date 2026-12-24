@@ -8,9 +8,10 @@ internal static class GHubClientDispatch {
     static readonly JsonSerializerOptions Web=new(JsonSerializerDefaults.Web);
     static Request? pending;
 
-    sealed class Request(Job job,HubClientOffer offer,CancellationToken cancel){
+    sealed class Request(Job job,HubClientOffer offer,CancellationToken cancel,Action<string>? progress){
         internal readonly TaskCompletionSource<string> Done=new(TaskCreationOptions.RunContinuationsAsynchronously);
         uint owner;
+        int phase;
         bool closed;
         internal void Close(){lock(this)closed=true;}
         internal HubClientOffer? Observe(uint pid,Poll poll,LocalAgentRequest request){
@@ -21,9 +22,18 @@ internal static class GHubClientDispatch {
                 if(owner!=0){
                     // A second tray, even after a restart, cannot repeat the operation or acknowledge it.
                     if(owner!=pid)return null;
-                    if(request.AppResult is {} receipt&&receipt.Id==offer.Id&&HubClientOffer.Result(receipt.Code)){
-                        Done.TrySetResult(receipt.Code);
-                        return null;
+                    if(request.AppResult is {} receipt&&receipt.Id==offer.Id){
+                        if(HubClientOffer.Result(receipt.Code)){
+                            Done.TrySetResult(receipt.Code);
+                            return null;
+                        }
+                        // A delayed heartbeat cannot rewind progress or forward arbitrary UI text.
+                        int step=receipt.Code switch{HubClientOffer.Checking=>1,HubClientOffer.Downloading=>2,_=>0};
+                        if(step>phase){
+                            phase=step;
+                            progress?.Invoke(step==1?"G HUB · ожидаем ответ на проверку обновлений.":
+                                "G HUB · загрузка запрошена. Агент ожидает кнопку установки.");
+                        }
                     }
                 }
                 if(!request.HubSupported){
@@ -48,11 +58,11 @@ internal static class GHubClientDispatch {
         }catch(JsonException){return null;}
     }
 
-    internal static async Task<string> Run(Job job,string digest,CancellationToken cancel){
+    internal static async Task<string> Run(Job job,string digest,CancellationToken cancel,Action<string>? progress=null){
         cancel.ThrowIfCancellationRequested();
         var offer=new HubClientOffer(job.Id,digest);
         if(!offer.Matches(job))throw new InvalidOperationException("Задание проверки G HUB не подтверждено.");
-        var request=new Request(job,offer,cancel);
+        var request=new Request(job,offer,cancel,progress);
         if(Interlocked.CompareExchange(ref pending,request,null)!=null)
             throw new InvalidOperationException("Проверка G HUB уже выполняется.");
         try{return await request.Done.Task.WaitAsync(TimeSpan.FromMinutes(6),cancel);}
@@ -84,7 +94,8 @@ internal static class GHubClientDispatch {
             Body(j,stop),agent with{AppResult=reply==null?null:new(id,reply)});
         foreach(var j in new[]{job,job with{MouseAfterGHub=new(other,"#123456")}}){
             using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            var task=Run(j,digest,stop.Token);
+            List<string> phases=[];
+            var task=Run(j,digest,stop.Token,phases.Add);
             if(Send(j with{Id=other})!=null||Send(j,stop:id)!=null||Send(j,0)!=null||
                j.MouseAfterGHub!=null&&Send(j with{MouseAfterGHub=null})!=null)
                 throw new Exception("G HUB wrong job or cancellation accepted");
@@ -93,6 +104,11 @@ internal static class GHubClientDispatch {
             var body=Body(j);
             var response=await Frame(new LocalAgentReply(200,body,Hub:Observe(42,body,heartbeat)));
             var delivered=JsonSerializer.Deserialize<PollResponse>(response.Body!,Web)?.ServiceJob;
+            if(Send(j,43,HubClientOffer.Downloading)!=null||phases.Count!=0||
+               Send(j,reply:HubClientOffer.Checking)!=offer||Send(j,reply:HubClientOffer.Downloading)!=offer||
+               Send(j,reply:HubClientOffer.Downloading)!=offer||Send(j,reply:HubClientOffer.Checking)!=offer||
+               phases.Count!=2||phases[0]==phases[1]||task.IsCompleted)
+                throw new Exception("G HUB progress is monotonic, owner-bound and non-terminal");
             if(response.Hub!=offer||!offer.Matches(delivered)||task.IsCompleted||Send(j,43,"install")!=null||
                Send(j,reply:"arbitrary")!=offer||task.IsCompleted||Observe(42,body,heartbeat)!=null||
                await task!="current"||Send(j)!=null)

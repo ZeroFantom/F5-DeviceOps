@@ -1,0 +1,10 @@
+.ucal-package{display:flex;gap:8px 18px;flex-wrap:wrap;align-items:baseline;line-height:1.45;font-size:13px}
+.ucal-package strong{display:flex;align-items:center;gap:6px;color:#f2cc93}
+.ucal-package strong svg{flex:none}
+.ucal-package details{min-width:0}
+.ucal-package details[open]{width:100%}
+.ucal-package details>small,.ucal-package code{display:block}
+.ucal-package details>small{margin:6px 0 2px}
+.ucal-package code{font-size:12px;white-space:normal;overflow-wrap:anywhere}
+.ucal-check{display:flex;align-items:flex-start;gap:9px;font-size:13px;min-width:0;cursor:pointer}
+.ucal-check input[type=checkbox]{margin:1px 0 0;width:18px;height:18px;min-height:18px;flex:none;accent-color:var(--lit)}

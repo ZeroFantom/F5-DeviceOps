@@ -37,7 +37,7 @@ async function create() {
   peers.push(pc);
   return pc;
 }
-const version = '1.1.37';
+const version = '1.1.38';
 const modes = ['edge','chrome','firefox','yandex'].map(key=>({key,state:'normal',clubState:'normal'}));
 const snapshot = {machine:'TEST',os:'Windows fixture',devices:[],agentVersion:version,maintenanceAllowed:false};
 const agent = (p,extra={}) => call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot,remoteCommands:true,pinProtection:true,...extra});
@@ -79,6 +79,42 @@ async function deliver(p,channel,kind,color=null) {
 }
 
 try {
+  {
+    const p=await create(), other=await create();
+    const req={agentIds:[p.id,other.id],confirm:true,installUcal:true,confirmInstallation:true};
+    for(const changes of [{confirmInstallation:false},{installUcal:false},{pcColor:'#FFFFFF'},{browsers:[{key:'edge',state:'normal'}]}])
+      await submit({...req,...changes},400);
+    const rows=await submit(req);
+    status(rows,p,'accepted');
+    await cancel(other,status(rows,other,'accepted'));
+    const poll=()=>service(p,{appsStatus:'ready'});
+    assert.equal((await poll()).job,null);
+    const exact={class:'Keyboard',status:'OK',name:'Redragon Ucal Pro · K673RGB-PRO-MAX'};
+    const report=devices=>agent(p,{snapshot:{...snapshot,devices}});
+    await report([{...exact,name:'Gaming Keyboard'}]);
+    assert.equal((await poll()).job,null);
+    await report([exact,exact]);
+    assert.equal((await poll()).job,null);
+    await report([exact]);
+    assert.equal((await service(p,{appsStatus:'game'})).job,null);
+    assert.equal((await service(p,{version:'1.1.37',appsStatus:'ready'})).job,null);
+    assert.equal((await plan(p)).steps[0].state,'waiting');
+    const {job}=await poll();
+    assert.equal(job?.kind,'update-keyboard-install');
+    assert.equal(job.origin,'admin-api');
+    await result(p,'service',job);
+    assert.equal((await poll()).job,null);
+    assert.equal((await plan(p)).steps[0].state,'completed');
+    const single={agentIds:[p.id],kind:job.kind,confirmServicing:true,confirmInstallation:true};
+    for(const changes of [{confirmInstallation:false},{confirmServicing:false},{color:'#123456'},{agentIds:req.agentIds}])
+      await call('admin/jobs/batch','POST',key,{...single,...changes},400);
+    const [receipt]=await call('admin/jobs/batch','POST',key,single);
+    assert.equal(receipt.status,'queued');
+    await report([]);
+    assert.equal((await poll()).job,null);
+    assert.equal((await view(p)).jobs.find(j=>j.id===receipt.jobId).state,'declined');
+    console.log('PASS: automatic keyboard setup checks, one-shot plan, exact model, no games and device-change refusal');
+  }
   const a=await create(), b=await create(), busy=await create(), unknown=await create();
   for (const p of [a,b,busy]) {
     await agent(p);

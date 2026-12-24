@@ -46,7 +46,7 @@ static class Operations {
         try {
             if(j.CancelRequested||cancel.IsCancellationRequested)return new("cancelled","Задание отменено до запуска.");
             if(NetworkRefusal(j,zapretAllowed) is {} refusal)return refusal;
-            if(j.Kind is KeyboardSupport.Cache or KeyboardSupport.Check)return await KeyboardSupport.Run(j,progress,cancel);
+            if(j.Kind is KeyboardSupport.Cache or KeyboardSupport.Check or KeyboardSupport.Install)return await KeyboardSupport.Run(j,progress,cancel);
             if(MaintenanceJobs.UsbReconnect(j.Kind))return await UsbReconnect.Run(j,progress,cancel);
             if(j.Kind==MaintenanceJobs.Faceit)return await FaceitRepair.Run(j,progress,cancel);
             if(j.Kind==RgbSdkProvisioning.Command){
@@ -87,6 +87,7 @@ static class Operations {
                 _ when DesktopApps.Media(j.Kind)=>"Запуск приложения отменён. Подготовленные сетевые настройки сохранены.",
                 _ when MaintenanceJobs.NetworkFix(j.Kind)=>"Следующий шаг подключения отменён. Уже применённые настройки и пакеты сохранены.",
                 "update-software-scan"=>"Отправка инвентаризации отменена.",
+                "update-ghub"=>"Проверка G HUB отменена. Уже начатая загрузка или установка в приложении может продолжаться.",
                 _=>"Задание отменено до запуска действия на ПК."
             });
         }

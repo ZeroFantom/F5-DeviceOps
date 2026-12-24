@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.37','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.1.38','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.37','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.1.38','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -356,6 +356,12 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=job)
                 if path == 'admin/station-policies' and method=='POST':
                     body=route.request.post_data_json
+                    if body.get('installUcal'):
+                        assert body=={'agentIds':[pcid,'d'*32],'confirm':True,'installUcal':True,'confirmInstallation':True},body
+                        policy_requests.append(body)
+                        fixtures[path]=[{'id':id,'planId':f'{index:032x}','created':now,'steps':[
+                            {'kind':'update-keyboard-install','state':'waiting'}]} for index,id in enumerate(body['agentIds'],1)]
+                        return route.fulfill(json=[{'id':p['id'],'planId':p['planId'],'status':'accepted'} for p in fixtures[path]])
                     assert body['confirm'] is True and body['agentIds']==[pcid],body
                     assert sorted((b['key'],b['state']) for b in body['browsers'])==[
                         ('chrome','forced'),('edge','forced'),('firefox','forced'),('yandex','forced')],body
@@ -415,6 +421,21 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/jobs/batch' and method == 'POST':
                     payload = route.request.post_data_json
+                    if payload['kind'] in ('rgb-keyboard','rgb-keyboard-persist','rgb-keyboard-restore'):
+                        color={} if payload['kind']=='rgb-keyboard-restore' else {'color':'#123ABC'}
+                        assert payload=={'agentIds':[pcid],'kind':payload['kind'],**color},payload
+                        commands.append(payload)
+                        job=f'{len(commands):032x}'
+                        fixtures['admin/agents'][0]['jobs']=[dict(id=job,kind=payload['kind'],state='completed',
+                            created=now,result='Тестовый результат '+payload['kind'],**color)]
+                        return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':job}])
+                    if payload['kind']=='update-keyboard-install':
+                        assert payload=={'agentIds':[pcid],'kind':'update-keyboard-install','confirmInstallation':True,'confirmServicing':True}
+                        commands.append(payload)
+                        job=f'{len(commands):032x}'
+                        fixtures['admin/agents'][0]['jobs']=[dict(id=job,kind=payload['kind'],state='completed',
+                            created=now,result='Тестовый результат проверки Redragon 2.0')]
+                        return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':job}])
                     assert payload['agentIds'] == [pcid] and payload['kind'] in ('app-open-steam','app-open-vodka','app-open-gta6','app-discord','fix-faceit-ac','rgb-setup-ghub','rgb-setup-msi','agent-fullscreen','restart-firmware','rgb-pc','rgb-msi-board','rgb-openrgb-pc','update-rgb-sdk','update-software-scan','update-nvidia-driver','update-nvidia-app','browser-all-force','browser-all-normal','browser-edge-force','browser-edge-normal','browser-overrides')
                     if payload['kind']=='update-nvidia-driver':
                         assert payload['confirmInstallation'] is True and payload['confirmNvidiaBundle'] is True
@@ -1094,7 +1115,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.37'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.1.38'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1664,6 +1685,41 @@ with tempfile.TemporaryDirectory() as temp:
                 review.get_by_role('button',name='Применить',exact=True).click()
             review.wait_for(state='hidden')
             assert len(policy_requests)==len(policy_wallpapers)==1
+            # The 24-hour USB installation is separate from all other drafts.
+            fixtures['admin/station-policies']=[]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            policy.get_by_role('button',name='Браузеры',exact=True).click()
+            policy.get_by_role('button',name='Все браузеры · Инкогнито',exact=True).click()
+            policy.get_by_role('button',name='Клавиатура',exact=True).click()
+            policy.get_by_role('button',name='LAB-04',exact=True).click()
+            expect(policy).to_contain_text('Без цифровой подписи')
+            verify_policy=policy.get_by_role('button',name='Проверить назначение',exact=True)
+            expect(policy.locator('.policy-action')).to_contain_text('Redragon 2.0 · 2',timeout=12000)
+            verify_policy.click()
+            enable_install=review.get_by_role('checkbox',name=re.compile('Разрешаю однократную установку'))
+            assign=review.get_by_role('button',name='Назначить Redragon 2.0',exact=True)
+            expect(assign).to_be_disabled()
+            review.get_by_text('Контрольные суммы SHA-256',exact=True).click()
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert review.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+                assert policy.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+            enable_install.check()
+            review.get_by_role('button',name='Назад',exact=True).click()
+            verify_policy.click()
+            expect(enable_install).not_to_be_checked()
+            expect(assign).to_be_disabled()
+            enable_install.check()
+            with page.expect_response(lambda r:r.url.endswith('/station-policies') and r.request.method=='POST'):
+                assign.click()
+            review.wait_for(state='hidden')
+            assert len(policy_requests)==2 and len(policy_wallpapers)==1
+            policy.get_by_role('button',name=re.compile('^Назначения')).click()
+            history=page.get_by_role('dialog',name='Назначения',exact=True)
+            expect(history.get_by_text('Redragon 2.0 при обнаружении · 24 ч',exact=True)).to_have_count(2)
+            history.get_by_role('button',name='Закрыть',exact=True).click()
+            policy.get_by_role('button',name=re.compile('^Браузеры')).click()
+            expect(policy.get_by_role('button',name='Все браузеры · Инкогнито',exact=True)).to_have_attribute('aria-pressed','true')
             fixtures['admin/agents']=[station]
             fixtures['admin/station-policies']=[]
             nav.get_by_role('link',name='Настройки клуба',exact=True).click()
@@ -2257,7 +2313,11 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.monitor-vs')).to_contain_text('4070 Ti SUPER')
             page.get_by_role('button',name='Назад',exact=True).click()
             connected={'at':now,'devices':[{'kind':k,'since':now,'connected':True} for k in ('mouse','keyboard','monitor','headset')]}
-            fixtures['admin/agents']=[{**station,'serviceOnline':True,'peripheralLinks':connected}]
+            release=page.locator('html').get_attribute('data-release')
+            keyboard_pc={**station,'online':True,'serviceOnline':True,'remoteCommands':True,'appsStatus':'ready',
+                         'policyRgbReady':True,'peripheralLinks':connected,'serviceVersion':release,
+                         'snapshot':{**station['snapshot'],'agentVersion':release},'jobs':[]}
+            fixtures['admin/agents']=[keyboard_pc]
             fixtures['admin/agents/'+pcid+'/hardware']=reference_hardware
             fixtures['admin/analytics']['games']=[]
             nav.get_by_role('link',name='Проблемы и логи',exact=True).click()
@@ -2269,6 +2329,68 @@ with tempfile.TemporaryDirectory() as temp:
             expect(live_links.locator('.link-status[data-state="online"]')).to_have_count(4)
             expect(live_links.locator('.link-status').filter(has_text='Наушники')).to_contain_text('Подключено')
             expect(live_links).to_contain_text('Слышимость проверяется отдельно')
+            # Only the actual USB model can expose the unsigned package. No physical device is used.
+            presence_path='admin/agents/'+pcid+'/peripheral-presence'
+            presence=fixtures[presence_path]
+            keyboard=page.locator('.hw-keyboard')
+            install=keyboard.get_by_role('region',name='Установка Redragon 2.0')
+            consent=install.get_by_role('checkbox')
+            start_install=install.get_by_role('button',name='Установить Redragon 2.0')
+            expect(keyboard.get_by_role('button',name='Проверить клавиатуру')).to_be_enabled()
+            expect(keyboard.get_by_role('button',name='Загрузить в кэш')).to_be_enabled()
+            expect(install).to_have_count(0)
+            def observe_keyboard(model,instance):
+                fixtures[presence_path]={**presence,'at':datetime.now(timezone.utc).isoformat(),'devices':[
+                    *presence['devices'],dict(kind='keyboard',name=model,instance=instance*64,errorCode=0)]}
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            observe_keyboard('Gaming Keyboard','b')
+            expect(page.locator('.hw-presence')).to_contain_text('Gaming Keyboard')
+            expect(install).to_have_count(0)
+            observe_keyboard('Redragon Ucal Pro · K673RGB-PRO','b')
+            expect(install).to_contain_text('Без цифровой подписи')
+            expect(consent).not_to_be_checked()
+            expect(start_install).to_be_disabled()
+            consent.check()
+            expect(start_install).to_be_enabled()
+            observe_keyboard('Redragon Ucal Pro · K673RGB-PRO-MAX','c')
+            expect(install).to_contain_text('K673RGB-PRO-MAX')
+            expect(consent).not_to_be_checked()
+            for old in ({'serviceVersion':'1.1.36'},{'snapshot':{**keyboard_pc['snapshot'],'agentVersion':'1.1.36'}}):
+                fixtures['admin/agents']=[{**keyboard_pc,**old}]
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(consent).to_be_disabled()
+                fixtures['admin/agents']=[keyboard_pc]
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(consent).to_be_enabled()
+            before_install=len(commands)
+            page.evaluate('window.reviewAction=true')
+            consent.check()
+            start_install.click()
+            expect(approval).to_contain_text('K673RGB-PRO-MAX')
+            approval.get_by_role('button',name='Отмена',exact=True).click()
+            expect(consent).not_to_be_checked()
+            assert len(commands)==before_install
+            consent.check()
+            with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                review_action(start_install.click,'LAB-01','K673RGB-PRO-MAX','без цифровой подписи','SHA-256')
+            expect(install).to_contain_text('Тестовый результат проверки Redragon 2.0')
+            expect(consent).not_to_be_checked()
+            expect(start_install).to_be_disabled()
+            assert len(commands)==before_install+1
+            persist=keyboard.get_by_role('checkbox',name='Сохранять цвет в F5',exact=True)
+            expect(persist).not_to_be_checked()
+            keyboard.get_by_role('textbox',name='HEX подсветки клавиатуры').fill('#123abc')
+            for kind in ('rgb-keyboard','rgb-keyboard-persist','rgb-keyboard-restore'):
+                if kind=='rgb-keyboard-persist':
+                    persist.check()
+                    expect(keyboard).to_contain_text('После перезапуска')
+                label='Вернуть эффект' if kind=='rgb-keyboard-restore' else 'Применить'
+                with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
+                    keyboard.get_by_role('button',name=label,exact=True).click()
+                assert commands[-1]['kind']==kind
+                expect(keyboard).to_contain_text('Тестовый результат '+kind)
+            expect(persist).not_to_be_checked()
+            fixtures[presence_path]={**presence,'at':datetime.now(timezone.utc).isoformat()}
             fixtures['admin/agents']=[station]
             page.get_by_text('F5-M-001 · Мышь · Test mouse',exact=True).wait_for()
             page.get_by_role('button',name='Открыть паспорт',exact=True).click()

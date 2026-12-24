@@ -660,6 +660,8 @@ sealed partial class Store {
             if(!usbConfirmed||origin!="admin-api"||color!=null||browserChanges!=null||LinuxStation(a))return new("",kind,DateTimeOffset.UtcNow,"not-ready");
             if(!ServiceOnline(a))return new("",kind,DateTimeOffset.UtcNow,"service-offline");
             if(a.ServiceVersion!=ReleaseVersion.Current)return new("",kind,DateTimeOffset.UtcNow,"old-service");
+            if(kind==MaintenanceJobs.KeyboardInstall&&(!UcalReady(a)||PolicyPending(a,k=>k==kind)))
+                return new("",kind,DateTimeOffset.UtcNow,"not-ready");
         }
         if(origin==GuestConnection.Origin){
             if(GuestConnection.Command(actor)!=kind||color!=null||LinuxStation(a)||!ServiceOnline(a)||!a.FixesReady||
@@ -681,7 +683,7 @@ sealed partial class Store {
         if(MaintenanceJobs.MsiColor(kind)){
             if(origin is not ("admin-api" or "telegram")||LinuxStation(a)||!PolicyRgbReady(a)||!MaintenanceJobs.Valid(kind,color))
                 return new("",kind,DateTimeOffset.UtcNow,"not-ready");
-            if(a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36" or "1.1.37")||a.Snapshot.Rgb?.SetupAvailable!=true)
+            if(a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36" or "1.1.37" or "1.1.38")||a.Snapshot.Rgb?.SetupAvailable!=true)
                 return new("",kind,DateTimeOffset.UtcNow,"old-agent");
         }
         if(MaintenanceJobs.KeyboardLight(kind)){
@@ -819,7 +821,7 @@ sealed partial class Store {
             Save(a);Changed?.Invoke();return null;
         }
         if(!service&&MaintenanceJobs.MsiColor(job?.Kind??(n>=0?a.Jobs[n].Kind:null))&&
-           (LinuxStation(a)||a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36" or "1.1.37")||a.Snapshot.Rgb?.SetupAvailable!=true)){
+           (LinuxStation(a)||a.Snapshot?.AgentVersion is not ("1.1.26" or "1.1.27" or "1.1.28" or "1.1.29" or "1.1.30" or "1.1.31" or "1.1.32" or "1.1.33" or "1.1.34" or "1.1.35" or "1.1.36" or "1.1.37" or "1.1.38")||a.Snapshot.Rgb?.SetupAvailable!=true)){
             if(job==null&&n>=0)a.Jobs[n]=a.Jobs[n] with{State="declined",Result="Агент не поддерживает управление MSI Center.",Updated=DateTimeOffset.UtcNow};
             Save(a);Changed?.Invoke();return null;
         }
@@ -848,6 +850,7 @@ sealed partial class Store {
         }
         if(service&&(job??(n>=0?a.Jobs[n]:null)) is {} usb&&(MaintenanceJobs.UsbReconnect(usb.Kind)||MaintenanceJobs.KeyboardSupport(usb.Kind))&&
            (a.ServiceVersion!=ReleaseVersion.Current||LinuxStation(a)||usb.Origin!="admin-api"||
+            usb.Kind==MaintenanceJobs.KeyboardInstall&&job==null&&!UcalReady(a)||
             usb.Color!=null||usb.BrowserChanges!=null||usb.RestartConsent!=null||usb.RestartReason!=null)){
             // A delivered job may already be executing. Withhold it without rewriting the result.
             if(job==null){

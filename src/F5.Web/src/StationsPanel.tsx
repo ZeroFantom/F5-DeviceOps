@@ -70,7 +70,7 @@ function msiIssue(p:Pc,key:string){
   return '';
  }
  if(!key.startsWith('rgb-msi-'))return '';
- if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34','1.1.35','1.1.36','1.1.37'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+ if(linuxMode(p)||!p.snapshot?.rgb?.setupAvailable||!['1.1.26','1.1.27','1.1.28','1.1.29','1.1.30','1.1.31','1.1.32','1.1.33','1.1.34','1.1.35','1.1.36','1.1.37','1.1.38'].includes(p.snapshot?.agentVersion||''))return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
  if(!managed&&key!=='rgb-msi-board'&&liveLighting(p)&&p.snapshot.rgb.processes?.some(x=>x.key==='fury-ctrl'&&x.state==='observed'))return 'Для изменения цвета памяти закройте FURY CTRL.';
  return '';
 }
@@ -134,7 +134,9 @@ for(const option of lightingOptions.slice(1))names.set(option.value,option.value
 names.set('update-rgb-sdk','Библиотеки подсветки');
 names.set('update-keyboard-check','Проверка клавиатуры и ПО Redragon');
 names.set('update-keyboard-cache','Загрузка пакетов клавиатуры в кэш');
+names.set('update-keyboard-install','Установка Redragon 2.0 для клавиатуры UCAL');
 names.set('rgb-keyboard','Временный цвет клавиатуры');
+names.set('rgb-keyboard-persist','Сохранение цвета клавиатуры в F5');
 names.set('rgb-keyboard-restore','Возврат эффекта клавиатуры');
 const browsers=[['all','Все браузеры'],['edge','Microsoft Edge'],['yandex','Яндекс Браузер'],['firefox','Firefox'],['chrome','Google Chrome']] as const;
 for(const [key,label] of browsers){names.set('browser-'+key+'-force',label+' · принудительное инкогнито');names.set('browser-'+key+'-normal',label+' · обычный режим');}

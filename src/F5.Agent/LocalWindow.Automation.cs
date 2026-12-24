@@ -120,6 +120,14 @@ internal sealed partial class LocalWindow {
         }
     }
 
+    internal static string PublicAutomationProgress(string progress)=>
+        progress.StartsWith("FlaUI Worker запущен без прав администратора (код 21).",StringComparison.Ordinal)?
+            "Установка ещё не началась. Ожидаем запуска FlaUI Worker с правами администратора (код 21).":
+        progress.StartsWith("FlaUI Worker готов.",StringComparison.Ordinal)?"FlaUI Worker готов. Продолжаем выполнение задания.":
+        progress.Contains("лицензи",StringComparison.OrdinalIgnoreCase)?"Требуется решение по лицензии в окне установщика.":
+        progress.Contains("UAC",StringComparison.OrdinalIgnoreCase)||progress.Contains("разрешение Windows",StringComparison.OrdinalIgnoreCase)?"Ожидаем разрешения Windows.":
+        "Выполняется обновление. Состояние доступно в разделе обслуживания.";
+
     void ShowAutomationProgress(Job? job){
         var visible=job is {State:"delivered"}&&MaintenanceJobs.NeedsAutomation(job.Kind);
         if(automationProgress!=null&&(!visible||job?.Id!=automationProgressId)){
@@ -154,10 +162,7 @@ internal sealed partial class LocalWindow {
         var summary=job.CancelRequested?"Ожидаем подтверждения остановки от службы.":
             job.Kind=="update-ghub"&&string.IsNullOrWhiteSpace(job.Progress)?"Проверяем установленную версию G HUB.":
             string.IsNullOrWhiteSpace(job.Progress)?"Подготовка установщика. Проверьте запрос Windows.":
-            Unlocked?job.Progress:
-            job.Progress.Contains("лицензи",StringComparison.OrdinalIgnoreCase)?"Требуется решение по лицензии в окне установщика.":
-            job.Progress.Contains("UAC",StringComparison.OrdinalIgnoreCase)||job.Progress.Contains("разрешение Windows",StringComparison.OrdinalIgnoreCase)?"Ожидаем разрешения Windows.":
-            "Выполняется обновление. Состояние доступно в разделе обслуживания.";
+            Unlocked?job.Progress:PublicAutomationProgress(job.Progress);
         automationProgress.Text=product+" · "+summary;
     }
 
@@ -201,7 +206,12 @@ internal sealed partial class LocalWindow {
             string code="hub-busy";
             try{
                 Check();
-                code=await GHubSettings.StartUpdateAsync(offer.Sha256,stop,Check,_=>{},desktop:true);
+                code=await GHubSettings.StartUpdateAsync(offer.Sha256,stop,Check,_=>{},desktop:true,phase:step=>
+                    Dispatcher.UIThread.Post(()=>{
+                        if(exiting||hubRequested!=offer||hubReceipt is {} prior&&HubClientOffer.Result(prior.Code))return;
+                        hubReceipt=new(offer.Id,step);
+                        _=Tick();
+                    }));
             }catch(OperationCanceledException){}
             catch(Exception e) when(e is not OutOfMemoryException){WriteLog("G HUB · "+e.GetType().Name);}
             Dispatcher.UIThread.Post(()=>{

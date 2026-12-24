@@ -74,9 +74,11 @@ internal sealed partial class LocalWindow {
             if(job.Kind=="inventory")return await RemoteInventory(control.Token);
             if(!RemoteJob(job))return new("declined","Рабочий стол Windows недоступен или станция занята.");
             if(KeyboardLighting.Command(job.Kind)){
-                bool Allowed()=>ReadPermission(()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&
-                    !InteractionOpen&&!automationOpen,control.Token);
-                return await Task.Run(()=>Maintenance.Run(job,Allowed,()=>control.Requested,ct:control.Token));
+                var keyboard=CurrentKeyboardProfile();
+                bool Allowed()=>ReadPermission(()=>keyboard!=null&&cfg?.Id==keyboard.Station&&RemoteJob(job)&&!localBusy&&!testing&&
+                    !desktopJobPending&&!InteractionOpen&&!automationOpen&&!transferPending,control.Token)&&
+                    Automation.Program.DesktopReady()&&(job.Kind=="rgb-keyboard-restore"||!GuestResources.GameRunning());
+                return await Task.Run(()=>Maintenance.Run(job,Allowed,()=>control.Requested,ct:control.Token,keyboard:keyboard));
             }
             if(BrowserAutomation.Command(job.Kind)){
                 if(job.Origin!="admin-api"||job.Color!=null||AgentElevated())return new("declined","Для проверки требуется обычный агент Windows и команда администратора.");

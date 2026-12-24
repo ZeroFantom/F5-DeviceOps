@@ -74,10 +74,11 @@ internal static partial class GHubSettings
         return matches[0];
     }
 
-    static AutomationElement[] SettingsPage(AutomationElement root,int pid){
+    static AutomationElement[] SettingsPage(AutomationElement root,int pid,WhatsNew? notice=null){
         if(!SettingsRoot(root,pid))return [];
         var page=root.FindAllDescendants();
-        if(page.Length>512||page.Any(e=>Offscreen(e)!=true&&(e.Properties.ControlType.ValueOrDefault==ControlType.Window||UpdateDialog(e))))return [];
+        if(page.Length>512||notice?.Handle(page)==true||
+            page.Any(e=>Offscreen(e)!=true&&(e.Properties.ControlType.ValueOrDefault==ControlType.Window||UpdateDialog(e))))return [];
         return page.Where(e=>e.Properties.ProcessId.ValueOrDefault==pid&&!e.Properties.IsPassword.ValueOrDefault).ToArray();
     }
 
@@ -237,6 +238,10 @@ internal static partial class GHubSettings
             }
             Guard();
             using var automation=new UIA3Automation();
+            var notice=new WhatsNew(automation,pid,hwnd,()=>{
+                Guard();
+                if(GuestResources.GameRunning()||LocateWindow(self.SessionId)!=new VendorWindow(pid,hwnd))throw new WhatsNew.Blocked();
+            });
             var total=Stopwatch.StartNew();
             int moves=0;
             (AutomationElement Root,AutomationElement Control)? Find(bool profile,bool navigate=false){
@@ -245,7 +250,7 @@ internal static partial class GHubSettings
                 while(total.Elapsed<TimeSpan.FromSeconds(55)&&wait.Elapsed<TimeSpan.FromSeconds(navigate&&moves==0?30:10)){
                     Guard();
                     var root=automation.FromHandle(hwnd);
-                    var page=SettingsPage(root,pid);
+                    var page=SettingsPage(root,pid,navigate?notice:null);
                     if(navigate&&page.Any(e=>e.ControlType is ControlType.Button or ControlType.CheckBox&&
                         Offscreen(e)==false&&e.Properties.IsEnabled.TryGetValue(out var enabled)&&!enabled&&
                         OptionLabel(e.Properties.Name.ValueOrDefault,Lighting))){
@@ -306,6 +311,7 @@ internal static partial class GHubSettings
             Guard();
             return "applied";
         }
+        catch(WhatsNew.Blocked){return "windows";}
         catch(OperationCanceledException){return changed?stage:"blocked";}
         catch(Exception e) when(Automation.UiaSupport.Unsupported(e)){return changed?stage:"unsupported";}
         catch{return stage;}
@@ -314,6 +320,7 @@ internal static partial class GHubSettings
     internal static void SelfTest()
     {
         UpdateSelfTest();
+        WhatsNew.SelfTest();
         if(!RootVisible(null,true)||!RootVisible(false,true)||RootVisible(true,true)||
            RootVisible(null,false)||RootVisible(false,false)||RootVisible(true,false))
             throw new InvalidOperationException("G HUB native root visibility");

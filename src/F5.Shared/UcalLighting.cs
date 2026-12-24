@@ -21,20 +21,27 @@ public static class UcalLighting {
         for(int i=0;i<96;i++)rgb.CopyTo(data,8+3*i);
         return data;
     }
+    static bool Matches(string actual,string? expected)=>actual is
+        ("Redragon Ucal Pro · K673RGB-PRO" or "Redragon Ucal Pro · K673RGB-PRO-MAX")&&
+        (expected==null||actual==expected);
     sealed class Session {
         internal readonly CancellationTokenSource Stop=new();
         internal readonly TaskCompletionSource<string> Started=new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal Task Pump=Task.CompletedTask;
-        internal void Run(string color,byte[] data){
+        internal void Run(string? expected,Func<bool> permitted,byte[] data){
             try{
                 var token=Stop.Token;
                 token.ThrowIfCancellationRequested();
                 var name=PeripheralNames.WithVerifiedUcal((handle,model)=>{
+                    // Bind the decision and the first frame to exactly the handle
+                    // that supplied the model, not a cached inventory observation.
+                    if(!Matches(model,expected))throw new InvalidOperationException("Подключена другая модель клавиатуры. Сохранённый цвет не применён.");
+                    if(!permitted())throw new InvalidOperationException("Нет разрешения на изменение подсветки клавиатуры.");
                     int sent=0;
                     while(!token.IsCancellationRequested){
                         if(!HidD_SetFeature(handle,data,(uint)data.Length))
                             throw new InvalidOperationException("Клавиатура перестала принимать цвет. Проверьте USB и другие контроллеры подсветки.");
-                        if(++sent==3)Started.TrySetResult($"{model} · передаём {color} до возврата эффекта или выхода из агента.");
+                        if(++sent==3)Started.TrySetResult(model);
                         if(token.WaitHandle.WaitOne(100))break;
                     }
                 });
@@ -57,13 +64,18 @@ public static class UcalLighting {
         lastError=null;
     }
     public static async Task<string> Apply(string color,CancellationToken ct){
+        var model=await ApplyVerified(color,null,()=>true,ct);
+        return $"{model} · передаём {color} до возврата эффекта или выхода из агента.";
+    }
+    public static async Task<string> ApplyVerified(string color,string? expected,Func<bool> permitted,CancellationToken ct){
         var frame=Frame(color);
         await Gate.WaitAsync(ct);
         try{
+            if(!permitted())throw new InvalidOperationException("Нет разрешения на изменение подсветки клавиатуры.");
             await StopCurrent();
             ct.ThrowIfCancellationRequested();
             var next=current=new Session();
-            next.Pump=Task.Run(()=>next.Run(color,frame));
+            next.Pump=Task.Run(()=>next.Run(expected,permitted,frame));
             try{return await next.Started.Task.WaitAsync(TimeSpan.FromSeconds(4),ct);}
             catch(TimeoutException){next.Stop.Cancel();throw new InvalidOperationException("Нет ответа от контроллера Redragon по USB.");}
             catch{next.Stop.Cancel();throw;}
@@ -78,6 +90,9 @@ public static class UcalLighting {
         }finally{Gate.Release();}
     }
     internal static void SelfTest(){
+        const string pro="Redragon Ucal Pro · K673RGB-PRO",max=pro+"-MAX";
+        if(!Matches(pro,null)||!Matches(max,max)||Matches(max,pro)||Matches(pro,max)||Matches("Gaming Keyboard",null))
+            throw new InvalidOperationException("UCAL restore requires the exact model");
         var f=Frame("#13e0A6");
         if(f.Length!=520||!f.AsSpan(0,8).SequenceEqual(new byte[]{6,8,0,0,1,0,122,1})||
             Enumerable.Range(0,96).Any(i=>!f.AsSpan(8+3*i,3).SequenceEqual(new byte[]{19,224,166}))||

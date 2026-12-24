@@ -845,7 +845,7 @@ admin.MapPost("/agents/{id}/browser-privacy/rollback",(string id,BrowserRollback
 admin.MapGet("/station-policies",()=>Results.Ok(store.StationPolicies()));
 admin.MapPost("/station-policies",(StationPolicyRequest req,HttpContext ctx)=>{
     if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-    if(req.Steps() is not {} steps)return Results.BadRequest(new {error="Проверьте выбранные ПК, режимы браузеров и цвета."});
+    if(req.Steps() is not {} steps)return Results.BadRequest(new {error="Проверьте выбранные ПК и параметры. Установку Redragon подтвердите отдельно от браузеров и цветов."});
     return Results.Ok(store.AssignPolicies(req.AgentIds,steps,adminSessions.Find(ctx,Bearer(ctx))?.AccountId??"server-key"));
 });
 admin.MapPost("/station-policies/cancel",(CancelStationPolicy req,HttpContext ctx)=>{
@@ -888,7 +888,7 @@ admin.MapPost("/jobs/batch", (BatchJob req,HttpContext ctx) => {
     }
     if(MaintenanceJobs.KeyboardSupport(req.Kind)){
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-        if(!MaintenanceJobs.ConfirmedKeyboardSupport(req))return Results.BadRequest(new{error="Подтвердите проверку клавиатуры на одном ПК. Дополнительные параметры не допускаются."});
+        if(!MaintenanceJobs.ConfirmedKeyboardSupport(req))return Results.BadRequest(new{error="Подтвердите обслуживание клавиатуры на одном ПК. Для установки Redragon нужно также подтвердить установку."});
         if(releases.Target(req.AgentIds[0])?.State=="applying")return Results.Conflict(new{error="На ПК применяется выпуск F5."});
     }
     if(MaintenanceJobs.UsbReconnect(req.Kind)){

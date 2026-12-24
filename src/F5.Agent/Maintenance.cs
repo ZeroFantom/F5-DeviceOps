@@ -19,8 +19,8 @@ static class Maintenance {
     }
     static readonly string Journal=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","agent","maintenance-jobs");
     /// <summary>Выполняет разрешённую RGB-операцию после сохранения маркера и возвращает прежний результат при повторной доставке.</summary>
-    public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null,Func<bool>? cancelRequested=null,Func<bool>? allowMsiUi=null,CancellationToken ct=default) {
-        if(KeyboardLighting.Command(j.Kind))return await KeyboardLighting.Run(j,Journal,permitted,cancelRequested,ct);
+    public static async Task<JobResult> Run(Job j,Func<bool>? permitted=null,Func<bool>? cancelRequested=null,Func<bool>? allowMsiUi=null,CancellationToken ct=default,KeyboardProfile? keyboard=null) {
+        if(KeyboardLighting.Command(j.Kind))return await KeyboardLighting.Run(j,Journal,permitted,cancelRequested,ct,keyboard);
         if((j.Kind is not ("rgb-pc" or "rgb-mouse" or OpenRgbMachine.Command or OpenRgbMachine.Board)&&!MaintenanceJobs.MsiColor(j.Kind)&&!MaintenanceJobs.SignalRgb(j.Kind)) || !MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("failed","Некорректное задание");
         return await DurableJobJournal.Run(Journal,j.Id,async () =>
         {

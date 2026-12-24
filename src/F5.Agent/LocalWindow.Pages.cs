@@ -78,7 +78,7 @@ internal sealed partial class LocalWindow {
         Avalonia.Automation.AutomationProperties.SetName(target,"Куда применить цвет");
         var validation=Label("Введите цвет в формате #RRGGBB.",13,Brush.Parse("#FFAA94"));
         int keyboard=Array.FindIndex(modes,x=>x.job==UcalMode);
-        var keyboardNote=Label("Временный цвет действует, пока работает F5 Agent. Можно вернуть свой эффект раньше.",13,Muted);
+        var keyboardNote=Label("Временный цвет действует до выхода из F5 Agent. Обе кнопки отключают восстановление цвета, заданное в веб-панели.",13,Muted);
         var keyboardInfo=new StackPanel{Spacing=4,Children={keyboardNote,keyboardResult}};
         var restore=Btn("Вернуть свой эффект",()=>RunUcal(true,null));
         var apply=Btn("Применить цвет",()=>target.SelectedIndex==keyboard

@@ -5,9 +5,9 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 
-// Cache only. The fixed vendor archive covers both K673RGB-PRO variants.
-// No member is written to disk, launched, or sent to an HID device.
-internal static class UcalSoftware {
+// Prepare only writes the ZIP. The separate, explicit install command uses
+// the same pins and stages the verified member in a private service folder.
+internal static partial class UcalSoftware {
     const string Source="https://img.redragon.ru/data/files/20250327/ba174937.zip";
     const string ArchiveName="UCAL-K673RGB-PRO-2.0.zip";
     const string Member="Redragon K673RGB-PRO Setup v2.0 20240910.exe";
@@ -53,7 +53,7 @@ internal static class UcalSoftware {
         if(await stream.ReadAsync(new byte[1],ct)!=0)throw new InvalidDataException("Размер пакета Redragon превышает ожидаемый.");
         return bytes;
     }
-    static async Task Verify(byte[] bytes,Package pin,CancellationToken ct){
+    static async Task<byte[]> Verify(byte[] bytes,Package pin,CancellationToken ct){
         ct.ThrowIfCancellationRequested();
         if(bytes.Length!=pin.ZipBytes||Convert.ToHexString(SHA256.HashData(bytes))!=pin.ZipSha)
             throw new InvalidDataException("Не совпадает размер или SHA-256 архива Redragon.");
@@ -68,6 +68,7 @@ internal static class UcalSoftware {
         var content=await ReadBounded(stream,pin.SetupBytes,ct);
         if(Convert.ToHexString(SHA256.HashData(content))!=pin.SetupSha)
             throw new InvalidDataException("Не совпадает SHA-256 программы Redragon.");
+        return content;
     }
     static async Task<byte[]> Download(CancellationToken ct){
         using var http=new HttpClient(new SocketsHttpHandler{AllowAutoRedirect=false,UseCookies=false,MaxResponseDrainSize=0}){
