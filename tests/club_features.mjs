@@ -307,6 +307,7 @@ try{
     assert.equal((await agent(a,{})).guest.uiAutomation,false);
     await call('admin/guest-support/ui-automation','POST',key,uiPolicy,400);
     await call('admin/guest-support/config','POST',key,uiPolicy,204);
+    await call('admin/guest-support/accounts','POST',key,uiPolicy,204);
     const guestPath=pc=>'agent/'+pc.id+'/';
     const hideWidget={...uiPolicy,enabled:false};
     await call(widget,'POST',a.token,hideWidget,401);
@@ -505,6 +506,7 @@ try{
     await call(redeem,'POST',a.token,{code:newCode.code,confirmed:true},401);
     await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},403);
     await call('admin/guest-support/config','POST',key,{...uiPolicy,agentIds:[b.id]},204);
+    await call('admin/guest-support/accounts','POST',key,{...uiPolicy,agentIds:[b.id]},204);
     await call(redeem,'POST',b.token,{code:newCode.code,confirmed:true},403);
     const transferGuest=await call(guestPath(b)+'guest-account/register','POST',b.token,{nick:'TransferFixture',password:'transfer-fixture-password'});
     try {
@@ -603,6 +605,7 @@ try{
     assert.ok(!(await call('admin/game-rooms/control')).stations.some(s=>s.id===a.id));
     await call(guestPath(a)+'game-rooms/lobby','GET',a.token,undefined,403);
     await call('admin/guest-support/config','POST',key,{...uiPolicy,agentIds:[b.id]},204);
+    await call('admin/guest-support/accounts','POST',key,{...uiPolicy,agentIds:[b.id]},204);
     const moved=await call(guestPath(b)+'guest-account/login','POST',b.token,guestCredentials);
     assert.equal(moved.profile.id,guestProfile.profile.id);
     const signedIn=await call(guestPath(a)+'guest-account/login','POST',a.token,guestCredentials);
@@ -939,6 +942,7 @@ try{
     // The local PIN grant and guest profile are independent. Remote inventory must
     // be deliverable even while the station has a signed-in guest and no PIN grant.
     await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
+    await call('admin/guest-support/accounts','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
     const overlayGuest=await call('agent/'+newPc.id+'/guest-account/register','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
     const stationGuestPath='admin/guest-accounts/stations/'+newPc.id+'/session';
     await call(stationGuestPath,'GET',newPc.token,undefined,401);
@@ -971,6 +975,7 @@ try{
     const stillCurrent=await call(stationGuestPath);
     assert.equal(stillCurrent.profile.sessionId,original.profile.sessionId);
     await call('admin/guest-accounts/end-session','POST',key,{profileId:original.profile.profileId,sessionId:original.profile.sessionId,confirmed:true},204);
+    await call('admin/guest-support/accounts','POST',key,{agentIds:[newPc.id],enabled:false,confirmed:true},204);
     assert.equal((await call(stationGuestPath)).profile,null);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token},401);
     const nextGuest=await call('agent/'+newPc.id+'/guest-account/login','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
@@ -985,6 +990,7 @@ try{
     await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:false,confirmed:true},204);
     assert.equal((await call(stationGuestPath)).profile,null);
     await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
+    await call('admin/guest-support/accounts','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
     assert.equal((await agent(newPc,{})).guest.desktopWidget,false);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:nextGuest.token},401);
     await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,403);
