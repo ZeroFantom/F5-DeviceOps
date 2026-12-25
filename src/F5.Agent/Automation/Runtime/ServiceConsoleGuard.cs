@@ -56,6 +56,7 @@ internal static class ServiceConsoleGuard {
             if(started is not {} stamp||stamp!=root.StartTime.ToUniversalTime())return;
             var tracked=new Dictionary<int,DateTime>{{root.Id,stamp}};
             var nextProbe=DateTime.UtcNow;
+            var lastProbe=new Dictionary<int,DateTime>();
             while(!token.IsCancellationRequested){
                 var living=ProcessTree.Update(tracked);
                 if(living.Count==0)return;
@@ -74,7 +75,7 @@ internal static class ServiceConsoleGuard {
                 if(DateTime.UtcNow>=nextProbe&&living.Contains(root.Id)){
                     nextProbe=DateTime.UtcNow.AddSeconds(3);
                     int probes=0;
-                    foreach(var pid in living.Where(p=>p!=root.Id)){
+                    foreach(var pid in living.Where(p=>p!=root.Id).OrderBy(p=>lastProbe.GetValueOrDefault(p))){
                         if(probes>=4)break;
                         token.ThrowIfCancellationRequested();
                         if(ProcessTree.Start(pid)!=tracked[pid])continue;
@@ -83,6 +84,7 @@ internal static class ServiceConsoleGuard {
                             if(!string.Equals(child.ProcessName,"node",StringComparison.OrdinalIgnoreCase))continue;
                         }catch(ArgumentException){continue;}catch(InvalidOperationException){continue;}
                         probes++;
+                        lastProbe[pid]=DateTime.UtcNow;
                         var executable=Environment.ProcessPath;
                         if(string.IsNullOrEmpty(executable))continue;
                         var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
