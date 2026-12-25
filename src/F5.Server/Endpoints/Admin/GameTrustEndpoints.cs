@@ -7,8 +7,9 @@ internal sealed class AdminGameTrustEndpoints(Store store, IRequestAccess access
     /// <summary>Регистрирует операции модуля в существующей группе маршрутов.</summary>
     internal void Map(RouteGroupBuilder admin)
     {
-        admin.MapGet("/game-trust/{id}", GetGameTrust);
-        admin.MapPost("/game-trust/{id}", PostGameTrust);
+        // Legacy game reference endpoints are retired; keep the route contract explicit.
+        admin.MapGet("/game-trust/{id}", (string id) => Results.StatusCode(410));
+        admin.MapPost("/game-trust/{id}", (string id) => Results.StatusCode(410));
     }
 
     /// <summary>Состояние доверия клуба к сборке VODKA и GTA 6.</summary>
