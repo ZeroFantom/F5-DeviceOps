@@ -42,6 +42,17 @@ internal static partial class DesktopContentTransfer {
         }
         return duplicates.ToArray();
     }
+    static Transaction? ReserveDuplicateShortcuts(string folder,string[] roots,DesktopGrid original,Action check){
+        var duplicates=DuplicateShortcuts(roots);
+        if(duplicates.Length==0)return null;
+        var tx=new Transaction(folder,Guid.NewGuid().ToString("N"),roots);
+        foreach(var path in duplicates){check();tx.Plan(path,Fingerprint(path),null);}
+        try{tx.Commit(original,check);tx.Verify();return tx;}
+        catch{
+            if(!tx.Undo())throw new DesktopReadError("Не удалось восстановить все дубликаты. Проверьте резерв desktop-exact.");
+            throw;
+        }
+    }
     static bool SameKeys(DesktopGrid grid,Dictionary<string,string> links)=>
         grid.Icons.Length==links.Count&&grid.Icons.All(i=>links.ContainsKey(i.Key));
     internal static bool CompleteInventory(DesktopGrid grid){
