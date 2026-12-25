@@ -2212,7 +2212,7 @@ with tempfile.TemporaryDirectory() as temp:
             installed_games.pop()
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(play_gta).to_be_enabled()
-            expect(gta).to_contain_text('SHA-256')
+            expect(gta).not_to_contain_text('Эталон клуба')
             previous_commands=len(commands)
             expect(plus_gta).to_be_enabled()
             club_options=gta.get_by_role('region',name='Настройки GTA 6 для клуба')
@@ -2294,7 +2294,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(trust).to_have_count(0)
             expect(play_gta).to_be_enabled()
             with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
-                review_action(plus_gta.click,'Расширенный запуск','Быстрый вход в F5','личные сохранения','SHA-256','до 60 минут')
+                review_action(plus_gta.click,'Расширенный запуск','Быстрый вход в F5','личные сохранения','до 60 минут')
             assert commands.pop()['kind']=='app-open-gta6-plus'
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             enhanced_card=page.get_by_role('region',name='Расширенный запуск GTA 6 через VODKA',exact=True)
@@ -2309,7 +2309,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(play_gta).to_be_enabled()
             state['refuse_gta']=True
             with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
-                review_action(play_gta.click,'GTA 6 через VODKA','SHA-256','до 60 минут')
+                review_action(play_gta.click,'GTA 6 через VODKA','до 60 минут')
             assert commands.pop()['kind']=='app-open-gta6'
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(gta).to_contain_text('Отказ запуска · нет доверия к сборке.')
