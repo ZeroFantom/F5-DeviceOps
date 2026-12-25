@@ -2,15 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import {
   AppWindow,
   Folder,
+  FolderUser,
   Globe,
+  ImageOff,
   ImagePlus,
   Maximize2,
   Minimize2,
   Minus,
+  Monitor,
+  Network,
   Plus,
   RotateCcw,
   Save,
   Scan,
+  Settings2,
+  Trash2,
   Undo2,
 } from 'lucide-react';
 import { FeatureSwitch } from '../../shared/ui/WorkspaceUi';
@@ -60,6 +66,7 @@ export async function raster(file: File, wallpaper: boolean) {
 // Use canvas instead of adding data: or blob: origins to the admin panel CSP.
 export function Picture({ data, wallpaper = false }: { data: string; wallpaper?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [unreadable, setUnreadable] = useState<string>();
   useEffect(() => {
     let mounted = true;
     async function draw() {
@@ -77,12 +84,19 @@ export function Picture({ data, wallpaper = false }: { data: string; wallpaper?:
         image.close();
       }
     }
-    void draw().catch(() => {});
+    setUnreadable(undefined);
+    void draw().catch(() => {
+      if (mounted) setUnreadable(data);
+    });
     return () => {
       mounted = false;
     };
   }, [data, wallpaper]);
-  return <canvas aria-hidden ref={ref} />;
+  return unreadable === data ? (
+    <ImageOff aria-label="Ошибка загрузки изображения" />
+  ) : (
+    <canvas aria-hidden ref={ref} />
+  );
 }
 export type Grid = {
   width: number;
@@ -90,10 +104,56 @@ export type Grid = {
   stepX: number;
   stepY: number;
   icons: Icon[];
+  systemIcons?: Icon[] | null;
   programs?: Program[] | null;
 };
 const extension = (key: string) => key.match(/\.(lnk|url)$/i)?.[0] || '';
 const title = (i: Icon) => (i.folder ? i.key : (i.newKey ?? i.key).replace(/\.(lnk|url)$/i, ''));
+
+/** Display the same captured image or shell placeholder in the map, editor and inspector. */
+export function ShortcutImage({ icon }: { icon: Icon }) {
+  if (icon.folder) return <Folder className="desk-folder" />;
+  const png = !icon.useTargetIcon && (icon.iconPng || icon.originalIconPng);
+  if (png) return <Picture data={png} />;
+  const Glyph = extension(icon.key).toLowerCase() === '.url' ? Globe : AppWindow;
+  return <Glyph aria-label={icon.useTargetIcon ? 'Значок с целевого ПК' : 'Значок отсутствует в эталоне'} />;
+}
+
+const shellIcons: Record<string, [string, typeof Monitor]> = {
+  recycleBin: ['Корзина', Trash2],
+  computer: ['Этот компьютер', Monitor],
+  network: ['Сеть', Network],
+  controlPanel: ['Панель управления', Settings2],
+  userFiles: ['Файлы пользователя', FolderUser],
+};
+
+/** Localized captions for Windows shell objects, independent of the station's display language. */
+export function shellIconName(key: string) {
+  return shellIcons[key]?.[0] ?? key;
+}
+
+/** Keep system objects outside the editable array and out of shortcut rename and deletion requests. */
+export function SystemLayer({ grid, size, showNames }: { grid: Grid; size?: number; showNames?: boolean }) {
+  return grid.systemIcons?.map((icon) => {
+    const name = shellIconName(icon.key);
+    const Glyph = shellIcons[icon.key]?.[1] ?? Monitor;
+    const image = icon.originalIconPng ? <Picture data={icon.originalIconPng} /> : <Glyph />;
+    return (
+      <span
+        data-system={icon.key}
+        key={icon.key}
+        role="img"
+        aria-label={name}
+        title={name + ' · системный значок Windows'}
+        className={size ? 'desktop-icon' : undefined}
+        style={positionStyle(grid, icon)}
+      >
+        {size ? <i style={{ width: size, height: size }}>{image}</i> : image}
+        {showNames && <span>{name}</span>}
+      </span>
+    );
+  });
+}
 
 // Explorer may have freely placed icons. Its exact offsets survive viewing, zoom and unrelated edits.
 export function positionStyle(g: Grid, i: Icon) {
@@ -137,6 +197,7 @@ export function DesktopEditor({
     return () => document.removeEventListener('fullscreenchange', sync);
   }, []);
   const [history, setHistory] = useState<Icon[][]>([]);
+  const [blocked, setBlocked] = useState<{ index: number; name: string }>();
   const drag = useRef<{ index: number; start: Icon[]; id: number; left: number; top: number } | null>(null);
   const { board, viewport, scale, zoom, fit, min, max, fitted, mousePan, reveal } = useDesktopZoom(
     grid,
@@ -198,18 +259,21 @@ export function DesktopEditor({
       );
     const x = offset(origin.x, dx, grid.width, grid.stepX),
       y = offset(origin.y, dy, grid.height, grid.stepY);
-    if (x === origin.x && y === origin.y) {
+    const overlaps = (icon: Icon) =>
+      Math.abs(icon.x - x) < grid.stepX / 2 && Math.abs(icon.y - y) < grid.stepY / 2;
+    const occupied = grid.systemIcons?.find(overlaps);
+    setBlocked(occupied ? { index, name: shellIconName(occupied.key) } : undefined);
+    if (occupied || (x === origin.x && y === origin.y)) {
       setIcons(start);
-      return;
+      return false;
     }
-    const other = start.findIndex(
-      (i, n) => n !== index && Math.abs(i.x - x) < grid.stepX / 2 && Math.abs(i.y - y) < grid.stepY / 2,
-    );
+    const other = start.findIndex((icon, n) => n !== index && overlaps(icon));
     setIcons(
       start.map((i, n) =>
         n === index ? { ...i, x, y } : n === other ? { ...i, x: origin.x, y: origin.y } : i,
       ),
     );
+    return true;
   }
   function changeTarget(target: string) {
     setIcons((old) =>
@@ -323,12 +387,6 @@ export function DesktopEditor({
               style={{ width, height, backgroundSize: cellW + 'px ' + cellH + 'px' }}
             >
               {icons.map((icon, n) => {
-                const Glyph = icon.folder
-                  ? Folder
-                  : extension(icon.key).toLowerCase() === '.url'
-                    ? Globe
-                    : AppWindow;
-                const png = !icon.useTargetIcon && (icon.iconPng || icon.originalIconPng);
                 return (
                   <button
                     type="button"
@@ -390,40 +448,41 @@ export function DesktopEditor({
                       };
                       if (!delta[e.key]) return;
                       e.preventDefault();
-                      remember(icons);
-                      move(
+                      const moved = move(
                         icons,
                         n,
                         delta[e.key][0] * (e.shiftKey ? 1 : grid.stepX),
                         delta[e.key][1] * (e.shiftKey ? 1 : grid.stepY),
                         e.shiftKey,
                       );
+                      if (moved) remember(icons);
                       requestAnimationFrame(() => reveal(n));
                     }}
                   >
                     <i style={{ width: size, height: size }}>
-                      {png ? <Picture data={png} /> : <Glyph size={size} />}
+                      <ShortcutImage icon={icon} />
                     </i>
                     {showNames && <span data-compact={cellW < 58 || cellH < 60}>{title(icon)}</span>}
                   </button>
                 );
               })}
+              <SystemLayer grid={grid} size={size} showNames={showNames} />
             </div>
           </div>
           <div className="desk-stage-footer">
-            <small>Перетаскивание или стрелки · с Shift по пикселям</small>
+            {blocked?.index === selected ? (
+              <small role="status" className="desk-warning">
+                Место занято системным значком «{blocked.name}»
+              </small>
+            ) : (
+              <small>Перетаскивание или стрелки · с Shift по пикселям</small>
+            )}
             <small>Ctrl + колесо · масштаб</small>
           </div>
         </div>
         <aside>
           <div className="desk-current">
-            {current.folder ? (
-              <Folder className="desk-folder" />
-            ) : !current.useTargetIcon && activePng ? (
-              <Picture data={activePng} />
-            ) : (
-              <AppWindow size={30} />
-            )}
+            <ShortcutImage icon={current} />
             <div>
               <strong>{current.key}</strong>
               <small>

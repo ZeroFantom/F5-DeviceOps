@@ -11,23 +11,32 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronsRight,
-  Folder,
   History,
   ImageIcon,
   Layers,
   Send,
 } from 'lucide-react';
-import { DesktopEditor, Picture, positionStyle, raster, type Grid } from './DesktopEditor';
-import { desktopTargets, type Inventory } from './DesktopTargets';
 import {
-  DesktopTransfer,
-  exactBlock,
-  exactNotice,
-  layoutGrid,
+  DesktopEditor,
+  Picture,
+  positionStyle,
+  raster,
+  ShortcutImage,
+  SystemLayer,
+  type Grid,
+} from './DesktopEditor';
+import { desktopTargets, type Inventory } from './DesktopTargets';
+import { DesktopTransfer, exactBlock, exactNotice, layoutGrid, type Archive } from './DesktopTransfer';
+import {
+  backgroundTitle,
+  desktopJobNames,
+  desktopStates,
+  screenNames,
+  shortcutOptions,
   transferTitle,
-  type Archive,
+  type SlideCounts,
   type TransferMode,
-} from './DesktopTransfer';
+} from './desktopTasks';
 import { DataTable } from '../../shared/ui/DataTable';
 import { writeAdmin } from '../../shared/api/api';
 import { date } from '../../shared/stations/TelemetryUi';
@@ -36,7 +45,7 @@ import { FeatureSwitch } from '../../shared/ui/WorkspaceUi';
 import { linuxMode } from '../../shared/stations/LinuxStation';
 import './Desktop.css';
 
-type Profile = {
+type Profile = SlideCounts & {
   sourceId: string;
   sourceName: string;
   capturedAt: string;
@@ -66,35 +75,12 @@ const modes = [
   ['picture', 'Обои', ImageIcon],
   ['both', 'Вместе', Layers],
 ] as const;
-const kinds: Record<string, string> = {
-  'apply-content-exact': transferTitle.exact,
-  'apply-content-exact-edited': transferTitle.exact + ' и имена',
-  'apply-edited': 'Расстановка и имена',
-  'apply-content-edited': 'Ярлыки и имена',
-  capture: 'Снять сетку',
-  'capture-content': 'Снять эталон',
-  apply: 'Расстановка',
-  'apply-content': 'Ярлыки и сетка',
-  repair: 'Ремонт с карантином',
-  'repair-only': 'Ремонт',
-  'wallpaper-desktop': 'Обои',
-  'wallpaper-lock': 'Экран блокировки',
-  'wallpaper-both': 'Оба экрана',
-};
-const states: Record<string, string> = {
-  queued: 'Отправляем',
-  delivered: 'Выполняется',
-  completed: 'Завершено',
-  failed: 'Ошибка',
-  expired: 'Нет ответа',
-  cancelled: 'Отменено',
-};
-const screenNames = { desktop: 'Рабочий стол', lock: 'Экран блокировки', both: 'Оба экрана' };
-
 function screens(desktop: boolean, lock: boolean) {
   return desktop ? (lock ? 'both' : 'desktop') : lock ? 'lock' : null;
 }
 
+const slideshowWarning =
+  'Если включено слайд-шоу, на сервер отправятся все изображения из выбранных для него папок. Лимит на каждый набор — 1 000 изображений и 512 МиБ.';
 const folderWarning =
   'Содержимое папок, включая вложенные файлы, будет отправлено на сервер. Агент пропустит точки повторного анализа и файлы регистрации F5. Файлы не запустятся. Архив до 1 ГиБ.';
 function Preview({ grid, excluded }: { grid: Grid; excluded: string[] }) {
@@ -115,15 +101,10 @@ function Preview({ grid, excluded }: { grid: Grid; excluded: string[] }) {
           title={icon.key}
           style={positionStyle(grid, icon)}
         >
-          {icon.folder ? (
-            <Folder />
-          ) : !icon.useTargetIcon && (icon.iconPng || icon.originalIconPng) ? (
-            <Picture data={icon.iconPng || icon.originalIconPng!} />
-          ) : (
-            <AppWindow />
-          )}
+          <ShortcutImage icon={icon} />
         </span>
       ))}
+      <SystemLayer grid={grid} />
     </div>
   );
 }
@@ -173,7 +154,9 @@ export function DesktopPanel({
     if (
       job.state !== 'queued' ||
       busy ||
-      !(await askConfirm('Отменить задание «' + (kinds[job.kind] || job.kind) + '» на ' + name + '?'))
+      !(await askConfirm(
+        'Отменить задание «' + (desktopJobNames[job.kind] || job.kind) + '» на ' + name + '?',
+      ))
     )
       return;
     await m.run(async () => {
@@ -222,6 +205,8 @@ export function DesktopPanel({
     (p) => p.sourceId === source && p.capturedAt === brief?.capturedAt,
   );
   const transferMode = transfer === 'copy' && !profile?.canCopy ? 'positions' : transfer;
+  const missingImages =
+    profile?.grid.icons.filter((icon) => !icon.useTargetIcon && !icon.iconPng && !icon.originalIconPng) ?? [];
   const exactReason =
     exact &&
     profile &&
@@ -285,7 +270,7 @@ export function DesktopPanel({
     layout && transferTitle[transferMode] + ' · ' + pc?.name,
     picture &&
       'Обои · ' +
-        screenNames[(fromProfile && profileBackgrounds) || screen] +
+        backgroundTitle((fromProfile && profileBackgrounds) || screen, fromProfile ? profile : undefined) +
         (fromProfile ? ' с ' + pc?.name : ''),
   ]
     .filter(Boolean)
@@ -310,6 +295,7 @@ export function DesktopPanel({
         ' сетку и ярлыки' +
         (captureBackgrounds ? ' и фоны (' + screenNames[captureBackgrounds] + ')' : '') +
         '?' +
+        (captureBackgrounds ? '\n' + slideshowWarning : '') +
         (takeFolders ? '\n' + folderWarning : '') +
         (brief ? '\nПредыдущий эталон с его папками, фонами и правками будет заменён.' : '');
     if (!(await askConfirm(question))) return;
@@ -389,14 +375,15 @@ export function DesktopPanel({
           agentIds: rows.slice(i, i + 100).map((s) => s.id),
           confirm: true,
           ...(needsProfile ? { sourceId: source, capturedAt: profile!.capturedAt } : {}),
-          ...(exact
-            ? { includeContent: true, exact: true }
-            : {
+          ...(layout ? shortcutOptions(transferMode) : {}),
+          ...(!exact
+            ? {
                 repair,
                 quarantineMissing: repair && quarantine,
                 ...(needsProfile ? { applySource } : {}),
-                ...(layout ? { includeContent: transferMode === 'copy', excludeIcons: excluded } : {}),
-              }),
+                ...(layout ? { excludeIcons: excluded } : {}),
+              }
+            : {}),
           ...(fromProfile
             ? { profileBackgrounds, ...(!layout ? { skipGrid: true } : {}) }
             : picture
@@ -406,7 +393,6 @@ export function DesktopPanel({
         m.setNotice('Назначено на ' + Math.min(rows.length, i + 100) + ' из ' + rows.length + ' ПК.');
         data.refresh();
       }
-      if (exact) setTransfer('copy');
       setStep(2);
     });
   }
@@ -491,14 +477,7 @@ export function DesktopPanel({
                     {exact ? 'Пути проверит синхронизация' : 'Исправить пути'}
                   </div>
                   <div className="desk-switch">
-                    <FeatureSwitch
-                      label="Сетка"
-                      checked={gridOn}
-                      onChange={(enabled) => {
-                        setGrid(enabled);
-                        if (!enabled && exact) setTransfer('copy');
-                      }}
-                    />
+                    <FeatureSwitch label="Сетка" checked={gridOn} onChange={setGrid} />
                     Перенести сетку
                   </div>
                   {repair && (
@@ -621,8 +600,8 @@ export function DesktopPanel({
                     Сохранить эталон
                   </button>
                   <small>
-                    При снятии эталона F5 подровняет близкие ряды и столбцы в пределах 8 пикселей. Ручные
-                    правки сохранятся точно.
+                    Координаты значков сохранятся без выравнивания.
+                    {(takeDesktop || takeLock) && ' ' + slideshowWarning}
                   </small>
                   {takeFolders && (
                     <small className="desk-folder-warning" role="status">
@@ -662,6 +641,10 @@ export function DesktopPanel({
                       </h3>
                       <small>
                         {profile.grid.width} × {profile.grid.height} · {date(profile.capturedAt)}
+                        {!!profile.grid.systemIcons?.length &&
+                          ' · Системных значков Windows — ' +
+                            profile.grid.systemIcons.length +
+                            '. Видимость на ПК сохранится.'}
                       </small>
                       {!picture && (profile.hasDesktop || profile.hasLock) && (
                         <button
@@ -683,6 +666,7 @@ export function DesktopPanel({
                         change={(value) => {
                           setTransfer(value);
                           if (value === 'exact') {
+                            setSource(source);
                             setExactRevision({ source, capturedAt: profile.capturedAt });
                             setFix(false);
                             setQuarantine(false);
@@ -698,11 +682,15 @@ export function DesktopPanel({
                         >
                           Обновить значки и пути
                         </button>
-                        <small>
+                        <small title={missingImages.map((icon) => icon.key).join(', ')}>
                           {captureReason ||
                             (!profile.canCopy
                               ? 'Для этого эталона нужны данные с ПК.'
-                              : 'Расстановка сохранится')}
+                              : missingImages.length
+                                ? 'Без значка в эталоне · ' +
+                                  missingImages.length +
+                                  '. Расстановка сохранится'
+                                : 'Расстановка сохранится')}
                         </small>
                       </div>
                     </div>
@@ -728,7 +716,7 @@ export function DesktopPanel({
                     <Picture data={src} wallpaper />
                     <span>
                       <i>{active && <Check size={14} />}</i>
-                      {screenNames[key]}
+                      {backgroundTitle(key, profile)}
                     </span>
                   </button>
                 ) : (
@@ -876,6 +864,11 @@ export function DesktopPanel({
           <strong>Задания</strong>
           <span>В работе · {jobs.filter((j) => ['queued', 'delivered'].includes(j.state)).length}</span>
           <span>Готово · {jobs.filter((j) => j.state === 'completed').length}</span>
+          {jobs.some((j) => j.state === 'partial') && (
+            <span className="desk-warning">
+              Частично · {jobs.filter((j) => j.state === 'partial').length}
+            </span>
+          )}
           {jobs.some((j) => ['expired', 'failed'].includes(j.state)) && (
             <span className="desk-warning">
               Ошибки · {jobs.filter((j) => ['expired', 'failed'].includes(j.state)).length}
@@ -889,10 +882,10 @@ export function DesktopPanel({
             {[...jobs].reverse().map((j) => (
               <tr key={j.id}>
                 <td>{stations.find((s) => s.id === j.agentId)?.name || '—'}</td>
-                <td>{kinds[j.kind] || j.kind}</td>
+                <td>{desktopJobNames[j.kind] || j.kind}</td>
                 <td>
                   <span className="desk-status" data-state={j.state}>
-                    {states[j.state] || j.state}
+                    {desktopStates[j.state] || j.state}
                   </span>{' '}
                   {j.state === 'queued' && (
                     <button

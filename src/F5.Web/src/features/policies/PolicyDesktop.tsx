@@ -1,7 +1,14 @@
 import { useEffect, useEffectEvent, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ImagePlus, Monitor, X } from 'lucide-react';
-import { Picture, raster, type Grid } from '../desktop/DesktopEditor';
-import { DesktopTransfer, layoutGrid, type Archive, type TransferMode } from '../desktop/DesktopTransfer';
+import { Picture, raster, shellIconName, type Grid } from '../desktop/DesktopEditor';
+import { DesktopTransfer, layoutGrid, type Archive } from '../desktop/DesktopTransfer';
+import {
+  backgroundTitle,
+  screenNames,
+  type Screen,
+  type SlideCounts,
+  type TransferMode,
+} from '../desktop/desktopTasks';
 import { date } from '../../shared/stations/TelemetryUi';
 import { FeatureSwitch, SelectField } from '../../shared/ui/WorkspaceUi';
 import './PolicyDesktop.css';
@@ -12,9 +19,9 @@ export type DesktopDraft = {
   transfer: TransferMode;
   image: string;
   file: string;
-  screen: 'desktop' | 'lock' | 'both';
+  screen: Screen;
   uploading: boolean;
-  profileBackgrounds: '' | 'desktop' | 'lock' | 'both';
+  profileBackgrounds: '' | Screen;
   skipGrid: boolean;
 };
 export const emptyDesktop: DesktopDraft = {
@@ -28,7 +35,7 @@ export const emptyDesktop: DesktopDraft = {
   profileBackgrounds: '',
   skipGrid: false,
 };
-export type DesktopProfile = {
+export type DesktopProfile = SlideCounts & {
   sourceId: string;
   sourceName: string;
   capturedAt: string;
@@ -50,11 +57,7 @@ export type DesktopTask = {
 };
 export type DesktopData = { profiles: DesktopProfile[]; tasks: DesktopTask[] };
 
-const screens = [
-  { value: 'desktop', label: 'Рабочий стол' },
-  { value: 'lock', label: 'Экран блокировки' },
-  { value: 'both', label: 'Оба экрана' },
-];
+const screens = (Object.keys(screenNames) as Screen[]).map((value) => ({ value, label: screenNames[value] }));
 
 // The list endpoint includes cell positions, without the icon images from the full editor.
 function ShortcutMap({ grid }: { grid: Grid }) {
@@ -77,6 +80,17 @@ function ShortcutMap({ grid }: { grid: Grid }) {
         >
           <title>{icon.key}</title>
         </rect>
+      ))}
+      {grid.systemIcons?.map((icon) => (
+        <circle
+          key={icon.key}
+          cx={icon.x + grid.stepX / 2}
+          cy={icon.y + grid.stepY / 2}
+          r={Math.min(grid.stepX, grid.stepY) / 3}
+          fill="#8fcee8"
+        >
+          <title>{shellIconName(icon.key)}</title>
+        </circle>
       ))}
     </svg>
   );
@@ -236,7 +250,6 @@ export function PolicyDesktop({
                         onChange((prev) => ({
                           ...prev,
                           skipGrid: !enabled,
-                          transfer: !enabled && prev.transfer === 'exact' ? 'copy' : prev.transfer,
                         }))
                       }
                     />
@@ -264,7 +277,7 @@ export function PolicyDesktop({
               disabled={disabled || value.uploading}
               options={[
                 { value: '', label: 'Не переносить', disabled: !profile.grid.icons.length },
-                ...savedScreens,
+                ...savedScreens.map(({ value }) => ({ value, label: backgroundTitle(value, profile) })),
               ]}
               onChange={(choice) =>
                 onChange((prev) => ({

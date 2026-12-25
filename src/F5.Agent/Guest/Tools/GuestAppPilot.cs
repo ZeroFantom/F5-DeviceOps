@@ -230,6 +230,7 @@ internal static partial class GuestAppPilot
                 "msi"=>["MICRO-STAR INTERNATIONAL CO., LTD.","MICRO-STAR INTERNATIONAL CO., LTD"],
                 "steam" or "epic" or "gog" or "riot"=>LauncherWorkflow.Find(kind)!.Publishers,
                 "nvidia-app"=>["NVIDIA Corporation"],
+                DesktopShortcutRecipe.Discord=>DiscordInstallation.Publishers,
                 _=>[]};
             return known.Contains(name,StringComparer.OrdinalIgnoreCase);
         }finally{

@@ -2,14 +2,17 @@ using F5.Shared;
 using System.Security.Cryptography;
 
 sealed partial class DesktopLayouts {
-    string ArchivePath(string id){
-        if(!Guid.TryParseExact(id,"N",out _))throw new InvalidDataException();
-        return Path.Combine(database.ArchiveDirectory,id+".bin");
+    /// <summary>Разделяет архив папок и наборы кадров одного задания по фиксированным именам.</summary>
+    string ArchivePath(string id,string? screen=null){
+        if(!Guid.TryParseExact(id,"N",out _)||screen is not (null or "desktop" or "lock"))throw new InvalidDataException();
+        return Path.Combine(database.ArchiveDirectory,screen==null?id+".bin":id+"."+screen+".bin");
     }
-    bool ArchivePresent(DesktopFolderArchive archive){
+    bool ArchivePresent(DesktopFolderArchive archive)=>ArchivePresent(archive.Id,null,archive.Bytes);
+    bool ArchivePresent(string id,string? screen,long bytes){
         try{
-            var file=new FileInfo(ArchivePath(archive.Id));
-            return file.Exists&&file.Length==archive.Bytes&&!file.Attributes.HasFlag(FileAttributes.ReparsePoint);
+            var file=new FileInfo(ArchivePath(id,screen));
+            return file.Exists&&file.Length==bytes&&!file.Attributes.HasFlag(FileAttributes.ReparsePoint)&&
+                !File.GetAttributes(database.ArchiveDirectory).HasFlag(FileAttributes.ReparsePoint);
         }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
     }
     bool SealArchive(DesktopFolderArchive archive){
@@ -19,18 +22,40 @@ sealed partial class DesktopLayouts {
             return Convert.ToHexString(SHA256.HashData(file)).Equals(archive.Sha256,StringComparison.OrdinalIgnoreCase);
         }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
     }
+    /// <summary>Допускает к записи профиля только полностью загруженные в текущем задании слайдшоу.</summary>
+    bool SealSlides(string jobId,string screen,DesktopSlideshow? slides,byte[]? preview){
+        if(slides==null)return true;
+        if(slides.Id!=jobId||preview==null||!slides.Valid(screen)||!ArchivePresent(jobId,screen,slides.Bytes))return false;
+        try{
+            using var input=File.OpenRead(ArchivePath(jobId,screen));
+            return slides.Verify(input,screen,preview,CancellationToken.None);
+        }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+    }
+
+    /// <summary>Сохраняет файлы действующих профилей и всех ещё не завершённых заданий, включая старые версии.</summary>
     void PruneArchives(){
         try{
             if(!Directory.Exists(database.ArchiveDirectory)||File.GetAttributes(database.ArchiveDirectory).HasFlag(FileAttributes.ReparsePoint))return;
-            var keep=profiles.Values.Select(p=>p.Archive?.Id).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var keep=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var p in profiles.Values){
+                if(p.Archive!=null)keep.Add(ArchivePath(p.Archive.Id));
+                if(p.SlideshowId is not {} id)continue;
+                if(p.DesktopSlideCount>0)keep.Add(ArchivePath(id,"desktop"));
+                if(p.LockSlideCount>0)keep.Add(ArchivePath(id,"lock"));
+            }
             foreach(var job in jobs.Values.Where(e=>e.State is "queued" or "delivered")){
-                if(job.Task.IncludeFolders)keep.Add(job.Task.Id);
-                if(job.Task.Archive!=null)keep.Add(job.Task.Archive.Id);
+                var task=job.Task;
+                if(task.IncludeFolders)keep.Add(ArchivePath(task.Id));
+                if(task.Archive!=null)keep.Add(ArchivePath(task.Archive.Id));
+                if(task.CaptureBackgrounds is "desktop" or "both")keep.Add(ArchivePath(task.Id,"desktop"));
+                if(task.CaptureBackgrounds is "lock" or "both")keep.Add(ArchivePath(task.Id,"lock"));
+                if(task.Background is {Slideshow:{} slides} bg)keep.Add(ArchivePath(slides.Id,bg.Target));
             }
             foreach(var path in Directory.EnumerateFiles(database.ArchiveDirectory,"*.bin")){
-                var key=Path.GetFileNameWithoutExtension(path);
-                if(Guid.TryParseExact(key,"N",out _)&&!keep.Contains(key)&&!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                    File.Delete(path);
+                var parts=Path.GetFileNameWithoutExtension(path).Split('.');
+                if((parts.Length==1||parts.Length==2&&parts[1] is "desktop" or "lock")&&
+                   Guid.TryParseExact(parts[0],"N",out _)&&!keep.Contains(path)&&
+                   !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))File.Delete(path);
             }
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
@@ -40,8 +65,10 @@ sealed partial class DesktopLayouts {
         return ArchiveChunk(id,request,upload);
     }
     IResult ArchiveChunk(string id,DesktopArchiveChunk? request,bool upload){
-        if(request==null||!Guid.TryParseExact(request.JobId,"N",out _)||request.Offset<0||
-            request.Offset>=DesktopFolderArchive.MaxBytes||request.Offset%DesktopFolderArchive.ChunkBytes!=0||
+        long maxBytes=request?.Screen==null?DesktopFolderArchive.MaxBytes:DesktopSlideshow.MaxBytes;
+        if(request==null||request.Screen is not (null or "desktop" or "lock")||
+            !Guid.TryParseExact(request.JobId,"N",out _)||request.Offset<0||
+            request.Offset>=maxBytes||request.Offset%DesktopFolderArchive.ChunkBytes!=0||
             (upload?request.Data is not {Length:>0 and <=DesktopFolderArchive.ChunkBytes}:request.Data!=null))
             return Results.BadRequest();
         lock(gate){
@@ -49,25 +76,41 @@ sealed partial class DesktopLayouts {
                 e.Task.ExpiresAt<=DateTimeOffset.UtcNow||store.ClubOf(id)!=e.Club)return Results.NotFound();
             try{
                 if(upload){
-                    if(!e.Task.IncludeFolders||e.Task.Kind!="capture-content")return Results.Conflict();
+                    if(request.Screen==null){
+                        if(!e.Task.IncludeFolders||e.Task.Kind!="capture-content")return Results.Conflict();
+                    }else if(e.Task.Kind is not ("capture" or "capture-content")||
+                        e.Task.CaptureBackgrounds!="both"&&e.Task.CaptureBackgrounds!=request.Screen)return Results.Conflict();
                     var bytes=request.Data!;
-                    var path=ArchivePath(e.Task.Id);
+                    var path=ArchivePath(e.Task.Id,request.Screen);
                     if(request.Offset==0){
                         if(Directory.CreateDirectory(database.ArchiveDirectory).Attributes.HasFlag(FileAttributes.ReparsePoint))return Results.Conflict();
                         PruneArchives();
                     }
-                    if(File.Exists(path)&&File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))return Results.Conflict();
+                    if(File.GetAttributes(database.ArchiveDirectory).HasFlag(FileAttributes.ReparsePoint)||
+                        File.Exists(path)&&File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))return Results.Conflict();
                     using var file=new FileStream(path,request.Offset==0?FileMode.CreateNew:FileMode.Open,FileAccess.Write,FileShare.None);
-                    if(file.Length!=request.Offset||file.Length+bytes.Length>DesktopFolderArchive.MaxBytes)return Results.Conflict();
+                    if(file.Length!=request.Offset||file.Length+bytes.Length>maxBytes)return Results.Conflict();
                     file.Position=request.Offset;
                     file.Write(bytes);
                     return Results.NoContent();
                 }
-                if(e.Task.Kind is not ("apply-content-exact" or "apply-content-exact-edited")||e.Task.Archive is not {} archive||
-                   request.Offset>=archive.Bytes||!ArchivePresent(archive))return Results.Conflict();
-                using var input=File.OpenRead(ArchivePath(archive.Id));
+                string archiveId;
+                long length;
+                if(request.Screen==null){
+                    if(e.Task.Kind is not ("apply-content-exact" or "apply-content-exact-edited")||
+                        e.Task.Archive is not {} archive)return Results.Conflict();
+                    archiveId=archive.Id;
+                    length=archive.Bytes;
+                }else{
+                    if(e.Task.Background is not {Slideshow:{} slides} bg||bg.Target!=request.Screen||
+                       e.Task.Kind!="wallpaper-"+request.Screen)return Results.Conflict();
+                    archiveId=slides.Id;
+                    length=slides.Bytes;
+                }
+                if(request.Offset>=length||!ArchivePresent(archiveId,request.Screen,length))return Results.Conflict();
+                using var input=File.OpenRead(ArchivePath(archiveId,request.Screen));
                 input.Position=request.Offset;
-                var data=new byte[(int)Math.Min(DesktopFolderArchive.ChunkBytes,archive.Bytes-request.Offset)];
+                var data=new byte[(int)Math.Min(DesktopFolderArchive.ChunkBytes,length-request.Offset)];
                 input.ReadExactly(data);
                 return Results.Ok(request with{Data=data});
             }catch(IOException){return Results.Conflict();}catch(UnauthorizedAccessException){return Results.Conflict();}

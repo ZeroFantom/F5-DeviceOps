@@ -1,24 +1,30 @@
 using System.Buffers.Binary;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace F5.Shared;
 /// <summary>Изображение JPEG и место его применения в настройках персонализации Windows.</summary>
-public sealed record DesktopBackground(string Target,byte[] Jpeg);
+public sealed record DesktopBackground(string Target,byte[] Jpeg,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] DesktopSlideshow? Slideshow=null);
 // Only explicitly requested Windows personalization images, never a screen capture.
 /// <summary>Фон рабочего стола и экрана блокировки, запрошенный при сохранении эталона.</summary>
-public sealed record DesktopBackdrops(byte[]? Desktop,byte[]? Lock){
+public sealed record DesktopBackdrops(byte[]? Desktop,byte[]? Lock,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] DesktopSlideshow? DesktopSlides=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] DesktopSlideshow? LockSlides=null){
     /// <summary>Предельный размер одного изображения при получении фона со станции, в байтах.</summary>
     public const int MaxBytes=1280*1024;
     /// <summary>Проверяет, что получен хотя бы один допустимый JPEG и все переданные изображения были запрошены.</summary>
     public bool ValidFor(string? selection)=>selection is "desktop" or "lock" or "both" &&
         (Desktop!=null||Lock!=null)&&
-        (Desktop==null||selection!="lock"&&Desktop.Length<=MaxBytes&&DesktopAppearance.ValidBackground(new("desktop",Desktop)))&&
-        (Lock==null||selection!="desktop"&&Lock.Length<=MaxBytes&&DesktopAppearance.ValidBackground(new("lock",Lock)));
+        (DesktopSlides==null||Desktop!=null&&DesktopSlides.Valid("desktop")&&DesktopSlides.Lengths[0]==Desktop.Length)&&
+        (LockSlides==null||Lock!=null&&LockSlides.Valid("lock")&&LockSlides.Lengths[0]==Lock.Length)&&
+        (Desktop==null||selection!="lock"&&Desktop.Length<=MaxBytes&&DesktopAppearance.ValidBackground(new("desktop",Desktop,DesktopSlides)))&&
+        (Lock==null||selection!="desktop"&&Lock.Length<=MaxBytes&&DesktopAppearance.ValidBackground(new("lock",Lock,LockSlides)));
     /// <summary>Возвращает полный набор выбранных изображений либо null, если хотя бы одного из них нет.</summary>
     public DesktopBackground[]? Select(string selection)=>selection switch{
-        "desktop" when Desktop!=null=>[new("desktop",Desktop)],
-        "lock" when Lock!=null=>[new("lock",Lock)],
-        "both" when Desktop!=null&&Lock!=null=>[new("desktop",Desktop),new("lock",Lock)],
+        "desktop" when Desktop!=null=>[new("desktop",Desktop,DesktopSlides)],
+        "lock" when Lock!=null=>[new("lock",Lock,LockSlides)],
+        "both" when Desktop!=null&&Lock!=null=>[new("desktop",Desktop,DesktopSlides),new("lock",Lock,LockSlides)],
         _=>null
     };
 }
@@ -85,6 +91,7 @@ public static class DesktopAppearance {
     /// <summary>Проверяет назначение, объём и заголовки кадра JPEG до декодирования на целевой станции.</summary>
     public static bool ValidBackground(DesktopBackground? bg){
         if(bg is not {Target:"desktop" or "lock" or "both",Jpeg:{Length:>=32 and <=3145728}})return false;
+        if(bg.Slideshow!=null&&!bg.Slideshow.Valid(bg.Target))return false;
         var p=bg.Jpeg.AsSpan();
         if(p[0]!=255||p[1]!=216||p[^2]!=255||p[^1]!=217)return false;
         bool frame=false;

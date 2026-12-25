@@ -31,7 +31,8 @@ import type { Group } from '../../shared/stations/types';
 import { policyTargets, toggleTargets, type PolicyLayout } from './PolicyTargets';
 import { PolicyColors, controllerNotice, initialLights, validColor, zones } from './PolicyColors';
 import { PolicyDesktop, emptyDesktop } from './PolicyDesktop';
-import { exactBlock, exactNotice, transferTitle } from '../desktop/DesktopTransfer';
+import { exactBlock, exactNotice } from '../desktop/DesktopTransfer';
+import { desktopJobNames, desktopStates } from '../desktop/desktopTasks';
 import {
   buildReview,
   submitReview,
@@ -412,7 +413,7 @@ export function PolicyPanel(props: Props) {
                         saved.capturedAt !== desk.capturedAt ||
                         (desk.transfer !== 'positions' && !saved.canCopy))
                     ? 'Обновите выбор эталона'
-                    : desk.transfer === 'exact' && (!saved || desk.skipGrid || exactBlock(saved))
+                    : !desk.skipGrid && desk.transfer === 'exact' && (!saved || exactBlock(saved))
                       ? 'Для точной синхронизации нужен полный эталон'
                       : zones.some(({ unit }) => lights[unit].enabled && !validColor(lights[unit].value))
                         ? 'Проверьте значения цветов'
@@ -727,26 +728,9 @@ export function PolicyPanel(props: Props) {
             {tasks.map((t) => (
               <article className="policy-step" key={t.id}>
                 <b>
-                  {name(t.agentId)} ·{' '}
-                  {t.kind === 'wallpaper-lock'
-                    ? 'Фон блокировки'
-                    : t.kind.startsWith('wallpaper')
-                      ? 'Обои'
-                      : t.kind.startsWith('capture')
-                        ? 'Снятие эталона'
-                        : t.kind.startsWith('repair')
-                          ? 'Ремонт ярлыков'
-                          : t.kind.startsWith('apply-content-exact')
-                            ? transferTitle.exact
-                            : 'Раскладка'}
+                  {name(t.agentId)} · {desktopJobNames[t.kind] || t.kind}
                 </b>
-                <small data-state={t.state}>
-                  {t.state === 'queued'
-                    ? 'Отправляем'
-                    : t.state === 'delivered'
-                      ? 'Выполняется'
-                      : stateLabel[t.state] || t.state}
-                </small>
+                <small data-state={t.state}>{desktopStates[t.state] || t.state}</small>
                 {t.state === 'queued' && (
                   <button
                     className="secondary"

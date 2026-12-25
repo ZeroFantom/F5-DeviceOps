@@ -4,12 +4,50 @@ using System.Text.Json;
 namespace F5.AgentInternal;
 
 internal static partial class DesktopContentTransfer {
+    /// <summary>Проверяет узкие варианты запуска без доступа к приложению или папкам реального пользователя.</summary>
+    static void LaunchSelfTest(DesktopTask example){
+        var system=Path.Combine("test","system");
+        var discord=Path.Combine("test","Discord");
+        var updater=Path.Combine(discord,"Update.exe");
+        var client=Path.Combine(discord,"app-1.0.9009","Discord.exe");
+        var control=Path.Combine(system,"control.exe");
+        string? Detect(string file,string args)=>DesktopLocalLaunch.Recognize(file,args,system,discord);
+        if(Detect(updater,"--processStart Discord.exe")!=DesktopShortcutRecipe.Discord||
+           Detect(updater,"--processStart \"Discord.exe\"")!=DesktopShortcutRecipe.Discord||
+           Detect(client,"")!=DesktopShortcutRecipe.Discord||
+           Detect(updater,"--processStart Discord.exe --other")!=null||
+           Detect(client,"--other")!=null||Detect(Path.Combine(discord,"app-old","Discord.exe"),"")!=null||
+           Detect(Path.Combine("elsewhere","Update.exe"),"--processStart Discord.exe")!=null||
+           Detect(control,"mmsys.cpl")!=DesktopShortcutRecipe.Sound||
+           Detect(control,"/name Microsoft.Mouse")!=DesktopShortcutRecipe.Mouse||
+           Detect(Path.Combine(system,"main.cpl"),"")!=DesktopShortcutRecipe.Mouse||
+           Detect(Path.Combine("elsewhere","control.exe"),"mmsys.cpl")!=null||
+           Detect(control,"mmsys.cpl /other")!=null||Detect(control,"unknown.cpl")!=null)
+            throw new Exception("Desktop local recipe scope");
+        var icon=new DesktopIcon("Discord.lnk",10,10);
+        var grid=example.Grid! with{Icons=[icon]};
+        var content=new DesktopContent([new(icon.Key,"shortcut",Recipe:DesktopShortcutRecipe.Discord)]);
+        var transfer=example with{Grid=grid,Content=content};
+        var profile=new DesktopLayoutProfile("pc","PC",DateTimeOffset.UtcNow,grid,content);
+        var renamed=DesktopLayout.Edit(profile,[new(icon.Key,15,20,"Связь.lnk")]);
+        var migrated=DesktopLayout.Migrate(renamed)!;
+        var refreshed=DesktopLayout.Refresh(migrated,grid,content);
+        if(!ExactRequest(transfer)||ExactRequest(transfer with{Grid=grid with{Icons=[icon with{OriginalTarget=@"D:\Games\Demo\app.exe"}]}})||
+           !ExactRequest(transfer with{Grid=refreshed.Grid,Content=refreshed.Content,Renames=refreshed.Renames})||
+           refreshed.Content!.Entries.Single().Recipe!=DesktopShortcutRecipe.Discord||
+           refreshed.Content.Entries.Single().Path!="Связь.lnk"||
+           !ReferenceNames([icon.Key]).Contains(icon.Key)||
+           ReferenceNames(Enumerable.Repeat(new string('x',180),500)).Length>550)
+            throw new Exception("Local shortcut metadata lost after editing or migration");
+    }
+
     internal static void ExactSelfTest(){
         string Id()=>Guid.NewGuid().ToString("N");
         const string reference=@"D:\Games\Game\play.exe",local=@"E:\Games\Game\play.exe";
         var grid=new DesktopGrid(1920,1032,75,75,[new("Game.lnk",10,10,reference)]);
         var job=new DesktopTask(Id(),"apply-content-exact",grid,DateTimeOffset.UtcNow.AddMinutes(1),
             new([new("Game.lnk","shortcut",Exe:"play.exe",Parent:"Game")]));
+        LaunchSelfTest(job);
         if(!ExactRequest(job)||ExactRequest(job with{Content=null})||
            ExactRequest(job with{Grid=grid with{Icons=[]},Content=new([])})||
            ExactRequest(job with{Grid=grid with{Icons=[new("notes.txt",10,10)]},Content=new([])})||
@@ -109,6 +147,12 @@ internal static partial class DesktopContentTransfer {
                 var drive=Path.GetPathRoot(root)!;
                 var oldPath=Path.Combine(drive,"Games","F5-test-old","play.exe");
                 var repairedPath=Path.Combine(drive,"Games","F5-test-new","play.exe");
+                var localShortcut=Path.Combine(root,"Sound.lnk");
+                var sound=new DesktopLocalLaunch(Path.Combine(Environment.SystemDirectory,"control.exe"),
+                    "/name Microsoft.Sound",Environment.ProcessPath!);
+                WriteLaunch(shell,root,icon with{UseTargetIcon=true},sound,localShortcut);
+                if(!MatchesLaunch(shell,localShortcut,sound,true)||MatchesLaunch(shell,localShortcut,sound with{Arguments="wrong"},false))
+                    throw new Exception("Local shortcut target and arguments must survive WScript serialization");
                 PrepareFile(shell,root,icon,null,null,oldPath,test);
                 if(!LinkNames.Equals(ReadTarget(shell,test),oldPath))throw new Exception("Shortcut staging");
                 object item=((dynamic)shell).CreateShortcut(test);

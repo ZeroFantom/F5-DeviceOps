@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.2.1",
+    "version": "1.2.2",
     "description": "Контракты REST для панели администратора, агента и службы Windows. Способы авторизации приведены для каждого метода. Идентификатор непредвиденной ошибки доступен в поле errorId и заголовке X-F5-Error-Id, если ответ ещё не начат. Старые операции со статусом 410 оставлены для совместимости."
   },
   "paths": {
@@ -255,7 +255,7 @@
                 },
                 "example": {
                   "status": "ok",
-                  "version": "1.2.1"
+                  "version": "1.2.2"
                 }
               }
             }
@@ -13858,7 +13858,7 @@
     "/api/v1/admin/desktop/layouts": {
       "get": {
         "summary": "Профили рабочего стола",
-        "description": "Список эталонов и заданий. Параметр detail возвращает один эталон со значками, путями, каталогом программ и сохранёнными изображениями персонализации Windows.",
+        "description": "Профили и задания рабочего стола. При detail возвращаются значки, пути и первые кадры. desktopSlideCount и lockSlideCount показывают число кадров соответствующего слайд-шоу. Ноль означает, что слайд-шоу нет. Статус partial означает, что часть целей или позиций не подтверждена.",
         "security": [
           {
             "bearerAuth": []
@@ -14012,7 +14012,7 @@
     "/api/v1/admin/desktop/capture": {
       "post": {
         "summary": "Снять профиль рабочего стола",
-        "description": "Немедленно запросить ярлыки и выбранные изображения персонализации. Для изображений требуется confirm=true. Режим обновления метаданных сохраняет прежние изображения.",
+        "description": "Сохраняет исходные координаты Проводника. Для captureBackgrounds требуется confirm=true. При настроенном слайд-шоу передаются все изображения выбранного набора. Прерванная загрузка альбома сохраняет прежний эталон. Обновление метаданных сохраняет координаты, фоны и правки.",
         "security": [
           {
             "bearerAuth": []
@@ -14157,7 +14157,7 @@
                   "exact": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Точная синхронизация требует полного эталона, includeContent, confirm и capturedAt. Исключения и применение на источник недоступны. Папки переносятся при наличии архива. Лишние ярлыки уходят в локальный резерв."
+                    "description": "Для точной синхронизации задайте true, includeContent=true и capturedAt полного эталона. Лишние .lnk и .url перемещаются в резерв. При false лишние ярлыки остаются. Совмещать с исключениями, ремонтом или применением на источнике нельзя."
                   }
                 },
                 "required": [
@@ -14298,12 +14298,13 @@
                       "desktop",
                       "lock",
                       "both"
-                    ]
+                    ],
+                    "description": "Применяет фон выбранного экрана целиком, включая все кадры слайд-шоу при их наличии. Для отправки только фонов укажите skipGrid=true."
                   },
                   "exact": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Точная синхронизация требует полного эталона, includeContent, confirm и capturedAt. Исключения и применение на источник недоступны. Папки переносятся при наличии архива. Лишние ярлыки уходят в локальный резерв."
+                    "description": "Для точной синхронизации задайте true, includeContent=true и capturedAt полного эталона. Лишние .lnk и .url перемещаются в резерв. При false лишние ярлыки остаются. Совмещать с исключениями, ремонтом или применением на источнике нельзя."
                   }
                 },
                 "required": [
@@ -14619,11 +14620,23 @@
               ]
             },
             "description": "Признак обработки папок."
+          },
+          {
+            "name": "slides",
+            "in": "query",
+            "required": false,
+            "description": "Обязательно для снятия фонов и получения слайд-шоу. Агент поддерживает передачу полного набора блоками.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Успешный ответ; структура зависит от указанного контракта."
+            "description": "Задание агента. Для слайд-шоу background.jpeg содержит первый кадр, background.slideshow описывает полный поток для загрузки через desktop/archive/read."
           },
           "204": {
             "description": "Операция принята или завершена без тела ответа согласно описанию."
@@ -14644,8 +14657,8 @@
     },
     "/api/v1/agent/{id}/desktop/archive/upload": {
       "post": {
-        "summary": "Загрузить часть архива папок эталона",
-        "description": "Только для станции с уже выданным заданием. До 256 КиБ за запрос. Имена файлов в адресе не передаются.",
+        "summary": "Загрузить блок архива папок или слайд-шоу",
+        "description": "Только для станции с выданным заданием. Смещение кратно 256 КиБ и отсчитывается отдельно для каждого потока. При передаче слайд-шоу файлы JPEG идут подряд в порядке показа.",
         "security": [
           {
             "bearerAuth": []
@@ -14688,6 +14701,18 @@
                     "type": "string",
                     "contentEncoding": "base64",
                     "maxLength": 349528
+                  },
+                  "screen": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "desktop",
+                      "lock",
+                      null
+                    ],
+                    "description": "Поток кадров выбранного экрана. Для архива папок поле опускают."
                   }
                 }
               }
@@ -14723,8 +14748,8 @@
     },
     "/api/v1/agent/{id}/desktop/archive/read": {
       "post": {
-        "summary": "Получить часть архива папок эталона",
-        "description": "Только для станции с уже выданным заданием. До 256 КиБ за запрос. Имена файлов в адресе не передаются.",
+        "summary": "Получить блок архива папок или слайд-шоу",
+        "description": "Только для станции с выданным заданием. Смещение кратно 256 КиБ и отсчитывается отдельно для каждого потока. При передаче слайд-шоу файлы JPEG идут подряд в порядке показа.",
         "security": [
           {
             "bearerAuth": []
@@ -14761,6 +14786,18 @@
                     "type": "integer",
                     "minimum": 0,
                     "multipleOf": 262144
+                  },
+                  "screen": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "desktop",
+                      "lock",
+                      null
+                    ],
+                    "description": "Поток кадров выбранного экрана. Для архива папок поле опускают."
                   }
                 }
               }
@@ -14917,6 +14954,47 @@
                             "y"
                           ]
                         }
+                      },
+                      "systemIcons": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "type": "string",
+                              "enum": [
+                                "computer",
+                                "network",
+                                "recycleBin",
+                                "userFiles",
+                                "controlPanel"
+                              ]
+                            },
+                            "x": {
+                              "type": "integer"
+                            },
+                            "y": {
+                              "type": "integer"
+                            },
+                            "originalIconPng": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "contentEncoding": "base64",
+                              "contentMediaType": "image/png",
+                              "maxLength": 87384,
+                              "description": "Значок PNG до 128 × 128 и 64 КиБ."
+                            }
+                          },
+                          "required": [
+                            "key",
+                            "x",
+                            "y"
+                          ]
+                        },
+                        "maxItems": 5,
+                        "description": "Видимые значки Windows. Назначаются координаты только тех значков, которые видны на обоих ПК."
                       }
                     }
                   },
@@ -14945,19 +15023,71 @@
                               "type": "null"
                             },
                             "exe": {
-                              "type": "string",
+                              "type": [
+                                "string",
+                                "null"
+                              ],
                               "maxLength": 180
                             },
                             "parent": {
-                              "type": "string",
+                              "type": [
+                                "string",
+                                "null"
+                              ],
                               "maxLength": 180
+                            },
+                            "recipe": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "enum": [
+                                "windows-sound",
+                                "windows-mouse",
+                                "discord",
+                                null
+                              ],
+                              "description": "Встроенная цель без путей профиля и аргументов. Заменяет пару exe и parent."
                             }
                           },
                           "required": [
-                            "path",
                             "kind",
-                            "exe",
-                            "parent"
+                            "path"
+                          ],
+                          "oneOf": [
+                            {
+                              "required": [
+                                "exe",
+                                "parent"
+                              ],
+                              "properties": {
+                                "exe": {
+                                  "type": "string"
+                                },
+                                "parent": {
+                                  "type": "string"
+                                },
+                                "recipe": {
+                                  "type": "null"
+                                }
+                              }
+                            },
+                            {
+                              "required": [
+                                "recipe"
+                              ],
+                              "properties": {
+                                "recipe": {
+                                  "type": "string"
+                                },
+                                "exe": {
+                                  "type": "null"
+                                },
+                                "parent": {
+                                  "type": "null"
+                                }
+                              }
+                            }
                           ]
                         }
                       }
@@ -14987,6 +15117,12 @@
                         ],
                         "contentEncoding": "base64",
                         "description": "JPEG до 1280 КиБ, до 3840 × 2160."
+                      },
+                      "desktopSlides": {
+                        "$ref": "#/components/schemas/DesktopSlideshow"
+                      },
+                      "lockSlides": {
+                        "$ref": "#/components/schemas/DesktopSlideshow"
                       }
                     }
                   },
@@ -15003,6 +15139,10 @@
                       "null"
                     ],
                     "description": "Только полная проверенная выборка с явным false разрешает точную синхронизацию."
+                  },
+                  "partial": {
+                    "type": "boolean",
+                    "description": "При success=true показывает статус «Частично», если часть операций не подтверждена."
                   }
                 },
                 "required": [
@@ -44073,6 +44213,55 @@
           "updated"
         ],
         "description": "Последний известный этап файловой операции. Значение percent может отсутствовать, если объём работ пока неизвестен."
+      },
+      "DesktopSlideshow": {
+        "description": "Один набор нормализованных JPEG до 512 МиБ. Границы кадров и SHA-256 сверяются с загруженными блоками до применения. Путей исходной станции нет.",
+        "type": "object",
+        "required": [
+          "id",
+          "sha256",
+          "lengths",
+          "intervalMs",
+          "shuffle",
+          "position"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$",
+            "description": "Идентификатор задания снятия эталона."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "lengths": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1000,
+            "items": {
+              "type": "integer",
+              "minimum": 32,
+              "maximum": 1310720
+            },
+            "description": "Размеры кадров в байтах."
+          },
+          "intervalMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Интервал рабочего стола в миллисекундах. Для блокировки укажите 0."
+          },
+          "shuffle": {
+            "type": "boolean",
+            "description": "Перемешивание на рабочем столе. Для блокировки укажите false."
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "description": "Значение DESKTOP_WALLPAPER_POSITION. Для блокировки укажите 0."
+          }
+        }
       }
     }
   },

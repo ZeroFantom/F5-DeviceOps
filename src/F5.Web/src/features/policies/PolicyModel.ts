@@ -3,7 +3,7 @@ import { panelVersion } from '../../config/compatibility';
 import { releaseVersion } from '../../config/release';
 import { ApiError, messageOf, writeAdmin, type Session } from '../../shared/api/api';
 import { emptyDesktop, type DesktopDraft, type DesktopData } from './PolicyDesktop';
-import { transferTitle } from '../desktop/DesktopTransfer';
+import { backgroundTitle, screenNames, shortcutOptions, transferTitle } from '../desktop/desktopTasks';
 import { initialLights, supportsBoardAndDram, zones, type Lights } from './PolicyColors';
 import { linuxLighting, linuxMode } from '../../shared/stations/LinuxStation';
 
@@ -166,19 +166,13 @@ export function buildReview(targets: PolicyStation[], plans: Plan[], layouts: La
   if (source && desk.profileBackgrounds)
     summary.push({
       title: 'Фоны из эталона',
-      detail:
-        source.sourceName +
-        ' · ' +
-        { desktop: 'Рабочий стол', lock: 'Экран блокировки', both: 'Оба экрана' }[desk.profileBackgrounds],
+      detail: source.sourceName + ' · ' + backgroundTitle(desk.profileBackgrounds, source),
       count: count('wall'),
     });
   if (desk.image)
     summary.push({
       title: 'Обои',
-      detail:
-        desk.file +
-        ' · ' +
-        { desktop: 'Рабочий стол', lock: 'Экран блокировки', both: 'Оба экрана' }[desk.screen],
+      detail: desk.file + ' · ' + screenNames[desk.screen],
       count: count('wall'),
     });
   return {
@@ -286,12 +280,7 @@ export async function submitReview(review: Review, session: Session, report: (ro
           ...(layout || desk.profileBackgrounds
             ? { sourceId: desk.sourceId, capturedAt: desk.capturedAt }
             : {}),
-          ...(layout
-            ? {
-                includeContent: desk.transfer !== 'positions',
-                ...(desk.transfer === 'exact' ? { exact: true } : {}),
-              }
-            : {}),
+          ...(layout ? shortcutOptions(desk.transfer) : {}),
           ...(desk.profileBackgrounds
             ? { profileBackgrounds: desk.profileBackgrounds, ...(!layout ? { skipGrid: true } : {}) }
             : {}),

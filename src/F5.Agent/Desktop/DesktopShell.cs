@@ -4,7 +4,7 @@ using F5.Shared;
 
 namespace F5.AgentInternal;
 // Explorer's documented COM folder-view API; no injection or remote process memory.
-internal sealed class DesktopShell:IDisposable {
+internal sealed partial class DesktopShell:IDisposable {
     [StructLayout(LayoutKind.Sequential)] struct Point {public int X,Y;public Point(int x,int y){X=x;Y=y;}}
     [StructLayout(LayoutKind.Sequential)] struct Rect {public int Left,Top,Right,Bottom;}
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out Rect r);
@@ -28,6 +28,7 @@ internal sealed class DesktopShell:IDisposable {
             const uint Folder=0x20000000,Link=0x10000,FilePath=0x80058000;
             // A link to a folder can expose SFGAO_FOLDER as well as SFGAO_LINK.
             if(item.GetAttributes(Folder|Link,out var attributes)<0)return "";
+            if((attributes&Link)==0&&SystemKey(item) is {} system)return DesktopLayout.SystemPrefix+system;
             bool directory=(attributes&(Folder|Link))==Folder;
             if(directory&&!includeFolders)return "";
             if(item.GetDisplayName(FilePath,out var name)<0)return "";
@@ -135,7 +136,8 @@ internal sealed class DesktopShell:IDisposable {
                         pidls.Add(pidl);
                         var key=ItemKey(folder,pidl,includeFolders);
                         // Keep occupied cells locally and never retain the names of non-shortcuts.
-                        if(!DesktopLayout.Shortcut(key)&&!key.StartsWith(DesktopLayout.FolderPrefix,StringComparison.Ordinal))key="#"+i;
+                        if(!DesktopLayout.Shortcut(key)&&!key.StartsWith(DesktopLayout.FolderPrefix,StringComparison.Ordinal)&&
+                           !key.StartsWith(DesktopLayout.SystemPrefix,StringComparison.Ordinal))key="#"+i;
                         if(view.GetItemPosition(pidl,out var p)!=0)continue;
                         var x=DesktopRead.Coordinate(p.X,origin.X,width,spacing.X);
                         var y=DesktopRead.Coordinate(p.Y,origin.Y,height,spacing.Y);
@@ -156,11 +158,20 @@ internal sealed class DesktopShell:IDisposable {
         using var shell=new DesktopShell(capture:true);
         skipped=shell.skipped;
         if(!CommandReady())throw new DesktopReadError("Нужен доступный рабочий стол Windows.");
-        return shell.grid with{Icons=shell.grid.Icons.Where(i=>DesktopLayout.Shortcut(i.Key)).ToArray()};
+        return shell.Reference(includeImages:true);
+    }
+
+    /// <summary>Сохраняет в эталоне и резерве координаты ярлыков и встроенных значков без имён посторонних файлов.</summary>
+    DesktopGrid Reference(bool includeImages){
+        var system=grid.Icons.Where(i=>i.Key.StartsWith(DesktopLayout.SystemPrefix,StringComparison.Ordinal))
+            .Select(i=>includeImages?SystemIcon(i):new DesktopIcon(i.Key[DesktopLayout.SystemPrefix.Length..],i.X,i.Y))
+            .ToArray();
+        return grid with{Icons=grid.Icons.Where(i=>DesktopLayout.Shortcut(i.Key)).ToArray(),
+            SystemIcons=system.Length==0?null:system};
     }
     internal static DesktopIcon[] CaptureFolders(DesktopGrid shortcuts){
         using var shell=new DesktopShell(includeFolders:true);
-        if(!CommandReady()||!DesktopLayout.Verified(shortcuts,shell.grid,true))
+        if(!CommandReady()||!DesktopLayout.Verified(shortcuts,shell.grid,true,inventoryOnly:true))
             throw new DesktopReadError("Пока снимался эталон, состав или позиции рабочего стола изменились.");
         return shell.grid.Icons.Where(i=>i.Key.StartsWith(DesktopLayout.FolderPrefix,StringComparison.Ordinal))
             .Select(i=>i with{Key=i.Key[DesktopLayout.FolderPrefix.Length..]}).ToArray();
@@ -194,11 +205,13 @@ internal sealed class DesktopShell:IDisposable {
            original.Icons.Length!=s.grid.Icons.Count(i=>DesktopLayout.Shortcut(i.Key))||original.Icons.Any(i=>!s.itemIds.ContainsKey(i.Key)))
             throw new DesktopReadError("Изменился состав или размер рабочего стола. Сохранена резервная схема.");
         if(folders!=null)original=original with{Icons=[..original.Icons,..folders.Select(i=>i with{Key=DesktopLayout.FolderPrefix+i.Key})]};
+        original=DesktopLayout.WithSystemIcons(original);
         if(original.Icons.Length==0)return;
         s.Position(original.Icons);
         CheckPlacement(original,true);
     }
-    internal static string Apply(DesktopGrid source,string folder,string jobId,bool exact=false,DesktopIcon[]? folders=null){
+    /// <summary>Отдельно считает ярлыки, папки и системные значки после повторной проверки Проводника.</summary>
+    internal static DesktopTransferResult Arrange(DesktopGrid source,string folder,string jobId,bool exact=false,DesktopIcon[]? folders=null){
         using var s=new DesktopShell(includeFolders:folders!=null);
         int auto=s.view.GetAutoArrange();Check(auto);if(auto==0)throw new InvalidOperationException("Отключите автоматическое упорядочивание значков Explorer; настройки не менялись.");
         DesktopIcon[] planned;
@@ -207,7 +220,7 @@ internal sealed class DesktopShell:IDisposable {
         if(planned.Length==0)throw new DesktopReadError("Нет совпадающих значков.");
         var backup=Path.Combine(folder,"desktop-backups");Directory.CreateDirectory(backup);var file=Path.Combine(backup,jobId+".json");
         if(File.Exists(file))throw new IOException("Обнаружена предыдущая попытка. Повторное изменение заблокировано.");
-        using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,s.grid with{Icons=s.grid.Icons.Where(i=>DesktopLayout.Shortcut(i.Key)).ToArray()});stream.Flush(true);}
+        using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,s.Reference(includeImages:false));stream.Flush(true);}
         var old=s.grid.Icons.Where(i=>planned.Any(p=>string.Equals(i.Key,p.Key,StringComparison.OrdinalIgnoreCase))).ToArray();
         try{
             if(!CommandReady())throw new DesktopReadError("Сеанс изменился.");
@@ -221,8 +234,14 @@ internal sealed class DesktopShell:IDisposable {
             }catch{throw new DesktopReadError("Не удалось подтвердить или восстановить позиции. Сохранена резервная схема.");}
             throw;
         }
-        var extras=s.grid.Icons.Count(i=>DesktopLayout.Shortcut(i.Key))-planned.Count(i=>DesktopLayout.Shortcut(i.Key));
-        return $"Позиции подтверждены · {planned.Length} из {source.Icons.Length+(folders?.Length??0)}. Лишних ярлыков · {extras}. Рабочая область {s.grid.Width}×{s.grid.Height}, шаг {s.grid.StepX}×{s.grid.StepY}.";
+        var links=planned.Count(i=>DesktopLayout.Shortcut(i.Key));
+        var extras=s.grid.Icons.Count(i=>DesktopLayout.Shortcut(i.Key))-links;
+        var native=planned.Count(i=>i.Key.StartsWith(DesktopLayout.SystemPrefix,StringComparison.Ordinal));
+        var report=$"Позиции ярлыков подтверждены · {links} из {source.Icons.Length}. ";
+        if(!exact&&extras>0)report+=$"Лишних ярлыков оставлено · {extras}. Для переноса в резерв выберите точную синхронизацию. ";
+        if(source.SystemIcons is {Length:>0} system)report+=$"Системные значки · {native} из {system.Length}. ";
+        report+=$"Рабочая область {s.grid.Width}×{s.grid.Height}, шаг {s.grid.StepX}×{s.grid.StepY}.";
+        return new(report,links!=source.Icons.Length||native!=(source.SystemIcons?.Length??0));
     }
     public void Dispose(){foreach(var p in pidls)Marshal.FreeCoTaskMem(p);pidls.Clear();for(int i=com.Count-1;i>=0;i--)try{if(Marshal.IsComObject(com[i]))Marshal.ReleaseComObject(com[i]);}catch{}com.Clear();}
 }

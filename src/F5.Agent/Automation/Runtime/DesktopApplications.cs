@@ -64,13 +64,6 @@ internal static partial class Program {
         return code;
     }
 
-    static string? DiscordPath(){
-        var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Discord");
-        if(!Directory.Exists(root))return null;
-        return Directory.EnumerateDirectories(root,"app-*").Take(100)
-            .Select(x=>(Version:Version.TryParse(Path.GetFileName(x)[4..],out var v)?v:null,File:Path.Combine(x,"Discord.exe")))
-            .Where(x=>x.Version!=null&&File.Exists(x.File)).OrderByDescending(x=>x.Version).Select(x=>x.File).FirstOrDefault();
-    }
     static string OpenClient(string path,string[] publishers,Func<bool> guard){
         LauncherWorkflow.RequireOrdinaryFile(path);
         using var pin=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
@@ -135,8 +128,8 @@ internal static partial class Program {
             return BrowseSite("https://www.youtube.com/",guard,confirmed?"youtube":"browser");
         }
         if(job.Kind==DesktopApps.Discord){
-            if(DiscordPath() is not {} discord)return BrowseSite("https://discord.com/download",guard,"manual");
-            return OpenClient(discord,["Discord Inc.","Discord Inc","Discord, Inc."],guard);
+            if(DiscordInstallation.Find() is not {} discord)return BrowseSite("https://discord.com/download",guard,"manual");
+            return OpenClient(discord,DiscordInstallation.Publishers,guard);
         }
         if(DesktopApps.Product(job.Kind) is not {} product)return "declined";
         var key=product.Key;

@@ -13,9 +13,11 @@ public record DesktopIcon(string Key,int X,int Y,
 }
 /// <summary>Размеры рабочего стола, шаг размещения, объекты сетки и доступные программы.</summary>
 public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]DesktopProgram[]? Programs=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]DesktopProgram[]? Programs=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]DesktopIcon[]? SystemIcons=null);
 /// <summary>Снимок эталонной станции с сеткой, описаниями ярлыков, фонами и ссылкой на архив папок.</summary>
-public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null,DesktopRename[]? Renames=null,bool HasDesktop=false,bool HasLock=false,bool? IncompleteGrid=null,DesktopFolderArchive? Archive=null){
+public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null,DesktopRename[]? Renames=null,bool HasDesktop=false,bool HasLock=false,bool? IncompleteGrid=null,DesktopFolderArchive? Archive=null,
+    string? SlideshowId=null,int DesktopSlideCount=0,int LockSlideCount=0){
     /// <summary>Разрешает синхронизацию при наличии подтверждённо полной непустой сетки и описаний ярлыков.</summary>
     [JsonIgnore]public bool CanSync=>IncompleteGrid==false&&Content!=null&&Grid.Icons.Length>0;
 }
@@ -28,7 +30,7 @@ public record DesktopEditIcon(string Key,int X,int Y,string? NewKey=null,string?
 /// <summary>Пакет правок для конкретной версии эталона с идентификатором исходной станции и временем снимка.</summary>
 public record DesktopEditRequest(string SourceId,DateTimeOffset CapturedAt,DesktopEditIcon[] Icons,DesktopIcon[]? Folders=null);
 /// <summary>Итог задания на станции с возможными данными снятого эталона.</summary>
-public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null,byte[]? Preview=null,DesktopBackdrops? Backdrops=null,bool? IncompleteGrid=null,DesktopFolderArchive? Archive=null);
+public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGrid? Grid=null,DesktopContent? Content=null,byte[]? Preview=null,DesktopBackdrops? Backdrops=null,bool? IncompleteGrid=null,DesktopFolderArchive? Archive=null,bool Partial=false);
 /// <summary>Параметры снятия эталона или обновления его метаданных на исходной станции.</summary>
 public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false,bool RefreshMetadata=false,DateTimeOffset? CapturedAt=null,string? CaptureBackgrounds=null,bool IncludeFolders=false);
 /// <summary>Выбранные станции и режим применения эталона с возможностью исключить отдельные значки.</summary>
@@ -47,8 +49,27 @@ public static class DesktopLayout {
     /// <summary>Проверяет длину ключа объекта и отсутствие управляющих символов.</summary>
     public static bool ValidKey(string? k)=>k is {Length:>0 and <=240}&&!k.Any(char.IsControl);
     /// <summary>Проверяет размеры и шаг сетки, границы координат и уникальность имён без учёта регистра.</summary>
-    public static bool Valid(DesktopGrid? g)=>g!=null&&g.Width is >=100 and <=32768&&g.Height is >=100 and <=32768&&g.StepX is >=16 and <=1024&&g.StepY is >=16 and <=1024&&g.Icons is {Length:<=500}&&g.Icons.All(i=>i!=null&&ValidKey(i.Key)&&i.X>=0&&i.Y>=0&&i.X<g.Width&&i.Y<g.Height)&&g.Icons.Select(i=>i.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count()==g.Icons.Length;
+    public static bool Valid(DesktopGrid? g)=>g!=null&&g.Width is >=100 and <=32768&&g.Height is >=100 and <=32768&&g.StepX is >=16 and <=1024&&g.StepY is >=16 and <=1024&&g.Icons is {Length:<=500}&&ValidSystemIcons(g)&&g.Icons.All(i=>i!=null&&ValidKey(i.Key)&&i.X>=0&&i.Y>=0&&i.X<g.Width&&i.Y<g.Height)&&g.Icons.Select(i=>i.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count()==g.Icons.Length;
     static readonly StringComparer Names=StringComparer.OrdinalIgnoreCase;
+
+    /// <summary>Отделяет объекты пространства имён Windows от файлов, папок и пользовательских ключей.</summary>
+    public const string SystemPrefix="@system/";
+
+    /// <summary>Системные объекты доступны только для размещения. Они не могут содержать путь или команду.</summary>
+    static bool ValidSystemIcons(DesktopGrid g)=>g.SystemIcons==null||g.SystemIcons.Length<=5&&
+        g.SystemIcons.Length+g.Icons.Length<=500&&g.SystemIcons.All(i=>i!=null&&
+            i.Key is "computer" or "recycleBin" or "network" or "controlPanel" or "userFiles"&&
+            i.X>=0&&i.X<g.Width&&i.Y>=0&&i.Y<g.Height&&i.OriginalTarget==null&&!i.Customized&&
+            (i.OriginalIconPng==null||DesktopAppearance.ValidIcon(i.OriginalIconPng)))&&
+        g.SystemIcons.Select(i=>i.Key).Distinct(Names).Count()==g.SystemIcons.Length;
+
+    /// <summary>Присоединяет видимые системные значки к локальному плану размещения, без их изображений.</summary>
+    public static DesktopGrid WithSystemIcons(DesktopGrid grid)=>grid.SystemIcons is not {Length:>0}?grid:
+        grid with{Icons=[..grid.Icons,..grid.SystemIcons.Select(i=>new DesktopIcon(SystemPrefix+i.Key,i.X,i.Y))],SystemIcons=null};
+
+    /// <summary>Определяет перекрытие в одной ячейке с учётом ручного смещения соседних групп.</summary>
+    static bool Overlap(DesktopGrid grid,DesktopIcon a,DesktopIcon b)=>
+        Math.Abs(a.X-b.X)*2<grid.StepX&&Math.Abs(a.Y-b.Y)*2<grid.StepY;
     static bool ValidPrograms(DesktopProgram[]? programs)=>programs==null||programs.Length<=500&&
         programs.All(DesktopAppearance.ValidProgram)&&programs.Select(p=>p.Target).Distinct(Names).Count()==programs.Length;
     /// <summary>Проверяет формат ярлыков, программ, целей и ограничение на общий объём значков.</summary>
@@ -100,7 +121,10 @@ public static class DesktopLayout {
             else entries.Remove(icon.Key);
             return icon with{OriginalIconPng=now.OriginalIconPng??icon.OriginalIconPng,OriginalTarget=now.OriginalTarget};
         }).ToArray();
-        var grid=saved.Grid with{Icons=icons,Programs=fresh.Programs??saved.Grid.Programs};
+        var system=saved.Grid.SystemIcons?.Select(i=>i with{
+            OriginalIconPng=fresh.SystemIcons?.FirstOrDefault(f=>f.Key==i.Key)?.OriginalIconPng??i.OriginalIconPng
+        }).ToArray();
+        var grid=saved.Grid with{Icons=icons,SystemIcons=system,Programs=fresh.Programs??saved.Grid.Programs};
         var updated=new DesktopContent(entries.Values.ToArray());
         if(!ShortcutsOnly(grid)||!DesktopContentRules.Valid(updated))throw new InvalidDataException();
         return saved with{Grid=grid,Content=updated,ContentCount=entries.Count,CapturedAt=DateTimeOffset.UtcNow};
@@ -133,51 +157,13 @@ public static class DesktopLayout {
             return icon with{Key=key,X=change.X,Y=change.Y,Target=change.Target,IconPng=change.IconPng,UseTargetIcon=change.UseTargetIcon};
         }).ToArray();
         var grid=p.Grid with{Icons=icons};
-        if(!ShortcutsOnly(grid)||!ValidRenames(grid,aliases.ToArray())||icons.Select(i=>(i.X,i.Y)).Distinct().Count()!=icons.Length)
+        if(!ShortcutsOnly(grid)||!ValidRenames(grid,aliases.ToArray())||
+            icons.Any(i=>grid.SystemIcons?.Any(s=>Overlap(grid,i,s))==true)||icons.Select(i=>(i.X,i.Y)).Distinct().Count()!=icons.Length)
             throw new InvalidDataException("Конфликт имён, формата ярлыков или координат.");
         var content=p.Content==null?null:new DesktopContent(p.Content.Entries.Select(e=>
             e.Kind=="shortcut"&&edits.TryGetValue(e.Path,out var edit)&&edit.NewKey!=null?e with{Path=edit.NewKey}:e).ToArray());
         if(content!=null&&!DesktopContentRules.Valid(content))throw new InvalidDataException("Конфликт с сохранённым содержимым.");
         return p with{CapturedAt=DateTimeOffset.UtcNow,Grid=grid,Content=content,Renames=aliases.ToArray()};
-    }
-    // Run once, when a new reference is captured. Never normalize editor input,
-    // metadata refreshes or the destination's observed coordinates.
-    /// <summary>Выравнивает малые отклонения строк и столбцов при снятии эталона и возвращает число перемещённых объектов.</summary>
-    public static DesktopLayoutProfile AlignCapture(DesktopLayoutProfile saved,out int adjusted){
-        var grid=saved.Grid;
-        var all=grid.Icons.Concat(saved.Archive?.Folders??[]).ToArray();
-        adjusted=0;
-        if(all.Length<2)return saved;
-        int[] Align(Func<DesktopIcon,int> axis,int step){
-            var values=all.Select(axis).ToArray();
-            var result=values.ToArray();
-            var limit=Math.Clamp((int)Math.Round(step*.08),1,8);
-            var sorted=Enumerable.Range(0,values.Length).OrderBy(i=>values[i]).ToArray();
-            for(int start=0;start<sorted.Length;){
-                int first=values[sorted[start]],end=start+1;
-                // Bound the diameter, so a series of small deviations cannot
-                // drag separate rows together. Preserve a majority line when possible.
-                while(end<sorted.Length&&values[sorted[end]]-first<=2*limit)end++;
-                var last=values[sorted[end-1]];
-                if(last>first){
-                    int middle=(start+end)/2;
-                    var median=(values[sorted[middle]]+values[sorted[(start+end-1)/2]])/2;
-                    var line=Math.Clamp(median,last-limit,first+limit);
-                    for(int n=start;n<end;n++)result[sorted[n]]=line;
-                }
-                start=end;
-            }
-            return result;
-        }
-        var x=Align(i=>i.X,grid.StepX);var y=Align(i=>i.Y,grid.StepY);
-        var moved=all.Select((i,n)=>i with{X=x[n],Y=y[n]}).ToArray();
-        for(int a=0;a<moved.Length;a++)
-            for(int b=0;b<a;b++)
-                if(Math.Abs(moved[a].X-moved[b].X)<grid.StepX/2&&Math.Abs(moved[a].Y-moved[b].Y)<grid.StepY/2)
-                    return saved;
-        adjusted=moved.Where((i,n)=>i.X!=all[n].X||i.Y!=all[n].Y).Count();
-        return saved with{Grid=grid with{Icons=moved[..grid.Icons.Length]},
-            Archive=saved.Archive==null?null:saved.Archive with{Folders=moved[grid.Icons.Length..]}};
     }
     // Explorer allows hand-placed groups with independent offsets inside a cell.
     // Preserve those offsets. Only snap to a free cell if a smaller display or an
@@ -194,38 +180,58 @@ public static class DesktopLayout {
             if(!Valid(source))throw new InvalidDataException("Invalid desktop folders");
         }
         int cols=Math.Max(1,target.Width/target.StepX),rows=Math.Max(1,target.Height/target.StepY);
-        var available=target.Icons.ToDictionary(i=>i.Key,StringComparer.OrdinalIgnoreCase);
+        target=WithSystemIcons(target);
+        var available=target.Icons.ToDictionary(i=>i.Key,Names);
+        // Never change visibility in Windows. Only place a system object present on both machines.
+        source=WithSystemIcons(source with{SystemIcons=source.SystemIcons?.Where(i=>available.ContainsKey(SystemPrefix+i.Key)).ToArray()});
         var matched=source.Icons.Where(i=>available.ContainsKey(i.Key)).OrderBy(i=>i.X).ThenBy(i=>i.Y).ThenBy(i=>i.Key,StringComparer.OrdinalIgnoreCase).ToArray();
         var moving=matched.Select(i=>i.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if(exact&&(matched.Length==0||matched.Length!=source.Icons.Length||
             target.Icons.Any(i=>Shortcut(i.Key)&&!moving.Contains(i.Key))))
             throw new InvalidOperationException("Состав ярлыков не соответствует эталону.");
         var stationary=target.Icons.Where(i=>!moving.Contains(i.Key)).ToArray();
-        bool same=SameGeometry(source,target);
         static int Project(int p,int size,int step,int dst,int spacing){
-            if(size==dst&&step==spacing)return p;
+            if(size==dst)return p;
             int extent=Math.Max(0,dst-spacing);
-            return (int)Math.Round(Math.Clamp((double)p/Math.Max(1,size-step),0,1)*extent);
+            int projected=(int)Math.Round(Math.Clamp((double)p/Math.Max(1,size-step),0,1)*extent);
+            // The final partial row/column cannot hold a full cell on a smaller desktop.
+            return dst>=size?projected:Math.Min(projected,Math.Max(0,dst/spacing-1)*spacing);
         }
         var projected=matched.Select(i=>new DesktopIcon(i.Key,
             Project(i.X,source.Width,source.StepX,target.Width,target.StepX),
             Project(i.Y,source.Height,source.StepY,target.Height,target.StepY))).ToArray();
-        bool Conflicts(DesktopIcon i,DesktopIcon j)=>Math.Abs(i.X-j.X)<target.StepX-2&&Math.Abs(i.Y-j.Y)<target.StepY-2;
-        bool blocked=projected.Any(i=>stationary.Any(j=>Conflicts(i,j)));
-        if(same&&exact&&blocked)throw new InvalidOperationException("Ячейка эталона занята другим объектом.");
-        if(!blocked&&(same||!projected.Where((i,n)=>projected.Take(n).Any(j=>Conflicts(i,j))).Any()))
-            return projected;
+        bool sameArea=source.Width==target.Width&&source.Height==target.Height;
+        bool Conflicts(DesktopIcon i,DesktopIcon j)=>sameArea?Overlap(target,i,j):
+            Math.Abs(i.X-j.X)<target.StepX-2&&Math.Abs(i.Y-j.Y)<target.StepY-2;
+        // Reserve every undisturbed position first. A single extra local shortcut must not snap
+        // all the hand-placed groups to the Windows grid or push them into each other's cells.
+        var fixedItems=new List<DesktopIcon>(stationary);
+        var result=new DesktopIcon[projected.Length];
+        var pending=new List<int>();
+        for(int n=0;n<projected.Length;n++){
+            var item=projected[n];
+            bool blocked=stationary.Any(other=>Conflicts(item,other));
+            if(sameArea&&exact&&blocked)
+                throw new InvalidOperationException("Позиция эталона занята другим объектом рабочего стола. Освободите ячейку и повторите.");
+            if(blocked||!sameArea&&fixedItems.Any(other=>Conflicts(item,other))){
+                pending.Add(n);
+                continue;
+            }
+            result[n]=item;
+            fixedItems.Add(item);
+        }
+        if(pending.Count==0)return result;
         var occupied=new HashSet<(int x,int y)>();
         static int Cell(int p,int step,int count)=>Math.Clamp((int)Math.Round((double)p/step),0,count-1);
-        foreach(var i in stationary){
+        foreach(var i in fixedItems){
             var x=Cell(i.X,target.StepX,cols);var y=Cell(i.Y,target.StepY,rows);
             for(int u=Math.Max(0,x-1);u<=Math.Min(cols-1,x+1);u++)
                 for(int v=Math.Max(0,y-1);v<=Math.Min(rows-1,y+1);v++)
                     if(Conflicts(i,new("",u*target.StepX,v*target.StepY)))occupied.Add((u,v));
         }
-        if((long)cols*rows-occupied.Count<matched.Length)throw new InvalidOperationException("Недостаточно свободных ячеек рабочего стола.");
-        var result=new List<DesktopIcon>();
-        foreach(var i in projected){
+        if((long)cols*rows-occupied.Count<pending.Count)throw new InvalidOperationException("Недостаточно свободных ячеек рабочего стола.");
+        foreach(int n in pending){
+            var i=projected[n];
             var x=Cell(i.X,target.StepX,cols);var y=Cell(i.Y,target.StepY,rows);
             (int x,int y) chosen=(-1,-1);long best=long.MaxValue;
             // Search nearest grid ring; stop once a later ring cannot improve squared distance.
@@ -242,16 +248,20 @@ public static class DesktopLayout {
                 if(best!=long.MaxValue&&(long)(radius+1)*(radius+1)>2*best)break;
             }
             if(chosen.x<0)throw new InvalidOperationException("Нет свободной ячейки.");
-            occupied.Add(chosen);result.Add(new(i.Key,chosen.x*target.StepX,chosen.y*target.StepY));
+            occupied.Add(chosen);result[n]=new(i.Key,chosen.x*target.StepX,chosen.y*target.StepY);
         }
-        return result.ToArray();
+        return result;
     }
     /// <summary>Сравнивает размеры экранов и шаги размещения по обеим осям.</summary>
     public static bool SameGeometry(DesktopGrid a,DesktopGrid b)=>
         (a.Width,a.Height,a.StepX,a.StepY)==(b.Width,b.Height,b.StepX,b.StepY);
     /// <summary>Сверяет координаты ожидаемых значков и в точном режиме дополнительно проверяет количество ярлыков.</summary>
-    public static bool Verified(DesktopGrid expected,DesktopGrid actual,bool exact){
-        if(!Valid(expected)||!Valid(actual)||!SameGeometry(expected,actual)||expected.Icons.Length==0)return false;
+    public static bool Verified(DesktopGrid expected,DesktopGrid actual,bool exact,bool inventoryOnly=false){
+        // A clean destination may have only folders or native Windows icons before the first transfer.
+        if(!Valid(expected)||!Valid(actual)||!SameGeometry(expected,actual)||
+           expected.Icons.Length==0&&(!inventoryOnly||!exact))return false;
+        expected=WithSystemIcons(expected);
+        actual=WithSystemIcons(actual);
         var observed=actual.Icons.ToDictionary(i=>i.Key,Names);
         if(exact&&actual.Icons.Count(i=>Shortcut(i.Key))!=expected.Icons.Count(i=>Shortcut(i.Key)))return false;
         return expected.Icons.All(i=>observed.TryGetValue(i.Key,out var after)&&i.X==after.X&&i.Y==after.Y);
@@ -274,14 +284,24 @@ public static class DesktopLayout {
         var dir=new DesktopIcon("Tools",244,687);
         var raw=new DesktopLayoutProfile("fixture","fixture",DateTimeOffset.UtcNow,manual,
             Archive:new(Guid.NewGuid().ToString("N"),100,new string('0',64),1,0,[dir]));
-        var aligned=AlignCapture(raw,out var adjusted);
-        if(adjusted==0||aligned.Grid.Icons[0].X!=aligned.Grid.Icons[2].X||
-            aligned.Grid.Icons[1].X!=aligned.Archive!.Folders.Single().X||
-            aligned.Grid.Icons[2].Y!=aligned.Grid.Icons[3].Y||aligned.Grid.Icons[0].Y!=188||
-            aligned.Grid.Icons.Where((i,n)=>Math.Abs(i.X-manual.Icons[n].X)>6||Math.Abs(i.Y-manual.Icons[n].Y)>8).Any()||
-            raw.Grid.Icons[0].X!=173||AlignCapture(aligned,out var second)==null||second!=0)
-            throw new Exception("Small alignment must be bounded and preserve the reference");
-        var edited=Edit(aligned,aligned.Grid.Icons.Select(i=>new DesktopEditIcon(i.Key,i.X,i.Y+(i.Key=="A.lnk"?1:0))).ToArray());
+        var occupied=moved with{Icons=[..moved.Icons,new("Extra.lnk",173,188)]};
+        var preserved=Plan(manual,occupied);
+        if(preserved.Single(i=>i.Key=="A.lnk").X==173&&preserved.Single(i=>i.Key=="A.lnk").Y==188||
+           manual.Icons.Skip(1).Any(i=>!preserved.Contains(i)))
+            throw new Exception("Unrelated items must keep all reference offsets");
+        var windows=manual with{SystemIcons=[new("recycleBin",99,22),new("network",906,524)]};
+        var local=moved with{SystemIcons=[new("recycleBin",1,2)]};
+        var withShell=Plan(windows,local,true);
+        if(withShell.Length!=5||!withShell.Contains(new(SystemPrefix+"recycleBin",99,22))||
+           Valid(windows with{SystemIcons=[new("untrusted",0,0)]})||
+           Valid(windows with{SystemIcons=[new("computer",0,0,Target:"unsafe")]}))
+            throw new Exception("Native desktop icons must be fixed identities and optional on the target");
+        var empty=manual with{Icons=[]};
+        var nativeOnly=local with{Icons=[]};
+        if(!Verified(empty,empty,true,inventoryOnly:true)||Verified(empty,moved,true,inventoryOnly:true)||
+           Verified(empty,empty,true)||!Verified(nativeOnly,WithSystemIcons(nativeOnly),true,inventoryOnly:true)||
+           Verified(nativeOnly,empty,true,inventoryOnly:true))throw new Exception("Clean destination inventory");
+        var edited=Edit(raw,raw.Grid.Icons.Select(i=>new DesktopEditIcon(i.Key,i.X,i.Y+(i.Key=="A.lnk"?1:0))).ToArray());
         if(edited.Grid.Icons[0].Y!=189)throw new Exception("Manual one-pixel edit lost");
         var both=moved with{Icons=[..moved.Icons,new(FolderPrefix+dir.Key,150,900)]};
         var all=Plan(manual,both,true,[dir]);

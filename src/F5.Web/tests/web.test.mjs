@@ -11,6 +11,7 @@ import { compareVersions, minimum, supportsLighting, supportsVersion } from '../
 import { hubEvents, routes } from '../src/config/protocol.ts';
 import { limits, timing } from '../src/config/runtime.ts';
 import { zapretChecks } from '../src/features/stations/commands/zapretChecks.ts';
+import { shortcutOptions, backgroundTitle } from '../src/features/desktop/desktopTasks.ts';
 import { submitBatch } from '../src/features/stations/commands/batch.ts';
 import { jsonResponse } from '../src/shared/api/http.ts';
 import {
@@ -28,6 +29,20 @@ import { RealtimeConnection } from '../src/shared/realtime/connection.ts';
 
 const complete = encode({ type: 3, invocationId: 'subscribe', result: true });
 const event = (target) => encode({ type: 1, target });
+
+test('desktop and policy requests reserve extras only in exact mode', () => {
+  assert.deepEqual(shortcutOptions('exact'), { includeContent: true, exact: true });
+  assert.deepEqual(shortcutOptions('copy'), { includeContent: true });
+  assert.deepEqual(shortcutOptions('positions'), { includeContent: false });
+});
+
+test('the wallpaper choice distinguishes a slideshow cover from a standalone picture', () => {
+  const mixed = { desktopSlideCount: 0, lockSlideCount: 17 };
+  assert.equal(backgroundTitle('both'), 'Оба экрана');
+  assert.equal(backgroundTitle('desktop', mixed), 'Рабочий стол');
+  assert.match(backgroundTitle('lock', mixed), /Экран блокировки .*слайд-шоу целиком .*17/);
+  assert.match(backgroundTitle('both', mixed), /Рабочий стол, Экран блокировки .*17/);
+});
 
 test('release checks use all three version components', () => {
   assert.ok(compareVersions('1.2.1', '1.1.43') > 0);
