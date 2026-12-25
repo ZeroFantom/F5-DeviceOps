@@ -245,14 +245,14 @@ internal static class NetworkSetup {
             return result;
         }
         async Task<string> ConnectApproved(){
-            if(verifiedCli==null)return await WarpFallback.ConnectPrepared(CancellationToken.None);
+            if(verifiedCli==null)return await WarpFallback.ConnectPrepared(CancellationToken.None,globalUdp:true);
             // Hold the exact verified file against writes/replacement for the entire CLI exchange.
             LauncherWorkflow.RequireOrdinaryFile(WarpFallback.Exe);
             using var locked=File.OpenRead(WarpFallback.Exe);
             if(ExplicitLocalPolicy(true)||File.Exists(Package(true))||
                !ApexNetworkPolicy.Matches(verifiedCli,Convert.ToHexString(SHA256.HashData(locked))))
                 throw new IOException("WARP · клиент или локальная политика изменились во время проверки.");
-            return await WarpFallback.ConnectPrepared(CancellationToken.None,verifiedCli);
+            return await WarpFallback.ConnectPrepared(CancellationToken.None,verifiedCli,globalUdp:true);
         }
         return Execute(job.Kind,progress,Stage,Start,Connect);
     }
@@ -276,6 +276,7 @@ internal static class NetworkSetup {
         await CloudflareInstaller.SelfTest();
         await NetworkStop.SelfTest();
         WarpFallback.DiagnosticSelfTest();
+        await WarpFallback.ConnectionSelfTest();
         Operations.NetworkPermissionSelfTest();
         var calls=new List<string>();
         Task Stage(bool warp,Action<string> log){calls.Add(warp?"warp":"zapret");return Task.CompletedTask;}

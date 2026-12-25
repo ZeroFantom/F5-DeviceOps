@@ -107,7 +107,7 @@ export function commandDescription(key: string) {
       minimum.discordGateway +
       ' проверяем ответ шлюза Discord по WebSocket.'
     );
-  if (key === commandId.FixApexWarp) return 'Сначала Zapret, затем проверка WARP';
+  if (key === commandId.FixApexWarp) return 'Сначала Zapret, затем глобальный WARP (UDP DNS) с проверкой подключения.';
   if (key === commandId.BrowserOverrides) return 'Индивидуальный режим браузеров';
   if (key.startsWith('update-launcher-')) return 'Обслуживание клиента';
   if (key.includes('repair') || key.includes('restore')) return 'Окно обслуживания Windows';

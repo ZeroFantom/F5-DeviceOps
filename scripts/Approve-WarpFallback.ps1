@@ -15,7 +15,7 @@ if($LASTEXITCODE -ne 0 -or ($settings -join [Environment]::NewLine).Length -gt 6
 $modes=@($settings | Where-Object {$_ -match '^[ \t]*(?:\([^\r\n)]*\)[ \t]*)?Mode[ \t]*:'})
 if($modes.Count -eq 0){throw 'WARP did not report a Mode field.'}
 if($modes.Count -ne 1){throw 'WARP reported multiple Mode fields. Approval stopped.'}
-if($modes[0] -notmatch '^[ \t]*(?:\([^\r\n)]{1,80}\)[ \t]*)?Mode:[ \t]*(WarpWithDnsOverHttps|TunnelOnly)[ \t]*$'){
+if($modes[0] -notmatch '^[ \t]*(?:\([^\r\n)]{1,80}\)[ \t]*)?Mode:[ \t]*(Warp|WarpWithDnsOverHttps|TunnelOnly)[ \t]*$'){
     throw 'Tunnel mode could not be verified. Check the Cloudflare WARP client.'
 }
 $hash=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
