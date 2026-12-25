@@ -41,6 +41,11 @@ internal static class ServiceConsoleGuard {
                     if(pid==Environment.ProcessId)continue;
                     if(!living.Contains(pid)||!tracked.TryGetValue(pid,out var expected)||ProcessTree.Start(pid)!=expected)return 3;
                 }
+                // Recheck membership immediately before hiding; shared consoles fail closed.
+                var finalIds=new uint[256];
+                var finalCount=GetConsoleProcessList(finalIds,(uint)finalIds.Length);
+                if(finalCount==0||finalCount>finalIds.Length||finalCount!=count||
+                   !ids.Take((int)count).ToHashSet().SetEquals(finalIds.Take((int)finalCount)))return 3;
                 var hwnd=GetConsoleWindow();
                 if(hwnd==IntPtr.Zero||!IsWindowVisible(hwnd))return 0;
                 var name=new StringBuilder(128);
