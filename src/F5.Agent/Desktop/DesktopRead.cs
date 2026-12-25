@@ -12,6 +12,7 @@ internal static class DesktopRead {
         if(error is DesktopReadError known)return known.Message;
         string stage=content?"Ярлыки рабочего стола":"Сетка Explorer";
         string next=error switch{
+            InvalidDataException=>"Некорректный архив или формат данных. Снимите эталон заново и проверьте его состав.",
             UnauthorizedAccessException=>"Проверьте доступ текущего пользователя к рабочему столу.",
             FileNotFoundException or DirectoryNotFoundException=>"Состав рабочего стола изменился. Обновите его и повторите чтение.",
             IOException when error.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021)=>
@@ -40,7 +41,7 @@ internal static class DesktopRead {
         var rows=Unique([(new("A.lnk",1,2),1),(new("B.lnk",2,3),2),(new("a.LNK",3,4),3)]);
         if(rows.Length!=1||rows[0].Icon.Key!="B.lnk"||rows[0].Id!=2)throw new Exception("Ambiguous icon");
         var locked=Describe(new IOException("PRIVATE",unchecked((int)0x80070020)),true);
-        if(locked.Contains("PRIVATE")||!locked.Contains("занят")||Describe(new UnauthorizedAccessException("PRIVATE")).Contains("PRIVATE"))
+        if(!Describe(new InvalidDataException("PRIVATE"),true).Contains("формат")||locked.Contains("PRIVATE")||!locked.Contains("занят")||Describe(new UnauthorizedAccessException("PRIVATE")).Contains("PRIVATE"))
             throw new Exception("Desktop error disclosure");
         Console.WriteLine("PASS: Explorer coordinates, duplicate identities and redacted read errors");
     }

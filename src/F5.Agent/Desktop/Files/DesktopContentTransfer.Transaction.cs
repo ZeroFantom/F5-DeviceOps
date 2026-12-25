@@ -25,26 +25,53 @@ internal static partial class DesktopContentTransfer {
         }
         return result;
     }
-    // Collect only ordinary visible shortcut files; preserve the personal desktop copy first.
-    static string[] DuplicateShortcuts(string[] roots){
-        var seen=new HashSet<string>(LinkNames);
-        var duplicates=new List<string>();
+    /// <summary>Сравнивает только видимые ярлыки. При равном качестве оставляет личную копию.</summary>
+    static string[] DuplicateShortcuts(string[] roots,DesktopTask job,Action check){
+        var files=new List<string>();
         foreach(var root in roots){
             if(!DesktopShortcutRepair.NoLinks(root))throw new DesktopReadError("Недоступна папка рабочего стола.");
             foreach(var path in Directory.EnumerateFiles(root,"*",SearchOption.TopDirectoryOnly)){
                 var key=Path.GetFileName(path);
                 if(!DesktopLayout.Shortcut(key))continue;
                 if((File.GetAttributes(path)&(FileAttributes.Hidden|FileAttributes.System))!=0)continue;
-                if(!Safe(path)||new FileInfo(path).Length>1024*1024)throw new DesktopReadError("Недоступен ярлык "+key+".");
-                if(!seen.Add(key))duplicates.Add(path);
-                if(seen.Count+duplicates.Count>500)throw new DesktopReadError("Слишком много ярлыков.");
+                if(!Safe(path)||new FileInfo(path).Length>1024*1024)throw new DesktopReadError("Недоступен один из ярлыков.");
+                files.Add(path);
+                if(files.Count>500)throw new DesktopReadError("Слишком много ярлыков.");
             }
         }
-        return duplicates.ToArray();
+        var groups=files.GroupBy(p=>Path.GetFileName(p),LinkNames).Where(g=>g.Count()>1).ToArray();
+        if(groups.Length==0)return [];
+        var shell=Shell();
+        try{
+            var duplicates=new List<string>();
+            foreach(var group in groups){
+                check();
+                var icon=job.Grid!.Icons.FirstOrDefault(i=>LinkNames.Equals(i.Key,group.Key));
+                var entry=job.Content!.Entries.FirstOrDefault(e=>LinkNames.Equals(e.Path,group.Key));
+                duplicates.AddRange(group.OrderByDescending(file=>DuplicateRank(shell,file,icon,entry)).Skip(1));
+            }
+            return duplicates.ToArray();
+        }finally{Release(shell);}
     }
-    static Transaction? ReserveDuplicateShortcuts(string folder,string[] roots,DesktopGrid original,Action check){
-        var duplicates=DuplicateShortcuts(roots);
-        if(duplicates.Length==0)return null;
+
+    /// <summary>Предпочитает действующую цель эталона или проверенный локальный способ запуска. Файлы не запускаются.</summary>
+    static int DuplicateRank(object shell,string file,DesktopIcon? icon,DesktopContentEntry? entry){
+        var key=Path.GetFileName(file);
+        try{
+            if(entry?.Recipe!=null&&key.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase))
+                return ReadRecipe(shell,file)==entry.Recipe?3:0;
+            var target=ReadTarget(shell,file);
+            if(target==null||!UsableTarget(key,target))return 0;
+            var expected=icon?.Target??icon?.OriginalTarget;
+            if(LinkNames.Equals(target,expected))return 3;
+            var exe=entry?.Exe??ExeFile(expected);
+            var parent=entry?.Parent??ExeParent(expected);
+            return exe!=null&&LinkNames.Equals(ExeFile(target),exe)&&SameParent(target,parent)?2:1;
+        }catch(System.Runtime.InteropServices.COMException){return 0;}
+    }
+
+    /// <summary>Создаёт резерв для выбранных дубликатов с проверкой хешей и возможностью полного отката.</summary>
+    static Transaction ReserveDuplicateShortcuts(string folder,string[] roots,DesktopGrid original,string[] duplicates,Action check){
         var tx=new Transaction(folder,Guid.NewGuid().ToString("N"),roots);
         foreach(var path in duplicates){check();tx.Plan(path,Fingerprint(path),null);}
         try{tx.Commit(original,check);tx.Verify();return tx;}

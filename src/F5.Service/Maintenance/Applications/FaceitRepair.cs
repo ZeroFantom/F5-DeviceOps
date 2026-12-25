@@ -112,7 +112,7 @@ internal static class FaceitRepair {
     internal static void SelfTest(){
         if(!Flags.Contains("/NORESTART")||!Flags.Contains("/NOCLOSEAPPLICATIONS")||
            !MaintenanceJobs.Privileged(MaintenanceJobs.Faceit)||!MaintenanceJobs.Valid(MaintenanceJobs.Faceit,null)||
-           MaintenanceJobs.Valid(MaintenanceJobs.Faceit,"custom")||MaintenanceCommandCatalog.Find(MaintenanceJobs.Faceit)?.MaxTargets!=1)
+           MaintenanceJobs.Valid(MaintenanceJobs.Faceit,"custom")||MaintenanceCommandCatalog.Find(MaintenanceJobs.Faceit)?.MaxTargets!=DeviceOpsDefaults.Server.MaxStationsPerBatch)
             throw new InvalidDataException("FACEIT repair contract");
     }
 }

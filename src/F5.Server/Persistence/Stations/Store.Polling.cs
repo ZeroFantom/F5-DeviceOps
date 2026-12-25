@@ -468,6 +468,27 @@ sealed partial class Store
                 }
             }
 
+            // A delivered job can itself make the desktop busy. Never rewrite its result during a retry.
+            if (service && (job ?? (n >= 0 ? a.Jobs[n] : null)) is { } managed && ManagedCommand(managed.Kind) &&
+                (a.ServiceVersion != ReleaseVersion.Current || LinuxStation(a) ||
+                !ManagedApplications.Allowed(managed) && !DesktopApps.Allowed(managed) ||
+                job == null && ManagedBlock(a, managed.Kind) != null))
+            {
+                if (job == null)
+                {
+                    a.Jobs[n] = managed with
+                    {
+                        State = "declined",
+                        Result = "Для управления приложением нужны актуальная служба F5 и доступный рабочий стол Windows.",
+                        Updated = DateTimeOffset.UtcNow
+                    };
+                    Changed?.Invoke();
+                }
+
+                Save(a);
+                return null;
+            }
+
             if (job == null && n >= 0 && DesktopApps.Valid(a.Jobs[n].Kind) && (!AppReady(a, a.Jobs[n].Kind) ||
                 !DesktopApps.Allowed(a.Jobs[n])))
             {

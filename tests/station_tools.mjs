@@ -1,5 +1,6 @@
 // Isolated loopback API test: no actual desktop modification or network transfer to club PCs.
 import assert from 'node:assert/strict';
+import {testMaintenanceBatch} from './maintenance_batch.mjs';
 import {createHash,randomBytes} from 'node:crypto';
 const base=process.env.F5_TEST_URL||'http://127.0.0.1:5275', key=process.env.F5_ADMIN_KEY;
 if(!key)throw Error('F5_ADMIN_KEY required');
@@ -7,6 +8,7 @@ async function call(path,method='GET',token=key,body,expected=200){
  const r=await fetch(base+'/api/v1/'+path,{method,headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),redirect:'error'});
  assert.equal(r.status,expected,path+' status');const t=await r.text();return t&&r.ok?JSON.parse(t):null;
 }
+await testMaintenanceBatch(call, key);
 const peers=[];
 async function create(name,club){
  const p=await call('admin/agents','POST',key,{name,club});peers.push(p);
@@ -24,7 +26,7 @@ try{
  const diagnose=(kind,color=null)=>call('admin/jobs/batch','POST',key,{agentIds:[c.id],kind,color},color?400:200);
  assert.equal((await diagnose('chrome-check'))[0].status,'old-agent');
  await diagnose('chrome-check','https://invalid.example/');
- const browserPoll=()=>call('agent/'+c.id+'/heartbeat','POST',c.token,{snapshot:{machine:'Layout-C',os:'Windows',devices:[],agentVersion:'1.2.2'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const browserPoll=()=>call('agent/'+c.id+'/heartbeat','POST',c.token,{snapshot:{machine:'Layout-C',os:'Windows',devices:[],agentVersion:'1.2.3'},pinProtection:true,stationTools:true,remoteCommands:true});
  await browserPoll();
  for(const kind of browserKinds){
    assert.equal((await diagnose(kind))[0].status,'queued');
@@ -33,7 +35,7 @@ try{
  }
  console.log('PASS: Chrome diagnostics on a current Agent, no URL or arbitrary input accepted');
  // Readiness is rechecked at dispatch. A stale service must never receive the queued installer.
- const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.2.2',...body});
+ const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.2.3',...body});
  const station=async p=>(await call('admin/agents')).find(row=>row.id===p.id);
  // Client preflight must not disclose raw digests to the dashboard or mask a local conflict.
  const network={combinedNetworkReady:true,clubNetworkInstallers:true,fixesReady:true,apexNetworkReady:true,warpFallbackReady:true};
@@ -106,10 +108,10 @@ try{
  }
  console.log('PASS: G HUB, NVIDIA App and driver use ready or on-demand Worker, preserve failures and never requeue');
  {
- const ready={automationStatus:'on-demand',desktopAppsReady:true};
+ const ready={automationStatus:'on-demand',desktopAppsReady:true,appsStatus:'ready'};
  const start=(kind,more={},code=200)=>call('admin/jobs/batch','POST',key,{agentIds:[d.id],kind,...more},code);
  for(const kind of ['app-youtube','app-discord','app-stop-media','app-refresh-steam','app-open-unknown','app-open-../x'])await start(kind,{},400);
- await start('app-open-steam',{agentIds:[a.id,d.id]},400);
+ assert.deepEqual((await start('app-open-steam',{agentIds:[a.id,d.id]})).map(row=>row.status),['service-offline','not-ready']);
  await start('app-open-steam',{color:'https://example.org'},400);
  assert.equal((await start('app-open-steam'))[0].status,'not-ready');
  await serviceState({appsStatus:'locked'});
@@ -129,7 +131,7 @@ try{
  assert.equal((await station(d)).launcherOpenReady,true);
  const local=['app-open-vodka','app-open-gta6','app-open-gta6-plus'];
  for(const kind of local){
-   await start(kind,{agentIds:[a.id,d.id]},400);
+   assert.deepEqual((await start(kind,{agentIds:[a.id,d.id]})).map(row=>row.status),['service-offline','not-ready']);
    await start(kind,{color:'file.exe'},400);
    assert.equal((await start(kind))[0].status,'not-ready');
  }
@@ -152,16 +154,19 @@ try{
  assert.equal((await station(d)).jobs.find(j=>j.id===revoked.jobId).state,'declined');
  await serviceState(ready);
  const apps=(await call('admin/jobs/catalog')).filter(x=>x.kind.startsWith('app-'));
- assert.equal(apps.length,30);
+ assert.equal(apps.filter(app=>!app.kind.startsWith('app-close-')).length,33);
+ assert.equal(apps.filter(app=>app.kind.startsWith('app-close-')).length,12);
  for(const kind of local)assert.equal(apps.filter(app=>app.kind===kind).length,1);
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
- await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:{machine:'Layout-D',os:'Windows',devices:[],agentVersion:'1.2.2'},pinProtection:true,stationTools:true,remoteCommands:true});
+ await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:{machine:'Layout-D',os:'Windows',devices:[],agentVersion:'1.2.3'},pinProtection:true,stationTools:true,remoteCommands:true});
  await serviceState(shell);
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
  await serviceState(ready);
  for(const {kind,maxTargets,executor} of apps){
-   assert.equal(maxTargets,1);assert.equal(executor,'service');
-   const [result]=await start(kind,{confirmInstallation:true,confirmNetwork:true});
+   assert.equal(maxTargets,100);assert.equal(executor,'service');
+   const approvals=kind.startsWith('app-close-')?{confirmServicing:true}:kind.startsWith('app-refresh-')?{confirmInstallation:true}:
+     ['app-discord','app-youtube','app-stop-media'].includes(kind)?{confirmNetwork:true}:{};
+   const [result]=await start(kind,approvals);
    if(kind==='app-youtube'||kind==='app-discord'){
      assert.equal(result.status,'region-blocked',kind);assert.equal(result.jobId,null);
      const blocked=await serviceState(ready);
@@ -175,7 +180,7 @@ try{
    assert.equal(dispatch.serviceJob.id,job.id);assert.equal(dispatch.job,null);
    await call('service/'+d.id+'/jobs/'+job.id+'/result','POST',d.serviceToken,{state:'completed',summary:'Fixture only'});
  }
- console.log('PASS: 30 app commands, ordinary session only for VODKA and both GTA 6 launch modes, regional start restriction, media stop, revocation and matching desktop delivery');
+ console.log('PASS: 45 app commands, ordinary session only for VODKA and both GTA 6 launch modes, regional start restriction, media stop, revocation and matching desktop delivery');
  }
  {
  const rec='admin/agents/'+d.id+'/recording',rx='service/'+d.id+'/recording';
@@ -253,7 +258,7 @@ try{
  // A different station receives the same approved plan. A web stop invalidates its next permit.
  const receiver=await create('Playback-E','LAB'),lease=randomBytes(16).toString('hex');
  const target='admin/agents/'+receiver.id+'/recording',rxPlay='agent/'+receiver.id+'/recording/play';
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.2.2',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.2.3',automationStatus:'on-demand'});
  const other=await call(target,'POST',key,{leaseId:lease,command:'play',key:save.key,revision:1});
  const waiting={...step,id:other.frame.id};
  const permit=await call(rxPlay,'POST',receiver.token,waiting);
@@ -285,7 +290,7 @@ try{
  const flow=await call(list,'POST',key,mixed);
  assert.equal(flow.target,'free');
  assert.deepEqual(flow.steps.map(x=>[x.application,x.windowIndex]),[['explorer',1],['Example',1],['Example',2]]);
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.2.2',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.2.3',automationStatus:'on-demand'});
  const multi=await call(target,'POST',key,{leaseId:lease,command:'play',key:mixed.key,revision:1});
  const multiPlay=state=>({id:multi.frame.id,state,completed:0});
  assert.deepEqual((await call(rxPlay,'POST',receiver.token,multiPlay('waiting'))).steps,flow.steps);
@@ -332,7 +337,7 @@ try{
  await hubSettings('waiting');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'waiting');
  await hubSettings('applied');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'applied');
  console.log('PASS: G HUB preference state, changed report without process scan, invalid and future state rejection');
- const pcReport=(mode='msi',pkg='ready',status=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.2.2',maintenanceAllowed:true,
+ const pcReport=(mode='msi',pkg='ready',status=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.2.3',maintenanceAllowed:true,
     rgb:{...rgb,setupAvailable:true,pcLighting:{mode,package:pkg}}},adminSession:a.session,pinProtection:true,stationTools:true},status);
  const openRgb={agentIds:[a.id],kind:'rgb-openrgb-pc',color:'#F58911'};
  const offerOpen=async payload=>(await call('admin/jobs/batch','POST',key,payload))[0].status;
@@ -366,7 +371,7 @@ try{
    assert.deepEqual([desired.pc,desired.dram],[kind.endsWith('dram')?'#00A0FF':specific.color,specific.color]);
  }
  console.log('PASS: managed OpenRGB capability, startup mode and independent board/DRAM persistence');
- const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.2.2',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
+ const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.2.3',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
  await lampReport(false);
  assert.equal((await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'rgb-setup-msi'}))[0].status,'old-agent');
  for(const kind of ['rgb-msi-board','rgb-msi-dram','rgb-msi-both']){
@@ -382,7 +387,7 @@ try{
  }
  await lampReport(true);
  for(const kind of ['rgb-setup-msi','rgb-setup-ghub']){
-   await call('admin/jobs/batch','POST',key,{agentIds:[a.id,b.id],kind},400);
+   await call('admin/jobs/batch','POST',key,{agentIds:[a.id,a.id],kind},400);
    await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind,color:'#000000'},400);
    const [accepted]=await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind});
    assert.equal(accepted.status,'queued');
@@ -391,7 +396,7 @@ try{
    assert.equal(job.kind,kind);
    await call('agent/'+a.id+'/jobs/'+job.id+'/result','POST',a.token,{state:'completed',summary:'Fixture only'});
  }
- console.log('PASS: built-in lighting workflows require support and one target, no custom arguments');
+ console.log('PASS: built-in lighting workflows require support and unique targets, no custom arguments');
  const recovery={persistent:false,controller:'openrgb',state:'armed',attempts:0,at:rgbAt};await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,recovery:{...recovery,attempts:3}}},adminSession:a.session,pinProtection:true,stationTools:true},400);await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,recovery}},adminSession:a.session,pinProtection:true,stationTools:true});
  const sdkView=(await call(view)).rgbRecommendations;assert.equal(Date.parse(sdkView.recovery.at),Date.parse(recovery.at));assert.deepEqual({...sdkView.recovery,at:recovery.at},recovery);assert.deepEqual(sdkView.openRgb,sdkDevices.map(d=>({...d,target:null})));assert(sdkView.controllers.find(x=>x.key==='openrgb').recommendation.includes('SDK'));
  await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,at:new Date(Date.now()-120000).toISOString()}},adminSession:a.session,pinProtection:true,stationTools:true});
@@ -409,7 +414,7 @@ try{
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true,stationTools:true});
  // Disallow capture on versions that still send entire files and unfiltered previews.
  await call('admin/desktop/capture','POST',key,{sourceId:a.id},409);
- const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.2.2'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.2.3'},pinProtection:true,stationTools:true,remoteCommands:true});
  for(const p of [a,b,c])await modernDesktop(p);
  const unknown='0'.repeat(32);
  await call('admin/desktop/capture','POST',a.token,{sourceId:a.id},401);

@@ -77,6 +77,7 @@ static partial class VendorUpdates {
         var selected=AfterDownload(driver,await Detect());
         if(selected==null)return "Драйвер уже обновлён перед запуском NVIDIA App. "+ObserveNvidiaApp(InstalledNvidiaApp).Detail;
         cancel.ThrowIfCancellationRequested();
+        await ClientProcesses.PrepareNvidia(job,progress,cancel);
         return await RunNvidiaClient(selected,client.Version,
             ()=>InteractiveInstall.Run(job.Kind,job.Id,client.Digest,progress,cancel:cancel,
                 confirmNvidiaBundle:job.ConfirmNvidiaBundle,nvidiaTarget:Display(selected.Latest)),

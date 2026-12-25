@@ -26,6 +26,7 @@ internal sealed class GuestModel {
         ct.ThrowIfCancellationRequested();
         var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var a in args)info.ArgumentList.Add(a);
         ct.ThrowIfCancellationRequested();
+        info.Environment["NODE_USE_ENV_PROXY"]="1";
         if(bootstrap){
             info.WorkingDirectory=Path.GetDirectoryName(exe)!;
             info.Environment["LMS_BOOTSTRAP_INSTALL_SH"]="1";
@@ -68,7 +69,7 @@ internal sealed class GuestModel {
             using var installed=JsonDocument.Parse(models);
             if(FindModelKey(installed.RootElement,Name)==null){
                 Stage("model");
-                await Lms(["get",Download],TimeSpan.FromMinutes(40),ct);
+                await Lms(["get",Download,"--gguf","--yes"],TimeSpan.FromMinutes(40),ct);
                 var updated=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
                 using var downloaded=JsonDocument.Parse(updated);
                 if(FindModelKey(downloaded.RootElement,Name)==null)throw new IOException("Не удалось подтвердить модель на диске.");
@@ -119,19 +120,20 @@ internal sealed class GuestModel {
         return new(now,key,Usage(usage,"prompt_tokens",32768),Usage(usage,"completion_tokens",8192),(int)Math.Clamp(elapsed,1,180000));
     }
     async Task<GuestProfile> Resolve(GuestProfile profile,Action<string> status,CancellationToken ct){
+        await Prepare(status,ct);
         if(profile.Model==Name){
             var catalog=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);
             using var baseCatalog=JsonDocument.Parse(catalog);
             var baseKey=FindModelKey(baseCatalog.RootElement,Name)??throw new IOException("Базовая модель Qwen Q4_K_M отсутствует в каталоге.");
             return profile with{LoadKey=baseKey};
         }
-        if(GuestResources.GameRunning())return GuestProfile.Game;
+        if(GuestResources.GameRunning())return await Resolve(GuestProfile.Game,status,ct);
         // Do not count this model’s own VRAM allocation as a new allocation on every question.
         if(loadedProfile is {} existing&&existing.Model==profile.Model&&existing.Context==profile.Context&&!profile.MustStop(GuestResources.FreeRamMiB())&&await Loaded(ct))return existing;
-        if(GuestResources.FreeRamMiB()<profile.MinimumRamMiB||await GuestResources.FreeVramMiB(ct)<RequiredVram(profile)||Cli()==null){status("Повышенный профиль недоступен · стандартный");return GuestProfile.Desktop;}
+        if(GuestResources.FreeRamMiB()<profile.MinimumRamMiB||await GuestResources.FreeVramMiB(ct)<RequiredVram(profile)||Cli()==null){status("Повышенный профиль недоступен · стандартный");return await Resolve(GuestProfile.Desktop,status,ct);}
         try{var list=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);using var json=JsonDocument.Parse(list);var key=FindModelKey(json.RootElement,profile.Model);if(key!=null)return profile with{LoadKey=key};}
         catch(OperationCanceledException){throw;}catch{}
-        status("Повышенная модель не подготовлена · стандартный профиль");return GuestProfile.Desktop;
+        status("Повышенная модель не подготовлена · стандартный профиль");return await Resolve(GuestProfile.Desktop,status,ct);
     }
     // Select only the exact quantized model from lms ls, never a partial name or arbitrary path.
     internal static string? FindEnhancedKey(JsonElement root)=>FindModelKey(root,AiResourceProfiles.Enhanced.Model);
@@ -162,6 +164,7 @@ internal sealed class GuestModel {
     void Preparation(GuestProfile p,string state){lock(metricsGate)preparationReport=new(DateTimeOffset.UtcNow,ProfileKey(p),state);}
     internal async Task<bool> PrepareExtra(GuestProfile p,Func<string,Task<AiDownloadGrant?>> claim,Func<string,Task> finish,Func<string,int,string,CancellationToken,Task> receive,CancellationToken ct){
         var download=DownloadFor(p);if(download==null)return false;
+        AiDownloadGrant? grant=null;
         Preparation(p,"checking");
         await gate.WaitAsync(ct);
         try{
@@ -169,12 +172,12 @@ internal sealed class GuestModel {
             var list=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);using(var json=JsonDocument.Parse(list))if(FindModelKey(json.RootElement,p.Model)!=null){Preparation(p,"ready");return true;}
             if(!DiskReserve(p)||await GuestResources.FreeVramMiB(ct)<RequiredVram(p)||GuestResources.GameRunning()||await Loaded(ct)){Preparation(p,"blocked");return false;}
             ct.ThrowIfCancellationRequested();
-            var grant=await claim(ProfileKey(p));
+            grant=await claim(ProfileKey(p));
             if(grant==null){Preparation(p,"waiting-slot");return false;}
-            if(grant.Expires-DateTimeOffset.UtcNow<TimeSpan.FromMinutes(45)){await finish(grant.Id);Preparation(p,"blocked");return false;}
-            // Recheck local conditions after the network round trip. A failed or cancelled CLI keeps the reservation until expiration.
-            ct.ThrowIfCancellationRequested();if(GuestResources.GameRunning()||!DiskReserve(p)||GuestResources.FreeRamMiB()<p.MinimumRamMiB){await finish(grant.Id);Preparation(p,"blocked");return false;}
-            if(grant.UseCache==null){await finish(grant.Id);Preparation(p,"blocked");return false;} // Old server has no explicit cache policy.
+            if(grant.Expires-DateTimeOffset.UtcNow<TimeSpan.FromMinutes(45)){Preparation(p,"blocked");return false;}
+            // Recheck local conditions after the network round trip.
+            ct.ThrowIfCancellationRequested();if(GuestResources.GameRunning()||!DiskReserve(p)||GuestResources.FreeRamMiB()<p.MinimumRamMiB){Preparation(p,"blocked");return false;}
+            if(grant.UseCache==null){Preparation(p,"blocked");return false;} // Old server has no explicit cache policy.
             if(grant.UseCache==true){
                 Preparation(p,"cache-transfer");
                 try{using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(40));await ModelCacheReceiver.Install(grant.Id,receive,timeout.Token);}
@@ -182,13 +185,16 @@ internal sealed class GuestModel {
                 catch{Preparation(p,"cache-failed");return false;}
             }else{
                 Preparation(p,"downloading");
-                await Lms(["get",download],TimeSpan.FromMinutes(40),ct);
+                await Lms(["get",download,"--gguf","--yes"],TimeSpan.FromMinutes(40),ct);
             }
             var verified=await Lms(["ls","--json"],TimeSpan.FromSeconds(20),ct);using var result=JsonDocument.Parse(verified);
-            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":grant.UseCache==true?"cache-failed":"failed");await finish(grant.Id);return ready;
+            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":grant.UseCache==true?"cache-failed":"failed");return ready;
         }catch(OperationCanceledException){Preparation(p,"cancelled");throw;}
         catch{Preparation(p,"failed");return false;}
-        finally{gate.Release();}
+        finally{
+            try{if(grant!=null)await finish(grant.Id);}
+            finally{gate.Release();}
+        }
     }
     internal static void AdaptiveSelfTest(){
         LocalModelSetup.SelfTest().GetAwaiter().GetResult();
@@ -235,7 +241,7 @@ internal sealed class GuestModel {
                 if(profile.Model!=Name&&freeVram<RequiredVram(profile))throw new IOException("Повышенный профиль больше не безопасен; повторите запрос.");
                 var gpu=profile.Gaming?"off":profile.Gpu(freeVram);
                 ct.ThrowIfCancellationRequested();mayBeLoaded=true;
-                await Lms(["load",profile.Model==Name?Name:profile.LoadKey??throw new InvalidOperationException("Не подтверждён локальный ключ модели"),"--identifier",Identifier,"--gpu",gpu,"--context-length",profile.Context.ToString(System.Globalization.CultureInfo.InvariantCulture),"--ttl",profile.Ttl.ToString(System.Globalization.CultureInfo.InvariantCulture)],TimeSpan.FromMinutes(2),ct);
+                await Lms(["load",profile.LoadKey??throw new InvalidOperationException("Не подтверждён локальный ключ модели"),"--identifier",Identifier,"--gpu",gpu,"--context-length",profile.Context.ToString(System.Globalization.CultureInfo.InvariantCulture),"--ttl",profile.Ttl.ToString(System.Globalization.CultureInfo.InvariantCulture)],TimeSpan.FromMinutes(2),ct);
                 loadedProfile=profile;
             }else mayBeLoaded=true;
             if(!await Loaded(ct))throw new IOException("LM Studio не подтвердила загрузку модели.");

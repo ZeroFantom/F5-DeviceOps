@@ -110,6 +110,7 @@ internal static class LocalAgentBridge {
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-2"),PipeAccessRights.FullControl,AccessControlType.Deny));
         foreach(var sid in new[]{"S-1-5-18","S-1-5-32-544"})acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid),PipeAccessRights.FullControl,AccessControlType.Allow));
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-4"),PipeAccessRights.ReadWrite,AccessControlType.Allow));
+        var preparation=new ClientProcesses.Preparation();
         long nextWarning=0,lastConsoleHeartbeat=0;uint consolePid=0;
         void Warn(string code){var now=Environment.TickCount64;var previous=Interlocked.Read(ref nextWarning);if(now>=previous&&Interlocked.CompareExchange(ref nextWarning,now+60000,previous)==previous){log.LogWarning("Local IPC failure: {Code}",code);record(code.ToLowerInvariant().Replace('_','-'));}}
         async Task Listen(){while(!stop.IsCancellationRequested){try{
@@ -118,6 +119,15 @@ internal static class LocalAgentBridge {
             var request=await LocalTransport.Read<LocalAgentRequest>(pipe,ct);
             if((request.GameStatus!=null||request.WorkerStart!=null)&&(request.Method!="POST"||request.Path!="heartbeat")){
                 await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;
+            }
+            if(request.Method=="PREPARE"){
+                if(!InstalledAgent(pipe,true)||!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var caller)||
+                    caller!=Volatile.Read(ref consolePid)||File.Exists(Path.Combine(Operations.Root,"migration.json"))){
+                    await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;
+                }
+                timeout.CancelAfter(TimeSpan.FromSeconds(25));
+                var prepared=await preparation.Run(caller,request,ct);
+                await LocalTransport.Write(pipe,prepared,ct);continue;
             }
             if(request.Method=="RGB"){
                 if(!OpenRgbMachine.IsSwitch(request)||!InstalledAgent(pipe,true)||
@@ -190,6 +200,7 @@ internal static class LocalAgentBridge {
                 app=NvidiaClientOffer(body,Path.Combine(Operations.Root,"automation"),DateTimeOffset.UtcNow);
             var hub=trusted&&installedPid!=0&&launch==null&&app==null
                 ?GHubClientDispatch.Observe(installedPid,body,request):null;
+            if(trusted)preparation.Observe(installedPid,body,hub);
             await LocalTransport.Write(pipe,new LocalAgentReply((int)response.StatusCode,body,confirmed,launch,app,hub),ct);
         }catch(OperationCanceledException) when(stop.IsCancellationRequested){break;}catch(Exception e){Warn(e switch{OperationCanceledException=>"IPC_TIMEOUT",InvalidDataException=>"IPC_INVALID_FRAME",EndOfStreamException=>"IPC_TRUNCATED_FRAME",HttpRequestException=>"IPC_UPSTREAM_FAILED",IOException=>"IPC_IO_FAILED",_=>"IPC_UNEXPECTED_FAILURE"});try{await Task.Delay(500,stop);}catch(OperationCanceledException){break;}}}}
         await Task.WhenAll(Listen(),Listen(),Listen(),Listen());

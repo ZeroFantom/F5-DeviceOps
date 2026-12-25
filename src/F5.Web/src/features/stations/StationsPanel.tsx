@@ -2,6 +2,10 @@ import { commandId } from '../../config/commands.ts';
 import { vendorVersions } from '../../config/vendors';
 import { Progress, CancelJobButton, CurrentJob, gameLaunch } from './JobProgress';
 import { submitBatch } from './commands/batch';
+import { prepareTargets } from './commands/targets';
+import { BatchProgress } from './commands/BatchProgress';
+import { browserBackup, directDevices, openDevice, scopedCommand, signalMode, submitScoped } from './commands/special';
+import { keyboardIssue, useKeyboardConsent } from './commands/KeyboardConsent';
 import { useResource, type PageProps, useFleet } from '../../shared/hooks/useResource';
 import { useMutation } from '../../shared/hooks/useMutation';
 import { timing, limits } from '../../config/runtime';
@@ -30,6 +34,9 @@ import {
 import { StationConsole } from '../network/SshConsole';
 import {
   appReady,
+  closeApp,
+  managedApp,
+  managedAppIssue,
   launcherStatus,
   appHelp,
   mediaCommand,
@@ -118,6 +125,8 @@ import {
 } from './commands/approval';
 import { zapretChecks } from './commands/zapretChecks';
 import {
+  keyboardColors,
+  keyboardService,
   usbOptions,
   usbKinds,
   usbScope,
@@ -620,19 +629,10 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       ? 'Звук и микрофон временно отключатся. Windows может изменить громкость и устройство по умолчанию. Проверьте их после подключения.'
       : 'Ввод с переподключаемого устройства может ненадолго прерваться.';
   const nvidiaApp = kind === commandId.UpdateNvidiaApp;
-  const targets = rows.filter((p) => ids.includes(p.id)),
-    single =
-      processClose ||
-      kind === commandId.FixFaceitAc ||
-      usbReconnect ||
-      nvidiaApp ||
-      kind === commandId.RgbSetupGhub ||
-      kind.startsWith('app-') ||
-      kind === commandId.PreparationRecheck ||
-      servicing.has(kind) ||
-      kind === commandId.RestartFirmware ||
-      kind === commandId.DeviceTestLocal ||
-      kind.startsWith('update-launcher-');
+  const targets = rows.filter((p) => ids.includes(p.id));
+  const [brightness,setBrightness] = useState(75);
+  const [devicesForColor,setDevicesForColor]=useState<Record<string,string>>({});
+  const installKeyboard=kind===commandId.UpdateKeyboardInstall;
   const linuxOnly = targets.length > 0 && targets.every((p) => linuxMode(p));
   const zapretCheck = kind === commandId.FixApexNetwork || kind === commandId.FixApexNetworkRestart;
   const zapretNotice = zapretCheck ? zapretChecks(targets) : '';
@@ -758,20 +758,29 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   }
   const [restartMode, setRestartMode] = useState('ask');
   const fresh = !fleet.error && fleet.data != null;
-  const waitPc =
-    view === 'commands' && !notice && vendorUpdates.has(kind) && selected.length === 1
-      ? targets[0]
-      : undefined;
   const afterGame = useAfterGame(
-    waitPc,
+    view === 'commands' && !notice && vendorUpdates.has(kind) ? targets.filter(pc=>!commandState(pc)) : undefined,
     kind,
     props.session,
-    m.busy || !fresh || !!(waitPc && commandState(waitPc)),
+    m.busy || !fresh,
   );
   /** Объясняет первую причину недоступности выбранной команды на конкретном ПК. */
   function channelIssue(p: Pc, picking = false) {
-    if (kind === commandId.RgbSetupGhub && !p.snapshot?.rgb?.setupAvailable)
-      return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+    if (kind === commandId.RgbSetupGhub || kind === commandId.RgbSetupMsi) {
+      if(!p.snapshot?.rgb?.setupAvailable) return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
+      if(!p.policyRgbReady) return 'Проверьте разрешение на настройку подсветки.';
+    }
+    if (managedApp(kind)) return linuxIssue(p,kind) || managedAppIssue(p,kind);
+    if (kind===commandId.FixBrowserPrivacyRollback && (!p.browserRollbackReady || !browserBackup(p)))
+      return 'Нужна последняя успешная защита Chrome и Edge без дальнейших изменений.';
+    if(kind===openDevice) {
+      const devices = directDevices(p);
+      if(!devices.length) return 'Нет устройств OpenRGB с поддержкой Direct.';
+      if(!picking && !devices.some(d=>d.target===devicesForColor[p.id])) return 'Выберите устройство на этом ПК.';
+    }
+    if (signalMode.has(kind) && !p.snapshot?.rgb?.processes?.some(x=>x.key==='signalrgb'&&x.state==='observed'))
+      return 'Нет подтверждения запуска SignalRGB.';
+
     const issue = rgbIssue(p, kind);
     if (issue) return issue;
     if (!stationAvailable(p)) return 'Нет связи';
@@ -784,7 +793,8 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       if (!release || p.serviceVersion !== release || p.snapshot?.agentVersion !== release)
         return 'Обновите агент и службу Windows до версии панели' + (release ? ' ' + release : '');
     }
-    if (usbReconnect && (!p.serviceVersion || p.serviceVersion !== panelVersion()))
+    if (installKeyboard && keyboardIssue(p)) return keyboardIssue(p);
+    if ((usbReconnect || keyboardService.has(kind)) && (!p.serviceVersion || p.serviceVersion !== panelVersion()))
       return 'Обновите службу Windows до версии ' + panelVersion();
     if ((!serviceCommand || desktopApp) && !p.online) return 'Агент не в сети';
     if (kind.startsWith(commandId.ChromeCheck)) {
@@ -811,9 +821,10 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       return 'Zapret доступен только в России. Проверьте страну внешнего IP в разделе «Трафик».';
     if (networkFix.has(kind)) return networkIssue(p);
     if (clubLauncher && !p.launcherWorkflowReady) return 'Нет доступа к профилю клуба';
-    // A busy desktop may be selected, but dispatch still requires an explicit one-PC opt-in.
+    // Waiting applies only to stations compatible with this explicit update request.
+    if(vendorUpdates.has(kind) && afterGame.checked) return afterGameIssue(p);
     if (vendorUpdates.has(kind) && p.automationStatus === 'occupied' && !afterGameIssue(p)) {
-      return picking || (afterGame.checked && p.id === waitPc?.id)
+      return picking
         ? null
         : 'Станция занята. Выберите «Выполнить после игры».';
     }
@@ -831,7 +842,9 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     return null;
   }
   const availableTargets = targets.filter((p) => !channelIssue(p));
-  const idleTargets = availableTargets.filter((p) => !commandState(p));
+  const plan=prepareTargets(selected,rows,p=>commandState(p)?'ПК выполняет другое задание.':channelIssue(p));
+  const idleTargets = plan.ready;
+  const keyboardConsent=useKeyboardConsent(installKeyboard && view==='commands' && !notice && fresh, idleTargets,props.session);
   const busyTargets = targets.filter((p) => commandState(p));
   const blockedTargets = targets.filter((p) => !commandState(p) && channelIssue(p));
   const allReady = idleTargets.length === selected.length && selected.length > 0;
@@ -919,7 +932,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   const inventory = inventoryRows(pc, fresh);
   const emptyInventory = !!pc?.snapshot?.devices?.length && !inventory.length;
   const appTarget =
-    nvidiaApp && view === 'commands' && !notice && fresh && allReady && ids.length === 1 ? ids[0] : null;
+    nvidiaApp && view === 'commands' && !notice && fresh && idleTargets.length ? plan.ids.join(',') : null;
   const [termsFor, setTermsFor] = useState<string | null>(null);
   const appScope = useRef(0);
   // Lose the choice when leaving the action, even if we return to the same PC.
@@ -957,6 +970,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   /** Сбрасывает режим перезапуска, чтобы он не переносился на следующее действие. */
   function chooseKind(next: string) {
     setKind(next);
+    setDevicesForColor({});
     setRestartMode('ask');
   }
   /** Проверяет состав группы, запрашивает нужные подтверждения и отправляет команду один раз. */
@@ -964,47 +978,30 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     if (processClose || notice) return; // Live process control and guest notices never enter the job queue.
     const urgent = kind.startsWith('restart-') && restartMode === 'urgent';
     const silent = kind.startsWith('restart-') && restartMode === 'silent';
+    const ids=plan.ids;
     if (
-      !fresh ||
-      !ids.length ||
-      ids.length > limits.stationBatch ||
-      (single && ids.length !== 1) ||
-      !names.has(kind) ||
-      (privacy && !browserChanges.length) ||
-      !allReady
-    )
-      return;
-    if (kind === commandId.PreparationRecheck) {
-      if (
-        !(await askConfirm(
-          'Проверить SSH, BIOS и Wake-on-LAN на ' +
-            targets[0].name +
-            '? Только чтение, без перезагрузки и изменения настроек.',
-        ))
-      )
-        return;
-      await m.run(async () => {
+      !fresh || m.busy || !ids.length || selected.length > limits.stationBatch ||
+      !names.has(kind) || (privacy && !browserChanges.length) || (installKeyboard && !keyboardConsent.accepted)
+    ) return;
+    if (scopedCommand(kind)) {
+      const detail=kind===commandId.PreparationRecheck ? 'Только чтение, без перезагрузки и изменения настроек.' :
+        kind===commandId.RgbSignalBrightness ? 'Яркость · '+brightness+'%' :
+        kind===openDevice ? color.toUpperCase()+' · '+idleTargets.map(p=>p.name+' — '+directDevices(p).find(d=>d.target===devicesForColor[p.id])?.name).join(', ') :
+        commandDescription(kind);
+      if (!await askConfirm(names.get(kind)+' · '+plan.names+'?\n'+detail+plan.omitted)) return;
+      await m.run(async()=>{
         setResult([]);
-        const response = await writeAdmin<BatchResult[]>(
-          '/agents/' + encodeURIComponent(ids[0]) + '/hardware/preparation-recheck',
-          props.session,
-          { confirm: true },
-        );
-        if (
-          !Array.isArray(response) ||
-          response.length !== 1 ||
-          response[0]?.id !== ids[0] ||
-          typeof response[0].status !== 'string'
-        )
-          throw new Error('Нет подтверждения от сервера. Проверьте историю заданий перед повтором.');
-        setResult(response);
+        const response=await submitScoped(props.session,idleTargets,kind,{brightness,color,devices:devicesForColor},props.onExpire);
+        setResult([...response,...plan.skipped]);
         fleet.refresh();
-        if (response[0].status === 'queued') m.setNotice(preparationNotice);
-        else m.setError('Проверка не поставлена в очередь. Проверьте состояние службы.');
+        if (!response.some(r=>r.status==='queued')) m.setError('Ни одна команда не поставлена в очередь. Причины указаны по каждому ПК.');
+        else if(kind===commandId.PreparationRecheck) m.setNotice(preparationNotice);
       });
       return;
     }
-    const special = usbReconnect
+    const special = installKeyboard ? ' Установщик Redragon 2.0 без цифровой подписи. F5 сверит SHA-256 архива и установщика. Разрешение только на эту установку.' :
+      keyboardService.has(kind) || kind===commandId.UpdateRgbSdk || kind===commandId.FixBrowserPrivacy ?
+        ' '+commandDescription(kind) : usbReconnect
       ? ' ' + usbScope + ' ' + usbWarning + ' ' + usbRisk
       : kind === commandId.FixFaceitAc
         ? ' Закройте CS2 и FACEIT AC. Служба загрузит подписанный установщик FACEIT и повторит установку без автоматической перезагрузки.'
@@ -1017,7 +1014,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                 .join(', ') +
               '. Режимы действуют до отмены.'
             : kind.startsWith('update-launcher-')
-              ? ' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только пилотный ПК.'
+              ? ' CLI, FlaUI до трёх попыток, затем утверждённая переустановка клиента. Только станции из разрешённого списка.'
               : kind === commandId.DeviceTestLocal
                 ? ' На свободном ПК откроется только экран проверки устройств.'
                 : servicing.has(kind)
@@ -1035,12 +1032,11 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                           : kind === commandId.FixNetworkStageZapret
                             ? ' Только подготовка и проверка пакета.'
                             : '';
-    if ((urgent || silent) && (!kind.startsWith('restart-') || ids.length !== 1)) return;
     const reason =
       urgent || silent
         ? (
             await askText(
-              'Причина срочной перезагрузки (до 200 символов). Не включайте личные данные гостя.',
+              'Причина перезагрузки (до 200 символов). Не включайте личные данные гостя.',
               200,
             )
           )?.trim()
@@ -1049,7 +1045,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     if (nvidiaApp && !appTarget) return;
     const review = appScope.current,
       confirmNvidiaAppTerms = !!appTarget && termsFor === appTarget;
-    const waitReview = afterGame.revision.current;
+    const waitReview = afterGame.revision.current, keyboardReview = keyboardConsent.revision.current;
     const appMessage = !nvidiaApp
       ? ''
       : confirmNvidiaAppTerms
@@ -1058,31 +1054,33 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
           ' и разрешаете передачу данных NVIDIA. ' +
           appData +
           ' Worker подтвердит согласие только для этой установки на ' +
-          targets[0].name +
+          plan.names +
           '.'
         : '\n\n' + appManual;
     if (nvidiaApp) setTermsFor(null);
+    if (installKeyboard) keyboardConsent.clear();
     const approval = await approveCommand(
       kind,
       'Команда: ' +
         names.get(kind) +
         (colorJob(kind) ? ' · ' + color.toUpperCase() : '') +
         '\nПК: ' +
-        targets.map((p) => p.name).join(', ') +
+        plan.names + plan.omitted +
         (kind.startsWith('restart-')
-          ? '\n' + restartWarning(restartMode)
+          ? '\n' + restartWarning(restartMode) + (reason ? '\nПричина · ' + reason : '')
           : needsWorker
             ? '\nFlaUI запустится автоматически. Установщик может изменить ПО на выбранных ПК.'
             : '\nСохраните изменения перед выполнением команды.') +
         afterGame.message +
         special +
         appMessage,
-      targets.some((p) => !linuxMode(p)),
+      idleTargets.some((p) => !linuxMode(p)),
     );
     if (afterGame.checked) afterGame.clear();
     if (!approval) return;
     if (
       (nvidiaApp && review !== appScope.current) ||
+      (installKeyboard && keyboardReview!==keyboardConsent.revision.current) ||
       (afterGame.checked && waitReview !== afterGame.revision.current)
     ) {
       m.setError('Состояние ПК изменилось. Проверьте выбор и повторите подтверждение.');
@@ -1103,8 +1101,10 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
             }
           : nvidiaApp
             ? { agentIds: ids, kind, confirmInstallation: true, confirmNvidiaAppTerms }
-            : kind === commandId.RgbKeyboardPersist
-              ? { agentIds: ids, kind, color }
+            : keyboardColors.has(kind)
+              ? { agentIds: ids, kind, ...(colorJob(kind) ? {color} : {}) }
+              : managedApp(kind) ? {agentIds:ids,kind,...(closeApp(kind)?{confirmServicing:true}:{})}
+              : keyboardService.has(kind) || usbReconnect ? {agentIds:ids,kind,confirmServicing:true,...(installKeyboard?{confirmInstallation:true}:{})}
               : {
                   agentIds: ids,
                   kind,
@@ -1120,35 +1120,35 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                     kind === commandId.FixNetworkStageZapret,
                   confirmNetwork:
                     mediaCommand(kind) || networkFix.has(kind) || kind.startsWith('network-stop-'),
-                  confirmServicing: usbReconnect || servicing.has(kind),
+                  confirmServicing: servicing.has(kind),
                   urgentRestart: urgent,
                   silentRestart: silent,
                   restartReason: reason,
                 },
       );
-      setResult(r);
+      setResult([...r,...plan.skipped]);
       fleet.refresh();
       if (!r.some((x) => x.status === 'queued'))
         m.setError('Ни одна команда не поставлена в очередь. Причины указаны по каждому ПК.');
     });
   }
-  /** Применяет режим только после получения корректных сведений со всех выбранных ПК. */
+  /** Применяет настройки только к перечисленным в подтверждении готовым ПК. */
   async function browserMode(key: string, force: boolean) {
-    if (!fresh || missing || !targets.length || targets.some((p) => commandState(p) || !browserReady(p, key)))
-      return;
+    const recipients = prepareTargets(selected,rows,p=>commandState(p) || !browserReady(p,key) ? 'Проверьте доступность службы и политику браузера.' : null);
+    if (!fresh || !recipients.ids.length || m.busy) return;
     const command = 'browser-' + key + (force ? '-force' : '-normal');
     if (
       !(await askConfirm(
         names.get(command) +
           ' · ' +
-          targets.map((p) => p.name).join(', ') +
-          '? Браузеры не закрываются принудительно.',
+          recipients.names +
+          '? Браузеры не закрываются принудительно.'+recipients.omitted,
       ))
     )
       return;
     await m.run(async () => {
-      const r = await submitBatch(props.session, { agentIds: ids, kind: command, color: null });
-      setResult(r);
+      const r = await submitBatch(props.session, { agentIds: recipients.ids, kind: command, color: null });
+      setResult([...r,...recipients.skipped]);
       fleet.refresh();
       m.setNotice(
         'В очереди: ' +
@@ -1224,12 +1224,89 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       stations={rows}
       groups={groups.error ? [] : groups.data?.groups || []}
       visible={inList ? visible : [...rows].sort((a, b) => orderNames.compare(a.name, b.name))}
-      allowed={selectable}
+      allowed={inList ? selectable : view==='policies' ? (p)=>browserReady(p,'all')&&!commandState(p) :
+        notice ? p=>p.online && !linuxIssue(p,notice) : p=>!commandState(p) && !channelIssue(p,true)}
       disabled={!fresh || m.busy}
       change={setSelected}
       manage={() => openView('groups')}
     />
   );
+  const batchResults=result.length>0 ? (
+                    <div className="settings-card batch-results">
+                      <h3>Результат отправки</h3>
+                      <BatchProgress states={resultRows.map(row=>row.state)}/>
+                      <div className="batch-outcomes">
+                      {resultRows.map(({ r, station, job, state, first }) => (
+                        <article key={r.id} className="batch-result" data-state={state}>
+                          <p
+                            role="status"
+                            className={
+                              state === 'completed'
+                                ? 'online'
+                                : ['queued', 'delivered', 'cancelled','skipped'].includes(state)
+                                  ? ''
+                                  : 'feedback error'
+                            }
+                          >
+                            {station?.name || r.id} ·{' '}
+                            {!fresh && r.status === 'queued'
+                              ? 'Нет свежих данных о выполнении'
+                              : job
+                                ? jobStatus(job)
+                                : jobStates[state] || state}
+                          </p>
+                          {r.detail && <small>{r.detail}</small>}
+                          {r.status === 'queued' && (
+                            <>
+                              {fresh && first?.mouseAfterGHub && (
+                                <small>
+                                  {first.state === 'completed'
+                                    ? 'G HUB · ' +
+                                      (first.result || 'Проверка завершена') +
+                                      (job
+                                        ? ' · Подсветка мыши ' + first.mouseAfterGHub.color
+                                        : ' · Не удалось подтвердить задание подсветки')
+                                    : inProgress(first)
+                                      ? 'Проверка G HUB перед подсветкой мыши'
+                                      : 'Подсветка мыши не запускалась'}
+                                </small>
+                              )}
+                              {fresh && state === 'queued' && !job && (
+                                <small>Ожидаем запись задания в истории</small>
+                              )}
+                              {fresh && job && (
+                                <>
+                                  {gameLaunch(job) ? (
+                                    <GameLaunchStatus job={job} />
+                                  ) : (
+                                    <>
+                                      {inProgress(job) && job.progress && job.progress !== job.result && (
+                                        <p className="job-result">{job.progress}</p>
+                                      )}
+                                      <Progress job={job} />
+                                    </>
+                                  )}
+                                  {job.result && <p className="job-result">{job.result}</p>}
+                                  {station && <CancelJobButton station={station} job={job} cancel={cancel} />}
+                                </>
+                              )}
+                              {station && (
+                                <button
+                                  type="button"
+                                  className="secondary"
+                                  disabled={m.busy}
+                                  onClick={() => openDetail(station.id)}
+                                >
+                                  Открыть ПК · {station.name}
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+</div>
+):null;
   if (view === 'club') return <TaskDirectory id="club" />;
   const panelLabel =
     !simple && !actionView
@@ -1263,7 +1340,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
               }}
             />
           )}
-          {view === 'commands' && !single && scope(false)}
+          {view === 'commands' && (notice || !processClose) && scope(false)}
         </div>
       )}
       <Feedback
@@ -1622,7 +1699,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   <small>{ids.length ? ids.length + ' выбрано' : 'Выберите станции'}</small>
                 </summary>
                 <StationPicker
-                  max={!notice && (processClose || usbReconnect || nvidiaApp) ? 1 : limits.stationBatch}
+                  max={!notice && processClose ? 1 : limits.stationBatch}
                   stations={rows}
                   selected={ids}
                   onChange={setSelected}
@@ -1687,6 +1764,8 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                         groupTitles[group] && (
                           <SelectField
                             label={
+                              managedApp(kind) ? 'Приложение' :
+                              keyboardColors.has(kind) || signalMode.has(kind) || keyboardService.has(kind) || kind.startsWith('fix-browser-') ? 'Действие' :
                               kind.startsWith('network-stop-')
                                 ? 'Что отключить'
                                 : networkFix.has(kind)
@@ -1707,10 +1786,11 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                               )
                               .map(([label, value]) => ({
                                 label:
+                                  value===commandId.RgbKeyboardPersist ? 'Сохранить цвет' :
                                   value === commandId.UpdateNvidiaDriver
                                     ? 'Драйвер NVIDIA'
                                     : label.replace(
-                                        /^(Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,
+                                        /^(Закрыть · |Запустить · |Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,
                                         '',
                                       ),
                                 value,
@@ -1718,6 +1798,14 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                           />
                         )
                       )}
+                      {keyboardConsent.control}
+                      {kind===commandId.RgbSignalBrightness && <label>Яркость · {brightness}%
+                        <input type="range" min={0} max={100} disabled={m.busy} value={brightness} onChange={e=>setBrightness(Number(e.target.value))}/>
+                      </label>}
+                      {kind===openDevice && targets.map(p=><SelectField key={p.id} label={'Устройство · '+p.name}
+                         disabled={m.busy} value={devicesForColor[p.id]||''}
+                         options={[{value:'',label:'Выберите устройство'},...directDevices(p).map(d=>({label:d.name+' · '+d.target!.slice(0,8),value:d.target!}))]}
+                         onChange={value=>setDevicesForColor(old=>({...old,[p.id]:value}))}/>)}
                       {zapretCheck && targets.length > 0 && (
                         <p className="command-help" role="status">
                           {zapretNotice}
@@ -1756,7 +1844,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                       {vendorUpdates.has(kind) && afterGame.control}
                       {nvidiaApp && (
                         <NvidiaAppTerms
-                          name={appTarget && !m.busy ? targets[0].name : undefined}
+                          name={appTarget && !m.busy ? plan.names : undefined}
                           checked={!!appTarget && termsFor === appTarget}
                           change={(checked) => setTermsFor(checked ? appTarget : null)}
                         />
@@ -1824,7 +1912,8 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                               ? mouseHelp
                               : kind === commandId.RgbKeyboardPersist
                                 ? keyboardHelp
-                                : msiHelp}
+                                : kind===commandId.RgbKeyboard ? 'Временный цвет не заменит сохранённый профиль.' :
+                                  kind===openDevice ? 'Выберите устройство Direct на каждом ПК.' : msiHelp}
                           {!simple && ' Результат смотрите в истории команд.'}
                         </p>
                       )}
@@ -1858,8 +1947,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                             : 'Выберите компьютеры выше'}
                         </p>
                       </div>
-                      {(single || (kind.startsWith('restart-') && restartMode !== 'ask')) &&
-                        ids.length !== 1 && <p>Для этой операции нужен ровно один ПК.</p>}
                       {processClose && selected.length !== 1 ? (
                         <p className="command-help" role="status">
                           В разделе «Выбор ПК» отметьте один компьютер.
@@ -1923,7 +2010,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                           )}
                           {fresh && busyTargets.length > 0 && (
                             <p className="command-wait" role="status">
-                              Следующая команда станет доступна после завершения или отмены задания.
+                              {idleTargets.length ? 'Занятые ПК будут пропущены.' : 'Следующая команда станет доступна после завершения или отмены задания.'}
                             </p>
                           )}
                           {fresh && blockedTargets.length > 0 && (
@@ -1953,16 +2040,14 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                             disabled={
                               m.busy ||
                               !fresh ||
-                              !ids.length ||
-                              !allReady ||
+                              !idleTargets.length ||
                               (privacy && !browserChanges.length) ||
-                              ((single || (kind.startsWith('restart-') && restartMode !== 'ask')) &&
-                                ids.length !== 1) ||
-                              ids.length > limits.stationBatch
+                              (installKeyboard && !keyboardConsent.accepted) ||
+                              selected.length > limits.stationBatch
                             }
                             onClick={() => void batch()}
                           >
-                            Выполнить · {ids.length} ПК
+                            Выполнить · {idleTargets.length || ids.length} ПК
                           </button>
                         </div>
                       )}
@@ -1970,76 +2055,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   </div>
 
                   {!processClose && result.length > 0 && (
-                    <div className="settings-card batch-results">
-                      <h3>Результат отправки</h3>
-                      {resultRows.map(({ r, station, job, state, first }) => (
-                        <article key={r.id} className="batch-result" data-state={state}>
-                          <p
-                            role="status"
-                            className={
-                              state === 'completed'
-                                ? 'online'
-                                : ['queued', 'delivered', 'cancelled'].includes(state)
-                                  ? ''
-                                  : 'feedback error'
-                            }
-                          >
-                            {station?.name || r.id} ·{' '}
-                            {!fresh && r.status === 'queued'
-                              ? 'Нет свежих данных о выполнении'
-                              : job
-                                ? jobStatus(job)
-                                : jobStates[state] || state}
-                          </p>
-                          {r.status === 'queued' && (
-                            <>
-                              {fresh && first?.mouseAfterGHub && (
-                                <small>
-                                  {first.state === 'completed'
-                                    ? 'G HUB · ' +
-                                      (first.result || 'Проверка завершена') +
-                                      (job
-                                        ? ' · Подсветка мыши ' + first.mouseAfterGHub.color
-                                        : ' · Не удалось подтвердить задание подсветки')
-                                    : inProgress(first)
-                                      ? 'Проверка G HUB перед подсветкой мыши'
-                                      : 'Подсветка мыши не запускалась'}
-                                </small>
-                              )}
-                              {fresh && state === 'queued' && !job && (
-                                <small>Ожидаем запись задания в истории</small>
-                              )}
-                              {fresh && job && (
-                                <>
-                                  {gameLaunch(job) ? (
-                                    <GameLaunchStatus job={job} />
-                                  ) : (
-                                    <>
-                                      {inProgress(job) && job.progress && job.progress !== job.result && (
-                                        <p className="job-result">{job.progress}</p>
-                                      )}
-                                      <Progress job={job} />
-                                    </>
-                                  )}
-                                  {job.result && <p className="job-result">{job.result}</p>}
-                                  {station && <CancelJobButton station={station} job={job} cancel={cancel} />}
-                                </>
-                              )}
-                              {station && (
-                                <button
-                                  type="button"
-                                  className="secondary"
-                                  disabled={m.busy}
-                                  onClick={() => openDetail(station.id)}
-                                >
-                                  Открыть ПК · {station.name}
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </article>
-                      ))}
-                    </div>
+                    batchResults
                   )}
                 </>
               )}
@@ -2064,6 +2080,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
               <div className="mode-workspace">
                 <div className="mode-targets">
                   <h3>Выбор ПК</h3>
+                  {scope(false)}
                   <StationPicker
                     stations={rows}
                     selected={ids}
@@ -2081,19 +2098,16 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   </small>
                   <div className="browser-mode-grid">
                     {browsers.map(([key, label]) => {
-                      const selectedModes = targets.flatMap((p) =>
+                      const candidates=targets.filter(p=>!commandState(p) && browserReady(p,key));
+                      const selectedModes = candidates.flatMap((p) =>
                         (p.browserModes || []).filter((b) => key === 'all' || b.key === key),
                       );
                       const states = selectedModes.map((b) => b.clubState || b.state);
-                      const ready =
-                        fresh &&
-                        !missing &&
-                        targets.length > 0 &&
-                        targets.every((p) => !commandState(p) && browserReady(p, key));
+                      const ready = fresh && candidates.length > 0;
                       const forced = states.length > 0 && states.every((s) => s === 'forced');
                       const state = !targets.length
                         ? 'Не выбраны ПК'
-                        : targets.some((p) => commandState(p))
+                        : !ready && targets.some((p) => commandState(p))
                           ? 'Есть задания'
                           : !ready
                             ? 'Проверьте выбор ПК'
@@ -2131,6 +2145,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   </small>
                 </div>
               </div>
+              {batchResults}
             </BrowserSection>
             <WebsitePanel {...props} policy={policy} stations={rows} fleetError={fleet.error} />
             <BrowserSection name="downloads" policy={policy} summary="Оповещения для всех ПК клуба">

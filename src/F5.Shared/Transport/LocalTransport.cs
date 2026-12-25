@@ -66,7 +66,7 @@ public sealed record HubClientOffer(string Id,string Sha256){
         job is {Kind:CommandId.UpdateGhub,State:"delivered",Origin:F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin,Color:null,CancelRequested:false,ConfirmNvidiaBundle:false,ConfirmNvidiaAppTerms:false}&&
         job.Id==Id&&(job.MouseAfterGHub==null||MouseContinuation.Authorized(job));
     /// <summary>Распознаёт итоговый код обработки предложения клиента G HUB.</summary>
-    public static bool Result(string? code)=>InstallerProtocol.GHubResult(code)||code is "hub-session" or "hub-busy";
+    public static bool Result(string? code)=>InstallerProtocol.GHubResult(code)||code is "hub-session" or "hub-busy" or "hub-installer" or "hub-preparation";
 }
 /// <summary>Ответ локального посредника: HTTP-подобный код и необязательное JSON-тело.</summary>
 /// <param name="Status">Код результата посредника или сервера.</param>

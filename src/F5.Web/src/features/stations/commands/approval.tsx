@@ -8,7 +8,8 @@ import { linuxMode } from '../../../shared/stations/LinuxStation';
 import { controllerNotice, supportsBoardAndDram, zones } from '../../policies/PolicyColors';
 import { workerReason } from '../StationReadiness';
 import type { Pc } from '../types';
-import { vendorUpdates } from './catalog';
+import { openDevice } from './special';
+import { keyboardColors, vendorUpdates } from './catalog';
 
 export const mouseHelp =
   'Агент проверит настройки G HUB до трёх раз. При расхождениях на свободном ПК он включит игровую подсветку и снимет постоянный профиль. На передачу цвета через Logitech LED SDK отводится ещё до трёх попыток.';
@@ -18,11 +19,11 @@ export const msiHelp =
   'Для платы и памяти агент сначала попробует MSI Center. При ошибке он закроет MSI Center и запустит OpenRGB в трее.';
 export const keyboardHelp =
   'Агент проверит Redragon UCAL PRO или PRO-MAX по USB и запомнит цвет для восстановления после перезагрузки.';
-export const colorJob = (key: string) => key === commandId.RgbPc || zones.some((z) => z.kind === key);
+export const colorJob = (key: string) => key === commandId.RgbPc || key === commandId.RgbKeyboard || key === openDevice || zones.some((z) => z.kind === key);
 /** Проверяет совместимость конкретной зоны подсветки с отчётом и версией агента. */
 export function rgbIssue(p: Pc, key: string) {
   const release = panelVersion();
-  if (key === commandId.RgbKeyboardPersist) {
+  if (keyboardColors.has(key)) {
     if (linuxMode(p) || !release || p.snapshot?.agentVersion !== release)
       return 'Для клавиатуры нужен актуальный агент Windows.';
     if (!p.policyRgbReady) return 'Проверьте разрешение на подсветку клавиатуры.';
@@ -43,16 +44,18 @@ export function afterGameIssue(pc: Pc) {
     return 'Обновите агент и службу Windows до версии панели.';
   return pc.automationStatus === 'occupied' ? null : workerReason(pc);
 }
-/** A deferred update is approved for exactly one session, command and target. */
+/** A deferred update is approved only for the current session, command and set of eligible stations. */
 export function useAfterGame(
-  pc: Pc | undefined,
+  selection: Pc | Pc[] | undefined,
   kind: string,
   session: PageProps['session'],
   blocked: boolean,
 ) {
   const [requested, setRequested] = useState(false);
-  const reason = !pc ? 'Выберите один ПК.' : blocked ? 'Дождитесь готовности станции.' : afterGameIssue(pc);
-  const target = pc && vendorUpdates.has(kind) && !reason ? pc.id + ':' + kind : null;
+  const pcs = Array.isArray(selection) ? selection : selection ? [selection] : [];
+  const eligible = pcs.filter(pc => !afterGameIssue(pc));
+  const reason = !pcs.length ? 'Выберите ПК.' : blocked ? 'Дождитесь готовности станции.' : !eligible.length ? afterGameIssue(pcs[0]) : null;
+  const target = vendorUpdates.has(kind) && !reason ? eligible.map(pc=>pc.id).sort().join(',') + ':' + kind : null;
   const revision = useRef(0);
   useLayoutEffect(() => {
     setRequested(false);

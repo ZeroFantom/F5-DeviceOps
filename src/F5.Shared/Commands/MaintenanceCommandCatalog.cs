@@ -17,18 +17,18 @@ public static class MaintenanceCommandCatalog
         bool Legacy = false);
 
     /// <summary>Описывает операцию интерактивного агента, сохраняя проверку полномочий за вызывающей стороной.</summary>
-    static Descriptor Agent(string kind, string argument = "none", int targets = 100, int minutes = 30,
+    static Descriptor Agent(string kind, string argument = "none", int targets = DeviceOpsDefaults.Server.MaxStationsPerBatch, int minutes = 30,
         string route = "batch", bool legacy = false) =>
         new(kind, "agent", argument, route, targets, minutes, "host-policy", legacy);
 
     /// <summary>Описывает операцию службы Windows с выбранным требованием к подтверждению.</summary>
-    static Descriptor Service(string kind, string confirmation = "host-policy", int targets = 100, int minutes = 30,
+    static Descriptor Service(string kind, string confirmation = "host-policy", int targets = DeviceOpsDefaults.Server.MaxStationsPerBatch, int minutes = 30,
         string route = "batch", string argument = "none", bool legacy = false) =>
         new(kind, "service", argument, route, targets, minutes, confirmation, legacy);
     static readonly Descriptor[] Entries = [
         Agent(CommandId.Inventory, legacy: true),
         Agent(CommandId.DeviceTest, legacy: true),
-        Agent(CommandId.DeviceTestLocal, targets: 1),
+        Agent(CommandId.DeviceTestLocal),
         Agent(BrowserAutomation.Verify, minutes: 2),
         Agent(BrowserAutomation.YouTube, minutes: 2),
         Agent(BrowserAutomation.Steam, minutes: 2),
@@ -45,29 +45,29 @@ public static class MaintenanceCommandCatalog
         Agent(MaintenanceJobs.MsiBoth, "rgb"),
         Agent(CommandId.RgbSetupGhub, minutes: 3),
         Agent(CommandId.RgbSetupMsi, minutes: 3),
-        Agent(CommandId.RgbKeyboard, "rgb", 1, 2),
+        Agent(CommandId.RgbKeyboard, "rgb", minutes: 2),
         Agent(CommandId.RgbKeyboardPersist, "rgb", minutes: 2),
-        Agent(CommandId.RgbKeyboardRestore, targets: 1, minutes: 2),
+        Agent(CommandId.RgbKeyboardRestore, minutes: 2),
         Agent(CommandId.RgbSignalOn, targets: 1, route: "signal-rgb"),
         Agent(CommandId.RgbSignalOff, targets: 1, route: "signal-rgb"),
         Agent(CommandId.RgbSignalBrightness, "brightness", targets: 1, route: "signal-rgb"),
         Service(CommandId.RestartPc, "restart", minutes: 2),
-        Service(CommandId.RestartFirmware, "restart", targets: 1, minutes: 2),
-        Service(CommandId.UsbReconnectHeadset, "servicing", 1, 2),
-        Service(CommandId.UsbReconnectMouse, "servicing", 1, 2),
-        Service(CommandId.UsbReconnectKeyboard, "servicing", 1, 2),
-        Service(CommandId.UpdateKeyboardCheck, "servicing", 1, 2),
-        Service(CommandId.UpdateKeyboardCache, "servicing", 1, 2),
-        Service(MaintenanceJobs.KeyboardInstall, "installation", 1, 2),
+        Service(CommandId.RestartFirmware, "restart", minutes: 2),
+        Service(CommandId.UsbReconnectHeadset, "servicing", minutes: 2),
+        Service(CommandId.UsbReconnectMouse, "servicing", minutes: 2),
+        Service(CommandId.UsbReconnectKeyboard, "servicing", minutes: 2),
+        Service(CommandId.UpdateKeyboardCheck, "servicing", minutes: 2),
+        Service(CommandId.UpdateKeyboardCache, "servicing", minutes: 2),
+        Service(MaintenanceJobs.KeyboardInstall, "installation", minutes: 2),
         Service(CommandId.FixBootDiagnose),
         Service(CommandId.FixStorageHealth),
         Service(CommandId.FixWindowsDiagnose),
-        Service(CommandId.FixWindowsChkdskRead, "servicing", 1, 2),
-        Service(CommandId.FixWindowsSfcVerify, "servicing", 1, 2),
-        Service(CommandId.FixWindowsDismCheck, "servicing", 1, 2),
-        Service(CommandId.FixWindowsDismScan, "servicing", 1, 2),
-        Service(CommandId.FixWindowsDismRestore, "servicing", 1, 2),
-        Service(CommandId.FixWindowsSfcRepair, "servicing", 1, 2),
+        Service(CommandId.FixWindowsChkdskRead, "servicing", minutes: 2),
+        Service(CommandId.FixWindowsSfcVerify, "servicing", minutes: 2),
+        Service(CommandId.FixWindowsDismCheck, "servicing", minutes: 2),
+        Service(CommandId.FixWindowsDismScan, "servicing", minutes: 2),
+        Service(CommandId.FixWindowsDismRestore, "servicing", minutes: 2),
+        Service(CommandId.FixWindowsSfcRepair, "servicing", minutes: 2),
         Service(CommandId.NetworkStopZapret, "network", minutes: 2),
         Service(CommandId.NetworkStopWarp, "network", minutes: 2),
         Service(CommandId.NetworkStopBoth, "network", minutes: 2),
@@ -89,12 +89,13 @@ public static class MaintenanceCommandCatalog
         Service(CommandId.UpdateNvidiaDriver),
         Service(CommandId.UpdateNvidiaCheck),
         Service(CommandId.UpdateSoftwareScan),
-        Service(MaintenanceJobs.Faceit, "installation", 1, minutes: 3),
-        Service(RgbSdkProvisioning.Command, "installation", 1),
-        Service(CommandId.UpdateSteam, "installation", 1, legacy: true),
+        Service(MaintenanceJobs.Faceit, "installation", minutes: 3),
+        Service(RgbSdkProvisioning.Command, "installation"),
+        Service(CommandId.UpdateSteam, "installation", legacy: true),
+        ..ManagedApplications.CloseKinds.Select(k => Service(k, "servicing", minutes: 2)),
         ..DesktopApps.Kinds.Select(k =>
-            Service(k, DesktopApps.Network(k) ? "network" : DesktopApps.Upgrade(k) ? "installation" : "host-policy", 1, 2)),
-        ..LauncherWorkflow.Products.Select(x => Service("update-launcher-" + x.Key, "installation", 1)),
+            Service(k, DesktopApps.Network(k) ? "network" : DesktopApps.Upgrade(k) ? "installation" : "host-policy", minutes: 2)),
+        ..LauncherWorkflow.Products.Select(x => Service("update-launcher-" + x.Key, "installation")),
         ..BrowserModes.Browsers.Select(x => x.Key).Append("all").SelectMany(x =>
             new[] { Service("browser-" + x + "-force"), Service("browser-" + x + "-normal") })
     ];

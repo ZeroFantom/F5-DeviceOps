@@ -1,28 +1,76 @@
 using CommandId = F5.Shared.DeviceOpsDefaults.Commands;
-using System.Security.Cryptography;
+using System.Text.Json.Serialization;
+using static F5.Shared.DeviceOpsDefaults.Server;
 using F5.Shared;
+
+/// <summary>Состояние одной заявки. Идентификатор задания выдаётся только после его записи в очередь.</summary>
+sealed record MaintenanceReceipt(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("jobId")] string? JobId = null);
 
 sealed partial class Store
 {
-    /// <summary>Обрабатывает каждый уникальный идентификатор отдельно и сохраняет индивидуальный результат.</summary>
-    public object[] Batch(BatchJob req, string? origin = null, string? actor = null)
+    /// <summary>Изолирует ошибки станций. Проверка занятости и запись задания атомарны в пределах одного ПК.</summary>
+    public MaintenanceReceipt[] Batch(BatchJob req, string? origin = null, string? actor = null,
+        Func<string, bool>? applyingRelease = null)
     {
-        lock (gate)
+        var rows = new List<MaintenanceReceipt>();
+        foreach (var id in req.AgentIds.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            return req.AgentIds.Distinct().Select(id => BatchOne(id, req, origin, actor)).ToArray();
+            try
+            {
+                if (applyingRelease?.Invoke(id) == true)
+                {
+                    rows.Add(new(id, "release-applying"));
+                    continue;
+                }
+
+                lock (gate)
+                    rows.Add(BatchOne(id, req, origin, actor));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException)
+            {
+                Console.Error.WriteLine($"Batch {req.Kind} / {id}: {ex.GetType().Name}");
+                rows.Add(new(id, "queue-failed"));
+            }
         }
+        return rows.ToArray();
     }
 
-    /// <summary>Проверяет один ПК под общей блокировкой пакета без изменения порядка проверок.</summary>
-    object BatchOne(string id, BatchJob req, string? origin, string? actor)
+    /// <summary>Выделяет новые команды открытия утилит и закрытия проверенных приложений.</summary>
+    internal static bool ManagedCommand(string? kind) =>
+        ManagedApplications.Open(kind) != null || ManagedApplications.Close(kind) != null;
+
+    /// <summary>Требует согласия на закрытие и исключает чужие аргументы, включая поля вне схемы.</summary>
+    internal static bool ManagedRequest(BatchJob req) => ManagedCommand(req.Kind) &&
+        req.ConfirmServicing == (ManagedApplications.Close(req.Kind) != null) &&
+        req is { ConfirmInstallation: false, ConfirmNetwork: false, ConfirmRestart: false, WaitForDesktop: false,
+            BrowserChanges: null, Color: null, RestartReason: null, UrgentRestart: false, SilentRestart: false,
+            ConfirmGHubBeforeMouse: false, ConfirmNvidiaAppTerms: false, ConfirmNvidiaBundle: false,
+            Extra: null or { Count: 0 } };
+
+    /// <summary>Проверяет рабочий стол, доступность исполнителей и версию перед выдачей клиентской команды.</summary>
+    static string? ManagedBlock(AgentRecord station, string kind)
+    {
+        if (LinuxStation(station) || !ServiceOnline(station) || station.ServiceVersion != ReleaseVersion.Current)
+            return "old-service";
+        if (station.LastSeen is not { } last || DateTimeOffset.UtcNow - last >= TimeSpan.FromSeconds(45))
+            return "offline";
+        if (ManagedApplications.Open(kind) != null && station.Snapshot?.AgentVersion != ReleaseVersion.Current)
+            return "old-agent";
+        if (!station.LauncherOpenReady && !station.DesktopAppsReady ||
+            ManagedApplications.Close(kind) != null && station.AppsStatus is not ("ready" or "shell"))
+            return "not-ready";
+        return null;
+    }
+
+    /// <summary>Проверяет возможности и согласия для одного ПК перед передачей в штатную очередь.</summary>
+    MaintenanceReceipt BatchOne(string id, BatchJob req, string? origin, string? actor)
     {
         var a = FindStation(id);
-        object Status(string status) => new
-        {
-            id,
-            status,
-            jobId = (string? )null
-        };
+        MaintenanceReceipt Status(string status) => new(id, status);
         if (a == null)
             return Status("not-found");
         if (GameRecovery.Guide(req.Kind) != null)
@@ -31,42 +79,45 @@ sealed partial class Store
             return Status("not-ready");
         if (req.WaitForDesktop)
         {
-            if (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || !MaintenanceJobs.ConfirmedDesktopWait(req))
+            if (origin != AdminJobOrigin || !MaintenanceJobs.ConfirmedDesktopWait(req))
                 return Status("not-ready");
             if (DesktopWaitBlock(a) is { } block)
                 return Status(block);
         }
 
-        if (req.ConfirmNvidiaAppTerms && (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || !MaintenanceJobs.ConfirmedNvidiaAppTerms(req)))
+        if (req.ConfirmNvidiaAppTerms && (origin != AdminJobOrigin || !MaintenanceJobs.ConfirmedNvidiaAppTerms(req)))
             return Status("not-ready");
-        if (req.ConfirmNvidiaBundle && (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || req.Kind != CommandId.UpdateNvidiaDriver ||
+        if (req.ConfirmNvidiaBundle && (origin != AdminJobOrigin || req.Kind != CommandId.UpdateNvidiaDriver ||
             !req.ConfirmInstallation))
             return Status("not-ready");
-        if (req.ConfirmGHubBeforeMouse && (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || req.Kind != CommandId.RgbMouse ||
+        if (req.ConfirmGHubBeforeMouse && (origin != AdminJobOrigin || req.Kind != CommandId.RgbMouse ||
             !req.ConfirmInstallation || !MaintenanceJobs.Valid(req.Kind, req.Color)))
             return Status("not-ready");
         var usb = MaintenanceJobs.UsbReconnect(req.Kind) || MaintenanceJobs.KeyboardSupport(req.Kind);
         if (MaintenanceJobs.KeyboardLight(req.Kind) && (!MaintenanceJobs.KeyboardLightOrigin(req.Kind, origin) ||
             !MaintenanceJobs.KeyboardLightRequest(req)))
             return Status("not-ready");
-        if (usb && (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || !(MaintenanceJobs.ConfirmedUsbReconnect(req) ||
+        if (usb && (origin != AdminJobOrigin || !(MaintenanceJobs.ConfirmedUsbReconnect(req) ||
             MaintenanceJobs.ConfirmedKeyboardSupport(req))))
             return Status("not-ready");
-        if (MaintenanceJobs.NetworkStop(req.Kind) && (!req.ConfirmNetwork || origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin))
+        if (MaintenanceJobs.NetworkStop(req.Kind) && (!req.ConfirmNetwork || origin != AdminJobOrigin))
             return Status("not-ready");
-        if ((req.Kind == RgbSdkProvisioning.Command || req.Kind == MaintenanceJobs.Faceit) && (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin ||
-            !req.ConfirmInstallation || req.AgentIds.Length != 1))
+        if ((req.Kind == RgbSdkProvisioning.Command || req.Kind == MaintenanceJobs.Faceit) && (origin != AdminJobOrigin ||
+            !req.ConfirmInstallation))
             return Status("not-ready");
-        if (DesktopApps.Valid(req.Kind) && (req.AgentIds.Length != 1 ||
+        if (DesktopApps.Valid(req.Kind) && (origin != AdminJobOrigin ||
             DesktopApps.Network(req.Kind) && !req.ConfirmNetwork || DesktopApps.Upgrade(req.Kind) && !req.ConfirmInstallation))
             return Status("not-ready");
-        if (LauncherWorkflow.FromKind(req.Kind) != null && (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || !req.ConfirmInstallation ||
-            req.AgentIds.Length != 1 || !LauncherPilotAllowed(a, req.Kind)))
+        if (LauncherWorkflow.FromKind(req.Kind) != null && (origin != AdminJobOrigin || !req.ConfirmInstallation ||
+            !LauncherPilotAllowed(a, req.Kind)))
             return Status("not-ready");
         a = ExpiredCopy(a);
         if (MaintenanceCommandCatalog.Find(req.Kind) is { } descriptor && req.AgentIds.Length > descriptor.MaxTargets)
             return Status("not-ready");
-        if (MaintenanceJobs.Servicing(req.Kind) && (!req.ConfirmServicing || req.AgentIds.Length != 1))
+        if (MaintenanceJobs.Servicing(req.Kind) && !req.ConfirmServicing)
+            return Status("not-ready");
+        var managed = ManagedCommand(req.Kind);
+        if (managed && (origin != AdminJobOrigin || !ManagedRequest(req)))
             return Status("not-ready");
         if (a.Jobs.Any(j => j.State is "queued" or "delivered"))
             return Status("busy");
@@ -133,12 +184,8 @@ sealed partial class Store
             req.ConfirmNvidiaBundle,
             req.ConfirmGHubBeforeMouse,
             req.ConfirmNvidiaAppTerms,
-            req.WaitForDesktop);
-        return (object)new
-        {
-            id,
-            status = j?.State ?? "not-found",
-            jobId = j?.State == "queued" ? j.Id : null
-        };
+            req.WaitForDesktop,
+            managedConfirmed: managed);
+        return new(id, j?.State ?? "not-found", j?.State == "queued" ? j.Id : null);
     }
 }

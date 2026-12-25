@@ -1,7 +1,18 @@
 import { elevatedUpdates } from '../../../config/updateKinds';
 import { commandId } from '../../../config/commands.ts';
+import { openDevice, signalMode } from './special';
 import { appCommands, appGroup, appGroups } from './DesktopApps';
 
+export const keyboardService: ReadonlySet<string> = new Set([
+  commandId.UpdateKeyboardCheck,
+  commandId.UpdateKeyboardCache,
+  commandId.UpdateKeyboardInstall,
+]);
+export const keyboardColors: ReadonlySet<string> = new Set([
+  commandId.RgbKeyboardPersist,
+  commandId.RgbKeyboard,
+  commandId.RgbKeyboardRestore,
+]);
 export const usbOptions = [
   { value: commandId.UsbReconnectHeadset, label: 'Гарнитура' },
   { value: commandId.UsbReconnectMouse, label: 'Мышь' },
@@ -59,13 +70,26 @@ export const commands = [
   ['Обслужить EA app', 'update-launcher-ea-app'],
   ['Обслужить Ubisoft Connect', 'update-launcher-ubisoft'],
   ['Обслужить GOG GALAXY', 'update-launcher-gog'],
+  ['Защитить данные Chrome и Edge',commandId.FixBrowserPrivacy],
+  ['Откатить защиту Chrome и Edge',commandId.FixBrowserPrivacyRollback],
   ['Гостевая приватность', commandId.BrowserOverrides],
   ['Подсветка ПК', commandId.RgbPc],
   ['Подсветка платы', commandId.RgbMsiBoard],
   ['Подсветка памяти', commandId.RgbMsiDram],
   ['Подсветка мыши', commandId.RgbMouse],
   ['Подсветка клавиатуры', commandId.RgbKeyboardPersist],
+  ['Временный цвет',commandId.RgbKeyboard],
+  ['Вернуть эффект клавиатуры',commandId.RgbKeyboardRestore],
+  ['Проверить клавиатуру',commandId.UpdateKeyboardCheck],
+  ['Загрузить пакеты в кэш',commandId.UpdateKeyboardCache],
+  ['Установить Redragon 2.0',commandId.UpdateKeyboardInstall],
+  ['Установить библиотеки подсветки',commandId.UpdateRgbSdk],
+  ['Включить SignalRGB',commandId.RgbSignalOn],
+  ['Выключить SignalRGB',commandId.RgbSignalOff],
+  ['Яркость SignalRGB',commandId.RgbSignalBrightness],
+  ['Цвет устройства OpenRGB',openDevice],
   ['G HUB · настройки по умолчанию', commandId.RgbSetupGhub],
+  ['MSI Center · настройка Mystic Light', commandId.RgbSetupMsi],
   ['Перезагрузка', commandId.RestartPc],
   ['Перезагрузка в UEFI', commandId.RestartFirmware],
 ] as const;
@@ -87,6 +111,10 @@ export const networkFix: ReadonlySet<string> = new Set([
 export const vendorUpdates = elevatedUpdates;
 /** Сводит варианты одной команды к общей позиции в каталоге, сохраняя исходный ключ отправки. */
 export function representative(key: string) {
+  if (keyboardColors.has(key)) return commandId.RgbKeyboardPersist;
+  if (keyboardService.has(key)) return commandId.UpdateKeyboardCheck;
+  if (signalMode.has(key)) return commandId.RgbSignalOn;
+  if (key===commandId.FixBrowserPrivacyRollback) return commandId.FixBrowserPrivacy;
   if (usbKinds.has(key)) return usbOptions[0].value;
   if (key.startsWith('network-stop-')) return commandId.NetworkStopZapret;
   if (key.startsWith('app-')) return appGroup(key);
@@ -97,13 +125,17 @@ export function representative(key: string) {
 }
 export const groupTitles: Record<string, string> = {
   ...appGroups,
+  [commandId.RgbKeyboardPersist]: 'Подсветка клавиатуры',
+  [commandId.UpdateKeyboardCheck]: 'Обслуживание Redragon',
+  [commandId.RgbSignalOn]: 'SignalRGB',
+  [commandId.FixBrowserPrivacy]: 'Защита Chrome и Edge',
   [usbOptions[0].value]: usbTitle,
   [commandId.NetworkStopZapret]: 'Отключение Zapret и WARP',
   [commandId.FixApexNetwork]: 'Zapret и WARP',
   [commandId.UpdateGhub]: 'G HUB и NVIDIA',
 };
 export const commandCards = commands
-  .filter(([, key]) => key !== commandId.FixNetworkStageZapret && representative(key) === key)
+  .filter(([, key]) => representative(key) === key)
   .map(([label, key]) => [groupTitles[key] || label, key] as const);
 export const groupSearch = Object.fromEntries(
   Object.keys(groupTitles).map((k) => [
@@ -118,7 +150,7 @@ export const names = new Map<string, string>(commands.map(([label, kind]) => [ki
 groupSearch[commandId.RgbMsiBoard] = 'OpenRGB MSI Center Mystic Light MB материнская плата FlaUI';
 groupSearch[commandId.RgbMsiDram] = 'OpenRGB PawnIO MSI Center Mystic Light DRAM оперативная память FlaUI';
 groupSearch[commandId.RgbMouse] = 'G HUB Logitech SDK мышь';
-groupSearch[commandId.RgbKeyboardPersist] = 'Redragon USB UCAL PRO MAX клавиатура';
+groupSearch[commandId.RgbKeyboardPersist] += ' Redragon USB UCAL PRO MAX клавиатура';
 // Historical jobs can still refer to the former controller-specific commands.
 names.set(commandId.RgbOpenrgbPc, 'Подсветка ПК');
 names.set(commandId.RgbOpenrgbBoard, 'Подсветка платы');
@@ -143,6 +175,9 @@ for (const [key, label] of browsers) {
   names.set('browser-' + key + '-normal', label + ' · обычный режим');
 }
 export const jobStates: Record<string, string> = {
+  'release-applying':'На ПК устанавливается обновление F5',
+  'queue-failed':'Ошибка при постановке задания в очередь',
+  skipped:'Пропущено',
   'region-blocked': 'Для внешнего IP не подтверждён регион Россия',
   queued: 'В очереди',
   delivered: 'Выполняется',

@@ -2,7 +2,6 @@ using F5.Shared;
 using Microsoft.Win32.SafeHandles;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -140,14 +139,20 @@ internal static partial class GuestAppPilot
         if(!Supports(kind)||!Automation.FreeWindowPolicy.Allowed(target))return false;
         return TrustedIdentity(target,kind,verifySignature);
     }
-    static bool TrustedIdentity(Process target,string kind,bool verifySignature){
+    /// <summary>Сравнивает SID владельца открытого процесса с пользователем агента, не запрашивая пароль.</summary>
+    internal static bool SameUser(Process target){
         using var handle=OpenProcess(0x1000,false,target.Id);
         if(handle.IsInvalid||!OpenProcessToken(handle,8,out var token))return false;
         using(token)
         using(var user=new WindowsIdentity(token.DangerousGetHandle()))
         using(var me=WindowsIdentity.GetCurrent())
-            if(me.User==null||me.User!=user.User)return false;
+            return me.User!=null&&me.User==user.User&&!target.HasExited;
+    }
+    static bool TrustedIdentity(Process target,string kind,bool verifySignature){
+        if(!SameUser(target))return false;
         if(kind=="msi"){
+            using var handle=OpenProcess(0x1000,false,target.Id);
+            if(handle.IsInvalid)return false;
             uint size=128;
             var family=new StringBuilder((int)size);
             if(GetPackageFamilyName(handle,ref size,family)==0&&Same(family.ToString(),"9426MICRO-STARINTERNATION.MSICenter_kzh8wxbdkxb8p"))
@@ -187,59 +192,6 @@ internal static partial class GuestAppPilot
         return null;
     }
 
-    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
-    struct TrustFile { public int Size; public string Path; public IntPtr File,KnownSubject; }
-    [StructLayout(LayoutKind.Sequential)]
-    struct TrustData {
-        public int Size; public IntPtr Policy,Sip; public int Ui,Revocation,Choice;
-        public IntPtr File; public int StateAction; public IntPtr State,Url;
-        public int Flags,Context; public IntPtr SignatureSettings;
-    }
-    [DllImport("wintrust.dll",ExactSpelling=true)]
-    static extern int WinVerifyTrust(IntPtr hwnd,ref Guid action,ref TrustData data);
-    [DllImport("wintrust.dll",ExactSpelling=true)] static extern IntPtr WTHelperProvDataFromStateData(IntPtr state);
-    [DllImport("wintrust.dll",ExactSpelling=true)] static extern IntPtr WTHelperGetProvSignerFromChain(IntPtr data,int index,bool counterSigner,int counterIndex);
-    [DllImport("wintrust.dll",ExactSpelling=true)] static extern IntPtr WTHelperGetProvCertFromChain(IntPtr signer,int index);
-    [StructLayout(LayoutKind.Sequential)] struct ProviderCertHeader { public int Size; public IntPtr Certificate; }
-
-    // Validate the signer offline without showing a Windows trust prompt.
-    internal static bool Signed(string path,string kind)
-    {
-        using var locked=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-        var verify=new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
-        var file=new TrustFile{Size=Marshal.SizeOf<TrustFile>(),Path=path,File=locked.SafeFileHandle.DangerousGetHandle()};
-        var data=new TrustData{Size=Marshal.SizeOf<TrustData>(),Ui=2,Choice=1,Flags=0x1000,StateAction=1,File=Marshal.AllocHGlobal(file.Size)};
-        bool initialized=false;
-        try{
-            Marshal.StructureToPtr(file,data.File,false);
-            initialized=true;
-            if(WinVerifyTrust(new IntPtr(-1),ref verify,ref data)!=0||data.State==IntPtr.Zero)return false;
-            // Use the leaf of the chain Windows actually validated, even for dual-signed files.
-            var provider=WTHelperProvDataFromStateData(data.State);
-            if(provider==IntPtr.Zero)return false;
-            var chain=WTHelperGetProvSignerFromChain(provider,0,false,0);
-            if(chain==IntPtr.Zero)return false;
-            var cert=WTHelperGetProvCertFromChain(chain,0);
-            if(cert==IntPtr.Zero)return false;
-            var header=Marshal.PtrToStructure<ProviderCertHeader>(cert);
-            if(header.Size<Marshal.SizeOf<ProviderCertHeader>()||header.Certificate==IntPtr.Zero)return false;
-            using var signer=new X509Certificate2(header.Certificate);
-            var name=signer.GetNameInfo(X509NameType.SimpleName,false);
-            string[] known=kind switch{
-                "ghub"=>["Logitech Inc","Logitech Inc.","Logitech, Inc.","Logitech Europe S.A."],
-                "msi"=>["MICRO-STAR INTERNATIONAL CO., LTD.","MICRO-STAR INTERNATIONAL CO., LTD"],
-                "steam" or "epic" or "gog" or "riot"=>LauncherWorkflow.Find(kind)!.Publishers,
-                "nvidia-app"=>["NVIDIA Corporation"],
-                DesktopShortcutRecipe.Discord=>DiscordInstallation.Publishers,
-                _=>[]};
-            return known.Contains(name,StringComparer.OrdinalIgnoreCase);
-        }finally{
-            if(data.State!=IntPtr.Zero){
-                data.StateAction=2;
-                WinVerifyTrust(new IntPtr(-1),ref verify,ref data);
-            }
-            if(initialized)Marshal.DestroyStructure<TrustFile>(data.File);
-            Marshal.FreeHGlobal(data.File);
-        }
-    }
+    /// <summary>Проверяет подпись клиента перед передачей управления сценарию.</summary>
+    internal static bool Signed(string path,string kind) => ApplicationIdentity.Signed(path,kind);
 }

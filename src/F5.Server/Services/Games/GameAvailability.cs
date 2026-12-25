@@ -38,12 +38,23 @@ internal sealed class GameAvailability(
             now - sample.At > Server.SoftwareFreshness ? null : sample;
     }
 
+    /// <summary>Поддерживает один ID или явный список разрешённых станций. Ошибка в списке запрещает весь пилот.</summary>
+    internal static bool PilotIncludes(string? configured, string id)
+    {
+        if (string.IsNullOrWhiteSpace(configured))
+            return false;
+        var ids = configured.Split(',', StringSplitOptions.TrimEntries);
+        return ids.Length <= Server.MaxStationsPerBatch && ids.All(candidate =>
+            Guid.TryParseExact(candidate, "N", out var value) && value != Guid.Empty) &&
+            ids.Contains(id, StringComparer.OrdinalIgnoreCase);
+    }
+
     /// <summary>Проверяет назначение пилотной станции и однозначность найденной игры.</summary>
     internal bool AllowUpdate(string id, string kind)
     {
         try
         {
-            if (!string.Equals(Environment.GetEnvironmentVariable(F5.Shared.DeviceOpsDefaults.Variables.TargetGameUpdatePilotStation), id, StringComparison.Ordinal) || releases.Target(id)?.State == "applying")
+            if (!PilotIncludes(Environment.GetEnvironmentVariable(Variables.TargetGameUpdatePilotStation), id) || releases.Target(id)?.State == "applying")
                 return false;
             var now = DateTimeOffset.UtcNow;
             var sample = FreshSample(id, now);
@@ -68,7 +79,7 @@ internal sealed class GameAvailability(
     {
         try
         {
-            if (!string.Equals(Environment.GetEnvironmentVariable(F5.Shared.DeviceOpsDefaults.Variables.LauncherClientPilotStation), id, StringComparison.Ordinal) || GameWindow(id) == null || store.GameReviewPending(id) || releases.Target(id)?.State == "applying")
+            if (!PilotIncludes(Environment.GetEnvironmentVariable(Variables.LauncherClientPilotStation), id) || GameWindow(id) == null || store.GameReviewPending(id) || releases.Target(id)?.State == "applying")
                 return false;
             var product = LauncherWorkflow.FromKind(kind);
             if (product == null)

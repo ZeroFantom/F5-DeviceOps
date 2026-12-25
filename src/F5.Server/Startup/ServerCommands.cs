@@ -119,6 +119,7 @@ internal static class ServerCommands
             LauncherMaintenance.SelfTest();
             LauncherWorkflow.SelfTest();
             Store.LauncherWorkflowSelfTest();
+            Store.BatchSelfTest();
             Store.NvidiaAppTermsSelfTest();
             Store.DesktopWaitSelfTest();
             Store.MouseUpdateSelfTest();

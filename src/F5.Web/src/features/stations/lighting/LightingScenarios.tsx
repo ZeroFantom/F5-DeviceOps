@@ -2,7 +2,13 @@ import { commandId } from '../../../config/commands.ts';
 import { submitBatch } from '../commands/batch';
 import { useMutation } from '../../../shared/hooks/useMutation';
 import { type PageProps, useFleet } from '../../../shared/hooks/useResource';
-import { type Station } from '../../../shared/stations/types';
+import { type Pc, type BatchResult } from '../types';
+import { prepareTargets } from '../commands/targets';
+import { ScenarioTargets } from '../../studio/ScenarioTargets';
+import { BatchProgress } from '../commands/BatchProgress';
+import { jobStates } from '../commands/catalog';
+import { jobStatus, active } from '../jobs';
+import { askConfirm } from '../../../shared/ui/ActionDialog';
 import { timing } from '../../../config/runtime';
 import { useState } from 'react';
 import { ChevronRight, Mouse, Monitor } from 'lucide-react';
@@ -24,59 +30,54 @@ const scenarios = [
     summary: 'Включить Mystic Light и отключить перезапись стороннего RGB после перезагрузки.',
   },
 ];
-interface Target extends Station {
-  snapshot?: { rgb?: { setupAvailable?: boolean } } | null;
-  jobs?: { id: string; state: string; result?: string }[];
-}
-const states: Record<string, string> = {
-  queued: 'В очереди',
-  delivered: 'Выполняется',
-  completed: 'Выполнено',
-  declined: 'Отклонено',
-  cancelled: 'Отменено',
-  expired: 'Истекло время',
-  failed: 'Ошибка',
-};
 function Setup({ scenario, ...props }: PageProps & { scenario: (typeof scenarios)[number] }) {
   const [ids, select] = useState<string[]>([]);
-  const [results, track] = useState<{id: string; status: string; jobId?: string | null}[]>([]);
+  const [results, track] = useState<BatchResult[]>([]);
   const m = useMutation(props);
-  const agents = useFleet<Target>(props, results.length ? timing.poll.job : timing.poll.fleet);
+  const agents = useFleet<Pc>(props, results.length ? timing.poll.job : timing.poll.fleet);
   const stations = agents.data || [];
-  const ready = (station: Target) => station.online && !linuxMode(station) &&
-    !!station.snapshot?.rgb?.setupAvailable && !!station.policyRgbReady &&
-    !station.jobs?.some(j => j.state === 'queued' || j.state === 'delivered');
+  const outcomes = results.map(row=>{
+    const station=stations.find(s=>s.id===row.id);
+    const job=station?.jobs.find(j=>j.id===row.jobId);
+    return { row, station, job, state: job?.state || row.status };
+  });
+  const waiting = new Set(outcomes.filter(x=>x.state==='queued' || x.state==='delivered').map(x=>x.row.id));
+  function issue(pc: Pc) {
+    if (!pc.online) return 'Агент не в сети.';
+    if (linuxMode(pc) || !pc.snapshot?.rgb?.setupAvailable) return 'Нужен агент Windows с поддержкой настройки.';
+    if (!pc.policyRgbReady) return 'Настройка подсветки недоступна.';
+    if (active(pc) || waiting.has(pc.id)) return 'ПК выполняет задание.';
+    return null;
+  }
+  const plan=prepareTargets(ids,stations,issue);
   async function send() {
-    if (!ids.length || agents.error || m.busy) return;
+    if (!plan.ids.length || agents.error || m.busy) return;
+    if (ids.length > 1 && !await askConfirm('Настроить '+scenario.name+' · '+plan.names+'?\n'+scenario.summary+plan.omitted)) return;
     await m.run(async () => {
-      track(await submitBatch(props.session, { agentIds: ids, kind: scenario.kind, color: null }));
+      const rows=await submitBatch(props.session, { agentIds: plan.ids, kind: scenario.kind, color: null });
+      track([...rows,...plan.skipped]);
       agents.refresh();
     });
   }
   return (
     <div className="settings-form">
-      <p>{scenario.summary} Выберите до 100 ПК с готовым агентом Windows.</p>
-      <button type="button" className="secondary" disabled={m.busy}
-        onClick={() => select(stations.filter(ready).slice(0,100).map(s => s.id))}>Выбрать все готовые ПК</button>
-      <button type="button" className="secondary" disabled={m.busy} onClick={() => select([])}>Снять выбор</button>
-      <div role="group" aria-label="ПК для настройки">
-        {stations.map(s => <label key={s.id}>
-          <input type="checkbox" checked={ids.includes(s.id)}
-            disabled={m.busy || (!ids.includes(s.id) && (!ready(s) || ids.length >= 100))}
-            onChange={e => select(old => e.target.checked ? [...old,s.id] : old.filter(id => id !== s.id))} />
-          {s.name}{!ready(s) ? ' · не готов' : ''}
-        </label>)}
-      </div>
+      <p>{scenario.summary}</p>
+      <ScenarioTargets {...props} label="ПК для настройки" stations={stations}
+        selected={ids} change={select} disabled={m.busy||!!agents.error} allowed={pc=>!issue(pc)}/>
       <Feedback error={agents.error || m.error} />
-      {results.map(r => {
-        const station = stations.find(s => s.id === r.id);
-        const job = station?.jobs?.find(j => j.id === r.jobId);
-        const state = job?.state || r.status;
-        return <p role="status" key={r.id}>{station?.name || r.id} · {states[state] || state}{job?.result ? ' · ' + job.result : ''}</p>;
-      })}
-      <button disabled={!ids.length || !!agents.error || m.busy} onClick={() => void send()}>
-        Запустить настройку {scenario.name} ({ids.length})
+      <button disabled={!plan.ids.length || !!agents.error || m.busy} onClick={() => void send()}>
+        Запустить настройку {scenario.name}
       </button>
+      {outcomes.length>0 && <div className="batch-results">
+        <BatchProgress states={outcomes.map(x=>x.state)}/>
+        <div className="batch-outcomes">
+        {outcomes.map(({row,station,job,state}) =>
+          <article key={row.id} className="batch-result" data-state={state}>
+            <p role="status">{station?.name || row.id} · {job ? jobStatus(job) : jobStates[state] || state}</p>
+            {(job?.result||job?.progress||row.detail) && <small>{job?.result||job?.progress||row.detail}</small>}
+          </article>)}
+        </div>
+      </div>}
     </div>
   );
 }

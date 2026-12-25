@@ -47,6 +47,10 @@ static class Operations {
         try {
             if(j.CancelRequested||cancel.IsCancellationRequested)return new("cancelled","Задание отменено до запуска.");
             if(NetworkRefusal(j,zapretAllowed) is {} refusal)return refusal;
+            if(ManagedApplications.Close(j.Kind)!=null){
+                if(!ManagedApplications.Allowed(j))return new("declined","Закрытие доступно только по запросу администратора.");
+                return new("completed",await ClientProcesses.Close(j,progress,cancel));
+            }
             if(j.Kind is KeyboardSupport.Cache or KeyboardSupport.Check or KeyboardSupport.Install)return await KeyboardSupport.Run(j,progress,cancel);
             if(MaintenanceJobs.UsbReconnect(j.Kind))return await UsbReconnect.Run(j,progress,cancel);
             if(j.Kind==MaintenanceJobs.Faceit)return await FaceitRepair.Run(j,progress,cancel);

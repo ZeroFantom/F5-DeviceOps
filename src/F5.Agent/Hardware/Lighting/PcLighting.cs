@@ -193,7 +193,7 @@ internal static partial class PcLighting {
             }
         }
     }
-    internal static async Task<string> Apply(string kind,string color,Func<bool> allowed,CancellationToken ct,string? zone=null,bool guest=false){
+    internal static async Task<string> Apply(string kind,string color,Func<bool> allowed,CancellationToken ct,string? zone=null,bool guest=false,string? jobId=null){
         var target=Primary(kind,zone);
         if(guest&&target==OpenRgbMachine.Command)throw new InvalidDataException("Гостю доступна только подсветка платы и памяти.");
         if(!OpenRgbCommand.ValidColor(color))throw new InvalidDataException("Проверьте цвет.");
@@ -231,7 +231,10 @@ internal static partial class PcLighting {
                     throw new InvalidOperationException("Память занята другим контроллером.");
             }
             Validate();
-            if(!open)return await LightingSetup.BoardColor(color,Authorized,controller,ct);
+            if(!open){
+                if(!guest&&jobId!=null)await ClientPreparation.Before(jobId,"msi",Authorized,ct);
+                return await LightingSetup.BoardColor(color,Authorized,controller,ct);
+            }
             try{return await OpenRgbSdk.ApplyPc(scope,color,Authorized,ct);}
             catch(OperationCanceledException)when(!ct.IsCancellationRequested&&Authorized()){
                 throw new TimeoutException("Время ожидания ответа SDK OpenRGB истекло.");

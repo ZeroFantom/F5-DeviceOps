@@ -2,7 +2,8 @@ using F5.Shared;
 
 // One short-lived recording per station. The web lease never goes to the station,
 // and the per-capture ID offered to the station cannot control the web lease.
-internal sealed class RecordingSessions(Database database) {
+internal sealed partial class RecordingSessions(Database database) {
+    const int MaxConcurrentRecordings = 32;
     const string Saved="recorded-ui-steps-v1";
     sealed record Flow(string Key,int Revision,string Name,string Target,string? Application,string? Sha256,
         RecordingStep[] Steps,DateTimeOffset UpdatedAt);
@@ -117,7 +118,13 @@ internal sealed class RecordingSessions(Database database) {
                 if(!eligible)return Results.Conflict(new{error="Проверьте связь с Agent, завершите другие задания и закройте вручную открытый Worker."});
                 if(s?.Active==true)return Results.Conflict(new{error="На этой станции уже идёт запись."});
                 foreach(var key in sessions.Keys.ToArray())Current(key,now);
-                if(sessions.Count>=32&&s==null)return Results.Conflict(new{error="Достигнут лимит одновременных записей."});
+                // Playback consumes a fixed, validated plan. Live capture has a separate, smaller memory budget.
+                var playback = plan != null;
+                var limit = playback ? DeviceOpsDefaults.Server.MaxStationsPerBatch : MaxConcurrentRecordings;
+                if (sessions.Count(pair => pair.Key != pc && (pair.Value.Plan != null) == playback) >= limit)
+                    return Results.Conflict(new { error = playback
+                        ? "Достигнут лимит одновременных воспроизведений."
+                        : "Достигнут лимит одновременных записей." });
                 sessions[pc]=s=new(owner,request.LeaseId,target!,now){Command=request.Command,Plan=plan};
             }
             if(s==null||s.Owner!=owner||s.Lease!=request.LeaseId)return Results.NotFound();

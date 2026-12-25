@@ -166,10 +166,10 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
         const path='admin/jobs/batch';
         const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
-        const ready={version:'1.2.2',firmwareRestartReady:true,restartConsentReady:true};
+        const ready={version:'1.2.3',firmwareRestartReady:true,restartConsentReady:true};
         await call(path,'POST',pc.token,req,401);
         await call(path,'POST',key,{...req,confirmRestart:false},400);
-        await call(path,'POST',key,{...req,agentIds:[pc.id,b.id]},400);
+        await call(path,'POST',key,{...req,agentIds:[pc.id,pc.id]},400);
         await call(path,'POST',key,{...req,silentRestart:true},400);
         assert.equal((await call(path,'POST',key,req))[0].status,'service-offline');
         await service(pc,{...ready,firmwareRestartReady:false});
@@ -240,7 +240,7 @@ try{
     const pending=async pc=>(await agent(pc,{})).guest.notices;
     {
         const offline=await call('admin/agents','POST',key,{name:'LAB-Notice',club:'LAB'});
-        await service(offline,{version:'1.2.2'});
+        await service(offline,{version:'1.2.3'});
         assert.equal((await noticeAgent(a,'1.1.18')).guest.enabled,false);
         assert.equal((await noticeAgent(b,'1.1.17')).guest.enabled,false);
         await call(noticePath,'POST',a.token,notice,401);
@@ -389,17 +389,17 @@ try{
     assert.equal((await call(browserRequestPath)).request.state,'requested');
     const maintenanceCatalog=await call('admin/jobs/catalog');
     assert.equal(new Set(maintenanceCatalog.map(x=>x.kind)).size,maintenanceCatalog.length);
-    assert.equal(maintenanceCatalog.find(x=>x.kind==='device-test-local').maxTargets,1);
+    assert(maintenanceCatalog.filter(item=>item.route==='batch').every(item=>item.maxTargets===100));
     assert.equal(maintenanceCatalog.find(x=>x.kind==='fix-windows-sfc-repair').queueMinutes,2);
     for(const kind of ['usb-reconnect-headset','usb-reconnect-mouse','usb-reconnect-keyboard','update-keyboard-check','update-keyboard-cache']){
       const item=maintenanceCatalog.find(x=>x.kind===kind);
       assert.deepEqual([item.executor,item.route,item.argument,item.confirmation,item.maxTargets,item.queueMinutes],
-                       ['service','batch','none','servicing',1,2]);
+                       ['service','batch','none','servicing',100,2]);
     }
     assert.equal(maintenanceCatalog.find(x=>x.kind==='rgb-pc').argument,'rgb');
     for(const [kind,arg] of [['rgb-keyboard','rgb'],['rgb-keyboard-persist','rgb'],['rgb-keyboard-restore','none']]){
       const item=maintenanceCatalog.find(x=>x.kind===kind);
-      assert.deepEqual([item.executor,item.route,item.argument,item.maxTargets,item.queueMinutes],['agent','batch',arg,kind==='rgb-keyboard-persist'?100:1,2]);
+      assert.deepEqual([item.executor,item.route,item.argument,item.maxTargets,item.queueMinutes],['agent','batch',arg,100,2]);
     }
     assert.equal(maintenanceCatalog.find(x=>x.kind==='update-launcher-gog').executor,'service');
     assert.equal(maintenanceCatalog.find(x=>x.kind==='browser-firefox-normal').executor,'service');

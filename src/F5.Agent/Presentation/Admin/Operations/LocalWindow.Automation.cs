@@ -211,6 +211,8 @@ internal sealed partial class LocalWindow {
             string code="hub-busy";
             try{
                 Check();
+                await ClientPreparation.Before(offer.Id,"ghub",()=>{Check();return true;},stop);
+                Check();
                 code=await GHubSettings.StartUpdateAsync(offer.Sha256,stop,Check,_=>{},desktop:true,phase:step=>
                     Dispatcher.UIThread.Post(()=>{
                         if(exiting||hubRequested!=offer||hubReceipt is {} prior&&HubClientOffer.Result(prior.Code))return;
@@ -218,6 +220,7 @@ internal sealed partial class LocalWindow {
                         _=Tick();
                     }));
             }catch(OperationCanceledException){}
+            catch(ClientPreparation.Failure e){code=e.Code;}
             catch(Exception e) when(e is not OutOfMemoryException){WriteLog("G HUB · "+e.GetType().Name);}
             Dispatcher.UIThread.Post(()=>{
                 if(!exiting&&hubRequested==offer){

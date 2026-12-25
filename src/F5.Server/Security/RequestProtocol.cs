@@ -13,7 +13,7 @@ internal static class RequestProtocol
 
     /// <summary>Разрешает локальную заявку лишь для команд из ограниченного каталога.</summary>
     internal static bool LocalKind(
-        string? kind) => kind != null && kind != MaintenanceJobs.PreparationRecheck && !MaintenanceJobs.GameNetwork(kind) &&
+        string? kind) => kind != null && !Store.ManagedCommand(kind) && kind != MaintenanceJobs.PreparationRecheck && !MaintenanceJobs.GameNetwork(kind) &&
             !MaintenanceJobs.UsbReconnect(kind) && !MaintenanceJobs.KeyboardSupport(kind) &&
             !MaintenanceJobs.Servicing(kind) && !MaintenanceJobs.PackageStage(kind) && !MaintenanceJobs.NetworkFix(kind) &&
             !MaintenanceJobs.NetworkStop(kind) && kind != CommandId.RestartFirmware && MaintenanceJobs.Privileged(kind) &&
