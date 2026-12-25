@@ -28,7 +28,8 @@ sealed class GuestSupport {
         configPath=Path.Combine(root,"guest-support.json");knowledgePath=Path.Combine(root,"guest-knowledge.json");networkPath=Path.Combine(root,"guest-network-tools.json");networkTools=new HashSet<string>(Read<string[]>(networkPath)??[],StringComparer.Ordinal);
         enabled=new HashSet<string>(Read<string[]>(configPath)??[],StringComparer.Ordinal);
         accountsPath=Path.Combine(root,"guest-accounts-enabled.json");
-        accountsEnabled=new HashSet<string>(Read<string[]>(accountsPath)??enabled.ToArray(),StringComparer.Ordinal);
+        accountsEnabled=new HashSet<string>(File.Exists(accountsPath)?Read<string[]>(accountsPath)??[]:enabled.ToArray(),StringComparer.Ordinal);
+        if(!File.Exists(accountsPath))Save(accountsPath,accountsEnabled.ToArray());
         // Store opt-outs so existing installations keep their desktop button after upgrade.
         hiddenWidgetsPath=Path.Combine(root,"guest-hidden-widgets.json");
         hiddenWidgets=new HashSet<string>(Read<string[]>(hiddenWidgetsPath)??[],StringComparer.Ordinal);
@@ -83,6 +84,23 @@ sealed class GuestSupport {
                     lock(gate){var next=new HashSet<string>(enabled);foreach(var id in ids){if(req.Enabled)next.Add(id);else next.Remove(id);}Save(configPath,next.ToArray());enabled.Clear();enabled.UnionWith(next);}
                 });
                 foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
+            }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
+        });
+        admin.MapPost("/guest-support/accounts",(HttpContext ctx,Config req)=>{
+            if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+            try{
+                var ids=Targets(req.AgentIds,store);
+                if(!req.Confirmed)return Results.BadRequest(new{error="Подтвердите изменение доступа к гостевым аккаунтам."});
+                accounts.ApplySupportPolicy(ids,req.Enabled,()=>{
+                    if(ids.Any(id=>!store.Exists(id)))throw new InvalidDataException("Станция удалена. Обновите список.");
+                    lock(gate){
+                        var next=new HashSet<string>(accountsEnabled,StringComparer.Ordinal);
+                        foreach(var id in ids){if(req.Enabled)next.Add(id);else next.Remove(id);}
+                        Save(accountsPath,next.ToArray());accountsEnabled.Clear();accountsEnabled.UnionWith(next);
+                    }
+                });
+                foreach(var id in ids)signals.Wake(id,false);
+                return Results.NoContent();
             }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         });
         admin.MapPost("/guest-support/desktop-widget",(HttpContext ctx,WidgetConfig req)=>{
