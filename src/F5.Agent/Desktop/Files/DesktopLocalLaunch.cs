@@ -6,7 +6,7 @@ namespace F5.AgentInternal;
 /// <summary>Ищет установленный клиент Discord в профиле текущего пользователя, исключая перенаправленные каталоги.</summary>
 internal static class DiscordInstallation {
     /// <summary>Издатели клиентского приложения и программы обновления Discord.</summary>
-    internal static readonly string[] Publishers=ApplicationIdentity.DiscordPublishers;
+    internal static readonly string[] Publishers=ManagedClientIdentity.DiscordPublishers;
 
     /// <summary>Каталог стабильного выпуска Discord для текущего сеанса.</summary>
     internal static string Root=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Discord");

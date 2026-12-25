@@ -51,7 +51,7 @@ internal static class LightingSetup {
     /// <summary>Находит фиксированный путь к поддерживаемому клиенту, исключая произвольные аргументы.</summary>
     static string? InstalledExecutable(string key)=>
         new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86}
-            .Select(root=>ApplicationIdentity.UtilityPath(key,Environment.GetFolderPath(root))).OfType<string>()
+            .Select(root=>ManagedClientIdentity.UtilityPath(key,Environment.GetFolderPath(root))).OfType<string>()
             .FirstOrDefault(path=>Path.IsPathFullyQualified(path)&&File.Exists(path));
     internal static async Task<bool> Launch(string key,Func<bool> allowed,CancellationToken ct){
         var file=InstalledExecutable(key);

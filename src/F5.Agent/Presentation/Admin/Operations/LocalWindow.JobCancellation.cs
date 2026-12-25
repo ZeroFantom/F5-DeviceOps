@@ -95,7 +95,7 @@ internal sealed partial class LocalWindow {
                     DateTimeOffset.UtcNow<job.Created.AddMinutes(3));
                 var outcome=await Task.Run(async()=>{
                     try{
-                        await ClientPreparation.Before(job.Id,ApplicationIdentity.ForLighting(job.Kind)!,Allowed,control.Token);
+                        await ClientPreparation.Before(job.Id,ManagedClientIdentity.ForLighting(job.Kind)!,Allowed,control.Token);
                         return job.Kind==CommandId.RgbSetupMsi?await PcLighting.MsiSettings(Allowed,control.Token):
                             await LightingSetup.Run(job.Kind,Allowed,control.Token);
                     }catch(ClientPreparation.Failure e){return new JobResult("failed",e.Message);}

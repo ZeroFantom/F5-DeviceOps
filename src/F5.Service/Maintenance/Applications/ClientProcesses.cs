@@ -94,9 +94,9 @@ internal static partial class ClientProcesses
     /// <summary>Определяет точный набор пользовательских процессов продукта. Браузеры, службы и Java исключены.</summary>
     static string[] Names(string key) => key switch
     {
-        "ghub" => [..ApplicationIdentity.WindowsFor(key), ..ApplicationIdentity.TrayFor(key)],
-        "msi" => [..ApplicationIdentity.WindowsFor(key), "LEDKeeper2"],
-        "nvidia-app" => ApplicationIdentity.WindowsFor(key),
+        "ghub" => [..ManagedClientIdentity.WindowsFor(key), ..ManagedClientIdentity.TrayFor(key)],
+        "msi" => [..ManagedClientIdentity.WindowsFor(key), "LEDKeeper2"],
+        "nvidia-app" => ManagedClientIdentity.WindowsFor(key),
         "discord" => ["Discord"],
         "steam" => ["steam", "steamwebhelper"],
         "epic" => ["EpicGamesLauncher", "EpicWebHelper"],
@@ -127,7 +127,7 @@ internal static partial class ClientProcesses
             return true;
         foreach (var root in new[]{Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86})
         {
-            var path = ApplicationIdentity.UtilityPath(key, Environment.GetFolderPath(root));
+            var path = ManagedClientIdentity.UtilityPath(key, Environment.GetFolderPath(root));
             if (path == null) continue;
             var directory = Path.GetDirectoryName(path)!;
             if (Same.Equals(image, path) || key == "ghub" && Same.Equals(Path.GetDirectoryName(image), directory)) return true;
@@ -241,7 +241,7 @@ internal static partial class ClientProcesses
                         if (id.Owner.Session != user.Session || id.Owner.Sid != user.Sid ||
                             !Same.Equals(Path.GetFileName(id.Image), name + ".exe"))
                             throw new InvalidOperationException(Untrusted);
-                        selected.Add(new(p, id, ApplicationIdentity.WindowsFor(key).Contains(name, Same)));
+                        selected.Add(new(p, id, ManagedClientIdentity.WindowsFor(key).Contains(name, Same)));
                         if (selected.Count > 128) throw new InvalidOperationException("Слишком много процессов приложения.");
                     }
                 }
@@ -285,14 +285,14 @@ internal static partial class ClientProcesses
             var version = FileVersionInfo.GetVersionInfo(image);
             if (OpenRgbMachine.IsMsiMaintenance(version.OriginalFilename ?? "") ||
                 OpenRgbMachine.IsMsiMaintenance(version.FileDescription ?? "")) throw new InvalidOperationException(Updating);
-            if (!ApplicationIdentity.Signed(image, key)) throw new InvalidOperationException(Untrusted);
+            if (!ManagedClientIdentity.Signed(image, key)) throw new InvalidOperationException(Untrusted);
         }
     }
 
     /// <summary>Учитывает фоновые процессы G HUB только если основного клиента нет. Рабочее окно сохраняется.</summary>
     static bool RequiresRestart(string key, IEnumerable<Access> windows, IEnumerable<Access> all, Access? agent)
     {
-        var relevant = !windows.Any() && ApplicationIdentity.TrayFor(key).Length > 0 ? all : windows;
+        var relevant = !windows.Any() && ManagedClientIdentity.TrayFor(key).Length > 0 ? all : windows;
         return relevant.Any(o => Incompatible(o, agent));
     }
 

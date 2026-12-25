@@ -21,7 +21,7 @@ internal static partial class ClientProcesses
             BrowserChanges:null, MouseAfterGHub:null, ConfirmNvidiaAppTerms:false, ConfirmNvidiaBundle:false,
             RestartReason:null, RestartConsent:null, WaitForDesktop:false, GameMaintenanceWindowId:null} ||
             !Guid.TryParseExact(job.Id,"N",out _) || !MaintenanceJobs.Valid(job.Kind, job.Color)) return null;
-        return ApplicationIdentity.ForLighting(job.Kind);
+        return ManagedClientIdentity.ForLighting(job.Kind);
     }
 
     /// <summary>Хранит одно короткое разрешение на станцию и защищает от повторного использования после heartbeat.</summary>

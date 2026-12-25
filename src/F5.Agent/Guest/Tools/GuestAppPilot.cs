@@ -193,5 +193,5 @@ internal static partial class GuestAppPilot
     }
 
     /// <summary>Проверяет подпись клиента перед передачей управления сценарию.</summary>
-    internal static bool Signed(string path,string kind) => ApplicationIdentity.Signed(path,kind);
+    internal static bool Signed(string path,string kind) => ManagedClientIdentity.Signed(path,kind);
 }

@@ -20,9 +20,9 @@ internal static class ClientPreparation
     {
         using var self = Process.GetCurrentProcess();
         bool found = false;
-        foreach (var name in ApplicationIdentity.WindowsFor(key).Concat(ApplicationIdentity.TrayFor(key)))
+        foreach (var name in ManagedClientIdentity.WindowsFor(key).Concat(ManagedClientIdentity.TrayFor(key)))
         {
-            bool tray = ApplicationIdentity.TrayFor(key).Contains(name);
+            bool tray = ManagedClientIdentity.TrayFor(key).Contains(name);
             if (tray && found) return false;
             var candidates = Process.GetProcessesByName(name);
             try

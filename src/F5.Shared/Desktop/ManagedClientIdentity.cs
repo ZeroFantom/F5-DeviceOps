@@ -4,7 +4,7 @@ using CommandId = F5.Shared.DeviceOpsDefaults.Commands;
 namespace F5.Shared;
 
 /// <summary>Согласует между агентом и службой поддерживаемые сценарии и издателей приложений.</summary>
-public static class ApplicationIdentity
+public static class ManagedClientIdentity
 {
     /// <summary>Варианты имени издателя стабильной версии Discord.</summary>
     public static string[] DiscordPublishers => ["Discord Inc.","Discord Inc","Discord, Inc."];
