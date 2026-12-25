@@ -62,11 +62,13 @@ internal sealed class GuestModel {
             }
             Stage("checking");
             var models=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
-            if(!models.Contains(Name,StringComparison.OrdinalIgnoreCase)){
+            using var installed=JsonDocument.Parse(models);
+            if(FindModelKey(installed.RootElement,Name)==null){
                 Stage("model");
                 await Lms(["get",Download,"--gguf"],TimeSpan.FromMinutes(40),ct);
                 var updated=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
-                if(!updated.Contains(Name,StringComparison.OrdinalIgnoreCase))throw new IOException("Не удалось подтвердить модель на диске.");
+                using var downloaded=JsonDocument.Parse(updated);
+                if(FindModelKey(downloaded.RootElement,Name)==null)throw new IOException("Не удалось подтвердить модель на диске.");
             }
             prepared=true;setupStage=null;status("Модель готова к первому запросу");
         }catch(OperationCanceledException) when(ct.IsCancellationRequested){setupStage=null;throw;}
@@ -126,7 +128,7 @@ internal sealed class GuestModel {
     // Select only the exact quantized model from lms ls, never a partial name or arbitrary path.
     internal static string? FindEnhancedKey(JsonElement root)=>FindModelKey(root,AiResourceProfiles.Enhanced.Model);
     internal static string? FindModelKey(JsonElement root,string model){
-        if(model!=AiResourceProfiles.Balanced.Model&&model!=AiResourceProfiles.Enhanced.Model)return null;
+        if(model!=Name&&model!=AiResourceProfiles.Balanced.Model&&model!=AiResourceProfiles.Enhanced.Model)return null;
         if(root.ValueKind!=JsonValueKind.Array)return null;
         var keys=new List<string>();
         foreach(var e in root.EnumerateArray()){
