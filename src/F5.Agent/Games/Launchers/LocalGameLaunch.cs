@@ -5,7 +5,7 @@ using F5.Shared;
 
 namespace F5.AgentInternal;
 
-// Local approval or a live club reference is required. No path, digest, arguments,
+// No path, digest, arguments,
 // download or permission can be supplied by a job. Never use Explorer or elevation.
 internal static class LocalGameLaunch {
     const string Marker="local-game-v1.sha256";
@@ -105,8 +105,7 @@ internal static class LocalGameLaunch {
             if(LocalGameFiles.Find() is not [{Game:not null} app])return null;
             using var files=new VerifiedFiles(app);
             ViceLinkPackage.Verify(ViceLinkPackage.Root(app));
-            if(!files.Intact()||!Approved(files.Digest)&&
-               (ClubGameTrust.Current is not {} grant||grant.Digest!=files.ClubDigest))return null;
+            if(!files.Intact())return null;
             return app;
         }catch(Exception e) when(e is not OutOfMemoryException){return null;}
     }
@@ -137,19 +136,14 @@ internal static class LocalGameLaunch {
         var matches=LocalGameFiles.Find();
         if(matches is not [var app]||StartInfo(kind,app) is not {} start)return "missing";
         if(AlreadyRunning("vodka")||AlreadyRunning("vodka-launcher"))return "game-active";
-        var club=ClubGameTrust.Current;
-        if(!File.Exists(Approval)&&club==null)return "game-untrusted";
         VerifiedFiles verified;
         try{verified=new VerifiedFiles(app);}
         catch(InvalidDataException){return "game-mismatch";}
         using var files=verified;
-        bool local=Approved(files.Digest);
-        if(!local&&(club==null||club.Digest!=files.ClubDigest))return "game-mismatch";
-        // Bind the job to one authorization source. A replacement grant cannot
-        // revive a revoked preparation. History and cache keys remain local v1.
+        // Keep file integrity checks during preparation without requiring a club reference.
         string? Verify(bool rescan){
             if(rescan&&(LocalGameFiles.Find() is not [var current]||current!=app||!files.Intact()))return "game-mismatch";
-            return (local?Approved(files.Digest):club!=null&&club==ClubGameTrust.Current)?null:"game-untrusted";
+            return null;
         }
         if(Verify(true) is {} issue)return issue;
         var maintenance=await VodkaSetup.Check(app,kind,ct);
