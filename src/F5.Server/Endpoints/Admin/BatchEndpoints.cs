@@ -202,10 +202,10 @@ internal sealed class AdminBatchEndpoints(IRequestAccess access, Releases releas
     {
         if (req.UrgentRestart && req.SilentRestart)
             return Results.BadRequest();
-        if ((req.UrgentRestart || req.SilentRestart) && (!MaintenanceJobs.Restart(req.Kind) || req.AgentIds.Length != 1 ||
+        if ((req.UrgentRestart || req.SilentRestart) && (!MaintenanceJobs.Restart(req.Kind) ||
             string.IsNullOrWhiteSpace(req.RestartReason) || req.RestartReason.Length > MaxRestartReasonLength ||
             req.RestartReason.Any(char.IsControl)))
-            return Results.BadRequest(new { error = $"Срочная перезагрузка: выберите один ПК и укажите причину (1–{MaxRestartReasonLength} символов)." });
+            return Results.BadRequest(new { error = $"Срочная перезагрузка: выберите ПК и укажите причину (1–{MaxRestartReasonLength} символов)." });
         if (MaintenanceJobs.Restart(req.Kind) && !req.ConfirmRestart)
             return Results.BadRequest(new { error = "Требуется явное подтверждение перезагрузки." });
         if (MaintenanceJobs.Restart(req.Kind) && req.AgentIds.Any(ApplyingRelease))
