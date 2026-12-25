@@ -47,15 +47,15 @@ export const utilities = [
   ['MSI Center', commandId.AppOpenMsi, commandId.AppCloseMsi],
   ['NVIDIA App', commandId.AppOpenNvidiaApp, commandId.AppCloseNvidiaApp],
 ] as const;
-export const openUtility = (kind: string) => utilities.some(([, id])=>id===kind);
+export const openUtility = (kind: string) => utilities.some(([, id]) => id === kind);
 export const closeApp = (kind: string) => kind.startsWith('app-close-');
 export const managedApp = (kind: string) => openUtility(kind) || closeApp(kind);
 export const appCommands = [
-  ...utilities.flatMap(([label,open,close])=>[
-    ['Запустить · '+label,open] as const,
-    ['Закрыть · '+label,close] as const,
+  ...utilities.flatMap(([label, open, close]) => [
+    ['Запустить · ' + label, open] as const,
+    ['Закрыть · ' + label, close] as const,
   ]),
-  ['Закрыть · Discord',commandId.AppCloseDiscord],
+  ['Закрыть · Discord', commandId.AppCloseDiscord],
   ...launchers('close', 'Закрыть'),
   ['Открыть YouTube', commandId.AppYoutube],
   ['Запустить Discord', commandId.AppDiscord],
@@ -73,7 +73,12 @@ export const appGroups: Record<string, string> = {
   'app-refresh-steam': 'Обновить лаунчер',
   'app-site-steam': 'Сайт лаунчера',
 };
-export const appGroup = (key: string) => closeApp(key) ? commandId.AppCloseGhub : openUtility(key) ? commandId.AppOpenGhub : key.replace(/^(app-(open|refresh|site)-).+$/, '$1steam');
+export const appGroup = (key: string) =>
+  closeApp(key)
+    ? commandId.AppCloseGhub
+    : openUtility(key)
+      ? commandId.AppOpenGhub
+      : key.replace(/^(app-(open|refresh|site)-).+$/, '$1steam');
 const mediaCommands: ReadonlySet<string> = new Set([
   commandId.AppYoutube,
   commandId.AppDiscord,
@@ -109,18 +114,30 @@ export function localLaunchIssue(pc: DesktopTarget) {
     return reasons[pc.appsStatus || ''] || 'Агент не подтвердил готовность к запуску приложений.';
   return '';
 }
-export function managedAppIssue(pc:DesktopTarget, kind:string) {
+export function managedAppIssue(pc: DesktopTarget, kind: string) {
   if (!pc.online || !pc.serviceOnline) return 'Нужны агент и служба в сети.';
   const version = panelVersion();
   const snapshot = pc.snapshot;
-  if (!version || pc.serviceVersion!==version || (openUtility(kind) &&
-    (!snapshot || typeof snapshot!=='object' || !('agentVersion' in snapshot) || snapshot.agentVersion!==version)))
+  if (
+    !version ||
+    pc.serviceVersion !== version ||
+    (openUtility(kind) &&
+      (!snapshot ||
+        typeof snapshot !== 'object' ||
+        !('agentVersion' in snapshot) ||
+        snapshot.agentVersion !== version))
+  )
     return 'Обновите компоненты Windows до версии панели.';
-  if(closeApp(kind)) return pc.appsStatus==='ready' || pc.appsStatus==='shell' ? '' : launcherStatus({...pc,online:true,serviceOnline:true,desktopAppsReady:false});
-  return pc.desktopAppsReady || pc.launcherOpenReady ? '' : launcherStatus({...pc,online:true,serviceOnline:true});
+  if (closeApp(kind))
+    return pc.appsStatus === 'ready' || pc.appsStatus === 'shell'
+      ? ''
+      : launcherStatus({ ...pc, online: true, serviceOnline: true, desktopAppsReady: false });
+  return pc.desktopAppsReady || pc.launcherOpenReady
+    ? ''
+    : launcherStatus({ ...pc, online: true, serviceOnline: true });
 }
 export function appReady(pc: DesktopTarget, kind: string) {
-  if (managedApp(kind)) return !managedAppIssue(pc,kind);
+  if (managedApp(kind)) return !managedAppIssue(pc, kind);
   if (localLaunch(kind)) return !localLaunchIssue(pc);
   if (kind === commandId.AppStopMedia)
     return (

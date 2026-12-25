@@ -30,54 +30,79 @@ const scenarios = [
     summary: 'Включить Mystic Light и отключить перезапись стороннего RGB после перезагрузки.',
   },
 ];
+/** Фиксирует получателей перед подтверждением и сопоставляет квитанции с фактическими заданиями. */
 function Setup({ scenario, ...props }: PageProps & { scenario: (typeof scenarios)[number] }) {
   const [ids, select] = useState<string[]>([]);
   const [results, track] = useState<BatchResult[]>([]);
   const m = useMutation(props);
   const agents = useFleet<Pc>(props, results.length ? timing.poll.job : timing.poll.fleet);
   const stations = agents.data || [];
-  const outcomes = results.map(row=>{
-    const station=stations.find(s=>s.id===row.id);
-    const job=station?.jobs.find(j=>j.id===row.jobId);
+  const outcomes = results.map((row) => {
+    const station = stations.find((s) => s.id === row.id);
+    const job = station?.jobs.find((j) => j.id === row.jobId);
     return { row, station, job, state: job?.state || row.status };
   });
-  const waiting = new Set(outcomes.filter(x=>x.state==='queued' || x.state==='delivered').map(x=>x.row.id));
+  const waiting = new Set(
+    outcomes.filter((x) => x.state === 'queued' || x.state === 'delivered').map((x) => x.row.id),
+  );
   function issue(pc: Pc) {
     if (!pc.online) return 'Агент не в сети.';
-    if (linuxMode(pc) || !pc.snapshot?.rgb?.setupAvailable) return 'Нужен агент Windows с поддержкой настройки.';
+    if (linuxMode(pc) || !pc.snapshot?.rgb?.setupAvailable)
+      return 'Нужен агент Windows с поддержкой настройки.';
     if (!pc.policyRgbReady) return 'Настройка подсветки недоступна.';
     if (active(pc) || waiting.has(pc.id)) return 'ПК выполняет задание.';
     return null;
   }
-  const plan=prepareTargets(ids,stations,issue);
+  const plan = prepareTargets(ids, stations, issue);
   async function send() {
     if (!plan.ids.length || agents.error || m.busy) return;
-    if (ids.length > 1 && !await askConfirm('Настроить '+scenario.name+' · '+plan.names+'?\n'+scenario.summary+plan.omitted)) return;
+    if (
+      ids.length > 1 &&
+      !(await askConfirm(
+        'Настроить ' + scenario.name + ' · ' + plan.names + '?\n' + scenario.summary + plan.omitted,
+      ))
+    )
+      return;
     await m.run(async () => {
-      const rows=await submitBatch(props.session, { agentIds: plan.ids, kind: scenario.kind, color: null });
-      track([...rows,...plan.skipped]);
+      const rows = await submitBatch(props.session, { agentIds: plan.ids, kind: scenario.kind, color: null });
+      track([...rows, ...plan.skipped]);
       agents.refresh();
     });
   }
   return (
     <div className="settings-form">
       <p>{scenario.summary}</p>
-      <ScenarioTargets {...props} label="ПК для настройки" stations={stations}
-        selected={ids} change={select} disabled={m.busy||!!agents.error} allowed={pc=>!issue(pc)}/>
+      <ScenarioTargets
+        {...props}
+        label="ПК для настройки"
+        stations={stations}
+        selected={ids}
+        change={select}
+        disabled={m.busy || !!agents.error}
+        allowed={(pc) => !issue(pc)}
+      />
       <Feedback error={agents.error || m.error} />
       <button disabled={!plan.ids.length || !!agents.error || m.busy} onClick={() => void send()}>
         Запустить настройку {scenario.name}
+        {plan.ids.length > 1 && ' · ' + plan.ids.length + ' ПК'}
       </button>
-      {outcomes.length>0 && <div className="batch-results">
-        <BatchProgress states={outcomes.map(x=>x.state)}/>
-        <div className="batch-outcomes">
-        {outcomes.map(({row,station,job,state}) =>
-          <article key={row.id} className="batch-result" data-state={state}>
-            <p role="status">{station?.name || row.id} · {job ? jobStatus(job) : jobStates[state] || state}</p>
-            {(job?.result||job?.progress||row.detail) && <small>{job?.result||job?.progress||row.detail}</small>}
-          </article>)}
+      {outcomes.length > 0 && (
+        <div className="batch-results">
+          <BatchProgress states={outcomes.map((x) => x.state)} />
+          <div className="batch-outcomes">
+            {outcomes.map(({ row, station, job, state }) => (
+              <article key={row.id} className="batch-result" data-state={state}>
+                <p role="status">
+                  {station?.name || row.id} · {job ? jobStatus(job) : jobStates[state] || state}
+                </p>
+                {(job?.result || job?.progress || row.detail) && (
+                  <small>{job?.result || job?.progress || row.detail}</small>
+                )}
+              </article>
+            ))}
+          </div>
         </div>
-      </div>}
+      )}
     </div>
   );
 }

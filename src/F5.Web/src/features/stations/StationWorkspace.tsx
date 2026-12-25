@@ -445,8 +445,12 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
             />
             <p>Профили игроков и игровые функции доступны независимо от ИИ.</p>
             {!g.enabled && g.accountsEnabled && (
-              <FeatureSwitch label="Сетевая диагностика" checked={g.networkTools} disabled={locked}
-                onChange={(v) => void change('network', v, 'Zapret и WARP для гостей')} />
+              <FeatureSwitch
+                label="Сетевая диагностика"
+                checked={g.networkTools}
+                disabled={locked}
+                onChange={(v) => void change('network', v, 'Zapret и WARP для гостей')}
+              />
             )}
           </div>
         )}

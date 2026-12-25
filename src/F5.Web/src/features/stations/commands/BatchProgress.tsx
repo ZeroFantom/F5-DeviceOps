@@ -1,13 +1,37 @@
 import { batchProgress } from './targets';
 import './batch.css';
 
-/** Progress represents settled stations, including refusals. Success has its own counter. */
+/** Показывает долю станций с итоговым статусом. Отказы и пропуски считаются отдельно. */
 export function BatchProgress({ states }: { states: readonly string[] }) {
   const { total, done, pending, skipped, errors } = batchProgress(states);
   if (total < 2) return null;
-  return <div className="batch-overview">
-    <strong role="status">Обработано {total-pending} из {total} ПК</strong>
-    <progress aria-label="Общий прогресс" value={total-pending} max={total}/>
-    <small>Успешно · {done}　В работе · {pending}{skipped ? '　Пропущено · ' + skipped : ''}{errors ? '　Ошибок и отказов · ' + errors : ''}</small>
-  </div>;
+  const settled = total - pending;
+  return (
+    <div className="batch-overview">
+      <strong role="status">
+        Обработано {settled} из {total} ПК
+      </strong>
+      <progress aria-label="Общий прогресс" value={settled} max={total} />
+      <div className="batch-counters">
+        <span data-tone="success">
+          Успешно <b>{done}</b>
+        </span>
+        {pending > 0 && (
+          <span>
+            В работе <b>{pending}</b>
+          </span>
+        )}
+        {skipped > 0 && (
+          <span>
+            Пропущено <b>{skipped}</b>
+          </span>
+        )}
+        {errors > 0 && (
+          <span data-tone="failure">
+            Ошибки и отказы <b>{errors}</b>
+          </span>
+        )}
+      </div>
+    </div>
+  );
 }

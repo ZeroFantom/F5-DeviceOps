@@ -19,7 +19,11 @@ export const msiHelp =
   'Для платы и памяти агент сначала попробует MSI Center. При ошибке он закроет MSI Center и запустит OpenRGB в трее.';
 export const keyboardHelp =
   'Агент проверит Redragon UCAL PRO или PRO-MAX по USB и запомнит цвет для восстановления после перезагрузки.';
-export const colorJob = (key: string) => key === commandId.RgbPc || key === commandId.RgbKeyboard || key === openDevice || zones.some((z) => z.kind === key);
+export const colorJob = (key: string) =>
+  key === commandId.RgbPc ||
+  key === commandId.RgbKeyboard ||
+  key === openDevice ||
+  zones.some((z) => z.kind === key);
 /** Проверяет совместимость конкретной зоны подсветки с отчётом и версией агента. */
 export function rgbIssue(p: Pc, key: string) {
   const release = panelVersion();
@@ -53,9 +57,23 @@ export function useAfterGame(
 ) {
   const [requested, setRequested] = useState(false);
   const pcs = Array.isArray(selection) ? selection : selection ? [selection] : [];
-  const eligible = pcs.filter(pc => !afterGameIssue(pc));
-  const reason = !pcs.length ? 'Выберите ПК.' : blocked ? 'Дождитесь готовности станции.' : !eligible.length ? afterGameIssue(pcs[0]) : null;
-  const target = vendorUpdates.has(kind) && !reason ? eligible.map(pc=>pc.id).sort().join(',') + ':' + kind : null;
+  const eligible = pcs.filter((pc) => !afterGameIssue(pc));
+  const reason = !pcs.length
+    ? 'Выберите ПК.'
+    : blocked
+      ? 'Дождитесь готовности станции.'
+      : !eligible.length
+        ? afterGameIssue(pcs[0])
+        : null;
+  const target =
+    vendorUpdates.has(kind) && !reason
+      ? eligible
+          .map((pc) => pc.id)
+          .sort()
+          .join(',') +
+        ':' +
+        kind
+      : null;
   const revision = useRef(0);
   useLayoutEffect(() => {
     setRequested(false);

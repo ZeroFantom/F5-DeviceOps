@@ -70,24 +70,24 @@ export const commands = [
   ['Обслужить EA app', 'update-launcher-ea-app'],
   ['Обслужить Ubisoft Connect', 'update-launcher-ubisoft'],
   ['Обслужить GOG GALAXY', 'update-launcher-gog'],
-  ['Защитить данные Chrome и Edge',commandId.FixBrowserPrivacy],
-  ['Откатить защиту Chrome и Edge',commandId.FixBrowserPrivacyRollback],
+  ['Защитить данные Chrome и Edge', commandId.FixBrowserPrivacy],
+  ['Откатить защиту Chrome и Edge', commandId.FixBrowserPrivacyRollback],
   ['Гостевая приватность', commandId.BrowserOverrides],
   ['Подсветка ПК', commandId.RgbPc],
   ['Подсветка платы', commandId.RgbMsiBoard],
   ['Подсветка памяти', commandId.RgbMsiDram],
   ['Подсветка мыши', commandId.RgbMouse],
   ['Подсветка клавиатуры', commandId.RgbKeyboardPersist],
-  ['Временный цвет',commandId.RgbKeyboard],
-  ['Вернуть эффект клавиатуры',commandId.RgbKeyboardRestore],
-  ['Проверить клавиатуру',commandId.UpdateKeyboardCheck],
-  ['Загрузить пакеты в кэш',commandId.UpdateKeyboardCache],
-  ['Установить Redragon 2.0',commandId.UpdateKeyboardInstall],
-  ['Установить библиотеки подсветки',commandId.UpdateRgbSdk],
-  ['Включить SignalRGB',commandId.RgbSignalOn],
-  ['Выключить SignalRGB',commandId.RgbSignalOff],
-  ['Яркость SignalRGB',commandId.RgbSignalBrightness],
-  ['Цвет устройства OpenRGB',openDevice],
+  ['Временный цвет', commandId.RgbKeyboard],
+  ['Вернуть эффект клавиатуры', commandId.RgbKeyboardRestore],
+  ['Проверить клавиатуру', commandId.UpdateKeyboardCheck],
+  ['Загрузить пакеты в кэш', commandId.UpdateKeyboardCache],
+  ['Установить Redragon 2.0', commandId.UpdateKeyboardInstall],
+  ['Установить библиотеки подсветки', commandId.UpdateRgbSdk],
+  ['Включить SignalRGB', commandId.RgbSignalOn],
+  ['Выключить SignalRGB', commandId.RgbSignalOff],
+  ['Яркость SignalRGB', commandId.RgbSignalBrightness],
+  ['Цвет устройства OpenRGB', openDevice],
   ['G HUB · настройки по умолчанию', commandId.RgbSetupGhub],
   ['MSI Center · настройка Mystic Light', commandId.RgbSetupMsi],
   ['Перезагрузка', commandId.RestartPc],
@@ -114,7 +114,7 @@ export function representative(key: string) {
   if (keyboardColors.has(key)) return commandId.RgbKeyboardPersist;
   if (keyboardService.has(key)) return commandId.UpdateKeyboardCheck;
   if (signalMode.has(key)) return commandId.RgbSignalOn;
-  if (key===commandId.FixBrowserPrivacyRollback) return commandId.FixBrowserPrivacy;
+  if (key === commandId.FixBrowserPrivacyRollback) return commandId.FixBrowserPrivacy;
   if (usbKinds.has(key)) return usbOptions[0].value;
   if (key.startsWith('network-stop-')) return commandId.NetworkStopZapret;
   if (key.startsWith('app-')) return appGroup(key);
@@ -175,9 +175,9 @@ for (const [key, label] of browsers) {
   names.set('browser-' + key + '-normal', label + ' · обычный режим');
 }
 export const jobStates: Record<string, string> = {
-  'release-applying':'На ПК устанавливается обновление F5',
-  'queue-failed':'Ошибка при постановке задания в очередь',
-  skipped:'Пропущено',
+  'release-applying': 'На ПК устанавливается обновление F5',
+  'queue-failed': 'Ошибка при постановке задания в очередь',
+  skipped: 'Пропущено',
   'region-blocked': 'Для внешнего IP не подтверждён регион Россия',
   queued: 'В очереди',
   delivered: 'Выполняется',

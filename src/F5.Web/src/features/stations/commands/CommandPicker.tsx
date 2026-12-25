@@ -64,15 +64,22 @@ function category(key: string): Category {
 export function commandDescription(key: string) {
   if (key.startsWith('usb-reconnect-'))
     return 'Заново обнаружить USB-гарнитуру, мышь или клавиатуру без перезагрузки.';
-  if (key===commandId.RgbSetupMsi) return 'Включить Mystic Light и отключить перезапись сторонней подсветки.';
-  if (key===commandId.UpdateRgbSdk) return 'Установить Logitech SDK и при необходимости Microsoft Visual C++ 2013 x64.';
-  if (key===commandId.RgbKeyboardRestore) return 'Вернуть штатный эффект клавиатуры.';
-  if (key===commandId.UpdateKeyboardCheck) return 'Определить клавиатуру UCAL и проверить установленное ПО.';
-  if (key===commandId.UpdateKeyboardCache) return 'Загрузить пакеты Redragon и совместимый драйвер без установки.';
-  if (key===commandId.UpdateKeyboardInstall) return 'Установка ПО Redragon 2.0 для UCAL PRO или PRO-MAX по USB.';
+  if (key === commandId.RgbSetupMsi)
+    return 'Включить Mystic Light и отключить перезапись сторонней подсветки.';
+  if (key === commandId.UpdateRgbSdk)
+    return 'Установить Logitech SDK и при необходимости Microsoft Visual C++ 2013 x64.';
+  if (key === commandId.RgbKeyboardRestore) return 'Вернуть штатный эффект клавиатуры.';
+  if (key === commandId.UpdateKeyboardCheck)
+    return 'Определить клавиатуру UCAL и проверить установленное ПО.';
+  if (key === commandId.UpdateKeyboardCache)
+    return 'Загрузить пакеты Redragon и совместимый драйвер без установки.';
+  if (key === commandId.UpdateKeyboardInstall)
+    return 'Установка ПО Redragon 2.0 для UCAL PRO или PRO-MAX по USB.';
   if (key.startsWith('rgb-signal-')) return 'Управление подсветкой при работающем SignalRGB.';
-  if (key===commandId.FixBrowserPrivacy) return 'Инкогнито без сохранения истории, паролей и автозаполнения.';
-  if (key===commandId.FixBrowserPrivacyRollback) return 'Восстановить последнюю проверенную копию настроек Chrome и Edge на каждом ПК.';
+  if (key === commandId.FixBrowserPrivacy)
+    return 'Инкогнито без сохранения истории, паролей и автозаполнения.';
+  if (key === commandId.FixBrowserPrivacyRollback)
+    return 'Восстановить последнюю проверенную копию настроек Chrome и Edge на каждом ПК.';
   if (key === commandId.ChromeCheck)
     return 'Проверить ChromeDriver и чтение тестовой страницы в отдельном профиле Chrome';
   if (key.startsWith('chrome-check-'))
@@ -104,8 +111,7 @@ export function commandDescription(key: string) {
   if (key === commandId.BrowserOverrides) return 'Индивидуальный режим браузеров';
   if (key.startsWith('update-launcher-')) return 'Обслуживание клиента';
   if (key.includes('repair') || key.includes('restore')) return 'Окно обслуживания Windows';
-  if (key.startsWith('fix-windows-') && key !== commandId.FixWindowsDiagnose)
-    return 'Проверка Windows';
+  if (key.startsWith('fix-windows-') && key !== commandId.FixWindowsDiagnose) return 'Проверка Windows';
   if (key === commandId.UpdateSoftwareScan) return 'Проверить установленные программы';
   if (key === commandId.UpdateNvidiaCheck) return 'Проверить доступность обновлений NVIDIA';
   if (key.startsWith('update-')) return 'Установка обновления';
