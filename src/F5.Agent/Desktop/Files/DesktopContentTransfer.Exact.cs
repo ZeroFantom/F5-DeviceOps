@@ -183,6 +183,15 @@ internal static partial class DesktopContentTransfer {
                 throw new DesktopReadError("Истекло время проверки ярлыков.");
         }
         Check();
+        var duplicateRoots=Desktops();
+        var duplicateCount=DuplicateShortcuts(duplicateRoots).Length;
+        Transaction? duplicateReserve=null;
+        try{
+        if(duplicateCount>0){
+            var beforeCleanup=DesktopShell.Capture(out _);
+            duplicateReserve=ReserveDuplicateShortcuts(folder,duplicateRoots,beforeCleanup,Check);
+            Thread.Sleep(1500);
+        }
         try{DesktopShell.RequireManualLayout();}
         catch(InvalidOperationException){throw new DesktopReadError("Отключите автоматическое упорядочивание значков в Проводнике.");}
         var original=DesktopShell.Capture(out var skipped);
@@ -366,7 +375,7 @@ internal static partial class DesktopContentTransfer {
                 (unavailable.Count>0?$"Пропущено · {unavailable.Count}{ReferenceNames(unavailable)}. Нет программы · {notInstalled}. Нет подтверждённого местного ярлыка · {unavailable.Count-notInstalled-incomplete}. ":"")+
                 (redirected>0?$"Сохранены совпадающие цели с перенаправлением без проверки · {redirected}. ":"")+
                 (incomplete>0?$"Цель отсутствует, поиск замены неполный · {incomplete}. ":"")+
-                $"Создано · {created}. Переименовано · {renamed}. Убрано в резерв · {removed-renamed}. "+
+                $"Создано · {created}. Переименовано · {renamed}. Убрано в резерв · {removed-renamed}. Дубликатов убрано · {duplicateCount}. "+
                 $"Проверено целей · {targets.Count+launches.Count}. Исправлено путей · {repaired}. "+
                 (unverified.Length>0?$"Сохранено без проверки цели · {unverified.Length}{ReferenceNames(unverified)}. ":"")+result.Summary;
             return new(summary,result.Partial||unavailable.Count>0||unverified.Length>0);
@@ -381,5 +390,9 @@ internal static partial class DesktopContentTransfer {
             throw new DesktopReadError(DesktopRead.Describe(e,true)+(restored?" Изменения отменены.":
                 " Не удалось подтвердить полный откат. Проверьте резерв desktop-exact и manifest.json."));
         }finally{Release(shell);}
+        }catch{
+            if(duplicateReserve!=null&&!duplicateReserve.Undo())throw new DesktopReadError("Не удалось восстановить все дубликаты. Проверьте резерв desktop-exact.");
+            throw;
+        }
     }
 }
