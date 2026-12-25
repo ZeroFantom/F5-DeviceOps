@@ -2240,7 +2240,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(play_gta).to_be_enabled()
             expect(plus_gta).to_be_enabled()
             assert not game_trust_requests and len(commands)==previous_commands
-            page.set_viewport_size({'width':1440,'height':850'})
+            page.set_viewport_size({'width':1440,'height':850})
             search_games=page.get_by_label('Поиск игры')
             for term in ('GTA 6','GTA6'):
                 search_games.fill(term)
