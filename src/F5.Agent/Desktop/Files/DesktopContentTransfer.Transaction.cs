@@ -25,6 +25,23 @@ internal static partial class DesktopContentTransfer {
         }
         return result;
     }
+    // Collect only ordinary visible shortcut files; preserve the personal desktop copy first.
+    static string[] DuplicateShortcuts(string[] roots){
+        var seen=new HashSet<string>(LinkNames);
+        var duplicates=new List<string>();
+        foreach(var root in roots){
+            if(!DesktopShortcutRepair.NoLinks(root))throw new DesktopReadError("Недоступна папка рабочего стола.");
+            foreach(var path in Directory.EnumerateFiles(root,"*",SearchOption.TopDirectoryOnly)){
+                var key=Path.GetFileName(path);
+                if(!DesktopLayout.Shortcut(key))continue;
+                if((File.GetAttributes(path)&(FileAttributes.Hidden|FileAttributes.System))!=0)continue;
+                if(!Safe(path)||new FileInfo(path).Length>1024*1024)throw new DesktopReadError("Недоступен ярлык "+key+".");
+                if(!seen.Add(key))duplicates.Add(path);
+                if(seen.Count+duplicates.Count>500)throw new DesktopReadError("Слишком много ярлыков.");
+            }
+        }
+        return duplicates.ToArray();
+    }
     static bool SameKeys(DesktopGrid grid,Dictionary<string,string> links)=>
         grid.Icons.Length==links.Count&&grid.Icons.All(i=>links.ContainsKey(i.Key));
     internal static bool CompleteInventory(DesktopGrid grid){
