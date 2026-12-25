@@ -59,6 +59,7 @@ internal static class EntryPoint {
         if(args is ["--guest-ai-audit-run",var auditContext,var auditOutput])
             return GuestAiBenchmark.Run(auditContext,auditOutput,Console.Out).GetAwaiter().GetResult();
         if(args is ["--guest-profile-self-test"]){
+            Automation.ServiceConsoleGuard.SelfTest();
                 WindowsSessionBoundary.SelfTest();ProtectedAutomation.SelfTest();GuestCapabilityInventory.SelfTest();
             try{
                 ActivityPresentationTests.Run();
