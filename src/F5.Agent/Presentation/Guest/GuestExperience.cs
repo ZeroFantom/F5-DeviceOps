@@ -30,7 +30,8 @@ internal sealed partial class GuestExperience {
     string TariffText()=>stationTariff is {} t&&DateTimeOffset.UtcNow-policyAt<AgentDefaults.Timing.GuestPolicyLifetime?"Тариф ПК: "+GuestTariffZones.Label(t.Zone)+" · "+t.Club:"Тариф ПК: нет актуальных данных";
     // Renewal belongs to the guest session, not to the currently visible interface or job queue.
     bool PolicyFresh => !stopping && DateTimeOffset.UtcNow - policyAt < AgentDefaults.Timing.GuestPolicyLifetime;
-    bool GuestLeaseAvailable => enabled && desktopSessionAvailable && PolicyFresh;
+    bool accountsEnabled;
+    bool GuestLeaseAvailable => accountsEnabled && desktopSessionAvailable && PolicyFresh;
     internal bool GuestEntryAvailable=>GuestLeaseAvailable&&!adminMode&&canAct();
     internal Action? OpenAdministrator {get;set;}
     internal bool LanAvailable=>GuestEntryAvailable&&GuestSignedIn;
@@ -92,13 +93,16 @@ internal sealed partial class GuestExperience {
         if(!displayChanges&&displayRunning){displayConsent?.TrySetResult(false);active?.Cancel();}
         if(!uiAutomation&&(uiTargetPid!=0||audioActionRunning))active?.Cancel();
         if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges||(GuestPlanner.IsPeripheral(a.Name)||a.Name==ToolIds.KeyboardRgb)&&!peripheralChanges||(AssistantNavigation.IsWorker(a.Name)||a.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(a.Name))&&!windowExploration))ClearAction();
-        if(!state.Enabled){CloseAdminChat();CloseGuestPages();lastUiResult=null;lastUiResultAt=default;guestTimer.Stop();CloseLanSurfaces();if(guestAccount!=null)_=LeaveGuestAccount();}
-        if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){manualPaused=false;attempted=false;preparationFailures=0;retryPreparation=default;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{desktopTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
+        accountsEnabled=state.AccountsEnabled??state.Enabled;
+        if(!state.Enabled){CloseAdminChat();lastUiResult=null;lastUiResultAt=default;}
+        if(!accountsEnabled){CloseGuestPages();guestTimer.Stop();CloseLanSurfaces();if(guestAccount!=null)_=LeaveGuestAccount();}
+        if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){manualPaused=false;attempted=false;preparationFailures=0;retryPreparation=default;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
+        if(enabled||accountsEnabled)desktopTimer.Start();else desktopTimer.Stop();
         GuestPolicyApplied?.Invoke();
         await PollBrowserRequest();
     }
     void DesktopTick(){
-        if(!enabled||stopping||!desktopSessionAvailable)return;
+        if((!enabled&&!accountsEnabled)||stopping||!desktopSessionAvailable)return;
         if(DateTimeOffset.UtcNow-policyAt>=AgentDefaults.Timing.GuestPolicyLifetime){
             preparation?.Cancel();extraCancel?.Cancel();active?.Cancel();
             CloseAdminChat();
@@ -111,7 +115,8 @@ internal sealed partial class GuestExperience {
         if(gameHub!=null){HideDesktopChat();if(!LanAvailable)CloseGameHub();return;}
         if(AdminChatOpen&&!AdminChatActive){CloseAdminChat();return;}
         if(adminMode&&!AdminChatOpen)return;
-        if(!adminMode)CheckLanInvitations();
+        if(!adminMode&&accountsEnabled)CheckLanInvitations();
+        if(!enabled){HideDesktopChat();return;}
         if(!GuestSignedIn&&expanded&&!embeddedAssistant){animationEpoch++;chatAnimating=false;Render(false);PlaceChat();}
         // Keep this chat (including a floating chat) alive during the explicit foreground handoff.
         // The worker still verifies the actual process before reading or clicking.
