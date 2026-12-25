@@ -11,6 +11,8 @@ sealed class GuestSupport {
     readonly HashSet<string> uiAutomation,displayChanges,peripheralChanges,windowExploration;
     readonly HashSet<string> networkTools;
     readonly HashSet<string> enabled;
+    readonly string accountsPath;
+    readonly HashSet<string> accountsEnabled;
     readonly string hiddenWidgetsPath;
     readonly HashSet<string> hiddenWidgets;
     readonly Dictionary<string,List<GuestNotice>> queues=new();
@@ -25,6 +27,8 @@ sealed class GuestSupport {
     public GuestSupport(string root){
         configPath=Path.Combine(root,"guest-support.json");knowledgePath=Path.Combine(root,"guest-knowledge.json");networkPath=Path.Combine(root,"guest-network-tools.json");networkTools=new HashSet<string>(Read<string[]>(networkPath)??[],StringComparer.Ordinal);
         enabled=new HashSet<string>(Read<string[]>(configPath)??[],StringComparer.Ordinal);
+        accountsPath=Path.Combine(root,"guest-accounts-enabled.json");
+        accountsEnabled=new HashSet<string>(Read<string[]>(accountsPath)??enabled.ToArray(),StringComparer.Ordinal);
         // Store opt-outs so existing installations keep their desktop button after upgrade.
         hiddenWidgetsPath=Path.Combine(root,"guest-hidden-widgets.json");
         hiddenWidgets=new HashSet<string>(Read<string[]>(hiddenWidgetsPath)??[],StringComparer.Ordinal);
@@ -37,6 +41,7 @@ sealed class GuestSupport {
     static T? Read<T>(string path) where T:class {try{return File.Exists(path)?JsonSerializer.Deserialize<T>(File.ReadAllText(path),Json):null;}catch{return null;}}
     static void Save<T>(string path,T value){var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(tmp,JsonSerializer.Serialize(value,Json));File.Move(tmp,path,true);}finally{File.Delete(tmp);}}
     internal bool Enabled(string id){lock(gate)return enabled.Contains(id);}
+    internal bool AccountsEnabled(string id){lock(gate)return accountsEnabled.Contains(id);}
     void Prune(){var now=DateTimeOffset.UtcNow;foreach(var id in queues.Keys.ToArray()){queues[id].RemoveAll(n=>n.Expires<=now);if(queues[id].Count==0)queues.Remove(id);}foreach(var id in centerSent.Where(x=>now-x.Value>TimeSpan.FromMinutes(2)).Select(x=>x.Key).ToArray())centerSent.Remove(id);}
     public GuestState State(string id){
         lock(gate){
@@ -46,7 +51,7 @@ sealed class GuestSupport {
             return new(active,queues.TryGetValue(id,out var q)?q.OrderByDescending(n=>n.Kind=="center").ToArray():[],active&&networkTools.Contains(id),
                 UiAutomation:automation,DisplayChanges:automation&&displayChanges.Contains(id),
                 PeripheralChanges:automation&&peripheralChanges.Contains(id),WindowExploration:automation&&windowExploration.Contains(id),
-                DesktopWidget:active&&!hiddenWidgets.Contains(id));
+                DesktopWidget:active&&!hiddenWidgets.Contains(id),AccountsEnabled:accountsEnabled.Contains(id));
         }
     }
     void Ack(string id,string notice){lock(gate){Prune();if(queues.TryGetValue(id,out var q))q.RemoveAll(x=>x.Id==notice);}}
@@ -67,7 +72,7 @@ sealed class GuestSupport {
             if(!store.Exists(id))return Results.NotFound();
             var state=State(id);
             return Results.Ok(new{state.Enabled,state.DesktopWidget,state.NetworkTools,state.UiAutomation,
-                state.DisplayChanges,state.PeripheralChanges,state.WindowExploration,sources=Sources()});
+                state.DisplayChanges,state.PeripheralChanges,state.WindowExploration,state.AccountsEnabled,sources=Sources()});
         });
         admin.MapPost("/guest-support/config",(HttpContext ctx,Config req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
