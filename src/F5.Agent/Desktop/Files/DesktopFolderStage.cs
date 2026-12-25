@@ -13,10 +13,11 @@ internal sealed partial class DesktopFolderStage {
     const int Depth=48;
     static string[] Desktops()=>new[]{Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
         Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)}.Distinct(Names).ToArray();
-    static void Require(bool ok){
-        if(!ok)throw new InvalidDataException("Не удалось безопасно проверить папки рабочего стола или их архив.");
+    /// <summary>Возвращает только фиксированную причину отказа, без локальных путей и содержимого архива.</summary>
+    static void Require(bool ok,string? reason=null){
+        if(!ok)throw new DesktopReadError(reason??"Проверка состава папок не пройдена. Обновите эталон и проверьте доступ к папкам.");
     }
-    static void DirectoryOk(string path)=>Require(DesktopShortcutRepair.NoLinks(path)&&Directory.Exists(path));
+    static void DirectoryOk(string path)=>Require(DesktopShortcutRepair.NoLinks(path)&&Directory.Exists(path),"Нет доступа к папке или папка перенаправлена. Проверьте личный и общий рабочие столы.");
     static bool Segment(string key)=>DesktopContentRules.Segment(key)&&key==key.Trim()&&
         !key.Any(c=>char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format)&&
         !System.Text.RegularExpressions.Regex.IsMatch(key,@"\A(?:CONIN\$|CONOUT\$|CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]) *(?:\.|\z)",
@@ -35,7 +36,10 @@ internal sealed partial class DesktopFolderStage {
             DirectoryOk(root);
             foreach(var path in Directory.EnumerateFileSystemEntries(root)){
                 if(!Names.Equals(Path.GetFileName(path),key))continue;
-                Require(match==null&&(File.GetAttributes(path)&Skip)==0);
+                Require(match==null,"Папка эталона есть и на личном, и на общем рабочем столе. Оставьте одну копию.");
+                var flags=File.GetAttributes(path);
+                Require((flags&FileAttributes.Directory)!=0,"Вместо папки эталона на рабочем столе найден одноимённый файл.");
+                Require((flags&Skip)==0,"Папка назначения скрыта, системная или является ссылкой. Перенос отменён.");
                 DirectoryOk(path);
                 match=path;
             }
@@ -46,7 +50,7 @@ internal sealed partial class DesktopFolderStage {
         DirectoryOk(parent);
         Require(Segment(key));
         var path=Path.Combine(parent,key);
-        if(fresh)Require(!Directory.Exists(path)&&!File.Exists(path));
+        if(fresh)Require(!Directory.Exists(path)&&!File.Exists(path),"Резерв или файл уже существует. Проверьте прошлое задание и запустите новое.");
         Directory.CreateDirectory(path);
         DirectoryOk(path);
         return path;
@@ -187,7 +191,8 @@ internal sealed partial class DesktopFolderStage {
         foreach(var root in roots){DirectoryOk(root);Require(!Within(folder,root));}
         Require(DesktopShortcutRepair.NoLinks(zipPath));
         using var input=File.OpenRead(zipPath);
-        Require(input.Length==archive.Bytes&&Names.Equals(Digest(input,token),archive.Sha256));
+        Require(input.Length==archive.Bytes,"Размер архива папок не совпадает. Повторите передачу эталона.");
+        Require(Names.Equals(Digest(input,token),archive.Sha256),"Контрольная сумма архива папок не совпадает. Повторите передачу эталона.");
         input.Position=0;
         using var zip=new ZipArchive(input,ZipArchiveMode.Read,leaveOpen:true);
         Require(zip.Entries.Count<=DesktopFolderArchive.MaxEntries);
@@ -228,7 +233,7 @@ internal sealed partial class DesktopFolderStage {
                 using var data=entry.Open();
                 var digest=Digest(data,token,file,entry.Length);
                 file.Flush(true);
-                Require(!ProtectedZip(file,parts[^1],token));
+                Require(!ProtectedZip(file,parts[^1],token),"Вложенный архив содержит служебные данные или не прошёл проверку.");
                 manifest.Add(relative[(parts[0].Length+1)..],digest);
                 files++;
             }
@@ -237,7 +242,7 @@ internal sealed partial class DesktopFolderStage {
         foreach(var (key,manifest) in expected){
             var original=Find(roots,key);
             var destination=original??Path.Combine(roots[0],key);
-            Require(Names.Equals(Path.GetPathRoot(destination),Path.GetPathRoot(stage)));
+            Require(Names.Equals(Path.GetPathRoot(destination),Path.GetPathRoot(stage)),"Папка назначения и резерв агента на разных дисках. Для безопасного отката нужен один том.");
             var staged=Path.Combine(stage,key);
             result.plans.Add(new(key,destination,staged,Path.Combine(backup,key),manifest,
                 original==null?null:Snapshot(original,token)));
@@ -262,7 +267,7 @@ internal sealed partial class DesktopFolderStage {
                     Walk(file,key+"/",depth+1);
                 }else{
                     using var stream=File.OpenRead(file);
-                    Require(stream.Length<=DesktopFolderArchive.MaxBytes-total);
+                    Require(stream.Length<=DesktopFolderArchive.MaxBytes-total,"Папка на ПК превышает 1 ГиБ. Не удалось подготовить локальный резерв.");
                     total+=stream.Length;
                     snapshot.Add(key,Digest(stream,token,null,stream.Length));
                 }
@@ -273,7 +278,7 @@ internal sealed partial class DesktopFolderStage {
     }
     static void Match(string path,Dictionary<string,string> expected,CancellationToken token){
         var observed=Snapshot(path,token);
-        Require(observed.Count==expected.Count&&observed.All(p=>expected.TryGetValue(p.Key,out var hash)&&hash==p.Value));
+        Require(observed.Count==expected.Count&&observed.All(p=>expected.TryGetValue(p.Key,out var hash)&&hash==p.Value),"Состав папки изменился во время синхронизации. Проверьте открытые файлы.");
     }
     void Move(string from,string to,Dictionary<string,string> contents){
         Match(from,contents,token);

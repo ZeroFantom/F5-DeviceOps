@@ -2,6 +2,13 @@
 export const commandId = {
   AgentFullscreen: 'agent-fullscreen',
   AppDiscord: 'app-discord',
+  AppOpenGhub: 'app-open-ghub',
+  AppOpenMsi: 'app-open-msi',
+  AppOpenNvidiaApp: 'app-open-nvidia-app',
+  AppCloseGhub: 'app-close-ghub',
+  AppCloseMsi: 'app-close-msi',
+  AppCloseNvidiaApp: 'app-close-nvidia-app',
+  AppCloseDiscord: 'app-close-discord',
   AppOpenGta6: 'app-open-gta6',
   AppOpenGta6Plus: 'app-open-gta6-plus',
   AppOpenVodka: 'app-open-vodka',

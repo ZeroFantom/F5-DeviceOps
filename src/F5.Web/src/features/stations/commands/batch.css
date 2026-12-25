@@ -1,0 +1,135 @@
+.batch-overview {
+  display: flex;
+  gap: 8px 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin: 6px 0;
+}
+.batch-overview progress {
+  accent-color: var(--accent);
+  height: 8px;
+  min-width: 100px;
+  flex: 1;
+}
+.batch-overview small {
+  color: var(--muted);
+}
+.batch-results .batch-outcomes {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  max-height: 52vh;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.batch-outcomes .batch-result {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 10px 12px;
+  gap: 4px 10px;
+}
+.batch-outcomes .batch-result > :not(:first-child):not(button) {
+  grid-column: 1/-1;
+}
+.batch-outcomes .batch-result button.secondary {
+  font-size: 12px;
+  padding: 4px 10px;
+  min-height: 30px;
+}
+.batch-outcomes .batch-result > button:last-child {
+  grid-row: 1;
+  grid-column: 2;
+}
+.batch-outcomes .batch-result p {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.batch-outcomes .batch-result .job-result {
+  color: var(--muted);
+}
+.batch-outcomes .batch-result[data-state='skipped'] > p:first-child {
+  color: var(--muted);
+}
+.batch-outcomes .batch-result[data-state='failed'] > p:first-child {
+  color: var(--f5-warn);
+}
+.scenario-recipients {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.scenario-recipients > .toolbar {
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin: 0;
+}
+.scenario-recipients > .toolbar > :first-child {
+  min-width: min(160px, 100%);
+  flex: 1;
+}
+.scenario-recipients .selected-stations {
+  max-height: 86px;
+  overflow: auto;
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.scenario-recipients .station-options {
+  grid-template-columns: repeat(auto-fill, minmax(min(120px, 100%), 1fr));
+}
+.scenario-recipients .compact-station-picker .station-option {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.command-targets > p {
+  max-height: 100px;
+  overflow: auto;
+}
+@media (max-width: 560px) {
+  .batch-outcomes .batch-result {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .batch-outcomes .batch-result > button:last-child {
+    grid-row: auto;
+    grid-column: 1;
+  }
+}
+.batch-overview {
+  font-variant-numeric: tabular-nums;
+  padding-block: 6px 12px;
+}
+.batch-counters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--muted);
+}
+.batch-counters b {
+  margin-inline-start: 4px;
+  color: var(--fg);
+}
+.batch-counters [data-tone='success'] b {
+  color: var(--good);
+}
+.batch-counters [data-tone='failure'] b {
+  color: var(--f5-warn);
+}
+.batch-outcomes .batch-result {
+  border-inline-start: 3px solid var(--accent);
+}
+.batch-outcomes .batch-result[data-state='completed'] {
+  border-inline-start-color: var(--good);
+}
+.batch-outcomes .batch-result:is([data-state='failed'], [data-state='declined']) {
+  border-inline-start-color: var(--f5-warn);
+}
+.batch-outcomes .batch-result[data-state='skipped'] {
+  border-inline-start-color: var(--muted);
+}
+.scenario-recipients .selected-stations {
+  line-height: 1.55;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}

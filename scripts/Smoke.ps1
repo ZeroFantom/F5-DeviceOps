@@ -84,8 +84,13 @@ try {
         $manual = Call "$ap/heartbeat" 'POST' $a.token @{snapshot=$snapshot}
         Assert ($manual.job.kind -eq 'device-test') 'Wrong batch task'
         Call "$ap/jobs/$($manual.job.id)/result" 'POST' $a.token @{state='completed';summary='Mock manual check'} | Out-Null
-        $r = @(Call $batch 'POST' $Key @{agentIds=@($a.id,$off.id,$a.id);kind='rgb-pc';color='#F54927'})
-        Assert ($r.Count -eq 2) 'Batch dedup failed'
+        # Duplicate IDs must fail before queuing any work, leaving the online PC ready.
+        try {
+            Call $batch 'POST' $Key @{agentIds=@($a.id,$off.id,$a.id);kind='rgb-pc';color='#F54927'}
+            throw 'Duplicate station accepted'
+        } catch { if ([int]$_.Exception.Response.StatusCode -ne 400) { throw } }
+        $r = @(Call $batch 'POST' $Key @{agentIds=@($a.id,$off.id);kind='rgb-pc';color='#F54927'})
+        Assert ($r.Count -eq 2) 'Expected one result per station'
         Assert (($r | Where-Object id -eq $off.id).status -eq 'offline') 'Offline was not skipped'
         Assert (($r | Where-Object id -eq $a.id).status -eq 'queued') 'Batch not queued'
         $r2 = @(Call $batch 'POST' $Key @{agentIds=@($a.id);kind='browser-normal'})

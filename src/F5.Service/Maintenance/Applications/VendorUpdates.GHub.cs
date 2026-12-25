@@ -58,7 +58,9 @@ static partial class VendorUpdates {
         }
         if(InstallerProtocol.GHubNoticeFailure(code) is {} failure)throw new IOException(failure);
         if(code is not ("download" or "install" or "uncertain" or "checked"))throw new IOException(code switch{
-            "hub-session"=>"Не удалось подтвердить одинаковые права Agent и G HUB. Разблокируйте сеанс Windows, закройте G HUB этого пользователя и повторите проверку из панели. Не запускайте G HUB от имени администратора.",
+            "hub-session"=>"Не удалось подтвердить права Agent и G HUB после проверки сеанса. Проверьте владельца процесса и права пользователя на станции.",
+            "hub-installer"=>"Идёт установка или обновление приложения. Дождитесь окончания и повторите проверку G HUB.",
+            "hub-preparation"=>"Служба не подтвердила закрытие несовместимого G HUB. Проверьте пользовательский сеанс, обновите Agent и Service.",
             "hub-busy"=>"Сеанс Agent занят или разрешение на проверку отозвано. Повторное действие не выполнялось.",
             "not-running" or "hidden"=>"Главное окно G HUB недоступно. Откройте G HUB из трея в том же сеансе Windows и повторите проверку.",
             "unverified"=>"Не удалось подтвердить подпись, путь или версию файла Logitech G HUB. Обновление не запущено.",

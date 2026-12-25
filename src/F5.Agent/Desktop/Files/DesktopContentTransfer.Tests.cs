@@ -112,6 +112,16 @@ internal static partial class DesktopContentTransfer {
             var duplicate=Under(personal,"OTHER.URL");
             File.WriteAllText(duplicate,"duplicate");
             try{Inventory(roots);throw new Exception("Duplicate link accepted");}catch(DesktopReadError){}
+            File.WriteAllText(extra,"[InternetShortcut]\r\nURL=steam://rungameid/730\r\n");
+            if(!DuplicateShortcuts(roots,job,()=>{}).SequenceEqual([duplicate]))
+                throw new Exception("Working public link lost to a broken personal duplicate");
+            File.Copy(extra,duplicate,true);
+            var duplicates=DuplicateShortcuts(roots,job,()=>{});
+            if(!duplicates.SequenceEqual([extra]))throw new Exception("Duplicate tie must keep the personal link");
+            var reserve=ReserveDuplicateShortcuts(root,roots,grid,duplicates,()=>{});
+            if(!File.Exists(duplicate)||File.Exists(extra)||!reserve.Undo()||!File.Exists(extra))
+                throw new Exception("Duplicate shortcut reserve and rollback");
+            File.WriteAllText(extra,"before");
             File.Delete(duplicate);
             var id=Id();
             var tx=new Transaction(root,id,roots);

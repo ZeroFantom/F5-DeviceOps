@@ -237,6 +237,7 @@ internal static partial class GHubSettings
                     !MainWindow(hwnd,pid)||!IsWindowVisible(hwnd))throw new OperationCanceledException();
             }
             Guard();
+            if(!GuestAppPilot.Trusted(app,"ghub",false)&&!UnsplitConsole.Matches(app))return "hub-session";
             using var automation=new UIA3Automation();
             var notice=new WhatsNew(automation,pid,hwnd,()=>{
                 Guard();

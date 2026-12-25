@@ -68,7 +68,6 @@ sealed partial class SetupForm : F5Dialog {
         if(!ProtectedAutomation.Bound)Add("Запустить FlaUI Worker",()=>{RequireAdmin();Start(Path.Combine(Agent,StationFiles.AgentExecutable),"--worker");return Task.CompletedTask;});
         Add("Сценарии установщиков FlaUI с сервера",ManageInstallerTrust);
         Add("Проверить незавершённую автоматизацию",ReviewAutomation);
-        Add("Доверие к VODKA и GTA 6",ManageLocalGame);
         Add("Настроить автозапуск Worker",()=>WorkerStartup(true));
         Add("Отключить автозапуск Worker",()=>WorkerStartup(false));
         Add("Настроить доверие FlaUI к гостевым сценариям",ConfigureGuestScenarioTrust);
@@ -355,34 +354,6 @@ sealed partial class SetupForm : F5Dialog {
         var marker=LocalGameLaunch.SavedApproval;
         if(File.Exists(marker)){NoLink(marker);File.Delete(marker);}
         if(!Directory.EnumerateFileSystemEntries(folder).Any())Directory.Delete(folder);
-    }
-    async Task ManageLocalGame(){
-        RequireAdmin();CheckNoMigration();NoLink(Agent);
-        var marker=LocalGameLaunch.Approval;
-        if(File.Exists(marker)){
-            NoLink(marker);
-            if(!await Confirm("Отозвать локальное разрешение на VODKA и GTA 6? Файлы игры сохранятся. Эталон клуба действует отдельно, им управляет владелец в панели."))return;
-            RequireAdmin();CheckNoMigration();
-            using var revoke=OpenMaintenanceLock(Path.Combine(Root,StationFiles.OperationLock));
-            NoLink(Agent);
-            if(File.Exists(LocalGameLaunch.LegacyApproval)){
-                NoLink(LocalGameLaunch.LegacyApproval);File.Delete(LocalGameLaunch.LegacyApproval);
-            }
-            RemoveSavedGameApproval();Say("Локальное разрешение отозвано.");return;
-        }
-        if(LocalGameFiles.Find() is not [var app])throw new IOException("Нужна одна установка VODKA на C или D.");
-        using var files=await Task.Run(()=>new LocalGameLaunch.VerifiedFiles(app));
-        if(!await Confirm("Разрешить из панели запуск VODKA"+(app.Game!=null?" и GTA 6":"")+" в обычном сеансе Windows? "+
-            "Издатель не подтверждён. Разрешайте только проверенные файлы. Путь и содержимое файлов привязаны к этой установке.\n"+
-            app.Launcher+"\n"+app.Game+"\nSHA-256 "+files.Digest))return;
-        RequireAdmin();CheckNoMigration();NoLink(Agent);
-        using var gate=OpenMaintenanceLock(Path.Combine(Root,StationFiles.OperationLock));
-        if(File.Exists(LocalGameLaunch.LegacyApproval)||!files.Intact())throw new IOException("Комплект изменился. Повторите проверку.");
-        var folder=LocalGameLaunch.ApprovalRoot;
-        Directory.CreateDirectory(folder);NoLink(folder);Protect(folder,true);
-        using var file=new FileStream(LocalGameLaunch.SavedApproval,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-        file.Write(System.Text.Encoding.ASCII.GetBytes(files.Digest));file.Flush(true);
-        Say("Разрешение сохранено для этой установки. Чтобы отозвать его, откройте этот пункт снова.");
     }
     async Task ManageInstallerTrust(){
         RequireAdmin();CheckNoMigration();

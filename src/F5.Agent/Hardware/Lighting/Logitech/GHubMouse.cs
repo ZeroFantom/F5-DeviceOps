@@ -63,7 +63,7 @@ internal static partial class GHubMouse {
         }
     }
 
-    internal static Task<string> Apply(string hex,Func<bool>? permitted,bool restoring,CancellationToken ct,Func<bool>? allowSettingsUi){
+    internal static Task<string> Apply(string hex,Func<bool>? permitted,bool restoring,CancellationToken ct,Func<bool>? allowSettingsUi,string? jobId=null){
         void Check(){
             ct.ThrowIfCancellationRequested();
             if(permitted?.Invoke()==false)throw new OperationCanceledException("Доступ к подсветке мыши отозван.");
@@ -84,6 +84,8 @@ internal static partial class GHubMouse {
             limit.CancelAfter(TimeSpan.FromSeconds(35));
             try{
                 RgbLocal.CheckControllers("ghub");
+                // An SDK write does not require the settings window. Repair rights only if UIA is needed.
+                if(jobId!=null)await ClientPreparation.Before(jobId,"ghub",CanConfigure,limit.Token);
                 var result=await GHubSettings.ApplyAsync(CanConfigure,limit.Token,allowOpen:true);
                 Check();
                 // ApplyMouse already holds MouseGate. Reconnect after enabling LED support.

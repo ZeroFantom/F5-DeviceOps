@@ -33,12 +33,18 @@ public static class MaintenanceJobs
         _ => false
     };
 
-    /// <summary>Проверяет явное согласие на отложенное обновление одной станции без посторонних параметров.</summary>
+    /// <summary>Проверяет область явного согласия, исключая пустые, повторяющиеся и неверные идентификаторы.</summary>
+    static bool UniqueTargets(BatchJob request) =>
+        request.AgentIds is { Length: > 0 } ids && MaintenanceCommandCatalog.Find(request.Kind) is { } command &&
+        ids.Length <= command.MaxTargets && ids.All(id => Guid.TryParseExact(id, "N", out _)) &&
+        ids.Distinct(StringComparer.OrdinalIgnoreCase).Count() == ids.Length;
+
+    /// <summary>Проверяет явное согласие на отложенное обновление выбранных станций без посторонних параметров.</summary>
     public static bool ConfirmedDesktopWait(BatchJob request) =>
-        request is { WaitForDesktop: true, AgentIds: [var id], ConfirmInstallation: true, ConfirmRestart: false,
+        request is { WaitForDesktop: true, ConfirmInstallation: true, ConfirmRestart: false,
         ConfirmGHubBeforeMouse: false, ConfirmNetwork: false, ConfirmServicing: false, UrgentRestart: false,
         SilentRestart: false, RestartReason: null, BrowserChanges: null, Color: null, Extra: null or { Count: 0 } } &&
-        Guid.TryParseExact(id, "N", out _) &&
+        UniqueTargets(request) &&
         DesktopUpdate(request.Kind, request.ConfirmNvidiaBundle, request.ConfirmNvidiaAppTerms);
 
     /// <summary>Повторно проверяет происхождение и состояние задания перед ожиданием свободного рабочего стола.</summary>
@@ -48,12 +54,12 @@ public static class MaintenanceJobs
         GameDeliveredAt: null, GameReview: null, GameUpdatePermitAt: null } && Guid.TryParseExact(job.Id, "N", out _) &&
         DesktopUpdate(job.Kind, job.ConfirmNvidiaBundle, job.ConfirmNvidiaAppTerms);
 
-    /// <summary>Требует отдельного подтверждения условий NVIDIA App в заявке на установку на одном ПК.</summary>
+    /// <summary>Требует отдельного подтверждения условий NVIDIA App в заявке на установку на выбранных ПК.</summary>
     public static bool ConfirmedNvidiaAppTerms(BatchJob request) =>
-        request is { Kind: CommandId.UpdateNvidiaApp, AgentIds: [var id], ConfirmInstallation: true,
+        request is { Kind: CommandId.UpdateNvidiaApp, ConfirmInstallation: true,
         ConfirmNvidiaAppTerms: true, ConfirmNvidiaBundle: false, ConfirmGHubBeforeMouse: false, ConfirmRestart: false,
         ConfirmNetwork: false, ConfirmServicing: false, UrgentRestart: false, SilentRestart: false, RestartReason: null,
-        BrowserChanges: null, Color: null, Extra: null or { Count: 0 } } && Guid.TryParseExact(id, "N", out _);
+        BrowserChanges: null, Color: null, Extra: null or { Count: 0 } } && UniqueTargets(request);
 
     /// <summary>Проверяет право применить подтверждение условий NVIDIA App к конкретному доставленному заданию.</summary>
     public static bool AuthorizedNvidiaAppTerms(Job job) =>
@@ -81,9 +87,7 @@ public static class MaintenanceJobs
 
     /// <summary>Сверяет цвет, количество уникальных станций и отсутствие посторонних параметров в запросе подсветки.</summary>
     public static bool KeyboardLightRequest(BatchJob request) =>
-        KeyboardLight(request.Kind) && Valid(request.Kind, request.Color) && request.AgentIds is { Length: > 0 } ids &&
-        ids.Length <= MaintenanceCommandCatalog.Find(request.Kind)!.MaxTargets && ids.All(x =>
-        Guid.TryParseExact(x, "N", out _)) && ids.Distinct(StringComparer.OrdinalIgnoreCase).Count() == ids.Length &&
+        KeyboardLight(request.Kind) && Valid(request.Kind, request.Color) && UniqueTargets(request) &&
         request is { WaitForDesktop: false, ConfirmServicing: false, ConfirmInstallation: false, ConfirmNetwork: false,
         ConfirmRestart: false, ConfirmNvidiaBundle: false, ConfirmNvidiaAppTerms: false, ConfirmGHubBeforeMouse: false,
         BrowserChanges: null, RestartReason: null, SilentRestart: false, UrgentRestart: false, Extra: null or { Count: 0 } };
@@ -91,7 +95,7 @@ public static class MaintenanceJobs
     /// <summary>Проверяет обязательные подтверждения и состав параметров для обслуживания клавиатуры.</summary>
     public static bool ConfirmedKeyboardSupport(BatchJob request) =>
         KeyboardSupport(request.Kind) && request.ConfirmInstallation == (request.Kind == KeyboardInstall) &&
-        request is { AgentIds.Length: 1, ConfirmServicing: true, ConfirmNetwork: false, ConfirmRestart: false,
+        UniqueTargets(request) && request is { ConfirmServicing: true, ConfirmNetwork: false, ConfirmRestart: false,
         ConfirmNvidiaBundle: false, ConfirmNvidiaAppTerms: false, ConfirmGHubBeforeMouse: false, Color: null,
         BrowserChanges: null, RestartReason: null, SilentRestart: false, UrgentRestart: false, Extra: null or { Count: 0 } };
 
@@ -99,10 +103,10 @@ public static class MaintenanceJobs
     public static bool UsbReconnect(string? kind) =>
         kind is CommandId.UsbReconnectHeadset or CommandId.UsbReconnectMouse or CommandId.UsbReconnectKeyboard;
 
-    /// <summary>Проверяет разрешение на обслуживание одного ПК и отклоняет дополнительные аргументы переподключения.</summary>
+    /// <summary>Проверяет разрешение на обслуживание выбранных ПК и отклоняет дополнительные аргументы переподключения.</summary>
     public static bool ConfirmedUsbReconnect(BatchJob request) =>
         UsbReconnect(request.Kind) &&
-        request is { AgentIds.Length: 1, ConfirmServicing: true, ConfirmNvidiaBundle: false, ConfirmNvidiaAppTerms: false,
+        UniqueTargets(request) && request is { ConfirmServicing: true, ConfirmNvidiaBundle: false, ConfirmNvidiaAppTerms: false,
         ConfirmGHubBeforeMouse: false, Color: null, BrowserChanges: null, RestartReason: null, SilentRestart: false,
         UrgentRestart: false, Extra: null or { Count: 0 } };
 
@@ -156,7 +160,7 @@ public static class MaintenanceJobs
 
     /// <summary>Определяет, должна ли команда обрабатываться службой с системными полномочиями.</summary>
     public static bool Privileged(string kind) => kind == Faceit || UsbReconnect(kind) || NetworkStop(kind) ||
-        DesktopApps.Valid(kind) || kind == PreparationRecheck || Restart(kind) || Fix(kind) ||
+        DesktopApps.Valid(kind) || ManagedApplications.Close(kind) != null || kind == PreparationRecheck || Restart(kind) || Fix(kind) ||
         kind.StartsWith("browser-", StringComparison.Ordinal) || kind.StartsWith("update-", StringComparison.Ordinal);
     /// <summary>Команда изменения цвета подсветки системной платы.</summary>
     public const string MsiBoard = CommandId.RgbMsiBoard;

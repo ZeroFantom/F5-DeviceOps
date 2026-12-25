@@ -29,7 +29,8 @@ import { AssetsPanel } from '../hardware/AssetsPanel';
 import { useState, useRef, useEffect, useId } from 'react';
 import { writeAdmin, messageOf, ApiError, adminTransfer } from '../../shared/api/api';
 import { date } from '../../shared/stations/TelemetryUi';
-import { Feedback, StationPicker } from '../../shared/ui/AdminUi';
+import { ScenarioTargets } from './ScenarioTargets';
+import { Feedback } from '../../shared/ui/AdminUi';
 
 interface Step {
   kind: 'tab' | 'button';
@@ -1662,11 +1663,12 @@ function SignedLibrary(props: PageProps) {
       {assignment && (
         <div className="settings-card">
           <h3>Назначение · {assignment.row.name}</h3>
-          <StationPicker
+          <ScenarioTargets
+            {...props}
             stations={fleet.data || []}
-            available={(s) => s.online}
+            allowed={(s) => s.online}
             selected={assignment.ids}
-            onChange={(ids) => setAssignment({ ...assignment, ids })}
+            change={(ids) => setAssignment({ ...assignment, ids })}
             disabled={m.busy}
           />
           <div className="toolbar">

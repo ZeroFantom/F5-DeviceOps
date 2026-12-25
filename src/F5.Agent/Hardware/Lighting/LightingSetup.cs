@@ -40,14 +40,22 @@ internal static class LightingSetup {
     internal static void Activate(IntPtr hwnd,Func<bool> verified){
         if(GetForegroundWindow()!=hwnd&&Interactive()&&verified())SetForegroundWindow(hwnd);
     }
-    internal static string? InstalledExecutable(bool hub)=>
+    /// <summary>Возвращает проверенное окно из трея по явной команде открытия.</summary>
+    internal static void Reveal(IntPtr hwnd,Func<bool> verified){
+        if(!verified()||!Interactive())return;
+        if(!IsWindowVisible(hwnd)||IsIconic(hwnd))ShowWindowAsync(hwnd,9);
+        Activate(hwnd,verified);
+    }
+    internal static string? InstalledExecutable(bool hub)=>InstalledExecutable(hub?"ghub":"msi");
+
+    /// <summary>Находит фиксированный путь к поддерживаемому клиенту, исключая произвольные аргументы.</summary>
+    static string? InstalledExecutable(string key)=>
         new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86}
-            .Select(root=>Path.Combine(Environment.GetFolderPath(root),hub?@"LGHUB\lghub.exe":@"MSI\MSI Center\MSI Center.exe"))
+            .Select(root=>ManagedClientIdentity.UtilityPath(key,Environment.GetFolderPath(root))).OfType<string>()
             .FirstOrDefault(path=>Path.IsPathFullyQualified(path)&&File.Exists(path));
     internal static async Task<bool> Launch(string key,Func<bool> allowed,CancellationToken ct){
-        var hub=key=="ghub";
-        var file=InstalledExecutable(hub);
-        var appId=file==null&&!hub?await MsiAppId(ct):null;
+        var file=InstalledExecutable(key);
+        var appId=file==null&&key=="msi"?await MsiAppId(ct):null;
         if(file==null&&appId==null)return false;
         if(file!=null)LauncherWorkflow.RequireOrdinaryFile(file);
         using var locked=file==null?null:File.OpenRead(file);

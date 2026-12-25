@@ -23,14 +23,14 @@ public static class DesktopApps {
         id=="app-open-"+p.Key||id=="app-site-"+p.Key||id=="app-refresh-"+p.Key);
     // Shell handoff opens a fixed site or a verified client. Stop is handled entirely by the service.
     /// <summary>Проверяет возможность передать открытие сайта или клиента оболочке Windows.</summary>
-    public static bool OpenOnly(string? id)=>Media(id)||Product(id)!=null&&!Upgrade(id);
+    public static bool OpenOnly(string? id)=>ManagedApplications.Open(id)!=null||Media(id)||Product(id)!=null&&!Upgrade(id);
     /// <summary>Возвращает известное состояние сеанса станции и отбрасывает неизвестные значения.</summary>
     public static string? KnownStatus(string? value)=>value is "ready" or "shell" or "locked" or "busy" or "game" or "stale" or "paused" or "unavailable"?value:null;
     /// <summary>Проверяет принадлежность идентификатора каталогу команд приложений.</summary>
-    public static bool Valid(string? id)=>LocalGame(id)||Network(id)||Product(id)!=null;
+    public static bool Valid(string? id)=>LocalGame(id)||Network(id)||Product(id)!=null||ManagedApplications.Open(id)!=null;
     /// <summary>Перечисляет идентификаторы действий для всех поддерживаемых клиентов и медиасервисов.</summary>
     public static IEnumerable<string> Kinds=>LauncherWorkflow.Products.SelectMany(p=>new[]{"app-open-"+p.Key,"app-site-"+p.Key,"app-refresh-"+p.Key})
-        .Concat([Discord,Youtube,Stop,Vodka,Gta6,Gta6Plus]);
+        .Concat([Discord,Youtube,Stop,Vodka,Gta6,Gta6Plus]).Concat(ManagedApplications.OpenKinds);
     /// <summary>Проверяет источник задания, его идентификатор, вид команды и отсутствие постороннего параметра.</summary>
     public static bool Allowed(Job j)=>Valid(j.Kind)&&j.Origin==F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin&&j.Color==null&&Guid.TryParseExact(j.Id,"N",out _);
     /// <summary>Возвращает фиксированный адрес страницы издателя для выбранного продукта.</summary>
@@ -49,6 +49,11 @@ public static class DesktopApps {
     public static string? Explain(string? code)=>code switch{
         "game-untrusted"=>"Старый агент требует игровое разрешение. Обновите Agent и Service до актуальной версии.",
         "game-mismatch"=>"Не удалось проверить игровые файлы или их набор изменился во время подготовки. Проверьте расположение файлов и DLL, затем повторите запуск.",
+        "lan-timeout"=>"Vice Link · сервер не ответил вовремя. Повторите запуск или отключите LAN для одиночной игры.",
+        "lan-download"=>"Vice Link · ошибка HTTPS при загрузке с git.gtahub.st. Проверьте доступ со станции.",
+        "lan-access"=>"Vice Link · нет доступа к папке %LOCALAPPDATA%\\F5-DeviceOps. Проверьте права пользователя.",
+        "lan-integrity"=>"Vice Link · неверная сумма пакета, состав файлов или путь установки. Запуск остановлен.",
+        "lan-storage"=>"Vice Link · ошибка записи или замены файлов. Закройте игру и проверьте свободное место.",
         "game-lan"=>"Не удалось подготовить Vice Link. Проверьте HTTPS, доступ к релизу и права записи в локальную папку Vice Link. При изменении файлов мода запуск остановлен.",
         "game-account"=>"GTA 6 · Расширенный запуск отменён. Вход в гостевой аккаунт не завершён или сеанс недоступен.",
         "game-setup"=>"GTA 6 · Для личного прогресса нужен защищённый канал HTTPS между агентом и сервером. Проверьте подключение станции.",

@@ -110,7 +110,8 @@ sealed partial class Store
         bool confirmNvidiaBundle = false,
         bool confirmGHubBeforeMouse = false,
         bool confirmNvidiaAppTerms = false,
-        bool waitForDesktop = false)
+        bool waitForDesktop = false,
+        bool managedConfirmed = false)
     {
         lock (gate)
         {
@@ -249,6 +250,14 @@ sealed partial class Store
                     return new("", kind, DateTimeOffset.UtcNow, "old-service");
             }
 
+            if (ManagedCommand(kind))
+            {
+                if (!managedConfirmed || origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin)
+                    return new("", kind, DateTimeOffset.UtcNow, "not-ready");
+                if (ManagedBlock(a, kind) is { } reason)
+                    return new("", kind, DateTimeOffset.UtcNow, reason);
+            }
+
             if (DesktopApps.Valid(kind) && (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || !ServiceOnline(a) || !AppReady(a, kind) || color != null))
                 return new("", kind, DateTimeOffset.UtcNow, "not-ready");
             if (MaintenanceJobs.StartsZapret(kind) && !ZapretAllowed(id))
@@ -350,7 +359,8 @@ sealed partial class Store
                 MaintenanceJobs.KeyboardLight(kind) || MaintenanceJobs.MsiColor(kind) ||
                 MaintenanceJobs.LightingSetup(kind) || MaintenanceJobs.NetworkFix(kind) ||
                 MaintenanceJobs.NetworkStop(kind) || MaintenanceJobs.Restart(kind) ||
-                LauncherWorkflow.FromKind(kind) != null || DesktopApps.Valid(kind) || GameRecovery.UpdateGame(kind) != null;
+                LauncherWorkflow.FromKind(kind) != null || DesktopApps.Valid(kind) ||
+                ManagedApplications.Close(kind) != null || GameRecovery.UpdateGame(kind) != null;
             var j = new Job(
                 Guid.NewGuid().ToString("N"),
                 kind,

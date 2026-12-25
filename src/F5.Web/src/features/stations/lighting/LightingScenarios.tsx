@@ -2,12 +2,18 @@ import { commandId } from '../../../config/commands.ts';
 import { submitBatch } from '../commands/batch';
 import { useMutation } from '../../../shared/hooks/useMutation';
 import { type PageProps, useFleet } from '../../../shared/hooks/useResource';
-import { type Station } from '../../../shared/stations/types';
+import { type Pc, type BatchResult } from '../types';
+import { prepareTargets } from '../commands/targets';
+import { ScenarioTargets } from '../../studio/ScenarioTargets';
+import { BatchProgress } from '../commands/BatchProgress';
+import { jobStates } from '../commands/catalog';
+import { jobStatus, active } from '../jobs';
+import { askConfirm } from '../../../shared/ui/ActionDialog';
 import { timing } from '../../../config/runtime';
 import { useState } from 'react';
 import { ChevronRight, Mouse, Monitor } from 'lucide-react';
 import { Feedback } from '../../../shared/ui/AdminUi';
-import { StationSelect } from '../../../shared/stations/TelemetryUi';
+
 import { linuxMode } from '../../../shared/stations/LinuxStation';
 
 const scenarios = [
@@ -24,85 +30,79 @@ const scenarios = [
     summary: 'Включить Mystic Light и отключить перезапись стороннего RGB после перезагрузки.',
   },
 ];
-interface Target extends Station {
-  snapshot?: { rgb?: { setupAvailable?: boolean } } | null;
-  jobs?: { id: string; state: string; result?: string }[];
-}
-const states: Record<string, string> = {
-  queued: 'В очереди',
-  delivered: 'Выполняется',
-  completed: 'Выполнено',
-  declined: 'Отклонено',
-  cancelled: 'Отменено',
-  expired: 'Истекло время',
-  failed: 'Ошибка',
-};
+/** Фиксирует получателей перед подтверждением и сопоставляет квитанции с фактическими заданиями. */
 function Setup({ scenario, ...props }: PageProps & { scenario: (typeof scenarios)[number] }) {
-  const [id, select] = useState(''),
-    [jobId, track] = useState('');
+  const [ids, select] = useState<string[]>([]);
+  const [results, track] = useState<BatchResult[]>([]);
   const m = useMutation(props);
-  const agents = useFleet<Target>(props, jobId ? timing.poll.job : timing.poll.fleet);
-  const station = agents.data?.find((x) => x.id === id);
-  const job = station?.jobs?.find((j) => j.id === jobId);
-  const reason =
-    station &&
-    (!station.online
-      ? 'Агент не на связи.'
-      : linuxMode(station)
-        ? 'Для Linux используйте OpenRGB.'
-        : !station.snapshot?.rgb?.setupAvailable
-          ? 'Обновите агент Windows и дождитесь отчёта о подсветке.'
-          : !station.policyRgbReady
-            ? 'Включите удалённые команды на станции.'
-            : station.jobs?.some((j) => j.state === 'queued' || j.state === 'delivered')
-              ? 'На станции есть активное задание.'
-              : '');
+  const agents = useFleet<Pc>(props, results.length ? timing.poll.job : timing.poll.fleet);
+  const stations = agents.data || [];
+  const outcomes = results.map((row) => {
+    const station = stations.find((s) => s.id === row.id);
+    const job = station?.jobs.find((j) => j.id === row.jobId);
+    return { row, station, job, state: job?.state || row.status };
+  });
+  const waiting = new Set(
+    outcomes.filter((x) => x.state === 'queued' || x.state === 'delivered').map((x) => x.row.id),
+  );
+  function issue(pc: Pc) {
+    if (!pc.online) return 'Агент не в сети.';
+    if (linuxMode(pc) || !pc.snapshot?.rgb?.setupAvailable)
+      return 'Нужен агент Windows с поддержкой настройки.';
+    if (!pc.policyRgbReady) return 'Настройка подсветки недоступна.';
+    if (active(pc) || waiting.has(pc.id)) return 'ПК выполняет задание.';
+    return null;
+  }
+  const plan = prepareTargets(ids, stations, issue);
   async function send() {
-    if (!station || reason || agents.error) return;
-    track('');
+    if (!plan.ids.length || agents.error || m.busy) return;
+    if (
+      ids.length > 1 &&
+      !(await askConfirm(
+        'Настроить ' + scenario.name + ' · ' + plan.names + '?\n' + scenario.summary + plan.omitted,
+      ))
+    )
+      return;
     await m.run(async () => {
-      const [r] = await submitBatch(props.session, { agentIds: [id], kind: scenario.kind, color: null });
-      if (r?.status !== 'queued' || !r.jobId) {
-        m.setError('Задание не принято · ' + (r?.status || 'нет ответа'));
-        return;
-      }
-      track(r.jobId);
+      const rows = await submitBatch(props.session, { agentIds: plan.ids, kind: scenario.kind, color: null });
+      track([...rows, ...plan.skipped]);
       agents.refresh();
     });
   }
   return (
     <div className="settings-form">
-      <p>
-        {scenario.summary} На ПК нужны установленное приложение и обычный сеанс Windows. Окно может временно
-        открыться.
-      </p>
-      <StationSelect
-        history
-        stations={agents.data || []}
+      <p>{scenario.summary}</p>
+      <ScenarioTargets
+        {...props}
         label="ПК для настройки"
-        value={id}
-        disabled={m.busy}
-        onChange={(v) => {
-          select(v);
-          track('');
-          m.setError('');
-        }}
+        stations={stations}
+        selected={ids}
+        change={select}
+        disabled={m.busy || !!agents.error}
+        allowed={(pc) => !issue(pc)}
       />
-      {reason && <small>{reason}</small>}
       <Feedback error={agents.error || m.error} />
-      {jobId && (
-        <p role="status">
-          {job
-            ? (states[job.state] || job.state) + (job.result ? ' · ' + job.result : '')
-            : 'В очереди · ожидаем отчёт агента'}
-        </p>
-      )}
-      <button
-        disabled={!station || !!reason || !!agents.error || m.busy || (!!jobId && !job)}
-        onClick={() => void send()}
-      >
+      <button disabled={!plan.ids.length || !!agents.error || m.busy} onClick={() => void send()}>
         Запустить настройку {scenario.name}
+        {plan.ids.length > 1 && ' · ' + plan.ids.length + ' ПК'}
       </button>
+      {outcomes.length > 0 && (
+        <div className="batch-results">
+          <BatchProgress states={outcomes.map((x) => x.state)} />
+          <div className="batch-outcomes">
+            {outcomes.map(({ row, station, job, state }) => (
+              <article key={row.id} className="batch-result" data-state={state}>
+                <p role="status">
+                  {station?.name || row.id} · {job ? jobStatus(job) : jobStates[state] || state}
+                </p>
+                {(job?.result || job?.progress || row.detail) && (
+                  <small>{job?.result || job?.progress || row.detail}</small>
+                )}
+              </article>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

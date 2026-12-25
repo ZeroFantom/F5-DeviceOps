@@ -19,6 +19,7 @@ internal static partial class GHubSettings
         "lighting-uncertain" => new(false, code, "G HUB не подтвердил включение игровой подсветки."),
         "profile-uncertain" => new(false, code, "G HUB не подтвердил выбор «Нет» для постоянного профиля."),
         "unverified" => new(false, code, "Не удалось подтвердить программу или подпись Logitech."),
+        "hub-session" => new(false,code,"После запуска G HUB не подтверждены владелец, сеанс или права процесса."),
         "hidden" => new(false, code, "После запроса запуска G HUB главное окно не появилось. Проверьте установку клиента."),
         "windows" => new(false, code, "G HUB показывает дополнительное окно или диалог. Проверьте его на станции."),
         {} when InstallerProtocol.GHubNoticeFailure(code) is {} message => new(false, code, message),
@@ -138,6 +139,7 @@ internal static partial class GHubSettings
                 id==app.Id&&(MainWindow(hwnd,app.Id)||MinimizedMain(hwnd));
             bool Guard()=>Allowed()&&SameWindow()&&IsWindowVisible(hwnd);
             if(!Allowed()||!SameWindow())return Report("blocked");
+            if(!GuestAppPilot.Trusted(app,"ghub",false)&&!UnsplitConsole.Matches(app))return Report("hub-session");
             bool minimized=IsIconic(hwnd),reveal=!IsWindowVisible(hwnd)||minimized;
             if(reveal&&(!allowOpen||!ShowWindowAsync(hwnd,9)))return Report("hidden");
             try{

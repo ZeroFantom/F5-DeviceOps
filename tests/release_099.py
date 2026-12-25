@@ -65,7 +65,7 @@ assert "Retired Telegram Web App assets in publish output" in (p/'scripts/Build.
 assert 'TelegramInitData' not in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['components']['securitySchemes']
 assert not any(x.startswith('/api/v1/telegram') for x in json.loads((p/'src/F5.Server/wwwroot/openapi.json').read_text())['paths'])
 updater=(p/'scripts/Test-WindowsUpdater.ps1').read_text()
-assert "$previous='1.2.1';$target=$version" in updater and f"$version -ne '{v}'" in updater
+assert f"$previous='{stable[-2]}';$target=$version" in updater and f"$version -ne '{v}'" in updater
 
 # CI extracts silently. Interactive runs must wait for enrollment and only upgrade on a handoff.
 bootstrap=(p/'installer/F5.Bootstrap.iss').read_text(encoding='utf-8-sig')

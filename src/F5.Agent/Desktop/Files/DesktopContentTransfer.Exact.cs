@@ -174,7 +174,7 @@ internal static partial class DesktopContentTransfer {
     }
     /// <summary>Сверяет эталон с личным и общим рабочими столами, сохраняет лишние ярлыки в резерв и проверяет результат.</summary>
     internal static DesktopTransferResult Synchronize(DesktopTask job,string folder,CancellationToken token,DesktopFolderStage? folders=null){
-        if(!ExactRequest(job)||(job.Archive!=null)!=(folders!=null))throw new InvalidDataException();
+        if(!ExactRequest(job)||(job.Archive!=null)!=(folders!=null))throw new DesktopReadError("Проверьте состав эталона и наличие архива папок.");
         var deadline=DateTime.UtcNow.AddSeconds(folders==null?70:14*60);
         void Check(){
             token.ThrowIfCancellationRequested();
@@ -184,12 +184,13 @@ internal static partial class DesktopContentTransfer {
         }
         Check();
         var duplicateRoots=Desktops();
-        var duplicateCount=DuplicateShortcuts(duplicateRoots).Length;
+        var duplicates=DuplicateShortcuts(duplicateRoots,job,Check);
+        var duplicateCount=duplicates.Length;
         Transaction? duplicateReserve=null;
         try{
         if(duplicateCount>0){
             var beforeCleanup=DesktopShell.Capture(out _);
-            duplicateReserve=ReserveDuplicateShortcuts(folder,duplicateRoots,beforeCleanup,Check);
+            duplicateReserve=ReserveDuplicateShortcuts(folder,duplicateRoots,beforeCleanup,duplicates,Check);
             Thread.Sleep(1500);
         }
         try{DesktopShell.RequireManualLayout();}

@@ -14,7 +14,7 @@ internal static class DesktopImages {
         using var source=new MemoryStream(input,false);
         using var image=Image.FromStream(source,false,true);
         if(icon?(image.Width>128||image.Height>128||image.RawFormat.Guid!=ImageFormat.Png.Guid):
-            (image.Width>3840||image.Height>2160||image.RawFormat.Guid!=ImageFormat.Jpeg.Guid))throw new InvalidDataException();
+            (image.Width>3840||image.Height>2160||image.RawFormat.Guid!=ImageFormat.Jpeg.Guid))throw new DesktopReadError(icon?"Значок эталона должен быть PNG до 128 × 128.":"Проверьте формат JPEG и разрешение обоев до 3840 × 2160.");
         using var bitmap=new Bitmap(image);
         using var stream=new MemoryStream();
         if(icon){

@@ -36,6 +36,7 @@ export interface Pc extends Station {
   networkIssues?: { zapret?: string | null; warp?: string | null } | null;
   remoteCommands?: boolean;
   policyRgbReady?: boolean;
+  browserRollbackReady?: boolean;
   desiredRgb?: { pc?: string; dram?: string; mouse?: string; keyboard?: string } | null;
   browserModes?: { key: string; state: string; override?: string | null; clubState?: string | null }[];
   lastSeen: string | null;
@@ -63,7 +64,7 @@ export interface Pc extends Station {
       ghubSettings?: LightingCheck | null;
       sdks?: SdkReport[] | null;
       processes?: { key: string; state: string }[];
-      openRgb?: { name: string; type: number; direct: boolean; target?: string | null }[];
+      openRgb?: { name: string; type: number; direct: boolean; leds?: number; target?: string | null }[];
     };
   };
   jobs: Job[];
@@ -72,5 +73,6 @@ export interface BatchResult {
   id: string;
   status: string;
   jobId: string | null;
+  detail?: string;
 }
 export type CancelJob = (pc: Pc, job: Job) => Promise<void>;

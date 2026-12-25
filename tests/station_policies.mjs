@@ -37,7 +37,7 @@ async function create() {
   peers.push(pc);
   return pc;
 }
-const version = '1.2.2';
+const version = '1.2.3';
 const modes = ['edge','chrome','firefox','yandex'].map(key=>({key,state:'normal',clubState:'normal'}));
 const snapshot = {machine:'TEST',os:'Windows fixture',devices:[],agentVersion:version,maintenanceAllowed:false,
   rgb:{at:new Date().toISOString(),setupAvailable:true,processes:['msi','ghub','signalrgb','fury-ctrl','openrgb'].map(key=>({key,state:'not-observed'}))}};
@@ -107,9 +107,10 @@ try {
     assert.equal((await poll()).job,null);
     assert.equal((await plan(p)).steps[0].state,'completed');
     const single={agentIds:[p.id],kind:job.kind,confirmServicing:true,confirmInstallation:true};
-    for(const changes of [{confirmInstallation:false},{confirmServicing:false},{color:'#123456'},{agentIds:req.agentIds}])
+    for(const changes of [{confirmInstallation:false},{confirmServicing:false},{color:'#123456'},{agentIds:[p.id,p.id]}])
       await call('admin/jobs/batch','POST',key,{...single,...changes},400);
-    const [receipt]=await call('admin/jobs/batch','POST',key,single);
+    const [receipt, unavailable]=await call('admin/jobs/batch','POST',key,{...single,agentIds:req.agentIds});
+    assert.equal(unavailable.status,'service-offline');
     assert.equal(receipt.status,'queued');
     await report([]);
     assert.equal((await poll()).job,null);
@@ -387,8 +388,18 @@ try {
     await submit({confirm:true,agentIds:ids,[field]:'invalid'},400);
     await submit({confirm:true,agentIds:ids,installUcal:true,confirmInstallation:true,[field]:color},400);
   }
-  for(const body of [{kind:'rgb-keyboard',color},{kind:'rgb-keyboard-restore'}])
-    await call(jobs,'POST',key,{agentIds:ids,...body},400);
+  for(const body of [{kind:'rgb-keyboard',color},{kind:'rgb-keyboard-restore'}]){
+    const rows=await call(jobs,'POST',key,{agentIds:ids,...body});
+    assert.deepEqual(rows.map(row=>row.status),ids.map(()=>'queued'));
+    for(const [index,p] of rgbPeers.entries()){
+      const {job}=await pollLights(p);
+      assert.equal(job.id,rows[index].jobId);
+      assert.equal(job.kind,body.kind);
+      await result(p,'agent',job);
+      if(body.kind==='rgb-keyboard-restore')delete expectedLights.get(p.id).keyboard;
+      assert.deepEqual((await pollLights(p)).desiredRgb,expectedLights.get(p.id));
+    }
+  }
   const batchResults=await call(jobs,'POST',key,{agentIds:ids,kind:'rgb-keyboard-persist',color});
   assert.equal(batchResults.length,ids.length);
   for(const [i,p] of rgbPeers.entries()){
@@ -399,7 +410,7 @@ try {
     if(i)expectedLights.get(p.id).keyboard=color;
     assert.deepEqual((await pollLights(p)).desiredRgb,expectedLights.get(p.id));
   }
-  console.log('PASS: bulk keyboard persistence, failed station retains its preference and single-station command limits');
+  console.log('PASS: bulk keyboard changes, restore, persistence and isolated failure');
 
   if (process.argv.includes('--offline')) {
     await delay(Math.max(0,offlineSince+46_000-Date.now()));

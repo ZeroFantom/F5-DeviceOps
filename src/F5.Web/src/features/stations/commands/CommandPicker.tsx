@@ -1,6 +1,6 @@
 import { commandId } from '../../../config/commands.ts';
 import { minimum } from '../../../config/compatibility';
-import { appHelp, mediaCommand } from './DesktopApps';
+import { appHelp, managedApp, mediaCommand } from './DesktopApps';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 type Entry = readonly [string, string];
 const categories = [
@@ -30,6 +30,7 @@ const categories = [
 type Category = (typeof categories)[number][0];
 function category(key: string): Category {
   if (key.startsWith('usb-reconnect-')) return 'health';
+  if (managedApp(key)) return 'software';
   if (mediaCommand(key)) return 'network';
   if (key.startsWith('app-')) return 'launchers';
   if (key.startsWith('rgb-')) return 'rgb';
@@ -62,21 +63,37 @@ function category(key: string): Category {
 }
 export function commandDescription(key: string) {
   if (key.startsWith('usb-reconnect-'))
-    return 'Один ПК · заново обнаружить USB-гарнитуру, мышь или клавиатуру без перезагрузки.';
+    return 'Заново обнаружить USB-гарнитуру, мышь или клавиатуру без перезагрузки.';
+  if (key === commandId.RgbSetupMsi)
+    return 'Включить Mystic Light и отключить перезапись сторонней подсветки.';
+  if (key === commandId.UpdateRgbSdk)
+    return 'Установить Logitech SDK и при необходимости Microsoft Visual C++ 2013 x64.';
+  if (key === commandId.RgbKeyboardRestore) return 'Вернуть штатный эффект клавиатуры.';
+  if (key === commandId.UpdateKeyboardCheck)
+    return 'Определить клавиатуру UCAL и проверить установленное ПО.';
+  if (key === commandId.UpdateKeyboardCache)
+    return 'Загрузить пакеты Redragon и совместимый драйвер без установки.';
+  if (key === commandId.UpdateKeyboardInstall)
+    return 'Установка ПО Redragon 2.0 для UCAL PRO или PRO-MAX по USB.';
+  if (key.startsWith('rgb-signal-')) return 'Управление подсветкой при работающем SignalRGB.';
+  if (key === commandId.FixBrowserPrivacy)
+    return 'Инкогнито без сохранения истории, паролей и автозаполнения.';
+  if (key === commandId.FixBrowserPrivacyRollback)
+    return 'Восстановить последнюю проверенную копию настроек Chrome и Edge на каждом ПК.';
   if (key === commandId.ChromeCheck)
     return 'Проверить ChromeDriver и чтение тестовой страницы в отдельном профиле Chrome';
   if (key.startsWith('chrome-check-'))
     return 'Открыть сайт в отдельном профиле Chrome и измерить время загрузки. Вкладки гостя останутся без изменений';
   if (key.startsWith('app-')) return appHelp(key);
   if (key === commandId.FixFaceitAc)
-    return 'Один ПК · «Не удалось найти указанный файл» после обновления. Закройте CS2 и античит.';
-  if (key === commandId.PreparationRecheck) return 'Только чтение · SSH, BIOS и Wake-on-LAN одной станции';
+    return '«Не удалось найти указанный файл» после обновления. Закройте CS2 и античит.';
+  if (key === commandId.PreparationRecheck) return 'Только чтение · SSH, BIOS и Wake-on-LAN';
   if (key === commandId.RgbSetupGhub) return 'Игровая подсветка включена, постоянный профиль «Нет»';
   if (key === commandId.RgbMsiBoard) return 'Материнская плата и синхронизированные вентиляторы';
   if (key === commandId.RgbMsiDram) return 'Только модули оперативной памяти';
   if (key === commandId.RgbKeyboardPersist) return 'Redragon UCAL PRO и PRO-MAX по USB';
   if (key.startsWith('rgb-')) return 'Выбрать цвет и применить к выбранным ПК';
-  if (key === commandId.RestartFirmware) return 'Один ПК · настройки UEFI откроются на месте';
+  if (key === commandId.RestartFirmware) return 'Настройки UEFI откроются на месте';
   if (key === commandId.RestartPc) return 'Загрузка Windows или вход в BIOS / UEFI';
   if (key === commandId.FixNetworkStageZapret) return 'Подготовить проверенный пакет без запуска профиля';
   if (key === commandId.NetworkStopZapret)
@@ -92,10 +109,9 @@ export function commandDescription(key: string) {
     );
   if (key === commandId.FixApexWarp) return 'Сначала Zapret, затем проверка WARP';
   if (key === commandId.BrowserOverrides) return 'Индивидуальный режим браузеров';
-  if (key.startsWith('update-launcher-')) return 'Один ПК · обслуживание клиента';
-  if (key.includes('repair') || key.includes('restore')) return 'Один ПК · окно обслуживания Windows';
-  if (key.startsWith('fix-windows-') && key !== commandId.FixWindowsDiagnose)
-    return 'Один ПК · проверка Windows';
+  if (key.startsWith('update-launcher-')) return 'Обслуживание клиента';
+  if (key.includes('repair') || key.includes('restore')) return 'Окно обслуживания Windows';
+  if (key.startsWith('fix-windows-') && key !== commandId.FixWindowsDiagnose) return 'Проверка Windows';
   if (key === commandId.UpdateSoftwareScan) return 'Проверить установленные программы';
   if (key === commandId.UpdateNvidiaCheck) return 'Проверить доступность обновлений NVIDIA';
   if (key.startsWith('update-')) return 'Установка обновления';
@@ -104,7 +120,7 @@ export function commandDescription(key: string) {
   if (key === commandId.FixApexDiagnose) return 'Проверить установку и состояние Apex';
   if (key === commandId.FixGameNetworkDiagnose)
     return 'Проверить сайты пяти игр без изменения сети. Обновлённая служба также проверит Discord и YouTube.';
-  if (key === commandId.DeviceTestLocal) return 'Один ПК · локальная проверка устройств';
+  if (key === commandId.DeviceTestLocal) return 'Локальная проверка устройств';
   if (key === commandId.Inventory) return 'Обновить информацию об оборудовании';
   if (key === commandId.DeviceTest) return 'Проверить подключённые устройства';
   if (key === commandId.AgentFullscreen) return 'Показать локальный интерфейс F5';

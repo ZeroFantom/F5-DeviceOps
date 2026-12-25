@@ -98,16 +98,17 @@ entries=catalog.split('constcommands=[',1)[1].split(']asconst;',1)[0]
 main_ids=re.findall(r"\['[^']+','([^']+)'\]",entries)
 # Controller choice belongs to the Windows agent. Linux retains its own PC colour command.
 rgb_windows={'rgb-msi-board','rgb-msi-dram','rgb-mouse','rgb-keyboard-persist'}
-assert {kind for kind in main_ids if kind.startswith('rgb-')}==rgb_windows|{'rgb-pc','rgb-setup-ghub'}
+extra_rgb={'rgb-setup-msi','rgb-keyboard','rgb-keyboard-restore','rgb-signal-on','rgb-signal-off','rgb-signal-brightness'}
+assert {kind for kind in main_ids if kind.startswith('rgb-')}==rgb_windows|{'rgb-pc','rgb-setup-ghub'}|extra_rgb
 assert "commandCards.filter(([,key])=>key!=='rgb-pc')" in react
 assert 'Контроллер и зона' not in react_source
 legacy_ids=re.findall(r'<option value="([^"]+)">',html.split('id="operation">',1)[1].split('</select>',1)[0])
 scopes={f'browser-{scope}-{mode}' for scope in ('all','edge','yandex','firefox','chrome') for mode in ('force','normal')}
 assert len(main_ids)==len(set(main_ids)) and len(legacy_ids)==len(set(legacy_ids))
 # preparation-recheck uses its own single-station read-only endpoint.
-assert 'preparation-recheck' in main_ids and '/hardware/preparation-recheck' in react
+assert 'preparation-recheck' in main_ids and 'hardware/preparation-recheck' in (p/'src/F5.Web/src/features/stations/commands/special.ts').read_text()
 # Only the primary UI can send a per-browser override payload. The fallback retains the club-wide fix.
-assert 'browser-overrides' in main_ids and 'fix-browser-privacy' not in main_ids
+assert 'browser-overrides' in main_ids and 'fix-browser-privacy' in main_ids
 assert 'browserChanges:privacy?browserChanges:undefined' in react and 'privacy&&!browserChanges.length' in react
 # Guest notifications use a separate endpoint, even if a station already has an active job.
 notice=''.join((p/'src/F5.Web/src/features/stations/commands/StationNotices.tsx').read_text(encoding='utf-8-sig').split())
@@ -117,22 +118,22 @@ assert not {'toast','center'}.intersection(main_ids)
 # Process close always uses a dedicated station-bound, live process list and confirmation.
 assert 'process-close' in main_ids and '<ProcessesPanel' in react and 'process-close' not in legacy_ids
 assert {'network-stop-zapret','network-stop-warp','network-stop-both'} <= set(main_ids)
-assert 'fix-faceit-ac' in main_ids and 'fix-faceit-ac' not in legacy_ids and "single=processClose||kind==='fix-faceit-ac'" in react
+assert 'fix-faceit-ac' in main_ids and 'fix-faceit-ac' not in legacy_ids and "max={!notice&&processClose?1:limits.stationBatch}" in react
 usb_options=catalog.split('constusbOptions=[',1)[1].split(']asconst;',1)[0]
 usb_commands=set(re.findall(r"value:'([^']+)'",usb_options))
 assert usb_commands=={'usb-reconnect-headset','usb-reconnect-keyboard','usb-reconnect-mouse'}
 assert not usb_commands.intersection(legacy_ids)
-assert 'usbReconnect' in react.split('single=processClose',1)[1].split(';',1)[0].split('||')
-assert 'confirmServicing:usbReconnect||servicing.has(kind)' in react
+assert 'keyboardService.has(kind)||usbReconnect?{agentIds:ids,kind,confirmServicing:true' in react
+assert 'confirmServicing:servicing.has(kind)' in react
 catalog=(p/'src/F5.Shared/Commands/MaintenanceCommandCatalog.cs').read_text(encoding='utf-8-sig')
 catalog=resolve_commands("".join(catalog.split()))
-assert all(f'Service("{command}","servicing",1,2)' in catalog for command in usb_commands)
+assert all(f'Service("{command}","servicing",minutes:2)' in catalog for command in usb_commands)
 assert 'rgb-setup-ghub' in main_ids and "kind==='rgb-setup-ghub'" in react
 # Chromium diagnostics require the current React station eligibility check.
 diagnostics={'chrome-check','chrome-check-steam','chrome-check-discord','chrome-check-youtube'}
 assert {name for name in main_ids if name.startswith('chrome-check')}==diagnostics
 assert all('"'+name+'"' in resolve_commands((p/'src/F5.Shared/Commands/BrowserAutomation.cs').read_text()) for name in diagnostics)
-expected_fallback=(set(main_ids)-diagnostics-{'rgb-pc','rgb-setup-ghub','preparation-recheck','browser-overrides','process-close','fix-faceit-ac'})|scopes|{'fix-browser-privacy'}
+expected_fallback=(set(main_ids)-diagnostics-extra_rgb-{'fix-browser-privacy-rollback','update-keyboard-check','update-keyboard-cache','update-keyboard-install','update-rgb-sdk','rgb-pc','rgb-setup-ghub','preparation-recheck','browser-overrides','process-close','fix-faceit-ac'})|scopes|{'fix-browser-privacy'}
 assert set(legacy_ids)==expected_fallback, f'Batch catalog mismatch: {set(legacy_ids)^expected_fallback}'
 assert 'update-steam' not in legacy_ids and {'device-test','inventory'} <= set(legacy_ids)
 

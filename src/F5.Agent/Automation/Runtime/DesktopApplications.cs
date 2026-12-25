@@ -116,9 +116,25 @@ internal static partial class Program {
         try{return rows.Length>0;}finally{foreach(var p in rows)p.Dispose();}
     }
 
+    /// <summary>Повторно использует клиент только при совпадении пути, сеанса, владельца и прав обычного Agent.</summary>
+    static bool CurrentClient(string file){
+        var clients=Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file));
+        try{
+            using var self=Process.GetCurrentProcess();
+            foreach(var p in clients){
+                if(p.SessionId!=self.SessionId||!FreeWindowPolicy.Allowed(p)||
+                    !string.Equals(p.MainModule?.FileName,file,StringComparison.OrdinalIgnoreCase))continue;
+                if(GuestAppPilot.SameUser(p)&&!p.HasExited)return true;
+            }
+            return false;
+        }finally{foreach(var p in clients)p.Dispose();}
+    }
+
     internal static async Task<string> RunDesktopApp(Job job,Func<bool> guard,Func<Task<bool>> waitForVendor,CancellationToken ct,Action<GameProgress>? gameProgress=null,
         GtaLaunchHooks? hooks=null){
         if(!DesktopApps.Allowed(job)||!guard()||!DesktopApps.OpenOnly(job.Kind)&&!GuestUiAutomation.GuestDesktop())return "declined";
+        if(ManagedApplications.Open(job.Kind) is {} utility)
+            return await ClientPreparation.Open(utility,guard,ct);
         if(DesktopApps.LocalGame(job.Kind))return await LocalGameLaunch.Open(job.Kind,guard,ct,gameProgress,hooks);
         if(job.Kind==DesktopApps.Youtube){
             var confirmed=false;
@@ -150,8 +166,12 @@ internal static partial class Program {
         }
         async Task<string> NativeOrSite(){
             if(key is "riot" or "steam"){
-                if(Running(client))return "busy";
-                if(OpenClient(client,product.Publishers,guard)!="opened")return "failed";
+                // Native auto-updaters can use an already open client. A separate installer
+                // still requires an exclusive, stopped installation below.
+                if(Running(client)){
+                    VerifyLauncherFile(client,product.Publishers,null,()=>CheckApp(guard));
+                    if(!CurrentClient(client))return "busy";
+                }else if(OpenClient(client,product.Publishers,guard)!="opened")return "failed";
                 // Native launchers can finish without any user action. Do not rely
                 // on a manual "check again" click to notice an installed update.
                 for(int attempt=0;attempt<12;attempt++){

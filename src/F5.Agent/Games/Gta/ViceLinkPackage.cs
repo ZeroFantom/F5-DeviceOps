@@ -48,6 +48,16 @@ internal static class ViceLinkPackage {
         }
     }
 
+    /// <summary>Повторяет только временные ошибки сети. Проверка подписанного в коде SHA-256 обязательна.</summary>
+    static async Task<byte[]> Download(HttpClient client,CancellationToken cancel){
+        for(int attempt=0;;attempt++){
+            try{return await client.GetByteArrayAsync(Url,cancel);}
+            catch(HttpRequestException e) when(attempt==0&&(e.StatusCode==null||(int)e.StatusCode>=500)){}
+            catch(TaskCanceledException) when(attempt==0&&!cancel.IsCancellationRequested){}
+            await Task.Delay(750,cancel);
+        }
+    }
+
     internal static async Task Ensure(LocalGameFiles.Installation app,Func<bool> allowed,CancellationToken cancel){
         var root=Root(app);
         bool repair=false;
@@ -57,8 +67,9 @@ internal static class ViceLinkPackage {
         }
         if(repair||!Directory.Exists(root)){
             using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){
-                Timeout=TimeSpan.FromSeconds(45),MaxResponseContentBufferSize=14*1024*1024};
-            var bytes=await client.GetByteArrayAsync(Url,cancel);
+                Timeout=TimeSpan.FromSeconds(90),MaxResponseContentBufferSize=14*1024*1024};
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("F5-DeviceOps/"+ReleaseVersion.Current);
+            var bytes=await Download(client,cancel);
             if(!allowed())throw new OperationCanceledException();
             var stage=root+"-"+Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(stage);

@@ -93,7 +93,14 @@ internal sealed partial class LocalWindow {
                 if(job.Origin is not (F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin or "telegram")||job.Color!=null)return new("declined","Настройка доступна только администратору.");
                 bool Allowed()=>LightingPermission(()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen&&
                     DateTimeOffset.UtcNow<job.Created.AddMinutes(3));
-                var outcome=await Task.Run(()=>job.Kind==CommandId.RgbSetupMsi?PcLighting.MsiSettings(Allowed,control.Token):LightingSetup.Run(job.Kind,Allowed,control.Token));
+                var outcome=await Task.Run(async()=>{
+                    try{
+                        await ClientPreparation.Before(job.Id,ManagedClientIdentity.ForLighting(job.Kind)!,Allowed,control.Token);
+                        return job.Kind==CommandId.RgbSetupMsi?await PcLighting.MsiSettings(Allowed,control.Token):
+                            await LightingSetup.Run(job.Kind,Allowed,control.Token);
+                    }catch(ClientPreparation.Failure e){return new JobResult("failed",e.Message);}
+                    catch(OperationCanceledException){return AgentJobControl.Cancelled("Подготовка приложения отменена.");}
+                });
                 if(outcome.State=="completed"){
                     if(job.Kind==CommandId.RgbSetupGhub)HubStatus("ready",TimeSpan.FromMinutes(10));
                     checkColorsAfter=default;

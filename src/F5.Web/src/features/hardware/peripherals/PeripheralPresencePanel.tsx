@@ -16,7 +16,7 @@ export interface Presence {
   changes: { at: string; kind: string; device: Device }[];
 }
 export type Observation = ReturnType<typeof useResource<Presence>>;
-export const ucalKeyboard = (device: Device) =>
+export const ucalKeyboard = (device: Pick<Device, 'name' | 'kind'>) =>
   device.kind === 'keyboard' &&
   (device.name === 'Redragon Ucal Pro · K673RGB-PRO' ||
     device.name === 'Redragon Ucal Pro · K673RGB-PRO-MAX');

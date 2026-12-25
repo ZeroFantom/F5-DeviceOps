@@ -62,6 +62,10 @@ internal sealed partial class DesktopFolderStage {
             File.WriteAllText(credential,"local-only");
             var unrelated=Path.Combine(Dir(target[0],"Unrelated"),"test.txt");
             File.WriteAllText(unrelated,"unchanged");
+            var conflicting=Dir(target[0],"Tools");
+            try{PrepareAt(Id(),local,zipPath,archive,target,default);throw new Exception("Ambiguous destination accepted");}
+            catch(DesktopReadError e)when(e.Message.Contains("общем рабочем столе")&&!e.Message.Contains(temp.FullName)){}
+            Directory.Delete(conflicting);
             var job=Id();
             var transfer=PrepareAt(job,local,zipPath,archive,target,default);
             Require(File.Exists(credential)&&!Directory.Exists(Path.Combine(target[0],"Shared")));

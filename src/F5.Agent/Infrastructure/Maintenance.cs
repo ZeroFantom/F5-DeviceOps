@@ -31,9 +31,9 @@ static class Maintenance {
                 if(permitted?.Invoke()==false)throw new InvalidOperationException("Разрешение RGB отозвано; команда не выполнена.");
                 string summary=j.Kind switch {
                     var target when (MaintenanceJobs.MsiColor(target)||target==CommandId.RgbPc||OpenRgbMachine.ColorJob(target))&&allowMsiUi!=null=>
-                        await PcLighting.Apply(target,j.Color!,()=>permitted?.Invoke()==true&&allowMsiUi(),ct),
+                        await PcLighting.Apply(target,j.Color!,()=>permitted?.Invoke()==true&&allowMsiUi(),ct,jobId:j.Id),
                     CommandId.RgbPc=>throw new InvalidOperationException("Для MSI Center нужен свободный рабочий стол."),
-                    CommandId.RgbMouse=>await Lighting.ApplyMouse(j.Color!,permitted,ct:ct,allowSettingsUi:allowMsiUi),
+                    CommandId.RgbMouse=>await Lighting.ApplyMouse(j.Color!,permitted,ct:ct,allowSettingsUi:allowMsiUi,jobId:j.Id),
                     CommandId.RgbSignalOn=>await F5.AgentInternal.RgbLocal.Signal("on",0,permitted),
                     CommandId.RgbSignalOff=>await F5.AgentInternal.RgbLocal.Signal("off",0,permitted),
                     CommandId.RgbSignalBrightness=>await F5.AgentInternal.RgbLocal.Signal("brightness",int.Parse(j.Color!,System.Globalization.CultureInfo.InvariantCulture),permitted),
@@ -77,10 +77,10 @@ static partial class Lighting {
         if(MouseDeviceType!=3||AllLightingCapabilities!=7||Percentage(0)!=0||Percentage(128)!=50||Percentage(255)!=100)
             throw new InvalidOperationException("Logitech RGB channel contract");
     }
-    internal static async Task<string> ApplyMouse(string hex,Func<bool>? permitted,bool restoring=false,CancellationToken ct=default,Func<bool>? allowSettingsUi=null,bool guest=false){
+    internal static async Task<string> ApplyMouse(string hex,Func<bool>? permitted,bool restoring=false,CancellationToken ct=default,Func<bool>? allowSettingsUi=null,bool guest=false,string? jobId=null){
         await MouseGate.WaitAsync(ct);
         try{
-            return await RgbLocal.Native("ghub",()=>GHubMouse.Apply(hex,permitted,restoring,ct,allowSettingsUi),
+            return await RgbLocal.Native("ghub",()=>GHubMouse.Apply(hex,permitted,restoring,ct,allowSettingsUi,jobId),
                 restoring?null:"LogitechLedEnginesWrapper.dll",permitted,ct,guest:guest);
         }finally{MouseGate.Release();}
     }

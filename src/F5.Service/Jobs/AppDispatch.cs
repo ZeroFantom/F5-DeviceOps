@@ -217,14 +217,14 @@ internal static class AppDispatch {
             !Confirmed(before,newer)||Confirmed(newer,before)||Confirmed(before,before)||
             Confirmed(before,newer with{InstallPath=@"C:\Other\steam.exe"})||Confirmed(before,newer with{InstallDrive="ambiguous"}))
             throw new Exception("Launcher receipt verification");
-        if(DesktopApps.Kinds.Distinct().Count()!=30||DesktopApps.Valid("app-open-../steam")||
+        if(DesktopApps.Kinds.Distinct().Count()!=30+ManagedApplications.OpenKinds.Count()||DesktopApps.Valid("app-open-../steam")||
             !DesktopApps.IsGta(DesktopApps.Gta6)||!DesktopApps.IsGta(DesktopApps.Gta6Plus)||DesktopApps.IsGta(DesktopApps.Vodka)||
             DesktopApps.Valid("app-refresh-gta6-plus")||DesktopApps.Valid("app-site-gta6-plus")||
             DesktopApps.Valid("app-site-gta6")||DesktopApps.Valid("app-refresh-vodka")||
             ReceiptText(DesktopApps.Gta6Plus,"opened")?.Contains("Расширенный запуск")!=true||
             ReceiptText(DesktopApps.Gta6,"opened")?.Contains("VODKA")!=true||
             DesktopApps.Valid("app-open-")||DesktopApps.Kinds.Any(id=>!MaintenanceJobs.Privileged(id)||
-            !MaintenanceJobs.Valid(id,null)||MaintenanceJobs.Valid(id,"url")||MaintenanceCommandCatalog.Find(id)?.MaxTargets!=1))
+            !MaintenanceJobs.Valid(id,null)||MaintenanceJobs.Valid(id,"url")||MaintenanceCommandCatalog.Find(id)?.MaxTargets!=100))
             throw new Exception("Application allowlist");
         var id=Guid.NewGuid().ToString("N");var request=RequestOpen(id,TimeSpan.FromSeconds(3));
         if(Observe(false,null)!=null||Observe(true,new("other","opened"))!=id||Observe(true,new(id,"data"))!=id||

@@ -9,6 +9,20 @@ public static partial class DeviceOpsDefaults
         public const string AgentFullscreen = "agent-fullscreen";
         /// <summary>Подготовить сетевой профиль для Discord и открыть клиент.</summary>
         public const string AppDiscord = "app-discord";
+        /// <summary>Открыть пользовательский клиент Logitech G HUB.</summary>
+        public const string AppOpenGhub = "app-open-ghub";
+        /// <summary>Открыть пользовательский клиент MSI Center.</summary>
+        public const string AppOpenMsi = "app-open-msi";
+        /// <summary>Открыть пользовательский клиент NVIDIA App.</summary>
+        public const string AppOpenNvidiaApp = "app-open-nvidia-app";
+        /// <summary>Закрыть пользовательский клиент Logitech G HUB.</summary>
+        public const string AppCloseGhub = "app-close-ghub";
+        /// <summary>Закрыть пользовательский клиент MSI Center.</summary>
+        public const string AppCloseMsi = "app-close-msi";
+        /// <summary>Закрыть пользовательский клиент NVIDIA App.</summary>
+        public const string AppCloseNvidiaApp = "app-close-nvidia-app";
+        /// <summary>Закрыть пользовательский клиент Discord.</summary>
+        public const string AppCloseDiscord = "app-close-discord";
         /// <summary>Запустить GTA 6 в обычном режиме.</summary>
         public const string AppOpenGta6 = "app-open-gta6";
         /// <summary>Открыть расширенный запуск GTA 6 с гостевым профилем.</summary>

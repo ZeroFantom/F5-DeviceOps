@@ -92,8 +92,8 @@ export function GtaClub({ disabled, ...props }: PageProps & { disabled: boolean 
         ))}
       </div>
       <small>
-        Агент проверит параметры перед запуском. Если изменятся EXE или DLL, потребуется проверка нового
-        эталона.
+        Агент проверит параметры перед запуском. Если EXE или DLL изменятся во время подготовки, запуск
+        остановится.
       </small>
       <div className="gta-setting">
         <Archive size={18} />

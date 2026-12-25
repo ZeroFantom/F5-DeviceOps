@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
 import { CheckCheck, Layers, MoveHorizontal, X } from 'lucide-react';
+import { matchNumbers } from './ranges';
+import { limits } from '../../config/runtime';
 import type { Group } from './types';
 type Pc = { id: string; name: string; club: string };
 type Props<T extends Pc> = {
@@ -12,35 +14,6 @@ type Props<T extends Pc> = {
   change: (ids: string[]) => void;
   manage: () => void;
 };
-// Numbers are station name suffixes, never row indices or IP addresses.
-// A shared suffix (e.g. VIP01 and PC01) is not safe to guess.
-export function matchNumbers<T extends Pc>(text: string, visible: T[]): { items: T[]; error?: string } {
-  const wanted = new Set<number>();
-  for (const part of text.split(/[,;]/)) {
-    const match = part.match(/^\s*(\d{1,6})(?:\s*[-–—]\s*(\d{1,6}))?\s*$/);
-    if (!match) return { items: [], error: 'Введите номера через запятую, например 1-5, 7, 12.' };
-    const first = Number(match[1]),
-      last = Number(match[2] ?? match[1]);
-    if (first > last) return { items: [], error: 'Укажите диапазон от меньшего номера к большему.' };
-    for (let n = first; n <= last; n++) {
-      wanted.add(n);
-      if (wanted.size > 100) return { items: [], error: 'Укажите не больше 100 номеров за раз.' };
-    }
-  }
-  const matches = new Map<number, T>();
-  for (const pc of visible) {
-    const suffix = pc.name.trim().match(/\d+$/);
-    if (!suffix || !wanted.has(Number(suffix[0]))) continue;
-    const n = Number(suffix[0]);
-    if (matches.has(n))
-      return { items: [], error: 'Номер ' + n + ' совпал у нескольких ПК. Уточните группу в фильтрах.' };
-    matches.set(n, pc);
-  }
-  const missing = [...wanted].filter((n) => !matches.has(n));
-  if (missing.length) return { items: [], error: 'Нет в отфильтрованном списке · ' + missing.join(', ') };
-  return { items: [...wanted].map((n) => matches.get(n)!) };
-}
-
 export function TargetScope<T extends Pc>({
   stations,
   visible,
@@ -156,7 +129,7 @@ export function TargetScope<T extends Pc>({
                   />
                 </label>
                 {numbered ? (
-                  <small>По цифрам в конце имени ПК с учётом фильтров.</small>
+                  <small>По номерам с учётом фильтров. Для разных зон можно указать PC01–PC20.</small>
                 ) : (
                   <>
                     <div className="scope-range">
@@ -190,15 +163,15 @@ export function TargetScope<T extends Pc>({
               ))}
             </div>
             {omitted > 0 && <p role="status">Недоступны или заняты · {omitted}. Они будут пропущены.</p>}
-            {ready.length > 100 && (
-              <p role="alert">За один раз можно выбрать до 100 ПК. Сократите диапазон.</p>
+            {ready.length > limits.stationBatch && (
+              <p role="alert">За один раз можно выбрать до {limits.stationBatch} ПК. Сократите диапазон.</p>
             )}
           </div>
         </div>
         <footer>
           <small>Текущий выбор заменится. Запуск отдельным шагом.</small>
           <button
-            disabled={disabled || !ready.length || ready.length > 100}
+            disabled={disabled || !ready.length || ready.length > limits.stationBatch}
             onClick={() => {
               change(ready.map((p) => p.id));
               modal.current?.close();

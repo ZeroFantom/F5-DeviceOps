@@ -22,6 +22,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ApiError, deleteAdmin, messageOf, writeAdmin } from '../../shared/api/api';
+import { ScenarioTargets } from './ScenarioTargets';
+import { usePlayback, PlaybackResults } from './Playback';
+import { prepareTargets } from '../stations/commands/targets';
 import { StationSelect } from '../../shared/stations/TelemetryUi';
 import { WorkerStatus } from '../stations/StationReadiness';
 import './recording.css';
@@ -45,7 +48,7 @@ type Frame = {
   hint?: string;
 };
 type Report = { target: string; command: string; frame: Frame; completed?: number };
-type Lease = { path: string; leaseId: string; play: boolean };
+type Lease = { path: string; leaseId: string };
 const targets = [
   ['application', 'Окно приложения'],
   ['free', 'Свободный режим'],
@@ -109,24 +112,7 @@ function stepApp(s: Step) {
   const app = s.application?.trim() || (s.kind === 'shortcut' ? 'Рабочий стол' : 'Приложение не определено');
   return s.windowIndex && s.windowIndex > 1 ? app + ' · окно ' + s.windowIndex : app;
 }
-function recordingHint(
-  frame: Frame | undefined,
-  free: boolean,
-  play: boolean,
-  steps: Step[],
-  completed: number,
-) {
-  if (play) {
-    if (frame?.phase !== 'playing') return 'Подтвердите запуск на выбранной станции.';
-    const next = steps[completed];
-    return (
-      'Выполнено · ' +
-      completed +
-      ' из ' +
-      steps.length +
-      (free && next ? ' · Перейдите в окно «' + stepApp(next) + '» на ПК.' : '')
-    );
-  }
+function recordingHint(frame: Frame | undefined, free: boolean) {
   if (frame?.phase === 'requested') return 'Ожидаем Agent. Проверьте запрос Windows на ПК.';
   if (frame?.phase === 'paused')
     return frame.hint === 'local-pause' ? 'Продолжите запись на ПК.' : 'Запись приостановлена.';
@@ -144,7 +130,8 @@ export function RecordingPanel({
 }: PageProps & { draft?: SavedRecording; back: () => void }) {
   const { session, onExpire } = props;
   const fleet = useFleet<Station>(props, 8000);
-  const [pc, setPc] = useState(''),
+  const [selection, setSelection] = useState<string[]>([]),
+    pc = selection.length === 1 ? selection[0] : '',
     [target, setTarget] = useState(draft?.target || 'application');
   const [saved, setSaved] = useState(draft),
     [title, setTitle] = useState(draft?.name || '');
@@ -158,9 +145,13 @@ export function RecordingPanel({
     [busy, setBusy] = useState(false);
   const current = useRef<Lease | undefined>(undefined),
     sequence = useRef(0);
+  const playback = usePlayback(props, fleet.refresh);
+  const plan = prepareTargets(selection, fleet.data || [], (pc) =>
+    eligible(pc) ? null : 'ПК недоступен для воспроизведения.',
+  );
   const station = fleet.data?.find((s) => s.id === pc);
   const frame = report?.frame,
-    running = !!lease,
+    running = !!lease || playback.running,
     pending = report?.command === 'stop' && running;
   const free = target === 'free',
     installer = target.startsWith('update-'),
@@ -170,7 +161,7 @@ export function RecordingPanel({
     available = station && eligible(station) && !fleet.error && !locked;
   const origin = source?.steps || saved?.steps || [],
     steps = order.map((i) => origin[i]);
-  const live = running && !lease.play;
+  const live = !!lease;
   const displayed = live ? frame?.steps || [] : steps;
   const application = free
     ? 'Несколько окон'
@@ -198,13 +189,8 @@ export function RecordingPanel({
     setLease(undefined);
     fleet.refresh();
     if (frame.phase === 'failed') {
-      setError(
-        ticket.play && frame.error === 'unavailable'
-          ? 'Проверьте выбранное окно и доступность элементов. Шаги не повторяются автоматически.'
-          : reasons[frame.error || ''] || 'Сеанс прерван.',
-      );
-    } else if (ticket.play) setNotice('Воспроизведение завершено');
-    else if (frame.steps.length) {
+      setError(reasons[frame.error || ''] || 'Сеанс прерван.');
+    } else if (frame.steps.length) {
       setSource(frame);
       setOrder(frame.steps.map((_, i) => i));
       pick(0);
@@ -214,8 +200,8 @@ export function RecordingPanel({
   }
   async function control(command: string) {
     if (busy) return;
-    const start = command === 'start' || command === 'play';
-    if ((start && !available) || (command === 'play' && (dirty || !saved || installer))) return;
+    const start = command === 'start';
+    if (start && !available) return;
     if (
       command === 'start' &&
       steps.length &&
@@ -224,11 +210,10 @@ export function RecordingPanel({
       ))
     )
       return;
-    const ticket = start
-      ? { path: '/agents/' + pc + '/recording', leaseId: guid(), play: command === 'play' }
-      : current.current;
+    const ticket = start ? { path: '/agents/' + pc + '/recording', leaseId: guid() } : current.current;
     if (!ticket) return;
     if (start) {
+      playback.clear();
       current.current = ticket;
       setReport(undefined);
     }
@@ -240,11 +225,7 @@ export function RecordingPanel({
       const r = await writeAdmin<Report>(ticket.path, session, {
         leaseId: ticket.leaseId,
         command,
-        ...(command === 'start'
-          ? { target }
-          : command === 'play'
-            ? { key: saved!.key, revision: saved!.revision }
-            : {}),
+        ...(command === 'start' ? { target } : {}),
       });
       if (current.current !== ticket) return;
       if (start) setLease(ticket);
@@ -399,7 +380,12 @@ export function RecordingPanel({
   }
   const recording = frame?.phase === 'recording',
     paused = frame?.phase === 'paused';
-  const currentStep = lease?.play ? report?.completed || 0 : live ? displayed.length - 1 : selected;
+  const currentStep =
+    playback.running && playback.results.length === 1
+      ? playback.results[0].completed || 0
+      : live
+        ? displayed.length - 1
+        : selected;
   const chain = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const panel = chain.current;
@@ -456,6 +442,7 @@ export function RecordingPanel({
           {notice}
         </p>
       )}
+      <PlaybackResults rows={playback.results} />
       <div className="recorder">
         <article className="panel rec-board">
           <div className="section-heading">
@@ -516,24 +503,39 @@ export function RecordingPanel({
                 <Monitor size={18} />
                 Станция
               </h3>
-              {running && (
+              {live && (
                 <span className="rec-phase" data-phase={frame?.phase}>
                   {pending
                     ? 'Завершаем…'
-                    : frame?.phase === 'waiting' && (free || lease.play)
+                    : frame?.phase === 'waiting' && free
                       ? 'Подтверждение'
                       : frame && phases[frame.phase]}
                 </span>
               )}
             </div>
-            <StationSelect
-              label="ПК для записи или запуска"
-              value={pc}
-              onChange={setPc}
-              stations={fleet.data || []}
-              available={eligible}
-              disabled={locked}
-            />
+            {saved && !installer ? (
+              <ScenarioTargets
+                {...props}
+                stations={fleet.data || []}
+                label="ПК для записи или запуска"
+                allowed={eligible}
+                selected={selection}
+                change={(ids) => {
+                  setSelection(ids);
+                  playback.clear();
+                }}
+                disabled={locked || !!fleet.error}
+              />
+            ) : (
+              <StationSelect
+                label="ПК для записи или запуска"
+                value={pc}
+                onChange={(id) => setSelection(id ? [id] : [])}
+                stations={fleet.data || []}
+                available={eligible}
+                disabled={locked}
+              />
+            )}
             {!saved && !source && (
               <label className="rec-source">
                 Источник
@@ -553,7 +555,12 @@ export function RecordingPanel({
               </small>
             )}
             {station && !running && !eligible(station) && <WorkerStatus pc={station} />}
-            {!running ? (
+            {playback.running ? (
+              <button className="rec-stop" onClick={playback.stop}>
+                <Square size={15} />
+                Остановить воспроизведение
+              </button>
+            ) : !running ? (
               <>
                 <button
                   className={saved ? 'secondary' : ''}
@@ -564,7 +571,15 @@ export function RecordingPanel({
                   {steps.length ? 'Перезаписать' : 'Начать запись'}
                 </button>
                 {steps.length > 0 && !installer && (
-                  <button disabled={!available || dirty || !saved} onClick={() => void control('play')}>
+                  <button
+                    disabled={locked || !!fleet.error || !plan.ids.length || dirty || !saved}
+                    onClick={() => {
+                      if (!saved || dirty || locked || fleet.error) return;
+                      setNotice('');
+                      setError('');
+                      void playback.play(saved, plan.ready, plan.skipped, plan.omitted, fleet.data || []);
+                    }}
+                  >
                     <Play size={16} />
                     Воспроизвести
                   </button>
@@ -581,7 +596,7 @@ export function RecordingPanel({
               </>
             ) : (
               <>
-                <p role="status">{recordingHint(frame, free, lease.play, steps, report?.completed || 0)}</p>
+                <p role="status">{recordingHint(frame, free)}</p>
                 {(recording || paused) && (
                   <button
                     className="secondary"
