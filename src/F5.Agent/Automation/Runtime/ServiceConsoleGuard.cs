@@ -13,6 +13,9 @@ internal static class ServiceConsoleGuard {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd,StringBuilder name,int capacity);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd,int command);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    // Do not AttachConsole/FreeConsole in the interactive agent: console association
+    // is process-wide and can interfere with concurrent automation and redirected I/O.
+    // A separate helper would be required to verify console membership safely.
     internal static async Task Watch(Process root,CancellationToken token){
         if(!OperatingSystem.IsWindows())return;
         try{
