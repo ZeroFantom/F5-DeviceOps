@@ -12015,6 +12015,68 @@
         "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
       }
     },
+    "/api/v1/admin/guest-support/accounts": {
+      "post": {
+        "summary": "Гостевые аккаунты",
+        "description": "Независимое включение или отключение гостевых аккаунтов. При отключении активные гостевые сеансы отзываются. Требуется подтверждение и список известных станций.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "agentIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    },
+                    "maxItems": 100
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "agentIds",
+                  "enabled",
+                  "confirmed"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Операция принята или завершена без тела ответа согласно описанию."
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        },
+        "tags": [
+          "ИИ и модели"
+        ],
+        "operationId": "post_v1_admin_guest_support_accounts",
+        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
+      }
+    },
     "/api/v1/admin/guest-support/desktop-widget": {
       "post": {
         "summary": "Виджет гостевого AI на рабочем столе",
