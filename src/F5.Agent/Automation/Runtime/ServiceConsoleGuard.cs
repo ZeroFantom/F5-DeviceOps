@@ -46,6 +46,11 @@ internal static class ServiceConsoleGuard {
                 var finalCount=GetConsoleProcessList(finalIds,(uint)finalIds.Length);
                 if(finalCount==0||finalCount>finalIds.Length||finalCount!=count||
                    !ids.Take((int)count).ToHashSet().SetEquals(finalIds.Take((int)finalCount)))return 3;
+                if(!finalIds.Take((int)finalCount).Contains((uint)target))return 3;
+                foreach(var id in finalIds.Take((int)finalCount)){
+                    if(id==(uint)Environment.ProcessId)continue;
+                    if(!tracked.TryGetValue((int)id,out var identity)||ProcessTree.Start((int)id)!=identity)return 3;
+                }
                 var hwnd=GetConsoleWindow();
                 if(hwnd==IntPtr.Zero||!IsWindowVisible(hwnd))return 0;
                 var name=new StringBuilder(128);
