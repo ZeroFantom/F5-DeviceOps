@@ -188,7 +188,14 @@ with tempfile.TemporaryDirectory() as temp:
                 if path=='admin/langame-vpn/config' and method=='POST':
                     body=route.request.post_data_json
                     assert body=={'token':'synthetic-ui-token-12345','confirm':True}
-                    fixtures['admin/langame-vpn']={'configured':True,'canChange':True}
+                    fixtures['admin/langame-vpn']={'configured':True,'canChange':True,'targets':['PC37'],'guestTargets':['PC37'],'imported':False,'mediaField':'mediaIds'}
+                    return route.fulfill(json=fixtures['admin/langame-vpn'])
+                if path=='admin/langame-vpn/import' and method=='POST':
+                    assert route.request.post_data_buffer==b'MZ synthetic switcher'
+                    if 'confirm=false' in route.request.url:
+                        return route.fulfill(json={'sha256':'a'*64,'targets':['F01LAB','F02LAB'],'guestTargets':['F01LAB','F02LAB'],'mediaField':'SEMiaIds','matched':1,'registered':1})
+                    assert 'confirm=true' in route.request.url and 'sha256='+'a'*64 in route.request.url
+                    fixtures['admin/langame-vpn']={'configured':True,'canChange':True,'targets':['F01LAB','F02LAB'],'guestTargets':['F01LAB','F02LAB'],'imported':True,'mediaField':'SEMiaIds'}
                     return route.fulfill(json=fixtures['admin/langame-vpn'])
                 if path=='admin/langame-vpn/toggle' and method=='POST':
                     body=route.request.post_data_json
@@ -3265,7 +3272,15 @@ with tempfile.TemporaryDirectory() as temp:
             review_action(lambda:page.get_by_role('button',name='Сохранить токен').click(),'Сохранить API-токен','не отправляются')
             expect(page.get_by_text('Настроено',exact=True)).to_be_visible()
             expect(vpn_input).to_have_value('')
-            fixtures['admin/agents']=[{**station,'name':'PC37','jobs':[],'networkBadges':dict(publicIp='203.0.113.74',countryCode='RU',country='Russia',region=None,zapret=False,warp=False,fixnet=False,vpn=None,langameVpnByIp=False)}]
+            expect(page.get_by_role('button',name='Проверить EXE',exact=True)).to_be_disabled()
+            page.get_by_label('Файл переключателя VPN (.exe)').set_input_files({'name':'synthetic.exe','mimeType':'application/octet-stream','buffer':b'MZ synthetic switcher'})
+            page.get_by_role('button',name='Проверить EXE',exact=True).click()
+            expect(page.get_by_text('Найдено 2 имён ПК',exact=True)).to_be_visible()
+            assert fixtures['admin/langame-vpn']['imported']==False
+            review_action(lambda:page.get_by_role('button',name='Применить переключатель',exact=True).click(),'Применить переключатель','не отправляются')
+            expect(page.get_by_text('Импортированный переключатель',exact=True)).to_be_visible()
+            expect(vpn_input).to_have_value('')
+            fixtures['admin/agents']=[{**station,'name':'F01LAB','jobs':[],'networkBadges':dict(publicIp='203.0.113.74',countryCode='RU',country='Russia',region=None,zapret=False,warp=False,fixnet=False,vpn=None,langameVpnByIp=False)}]
             page.evaluate("location.hash='stations?view=commands'")
             page.get_by_role('heading',name='Действия на ПК',exact=True).wait_for()
             picker=page.locator('.command-picker')
@@ -3273,12 +3288,12 @@ with tempfile.TemporaryDirectory() as temp:
             expect(picker.get_by_role('button',name='Сеть и подключения',exact=True)).to_have_attribute('aria-pressed','true')
             picker.get_by_role('button',name='Переключить VPN (LANGAME)',exact=True).click()
             page.locator('.compact-station-picker summary').click()
-            vpn_pc=page.get_by_role('checkbox',name=re.compile('PC37'))
+            vpn_pc=page.get_by_role('checkbox',name=re.compile('F01LAB'))
             expect(vpn_pc).to_be_enabled()
             vpn_pc.check()
-            expect(page.get_by_role('region',name='VPN LANGAME по внешнему IP').get_by_text('PC37 · VPN LANGAME · вероятно выключен (IP РФ)',exact=True)).to_be_visible()
+            expect(page.get_by_role('region',name='VPN LANGAME по внешнему IP').get_by_text('F01LAB · VPN LANGAME · вероятно выключен (IP РФ)',exact=True)).to_be_visible()
             review_action(lambda:page.get_by_role('button',name='Выполнить · 1 ПК',exact=True).click(),'на противоположное','только один раз')
-            expect(page.get_by_text('PC37 · Команда передана',exact=True)).to_be_visible()
+            expect(page.get_by_text('F01LAB · Команда передана',exact=True)).to_be_visible()
             expect(page.get_by_text('API ответ получен. VPN не подтверждён.',exact=True)).to_be_visible()
             expect(page.locator('.vpn-by-ip-result')).to_contain_text('вероятно включён (IP вне РФ: DE)')
             expect(page.locator('.vpn-by-ip-result')).to_contain_text('Внешний IP изменился')

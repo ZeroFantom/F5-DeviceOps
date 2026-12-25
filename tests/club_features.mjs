@@ -360,6 +360,30 @@ try{
     const ownerLogin=await fetch(base+'/api/v1/auth/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:ownerFixture.login,password:ownerFixture.password})});
     assert.equal(ownerLogin.status,200);
     const ownerHeaders={Authorization:'Bearer '+(await ownerLogin.json()).token,Cookie:ownerLogin.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
+    // Synthetic static wrapper. No real EXE or club key; import never sends LANChat requests.
+    const importToken='synthetic-import-vpn-token-123456';
+    const importScript=['@echo off','Setlocal EnableDelayedExpansion','set msgtpUrl=https://msgtp.langame.ru/api/channels/send','set msgtpToken='+importToken,
+        'set PC[1]=LAB-01','set PC[2]=LAB-02',':start',
+        String.raw`curl -s -X POST "%msgtpUrl%" -H "Authorization: Bearer %msgtpToken%" -H "Content-Type: application/json" -d "{\"text\":\"VPN!PC[%choice%]!\",\"mediaIds\":[\"\"]}"`].join('\n');
+    const wrapped=Buffer.alloc(77894+Buffer.byteLength(importScript)+37),wrapperKey=Buffer.from('SativaSmok');
+    wrapped.write('MZ',0);wrapped.writeUInt32LE(224,60);wrapped.write('PE',224);wrapped.writeUInt16LE(0x14c,228);
+    for(const [i,v] of Buffer.from(importScript).entries())wrapped[77894+i]=(v+wrapperKey[i%10]+wrapperKey[(i+1)%10])&255;
+    async function importSwitcher(query,auth=ownerHeaders,bytes=wrapped,expected=200){
+        const r=await fetch(base+'/api/v1/admin/langame-vpn/import?'+query,{method:'POST',headers:{...auth,'Content-Type':'application/octet-stream'},body:bytes});
+        const raw=await r.text();assert.equal(r.status,expected,raw.slice(0,200));assert(!raw.includes(importToken));
+        return raw&&r.headers.get('content-type')?.includes('json')?JSON.parse(raw):null;
+    }
+    await importSwitcher('confirm=false',{Authorization:'Bearer '+key},wrapped,403);
+    await importSwitcher('confirm=false',ownerHeaders,Buffer.alloc(262145),413);
+    const switcherPreview=await importSwitcher('confirm=false');
+    assert.deepEqual(switcherPreview.targets,['LAB-01','LAB-02']);assert.equal(switcherPreview.matched,2);
+    assert.equal((await call('admin/langame-vpn')).configured,false);
+    await importSwitcher('confirm=true&sha256='+'0'.repeat(64),ownerHeaders,wrapped,409);
+    const imported=await importSwitcher('confirm=true&sha256='+switcherPreview.sha256);
+    assert.equal(imported.configured,true);assert.equal(imported.imported,true);assert.deepEqual(imported.targets,['LAB-01','LAB-02']);
+    assert.deepEqual(imported.guestTargets,[]);checkResponse('get','/api/v1/admin/langame-vpn',await call('admin/langame-vpn'));
+    console.log('PASS: owner-only switcher preview, bounded binary import, digest recheck, no token disclosure');
+
     async function configurePool(revision,enabled,hosts){
         const r=await fetch(base+'/api/v1/admin/station-pool',{method:'POST',headers:ownerHeaders,body:JSON.stringify({revision,enabled,hosts,gameHosts:[]})});
         assert.equal(r.status,204);

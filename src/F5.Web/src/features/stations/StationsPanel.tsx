@@ -638,7 +638,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       ? 'Звук и микрофон временно отключатся. Windows может изменить громкость и устройство по умолчанию. Проверьте их после подключения.'
       : 'Ввод с переподключаемого устройства может ненадолго прерваться.';
   const nvidiaApp = kind === commandId.UpdateNvidiaApp;
-  const vpn = useResource<{ configured: boolean }>(view === 'commands' && kind === vpnToggle ? '/langame-vpn' : null, props, timing.poll.fleet);
+  const vpn = useResource<{ configured: boolean; targets: string[] }>(view === 'commands' && kind === vpnToggle ? '/langame-vpn' : null, props, timing.poll.fleet);
   const [vpnBefore, setVpnBefore] = useState<Record<string, string | null>>({});
   const targets = rows.filter((p) => ids.includes(p.id));
   const [brightness, setBrightness] = useState(75);
@@ -780,9 +780,9 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   /** Объясняет первую причину недоступности выбранной команды на конкретном ПК. */
   function channelIssue(p: Pc, picking = false) {
     if (kind === vpnToggle) {
-      if (!/^(?:PC(?:0[1-9]|[1-4][0-9]|50)|ADMINPC)$/i.test(p.name) || rows.filter(x => x.name.toUpperCase() === p.name.toUpperCase()).length !== 1)
+      if (!vpn.data?.configured || vpn.error) return 'Настройте переключатель в разделе «Администрирование → VPN LANGAME».';
+      if (!vpn.data.targets?.some(name => name.toUpperCase() === p.name.toUpperCase()) || rows.filter(x => x.name.toUpperCase() === p.name.toUpperCase()).length !== 1)
         return 'ПК не входит в список переключателя VPN или его имя неоднозначно.';
-      if (!vpn.data?.configured || vpn.error) return 'Сохраните API-токен в разделе «Администрирование → VPN LANGAME».';
       return null;
     }
     if (kind === commandId.RgbSetupGhub || kind === commandId.RgbSetupMsi) {

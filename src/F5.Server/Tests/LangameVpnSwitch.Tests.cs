@@ -51,6 +51,74 @@ sealed partial class LangameVpnSwitch {
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
 
         }finally{tmp.Delete(true);}
+        // Synthetic BAT wrappers, never a real executable or club token.
+        byte[] Wrapper(string script){
+            var plain=System.Text.Encoding.ASCII.GetBytes(script);
+            var exe=new byte[PayloadOffset+plain.Length+TrailerLength];
+            exe[0]=77;exe[1]=90;
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(exe.AsSpan(60,4),224);
+            exe[224]=80;exe[225]=69;
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(exe.AsSpan(228,2),0x14c);
+            for(int i=0;i<plain.Length;i++){
+                var k=i%WrapperKey.Length;
+                exe[PayloadOffset+i]=(byte)(plain[i]+WrapperKey[k]+WrapperKey[(k+1)%WrapperKey.Length]);
+            }
+            return exe;
+        }
+        string Script(string token,string mapping,string field="mediaIds")=>"@echo off\nSetlocal EnableDelayedExpansion\nset msgtpUrl="+Destination.AbsoluteUri+
+            "\nset msgtpToken="+token+"\n"+mapping+"\n:start\n"+CurlLine(field)+"\n";
+        var firstFile=Wrapper(Script(fixture,"set PC[1]=F01LAB\nset PC[2]=AdminLab"));
+        var firstProfile=ParseSwitcher(firstFile)??throw new Exception("Supported switcher rejected");
+        if(firstProfile.Targets.Length!=2||firstProfile.Targets[0].Name!="F01LAB"||!GuestTarget(firstProfile.Targets[0])||GuestTarget(firstProfile.Targets[1])||
+            ParseSwitcher(Wrapper(Script(fixture,"set PC[1]=PC01\nset PC[2]=pc01")))!=null||
+            ParseSwitcher(Wrapper(Script(fixture,"set PC[1]=PC01","unknownField")))!=null||
+            ParseSwitcher(Wrapper(Script(fixture,"set PC[1]=PC01").Replace(Destination.AbsoluteUri,"https://invalid.example",StringComparison.Ordinal)))!=null)
+            throw new Exception("Switcher allowlist validation");
+        var secondFile=Wrapper(Script("fixture-rotated-token-123456","set PC[1]=PC01\nset PC[2]=PC02\nset PC[3]=F5LabAdmin","SEMiaIds"));
+        var secondProfile=ParseSwitcher(secondFile)??throw new Exception("Legacy field import rejected");
+        if(secondProfile.MediaField!="SEMiaIds"||secondProfile.Targets[2].Name!="F5LabAdmin"||GuestTarget(secondProfile.Targets[2]))throw new Exception("Case-preserving admin target");
+        var newRoot=Directory.CreateTempSubdirectory("f5-vpn-config-test-");
+        try{
+            var dp=new EphemeralDataProtectionProvider();var db=new Database(newRoot.FullName);var store=new Store(db);store.ConfigureClub("LAB");
+            store.CreateBatch([new("F01LAB","F01LAB","LAB"),new("PC01","PC01","LAB")]);
+            var sent=0;
+            using var importer=new LangameVpnSwitch(()=>LoadProfile(newRoot.FullName,dp),new Capture(async (req,ct)=>{
+                sent++;using var body=JsonDocument.Parse(await req.Content!.ReadAsStringAsync(ct));
+                if(body.RootElement.GetProperty("text").GetString()!="VPNPC01"||!body.RootElement.TryGetProperty("SEMiaIds",out _)||
+                    req.Headers.Authorization?.Parameter!="fixture-rotated-token-123456")throw new Exception("Imported request parameters");
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }),profile=>SaveProfile(newRoot.FullName,dp,profile));
+            var check=await importer.Import(firstFile,false,null,store,CancellationToken.None);
+            var preview=JsonSerializer.SerializeToElement((check as IValueHttpResult)?.Value);
+            if(importer.Configured()||preview.GetProperty("matched").GetInt32()!=1||preview.ToString().Contains(fixture,StringComparison.Ordinal)||sent!=0)
+                throw new Exception("Import preview leaks or changes state");
+            if((await importer.Import(firstFile,true,"wrong",store,CancellationToken.None) as IStatusCodeHttpResult)?.StatusCode!=409||importer.Configured())
+                throw new Exception("Mismatched import accepted");
+            var digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(firstFile));
+            if((await importer.Import(firstFile,true,digest,store,CancellationToken.None) as IStatusCodeHttpResult)?.StatusCode!=200||!importer.Configured()||importer.Status(true).Targets.Length!=2)
+                throw new Exception("Import failed");
+            digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(secondFile));
+            if((await importer.Import(secondFile,true,digest,store,CancellationToken.None) as IStatusCodeHttpResult)?.StatusCode!=200||importer.Status(true).Targets.Length!=3||sent!=0||
+               (await importer.Send(id,"PC01",LoadProfile(newRoot.FullName,dp),CancellationToken.None)).Status!="sent"||sent!=1)
+                throw new Exception("Replacement failed");
+            if(File.ReadAllText(SecretPath(newRoot.FullName)).Contains("fixture-rotated-token-123456",StringComparison.Ordinal)||LoadProfile(newRoot.FullName,new EphemeralDataProtectionProvider())!=null)
+                throw new Exception("Imported credential not protected");
+            if((await importer.Configure(new(fixture,true),CancellationToken.None) as IStatusCodeHttpResult)?.StatusCode!=200||
+                importer.Status(true).Targets.Length!=3||importer.Status(true).MediaField!="SEMiaIds")throw new Exception("Manual token rotation lost imported targets");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();newRoot.Delete(true);}
+        foreach(var fixtureResponse in new[]{
+            (HttpStatusCode.TooManyRequests,"", "busy"),
+            (HttpStatusCode.BadRequest,"", "declined"),
+            (HttpStatusCode.RequestTimeout,"", "uncertain"),
+            (HttpStatusCode.OK,"{\"success\":false,\"error\":\"synthetic diagnostic\"}", "uncertain"),
+            (HttpStatusCode.OK,"<html>synthetic error</html>", "uncertain"),
+            (HttpStatusCode.OK,"{\"ok\":true}", "sent")
+        }){
+            var attempts=0;
+            using var api=new LangameVpnSwitch(()=>fixture,new Capture((_,_)=>{attempts++;return Task.FromResult(new HttpResponseMessage(fixtureResponse.Item1){Content=new StringContent(fixtureResponse.Item2)});}));
+            var outcome=await api.Send(id,"PC37",fixture,CancellationToken.None);
+            if(outcome.Status!=fixtureResponse.Item3||attempts!=1||outcome.Detail.Contains("synthetic",StringComparison.Ordinal))throw new Exception("VPN HTTP error/response contract: "+(int)fixtureResponse.Item1);
+        }
         Console.WriteLine("PASS: LANGAME VPN target validation, exact POST, no retries, encrypted credential");
     }
 }
