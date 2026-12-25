@@ -116,7 +116,12 @@ internal sealed class GuestModel {
         return new(now,key,Usage(usage,"prompt_tokens",32768),Usage(usage,"completion_tokens",8192),(int)Math.Clamp(elapsed,1,180000));
     }
     async Task<GuestProfile> Resolve(GuestProfile profile,Action<string> status,CancellationToken ct){
-        if(profile.Model==Name)return profile;
+        if(profile.Model==Name){
+            var catalog=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);
+            using var baseCatalog=JsonDocument.Parse(catalog);
+            var baseKey=FindModelKey(baseCatalog.RootElement,Name)??throw new IOException("Базовая модель Qwen Q4_K_M отсутствует в каталоге.");
+            return profile with{LoadKey=baseKey};
+        }
         if(GuestResources.GameRunning())return GuestProfile.Game;
         // Do not count this model’s own VRAM allocation as a new allocation on every question.
         if(loadedProfile is {} existing&&existing.Model==profile.Model&&existing.Context==profile.Context&&!profile.MustStop(GuestResources.FreeRamMiB())&&await Loaded(ct))return existing;
