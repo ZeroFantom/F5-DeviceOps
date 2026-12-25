@@ -21,6 +21,12 @@ internal static class ServiceConsoleGuard {
     [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
     [DllImport("kernel32.dll")] static extern uint GetConsoleProcessList([Out] uint[] ids,uint count);
     // Runs only in an isolated WinExe worker. Never detach the interactive agent.
+    internal static void SelfTest(){
+        if(Probe("invalid","0","1")!=2||Probe("0","0","1")!=2||Probe("1","0","0")!=2)
+            throw new InvalidOperationException("Console probe argument validation failed.");
+        if(Probe(Environment.ProcessId.ToString(),"0",Environment.ProcessId.ToString())!=3)
+            throw new InvalidOperationException("Console probe accepted stale process identity.");
+    }
     internal static int Probe(string rootText,string stampText,string targetText){
         if(!int.TryParse(rootText,out var root)||!long.TryParse(stampText,out var ticks)||
            !int.TryParse(targetText,out var target)||root<=0||target<=0)return 2;
