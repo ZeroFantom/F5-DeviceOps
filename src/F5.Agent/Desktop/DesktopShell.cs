@@ -158,9 +158,15 @@ internal sealed partial class DesktopShell:IDisposable {
         using var shell=new DesktopShell(capture:true);
         skipped=shell.skipped;
         if(!CommandReady())throw new DesktopReadError("Нужен доступный рабочий стол Windows.");
-        var system=shell.grid.Icons.Where(i=>i.Key.StartsWith(DesktopLayout.SystemPrefix,StringComparison.Ordinal))
-            .Select(shell.SystemIcon).ToArray();
-        return shell.grid with{Icons=shell.grid.Icons.Where(i=>DesktopLayout.Shortcut(i.Key)).ToArray(),
+        return shell.Reference(includeImages:true);
+    }
+
+    /// <summary>Сохраняет в эталоне и резерве координаты ярлыков и встроенных значков без имён посторонних файлов.</summary>
+    DesktopGrid Reference(bool includeImages){
+        var system=grid.Icons.Where(i=>i.Key.StartsWith(DesktopLayout.SystemPrefix,StringComparison.Ordinal))
+            .Select(i=>includeImages?SystemIcon(i):new DesktopIcon(i.Key[DesktopLayout.SystemPrefix.Length..],i.X,i.Y))
+            .ToArray();
+        return grid with{Icons=grid.Icons.Where(i=>DesktopLayout.Shortcut(i.Key)).ToArray(),
             SystemIcons=system.Length==0?null:system};
     }
     internal static DesktopIcon[] CaptureFolders(DesktopGrid shortcuts){
@@ -214,7 +220,7 @@ internal sealed partial class DesktopShell:IDisposable {
         if(planned.Length==0)throw new DesktopReadError("Нет совпадающих значков.");
         var backup=Path.Combine(folder,"desktop-backups");Directory.CreateDirectory(backup);var file=Path.Combine(backup,jobId+".json");
         if(File.Exists(file))throw new IOException("Обнаружена предыдущая попытка. Повторное изменение заблокировано.");
-        using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,s.grid with{Icons=s.grid.Icons.Where(i=>DesktopLayout.Shortcut(i.Key)).ToArray()});stream.Flush(true);}
+        using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(stream,s.Reference(includeImages:false));stream.Flush(true);}
         var old=s.grid.Icons.Where(i=>planned.Any(p=>string.Equals(i.Key,p.Key,StringComparison.OrdinalIgnoreCase))).ToArray();
         try{
             if(!CommandReady())throw new DesktopReadError("Сеанс изменился.");
