@@ -55,7 +55,7 @@ internal static class WindowsServicing {
         var path=Path.Combine(Operations.Root,"journal",j.Id+".servicing.txt");
         using var log=new StreamWriter(new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.Read),new UTF8Encoding(false)){AutoFlush=true};
         await log.WriteLineAsync(DateTimeOffset.UtcNow.ToString("O")+" "+cmd.Exe+" "+string.Join(" ",cmd.Args));
-        var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,cmd.Exe)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,cmd.Exe)){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         if(cmd.Exe=="sfc.exe")p.StandardOutputEncoding=Encoding.Unicode;
         foreach(var a in cmd.Args)p.ArgumentList.Add(a);
         if(!NoUsers()||OtherServicing()||cmd.Repair&&PendingRestart())throw new IOException("Условия обслуживания изменились до запуска.");
