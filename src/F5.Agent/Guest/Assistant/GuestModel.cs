@@ -6,7 +6,7 @@ using F5.Shared;
 
 namespace F5.AgentInternal;
 internal sealed class GuestModel {
-    const string Name="qwen2.5-1.5b-instruct", Download="Qwen/Qwen2.5-1.5B-Instruct-GGUF@q4_k_m", Identifier="f5-guest-support";
+    const string Name="qwen2.5-1.5b-instruct", Download="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF@q4_k_m", Identifier="f5-guest-support";
     static readonly HttpClient Http=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=new Uri("http://127.0.0.1:12344/"),Timeout=TimeSpan.FromSeconds(90)};
     readonly SemaphoreSlim gate=new(1,1);
     bool prepared,mayBeLoaded;
@@ -14,7 +14,7 @@ internal sealed class GuestModel {
     AiInference? lastInference;
     AiPreparation? preparationReport;
     static long RequiredVram(GuestProfile p)=>p.Model==AiResourceProfiles.Balanced.Model?6144:10240;
-    static string? DownloadFor(GuestProfile p)=>p.Model==AiResourceProfiles.Balanced.Model?"Qwen/Qwen2.5-3B-Instruct-GGUF@q4_k_m":p.Model==AiResourceProfiles.Enhanced.Model?"Qwen/Qwen2.5-7B-Instruct-GGUF@q4_k_m":null;
+    static string? DownloadFor(GuestProfile p)=>p.Model==AiResourceProfiles.Balanced.Model?"https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF@q4_k_m":p.Model==AiResourceProfiles.Enhanced.Model?"https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF@q4_k_m":null;
     readonly object metricsGate=new();readonly Queue<AiInference> recent=new();
     static string ProfileKey(GuestProfile p)=>p.Gaming?"gaming":p.Model==AiResourceProfiles.Balanced.Model?"balanced":p.Model!=Name?"enhanced":p.Name=="Economy"?"economy":"standard";
     internal bool Prepared=>prepared;
@@ -24,7 +24,7 @@ internal sealed class GuestModel {
     static string? Cli()=>LocalModelSetup.Cli();
     static async Task<string> Run(string exe,string[] args,TimeSpan timeout,CancellationToken ct,bool bootstrap=false){
         ct.ThrowIfCancellationRequested();
-        var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var a in args)info.ArgumentList.Add(a);
+        var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var a in args)info.ArgumentList.Add(a);
         ct.ThrowIfCancellationRequested();
         if(bootstrap){
             info.WorkingDirectory=Path.GetDirectoryName(exe)!;
@@ -33,9 +33,12 @@ internal sealed class GuestModel {
         }
         using var p=Process.Start(info)??throw new IOException("Не удалось запустить локальный инструмент.");p.StandardInput.Close();
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(timeout);
+        using var consoleLifetime=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+        var consoleWatch=Automation.ServiceConsoleGuard.Watch(p,consoleLifetime.Token);
         var output=p.StandardOutput.ReadToEndAsync(limit.Token);var errors=p.StandardError.ReadToEndAsync(limit.Token);
-        try{await p.WaitForExitAsync(limit.Token);var result=await output;await errors;if(p.ExitCode!=0)throw new IOException("Локальная операция завершилась с ошибкой "+p.ExitCode);return result;}
+        try{await p.WaitForExitAsync(limit.Token);var result=await output;var diagnostic=await errors;if(p.ExitCode!=0){var detail=string.Join(" ",diagnostic.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));if(detail.Length>600)detail=detail[..600];throw new IOException("Локальная операция завершилась с ошибкой "+p.ExitCode+(detail.Length>0?": "+detail:""));}return result;}
         catch{try{if(!p.HasExited)p.Kill(true);}catch{}throw;}
+        finally{consoleLifetime.Cancel();await consoleWatch;}
     }
     static Task<string> Lms(string[] args,TimeSpan timeout,CancellationToken ct)=>Run(Cli()??throw new IOException("CLI LM Studio ещё не установлен."),args,timeout,ct);
     public async Task Prepare(Action<string> status,CancellationToken ct){
@@ -62,11 +65,13 @@ internal sealed class GuestModel {
             }
             Stage("checking");
             var models=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
-            if(!models.Contains(Name,StringComparison.OrdinalIgnoreCase)){
+            using var installed=JsonDocument.Parse(models);
+            if(FindModelKey(installed.RootElement,Name)==null){
                 Stage("model");
-                await Lms(["get",Download,"--gguf"],TimeSpan.FromMinutes(40),ct);
+                await Lms(["get",Download],TimeSpan.FromMinutes(40),ct);
                 var updated=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
-                if(!updated.Contains(Name,StringComparison.OrdinalIgnoreCase))throw new IOException("Не удалось подтвердить модель на диске.");
+                using var downloaded=JsonDocument.Parse(updated);
+                if(FindModelKey(downloaded.RootElement,Name)==null)throw new IOException("Не удалось подтвердить модель на диске.");
             }
             prepared=true;setupStage=null;status("Модель готова к первому запросу");
         }catch(OperationCanceledException) when(ct.IsCancellationRequested){setupStage=null;throw;}
@@ -114,7 +119,12 @@ internal sealed class GuestModel {
         return new(now,key,Usage(usage,"prompt_tokens",32768),Usage(usage,"completion_tokens",8192),(int)Math.Clamp(elapsed,1,180000));
     }
     async Task<GuestProfile> Resolve(GuestProfile profile,Action<string> status,CancellationToken ct){
-        if(profile.Model==Name)return profile;
+        if(profile.Model==Name){
+            var catalog=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);
+            using var baseCatalog=JsonDocument.Parse(catalog);
+            var baseKey=FindModelKey(baseCatalog.RootElement,Name)??throw new IOException("Базовая модель Qwen Q4_K_M отсутствует в каталоге.");
+            return profile with{LoadKey=baseKey};
+        }
         if(GuestResources.GameRunning())return GuestProfile.Game;
         // Do not count this model’s own VRAM allocation as a new allocation on every question.
         if(loadedProfile is {} existing&&existing.Model==profile.Model&&existing.Context==profile.Context&&!profile.MustStop(GuestResources.FreeRamMiB())&&await Loaded(ct))return existing;
@@ -126,7 +136,7 @@ internal sealed class GuestModel {
     // Select only the exact quantized model from lms ls, never a partial name or arbitrary path.
     internal static string? FindEnhancedKey(JsonElement root)=>FindModelKey(root,AiResourceProfiles.Enhanced.Model);
     internal static string? FindModelKey(JsonElement root,string model){
-        if(model!=AiResourceProfiles.Balanced.Model&&model!=AiResourceProfiles.Enhanced.Model)return null;
+        if(model!=Name&&model!=AiResourceProfiles.Balanced.Model&&model!=AiResourceProfiles.Enhanced.Model)return null;
         if(root.ValueKind!=JsonValueKind.Array)return null;
         var keys=new List<string>();
         foreach(var e in root.EnumerateArray()){
@@ -161,10 +171,10 @@ internal sealed class GuestModel {
             ct.ThrowIfCancellationRequested();
             var grant=await claim(ProfileKey(p));
             if(grant==null){Preparation(p,"waiting-slot");return false;}
-            if(grant.Expires-DateTimeOffset.UtcNow<TimeSpan.FromMinutes(45)){Preparation(p,"blocked");return false;}
+            if(grant.Expires-DateTimeOffset.UtcNow<TimeSpan.FromMinutes(45)){await finish(grant.Id);Preparation(p,"blocked");return false;}
             // Recheck local conditions after the network round trip. A failed or cancelled CLI keeps the reservation until expiration.
             ct.ThrowIfCancellationRequested();if(GuestResources.GameRunning()||!DiskReserve(p)||GuestResources.FreeRamMiB()<p.MinimumRamMiB){await finish(grant.Id);Preparation(p,"blocked");return false;}
-            if(grant.UseCache==null){Preparation(p,"blocked");return false;} // Old server has no explicit cache policy.
+            if(grant.UseCache==null){await finish(grant.Id);Preparation(p,"blocked");return false;} // Old server has no explicit cache policy.
             if(grant.UseCache==true){
                 Preparation(p,"cache-transfer");
                 try{using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(40));await ModelCacheReceiver.Install(grant.Id,receive,timeout.Token);}
@@ -172,10 +182,10 @@ internal sealed class GuestModel {
                 catch{Preparation(p,"cache-failed");return false;}
             }else{
                 Preparation(p,"downloading");
-                await Lms(["get",download,"--gguf"],TimeSpan.FromMinutes(40),ct);
+                await Lms(["get",download],TimeSpan.FromMinutes(40),ct);
             }
             var verified=await Lms(["ls","--json"],TimeSpan.FromSeconds(20),ct);using var result=JsonDocument.Parse(verified);
-            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":grant.UseCache==true?"cache-failed":"failed");if(ready)await finish(grant.Id);return ready;
+            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":grant.UseCache==true?"cache-failed":"failed");await finish(grant.Id);return ready;
         }catch(OperationCanceledException){Preparation(p,"cancelled");throw;}
         catch{Preparation(p,"failed");return false;}
         finally{gate.Release();}
@@ -183,10 +193,13 @@ internal sealed class GuestModel {
     internal static void AdaptiveSelfTest(){
         LocalModelSetup.SelfTest().GetAwaiter().GetResult();
         ModelCacheReceiver.SelfTest().GetAwaiter().GetResult();
-        using var balanced=JsonDocument.Parse("""[{"modelKey":"qwen2.5-3b-instruct","path":"Qwen/Qwen2.5-3B-Instruct-GGUF/qwen2.5-3b-instruct-q4_k_m.gguf"}]""");
+        using var basic=JsonDocument.Parse("""[{"modelKey":"qwen2.5-1.5b-instruct","path":"https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/qwen2.5-1.5b-instruct-q4_k_m.gguf"}]""");
+        using var basicWrong=JsonDocument.Parse("""[{"modelKey":"qwen2.5-1.5b-instruct","path":"qwen2.5-1.5b-instruct-q8_0.gguf"}]""");
+        if(FindModelKey(basic.RootElement,Name)!=Name||FindModelKey(basicWrong.RootElement,Name)!=null)throw new Exception("Base model catalog validation failed");
+        using var balanced=JsonDocument.Parse("""[{"modelKey":"qwen2.5-3b-instruct","path":"https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/qwen2.5-3b-instruct-q4_k_m.gguf"}]""");
         if(FindModelKey(balanced.RootElement,AiResourceProfiles.Balanced.Model)!="qwen2.5-3b-instruct"||FindEnhancedKey(balanced.RootElement)!=null||DownloadFor(GuestProfile.Game)!=null)throw new Exception("Balanced model catalog failed");
-        using var sample=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct@q4_k_m","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q4_k_m.gguf"}]""");
-        using var wrong=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q8_0.gguf"}]""");
+        using var sample=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct@q4_k_m","path":"https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q4_k_m.gguf"}]""");
+        using var wrong=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q8_0.gguf"}]""");
         using var ambiguous=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q4_k_m.gguf"},{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q8_0.gguf"}]""");
         using var metrics=JsonDocument.Parse("""{"usage":{"prompt_tokens":120,"completion_tokens":50}}""");using var missing=JsonDocument.Parse("""{"usage":{"completion_tokens":-1}}""");
         var m=Measure(metrics.RootElement,"standard",2500,DateTimeOffset.UtcNow);var n=Measure(missing.RootElement,"standard",10,DateTimeOffset.UtcNow);

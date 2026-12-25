@@ -15,7 +15,7 @@ internal static partial class Program {
     static void VerifyLauncherFile(string path,string[] publishers,string? sha,Action pulse){
         LauncherWorkflow.RequireOrdinaryFile(path);
         var script="$ErrorActionPreference='Stop'; $p=$env:F5_CHECK_FILE; if($env:F5_CHECK_SHA -and (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -cne $env:F5_CHECK_SHA){throw 'Hash mismatch'}; $s=Get-AuthenticodeSignature -LiteralPath $p; if($s.Status -ne 'Valid' -or -not $s.SignerCertificate){throw 'Invalid signature'}; $n=$s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false); if($n -notin ($env:F5_CHECK_NAMES -split ';')){throw 'Wrong signer'}";
-        var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true};
+        var si=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe")){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
         foreach(var x in new[]{"-NoProfile","-NonInteractive","-Command",script})si.ArgumentList.Add(x);
         si.Environment["F5_CHECK_FILE"]=path;si.Environment["F5_CHECK_SHA"]=sha??"";si.Environment["F5_CHECK_NAMES"]=string.Join(';',publishers);
         si.Environment["PSModulePath"]=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","Modules");
@@ -49,7 +49,7 @@ internal static partial class Program {
         }catch(UnauthorizedAccessException){return null;}catch(DirectoryNotFoundException){return null;}
     }
     static bool OfficialWingetSource(string exe,Action pulse){
-        var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+        var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var arg in new[]{"source","list","--name","winget","--disable-interactivity"})info.ArgumentList.Add(arg);
         using var process=Process.Start(info)??throw new IOException("WinGet source check failed");
         var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();
@@ -61,10 +61,13 @@ internal static partial class Program {
     }
     static int RunLauncherCommand(string exe,IEnumerable<string> args,Action pulse,TimeSpan limit,Action beforeStep){
         CheckLauncherDesktop();pulse();
-        var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Path.GetDirectoryName(exe)!};
+        var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,WorkingDirectory=Path.GetDirectoryName(exe)!};
         foreach(var arg in args)info.ArgumentList.Add(arg);
         beforeStep(); // Let an already dispatched vendor command report its actual result.
         using var root=Process.Start(info)??throw new IOException("Launcher operation not started");
+        using var consoleLifetime=new CancellationTokenSource();
+        var consoleWatch=ServiceConsoleGuard.Watch(root,consoleLifetime.Token);
+        try{
         var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};
         var deadline=DateTime.UtcNow+limit;DateTime? quiet=null;
         while(DateTime.UtcNow<deadline){
@@ -77,6 +80,7 @@ internal static partial class Program {
         }
         // Never start another installer after timeout; leave claim for operator review.
         throw new TimeoutException("Завершение процесса не подтверждено.");
+        }finally{consoleLifetime.Cancel();consoleWatch.GetAwaiter().GetResult();}
     }
     static R ObserveVersion(LauncherWorkflow.Profile p,string before,bool reinstall=false){
         var after=LauncherWorkflow.VersionOf(p);

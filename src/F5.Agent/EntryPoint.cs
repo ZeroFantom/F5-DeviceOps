@@ -10,6 +10,7 @@ internal static class EntryPoint {
     internal static Func<Avalonia.Controls.Window>? WindowFactory;
     internal static int RunWindow(Func<Avalonia.Controls.Window> factory){WindowFactory=()=>ProtectedAutomation.Observe(factory());return AppBuilder.Configure<AgentApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime([], Avalonia.Controls.ShutdownMode.OnMainWindowClose);}
     [STAThread] public static int Main(string[] args){
+        if(args is ["--service-console-probe",var consoleRoot,var consoleStamp,var consoleTarget])return Automation.ServiceConsoleGuard.Probe(consoleRoot,consoleStamp,consoleTarget);
         if(args is ["--agent-mode",var guardedMode,var guardChannel])return ProtectedAutomation.Run(guardedMode,guardChannel,Main);
         if(args is ["--studio-uia-worker",var studioParent,var studioStarted])return Automation.Program.StudioUiaWorker(studioParent,studioStarted);
         if(args is ["--studio-uia-self-test"]){Automation.Program.StudioWatchdogSelfTest().GetAwaiter().GetResult();return Automation.Program.RecordingSelfTest();}
@@ -58,6 +59,7 @@ internal static class EntryPoint {
         if(args is ["--guest-ai-audit-run",var auditContext,var auditOutput])
             return GuestAiBenchmark.Run(auditContext,auditOutput,Console.Out).GetAwaiter().GetResult();
         if(args is ["--guest-profile-self-test"]){
+            Automation.ServiceConsoleGuard.SelfTest();
                 WindowsSessionBoundary.SelfTest();ProtectedAutomation.SelfTest();GuestCapabilityInventory.SelfTest();
             try{
                 ActivityPresentationTests.Run();

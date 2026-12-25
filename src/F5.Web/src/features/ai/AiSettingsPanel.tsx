@@ -179,6 +179,7 @@ const profiles = choices([
   ['auto', 'Автоподбор'],
   ['economy', 'Qwen 2.5 · 1.5B · эко'],
   ['standard', 'Qwen 2.5 · 1.5B'],
+  ['balanced', 'Qwen 2.5 · 3B'],
   ['enhanced', 'Qwen 2.5 · 7B'],
 ]);
 const runtimeLabels: Record<string, string> = {

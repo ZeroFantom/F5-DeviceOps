@@ -37,10 +37,11 @@ internal sealed partial class GuestExperience {
             if(LanAvailable)await RefreshKnowledge();
         }catch(OperationCanceledException) when(preparation.IsCancellationRequested){
             attempted=false;Set("Подготовка приостановлена");
-        }catch(Exception){
+        }catch(Exception e){
             attempted=false;
+            System.Diagnostics.Trace.TraceWarning("F5 local model preparation: {0}",e.GetType().Name);
             retryPreparation=DateTimeOffset.UtcNow.AddSeconds(Math.Min(300,15<<Math.Min(preparationFailures++,5)));
-            Set("Подготовка не завершена. Агент повторит её автоматически.");
+            Set((model.SetupStage switch {"model-failed"=>"Не удалось загрузить или подтвердить модель Qwen.","download-failed"=>"Не удалось скачать LM Studio.","storage"=>"Недостаточно места для модели.","permissions"=>"Нет разрешения на установку модели.","invalid-package"=>"Пакет установки не прошёл проверку.",_=>"Не удалось подготовить локальный движок."})+" Агент повторит попытку автоматически.");
         }finally{preparing=false;preparation.Dispose();preparation=null;UpdateButtons();}
     }
 

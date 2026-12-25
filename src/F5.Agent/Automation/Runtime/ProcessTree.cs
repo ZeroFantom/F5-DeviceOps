@@ -8,7 +8,7 @@ internal static class ProcessTree {
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool Process32First(IntPtr h,ref Entry e);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool Process32Next(IntPtr h,ref Entry e);
     [DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr h);
-    static DateTime? Start(int pid){try{using var p=Process.GetProcessById(pid);return p.SessionId==Process.GetCurrentProcess().SessionId?p.StartTime.ToUniversalTime():null;}catch{return null;}}
+    internal static DateTime? Start(int pid){try{using var p=Process.GetProcessById(pid);return p.SessionId==Process.GetCurrentProcess().SessionId?p.StartTime.ToUniversalTime():null;}catch{return null;}}
     static List<(int Pid,int Parent)> Snapshot(){
         var h=CreateToolhelp32Snapshot(2,0);if(h==new IntPtr(-1))throw new IOException("Process snapshot failed");var rows=new List<(int Pid,int Parent)>();
         try{var e=new Entry{Size=(uint)Marshal.SizeOf<Entry>()};if(Process32First(h,ref e)){do{rows.Add(((int)e.Pid,(int)e.Parent));}while(Process32Next(h,ref e));}}finally{CloseHandle(h);}
