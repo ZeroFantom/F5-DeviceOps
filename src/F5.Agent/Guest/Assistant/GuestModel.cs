@@ -168,10 +168,10 @@ internal sealed class GuestModel {
             ct.ThrowIfCancellationRequested();
             var grant=await claim(ProfileKey(p));
             if(grant==null){Preparation(p,"waiting-slot");return false;}
-            if(grant.Expires-DateTimeOffset.UtcNow<TimeSpan.FromMinutes(45)){Preparation(p,"blocked");return false;}
+            if(grant.Expires-DateTimeOffset.UtcNow<TimeSpan.FromMinutes(45)){await finish(grant.Id);Preparation(p,"blocked");return false;}
             // Recheck local conditions after the network round trip. A failed or cancelled CLI keeps the reservation until expiration.
             ct.ThrowIfCancellationRequested();if(GuestResources.GameRunning()||!DiskReserve(p)||GuestResources.FreeRamMiB()<p.MinimumRamMiB){await finish(grant.Id);Preparation(p,"blocked");return false;}
-            if(grant.UseCache==null){Preparation(p,"blocked");return false;} // Old server has no explicit cache policy.
+            if(grant.UseCache==null){await finish(grant.Id);Preparation(p,"blocked");return false;} // Old server has no explicit cache policy.
             if(grant.UseCache==true){
                 Preparation(p,"cache-transfer");
                 try{using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(40));await ModelCacheReceiver.Install(grant.Id,receive,timeout.Token);}
