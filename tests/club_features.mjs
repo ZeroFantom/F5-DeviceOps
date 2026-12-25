@@ -884,6 +884,7 @@ try{
     // A different adapter with the same name must not receive the queued restart.
     await call(bTrafficPath,'POST',b.serviceToken,{...bTraffic,stationNetwork:{...bTraffic.stationNetwork,adapters:[{...bAdapter,id:randomUUID()}]}},204);
     await sleep(5200);
+    traffic.stationNetwork.adapters[0].linkMbps=100;
     traffic.stationNetwork.result={id:command.id,success:true,message:'Applied'};
     await call(trafficPath,'POST',a.serviceToken,traffic,204);
     assert.equal((await call('admin/network-traffic/'+a.id)).latest.sample.stationNetwork.result.id,command.id);

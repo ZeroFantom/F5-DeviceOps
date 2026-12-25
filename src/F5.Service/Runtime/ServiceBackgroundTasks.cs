@@ -36,11 +36,13 @@ internal static class ServiceBackgroundTasks
                     if(wait>0)await Task.Delay((int)wait,stoppingToken);
                     addressChanged.Wait(0);
                     await control.Recover(stoppingToken);
-                    if(!connected())continue;
+                    if(!connected()&&!control.AwaitingConfirmation)continue;
                     var sample=await network.Collect(publicHttp,stoppingToken);
                     // Never put a slow PowerShell adapter inventory ahead of a new IP.
                     if(network.NetworkChanged||first)control.Invalidate();
-                    else try{sample=sample with{StationNetwork=await control.Read(stoppingToken)};}
+                    // A pending adapter change needs the first fresh report, even while the
+                    // route is changing and heartbeat reconnect is backing off.
+                    if(control.AwaitingConfirmation||!network.NetworkChanged&&!first)try{sample=sample with{StationNetwork=await control.Read(stoppingToken)};}
                     catch(Exception e) when(!stoppingToken.IsCancellationRequested){log.LogWarning("Adapter inventory: {Error}",e.GetType().Name);}
                     first=false;
                     using var result=await Post("network-traffic",sample);

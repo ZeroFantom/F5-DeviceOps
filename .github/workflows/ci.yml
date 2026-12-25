@@ -23,6 +23,7 @@ jobs:
         shell: powershell
         run: |
           & ./tests/managed_ssh.ps1
+          & ./tests/station_network.ps1
           & ./scripts/Test-F5OpenSSH.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Win32-OpenSSH package smoke test failed' }
       - name: Verify unified architecture
