@@ -302,3 +302,21 @@ test('shared modules do not import application pages or features', () => {
   }
   assert.deepEqual(violations, []);
 });
+
+test('ranges are resolved by station name and ambiguous matches are rejected', async () => {
+  const { matchNumbers } = await import('../src/shared/stations/ranges.ts');
+  const pcs = Array.from({length:20}, (_,i)=>({id:String(i+1),name:'PC'+String(i+1).padStart(2,'0')}));
+  assert.equal(matchNumbers('PC01–PC20', pcs).items.length,20);
+  assert.deepEqual(matchNumbers('1-5, 7, 12, 3',pcs).items.map(p=>p.id),['1','2','3','4','5','7','12']);
+  for (const invalid of ['2-1','1-101','PC01–VIP02','21','1,']) assert.ok(matchNumbers(invalid,pcs).error);
+  assert.ok(matchNumbers('1',[...pcs,{id:'vip',name:'VIP01'}]).error);
+});
+
+test('batch skips offline recipients, preserves order and counts individual results', async () => {
+  const { prepareTargets, batchProgress } = await import('../src/features/stations/commands/targets.ts');
+  const pcs = ['a','b'].map(id=>({id,name:id}));
+  const result = prepareTargets(['a','a','b','c'],pcs,pc=>pc.id==='b'?'offline':null);
+  assert.deepEqual(result.ids,['a']);
+  assert.deepEqual(result.skipped.map(x=>x.status),['skipped','not-found']);
+  assert.deepEqual(batchProgress(['completed','skipped','not-found','failed','delivered']),{total:5,done:1,pending:1,skipped:2,errors:1});
+});

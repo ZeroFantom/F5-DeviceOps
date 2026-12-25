@@ -49,7 +49,7 @@ sealed class GuestSupport {
             Prune();
             var active=enabled.Contains(id);
             var automation=active&&uiAutomation.Contains(id);
-            return new(active,queues.TryGetValue(id,out var q)?q.OrderByDescending(n=>n.Kind=="center").ToArray():[],active&&networkTools.Contains(id),
+            return new(active,queues.TryGetValue(id,out var q)?q.OrderByDescending(n=>n.Kind=="center").ToArray():[],(active||accountsEnabled.Contains(id))&&networkTools.Contains(id),
                 UiAutomation:automation,DisplayChanges:automation&&displayChanges.Contains(id),
                 PeripheralChanges:automation&&peripheralChanges.Contains(id),WindowExploration:automation&&windowExploration.Contains(id),
                 DesktopWidget:active&&!hiddenWidgets.Contains(id),AccountsEnabled:accountsEnabled.Contains(id));
@@ -123,7 +123,7 @@ sealed class GuestSupport {
         });
         admin.MapPost("/guest-support/network",(Config req)=>{
             try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Требуется подтверждение."});
-                lock(gate){var next=new HashSet<string>(networkTools);foreach(var id in ids){if(req.Enabled){if(!enabled.Contains(id))return Results.BadRequest(new{error="Сначала включите поддержку."});next.Add(id);}else next.Remove(id);}Save(networkPath,next.ToArray());networkTools.Clear();networkTools.UnionWith(next);}
+                lock(gate){var next=new HashSet<string>(networkTools);foreach(var id in ids){if(req.Enabled){if(!accountsEnabled.Contains(id)&&!enabled.Contains(id))return Results.BadRequest(new{error="Сначала включите гостевые аккаунты."});next.Add(id);}else next.Remove(id);}Save(networkPath,next.ToArray());networkTools.Clear();networkTools.UnionWith(next);}
                 foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
             }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         });

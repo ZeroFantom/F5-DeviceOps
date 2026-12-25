@@ -87,7 +87,7 @@ internal sealed partial class GuestExperience {
         if(resourcePolicy!=nextPolicy||autoDownload!=state.AiAutoDownload){extraCancel?.Cancel();nextExtraCheck=DateTimeOffset.MinValue;}
         resourcePolicy=nextPolicy;autoDownload=state.Enabled&&state.AiAutoDownload;
         var keyboardEnabled=peripheralChanges;
-        policyAt=DateTimeOffset.UtcNow;ApplyPool(state);stationTariff=state.Tariff;if(tariffNote!=null)tariffNote.Text=TariffText();networkTools=state.Enabled&&state.NetworkTools;uiAutomation=state.Enabled&&state.UiAutomation;displayChanges=uiAutomation&&state.DisplayChanges;peripheralChanges=uiAutomation&&state.PeripheralChanges;windowExploration=uiAutomation&&state.WindowExploration;
+        policyAt=DateTimeOffset.UtcNow;ApplyPool(state);stationTariff=state.Tariff;if(tariffNote!=null)tariffNote.Text=TariffText();networkTools=(state.Enabled||state.AccountsEnabled==true)&&state.NetworkTools;uiAutomation=state.Enabled&&state.UiAutomation;displayChanges=uiAutomation&&state.DisplayChanges;peripheralChanges=uiAutomation&&state.PeripheralChanges;windowExploration=uiAutomation&&state.WindowExploration;
         if(!windowExploration&&explorationRunning){explorationConsent?.TrySetResult(false);active?.Cancel();}
         if(keyboardEnabled&&!peripheralChanges)_=mcp.ReleaseKeyboard();
         if(!peripheralChanges&&peripheralRunning)active?.Cancel();

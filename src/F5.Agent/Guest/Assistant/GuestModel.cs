@@ -36,6 +36,7 @@ internal sealed class GuestModel {
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(timeout);
         using var consoleLifetime=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
         var consoleWatch=Automation.ServiceConsoleGuard.Watch(p,consoleLifetime.Token);
+        if(!bootstrap)_=Task.Run(()=>Automation.ServiceConsoleGuard.WatchModelDaemon(exe));
         var output=p.StandardOutput.ReadToEndAsync(limit.Token);var errors=p.StandardError.ReadToEndAsync(limit.Token);
         try{await p.WaitForExitAsync(limit.Token);var result=await output;var diagnostic=await errors;if(p.ExitCode!=0){var detail=string.Join(" ",diagnostic.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries));if(detail.Length>600)detail=detail[..600];throw new IOException("Локальная операция завершилась с ошибкой "+p.ExitCode+(detail.Length>0?": "+detail:""));}return result;}
         catch{try{if(!p.HasExited)p.Kill(true);}catch{}throw;}

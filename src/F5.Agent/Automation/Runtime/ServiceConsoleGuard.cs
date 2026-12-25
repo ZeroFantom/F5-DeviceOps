@@ -65,6 +65,60 @@ internal static class ServiceConsoleGuard {
             }finally{FreeConsole();}
         }catch{return 3;}
     }
+    /// <summary>Проверяет принадлежность консоли отдельным процессом без переключения консоли агента.</summary>
+    static async Task ProbeChild(int rootId,DateTime stamp,int pid,CancellationToken token){
+        var executable=Environment.ProcessPath;
+        if(string.IsNullOrEmpty(executable))return;
+        var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
+        foreach(var arg in new[]{"--service-console-probe",rootId.ToString(),stamp.Ticks.ToString(),pid.ToString()})info.ArgumentList.Add(arg);
+        using var probe=Process.Start(info);
+        if(probe!=null){
+            using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);
+            budget.CancelAfter(TimeSpan.FromSeconds(2));
+            try{await probe.WaitForExitAsync(budget.Token).ConfigureAwait(false);}
+            catch(OperationCanceledException){try{if(!probe.HasExited)probe.Kill();}catch{}token.ThrowIfCancellationRequested();}
+        }
+    }
+
+    static int watchingDaemon;
+    /// <summary>Отдельно проверяет дочерние Node служебного демона, пережившего короткую команду lms.</summary>
+    internal static async Task WatchModelDaemon(string cli){
+        if(!OperatingSystem.IsWindows()||Interlocked.Exchange(ref watchingDaemon,1)!=0)return;
+        try{
+            var home=Path.GetDirectoryName(Path.GetDirectoryName(cli));
+            if(home==null)return;
+            var expected=Path.Combine(home,"internal","utils","node.exe");
+            var directory=Path.Combine(home,"llmster")+Path.DirectorySeparatorChar;
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var checkedNodes=new HashSet<(int,DateTime)>();
+            for(int attempt=0;attempt<12;attempt++){
+                var daemons=Process.GetProcessesByName("llmster");
+                try{
+                    foreach(var daemon in daemons){
+                        if(ProcessTree.Start(daemon.Id) is not {} stamp)continue;
+                        var image=daemon.MainModule?.FileName;
+                        if(image==null||!image.StartsWith(directory,StringComparison.OrdinalIgnoreCase))continue;
+                        F5.Shared.LauncherWorkflow.RequireOrdinaryFile(image);
+                        var tracked=new Dictionary<int,DateTime>{{daemon.Id,stamp}};
+                        foreach(var pid in ProcessTree.Update(tracked)){
+                            if(pid==daemon.Id||checkedNodes.Contains((pid,tracked[pid])))continue;
+                            using var child=Process.GetProcessById(pid);
+                            var actual=child.MainModule?.FileName;
+                            if(actual==null||!(string.Equals(actual,expected,StringComparison.OrdinalIgnoreCase)||
+                                string.Equals(actual,Path.Combine(home,".internal","utils","node.exe"),StringComparison.OrdinalIgnoreCase)))continue;
+                            F5.Shared.LauncherWorkflow.RequireOrdinaryFile(actual);
+                            if(ProcessTree.Start(pid)!=tracked[pid])continue;
+                            await ProbeChild(daemon.Id,stamp,pid,timeout.Token).ConfigureAwait(false);
+                            checkedNodes.Add((pid,tracked[pid]));
+                        }
+                    }
+                }finally{foreach(var daemon in daemons)daemon.Dispose();}
+                await Task.Delay(attempt<4?300:1800,timeout.Token).ConfigureAwait(false);
+            }
+        }catch(Exception e)when(e is not OutOfMemoryException){Trace.TraceWarning("LM Studio console: "+e.GetType().Name);}
+        finally{Volatile.Write(ref watchingDaemon,0);}
+    }
+
     internal static async Task Watch(Process root,CancellationToken token){
         if(!OperatingSystem.IsWindows())return;
         try{
@@ -101,17 +155,7 @@ internal static class ServiceConsoleGuard {
                         }catch(ArgumentException){continue;}catch(InvalidOperationException){continue;}
                         probes++;
                         lastProbe[pid]=DateTime.UtcNow;
-                        var executable=Environment.ProcessPath;
-                        if(string.IsNullOrEmpty(executable))continue;
-                        var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
-                        foreach(var arg in new[]{"--service-console-probe",root.Id.ToString(),stamp.Ticks.ToString(),pid.ToString()})info.ArgumentList.Add(arg);
-                        using var probe=Process.Start(info);
-                        if(probe!=null){
-                            using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);
-                            budget.CancelAfter(TimeSpan.FromSeconds(2));
-                            try{await probe.WaitForExitAsync(budget.Token).ConfigureAwait(false);}
-                            catch(OperationCanceledException){try{if(!probe.HasExited)probe.Kill();}catch{}token.ThrowIfCancellationRequested();}
-                        }
+                        await ProbeChild(root.Id,stamp,pid,token).ConfigureAwait(false);
                     }
                 }
                 await Task.Delay(150,token).ConfigureAwait(false);

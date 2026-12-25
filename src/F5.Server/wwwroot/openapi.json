@@ -8,7 +8,7 @@
   "paths": {
     "/api/v1/admin/game-trust/{id}": {
       "get": {
-        "summary": "Состояние доверия клуба к сборке VODKA и GTA 6",
+        "summary": "Устаревший маршрут игрового эталона",
         "security": [
           {
             "bearerAuth": []
@@ -26,81 +26,26 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Состояние доверия. Хеши и идентификатор источника доступны владельцу.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "owner": {
-                      "type": "boolean"
-                    },
-                    "observed": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "pattern": "^[0-9A-F]{64}$"
-                    },
-                    "approved": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "pattern": "^[0-9A-F]{64}$"
-                    },
-                    "sourceId": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "configured": {
-                      "type": "boolean"
-                    },
-                    "matched": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "owner",
-                    "observed",
-                    "approved",
-                    "sourceId",
-                    "configured",
-                    "matched"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
+          "410": {
+            "description": "Операция снята с поддержки."
           },
           "401": {
-            "description": "Требуется вход"
-          },
-          "404": {
-            "description": "Станция не найдена"
-          },
-          "409": {
-            "description": "Изменился эталон, клуб или доступность сборки"
-          },
-          "503": {
-            "description": "Хранилище временно недоступно"
+            "description": "Требуется авторизация."
           },
           "500": {
-            "description": "Непредвиденная ошибка сервера"
+            "description": "Непредвиденная серверная ошибка."
           }
         },
-        "description": "Показывает, совпадает ли обнаруженная сборка на станции с утверждённым эталоном клуба. Хеши и источник доступны владельцу.",
+        "description": "Эталон больше не нужен. При запуске агент проверяет стабильность файлов и целостность Vice Link.",
         "tags": [
           "Игры и лаунчеры"
         ],
         "operationId": "get_v1_admin_game_trust_id",
-        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
+        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий.",
+        "deprecated": true
       },
       "post": {
-        "summary": "Утверждение или отзыв эталона VODKA и GTA 6 владельцем клуба",
+        "summary": "Устаревший маршрут игрового эталона",
         "security": [
           {
             "bearerAuth": []
@@ -118,79 +63,17 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Состояние доверия. Хеши и идентификатор источника доступны владельцу.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "owner": {
-                      "type": "boolean"
-                    },
-                    "observed": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "pattern": "^[0-9A-F]{64}$"
-                    },
-                    "approved": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "pattern": "^[0-9A-F]{64}$"
-                    },
-                    "sourceId": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "configured": {
-                      "type": "boolean"
-                    },
-                    "matched": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "owner",
-                    "observed",
-                    "approved",
-                    "sourceId",
-                    "configured",
-                    "matched"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
+          "410": {
+            "description": "Операция снята с поддержки."
           },
           "401": {
-            "description": "Требуется вход"
-          },
-          "404": {
-            "description": "Станция не найдена"
-          },
-          "409": {
-            "description": "Изменился эталон, клуб или доступность сборки"
-          },
-          "503": {
-            "description": "Хранилище временно недоступно"
+            "description": "Требуется авторизация."
           },
           "500": {
-            "description": "Непредвиденная ошибка сервера"
-          },
-          "400": {
-            "description": "Некорректный запрос"
-          },
-          "403": {
-            "description": "Нужен владелец клуба и запрос с того же сайта"
+            "description": "Непредвиденная серверная ошибка."
           }
         },
-        "description": "Задайте digest из свежего наблюдения выбранной станции или null для отзыва. В expected передайте текущее значение approved, включая null. Обе строки обязательны. Игра не запускается.",
+        "description": "Эталон больше не нужен. При запуске агент проверяет стабильность файлов и целостность Vice Link.",
         "requestBody": {
           "required": true,
           "content": {
@@ -226,7 +109,8 @@
           "Игры и лаунчеры"
         ],
         "operationId": "post_v1_admin_game_trust_id",
-        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
+        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет.",
+        "deprecated": true
       }
     },
     "/api/health": {
@@ -842,13 +726,13 @@
                   }
                 },
                 "then": {
-                  "description": "Переподключение одной USB-гарнитуры, мыши или клавиатуры. Запрашивает администратор на одном ПК с актуальной службой F5 для Windows. Срок доставки 2 минуты. Устройство выбирает служба, передавать путь и идентификатор нельзя. Связь с устройством может прерваться на время операции.",
+                  "description": "Переподключение одной USB-гарнитуры, мыши или клавиатуры. Запрашивает администратор на каждом ПК с актуальной службой F5 для Windows. Срок доставки 2 минуты. Устройство выбирает служба, передавать путь и идентификатор нельзя. Связь с устройством может прерваться на время операции.",
                   "required": [
                     "confirmServicing"
                   ],
                   "properties": {
                     "agentIds": {
-                      "maxItems": 1
+                      "maxItems": 100
                     },
                     "kind": {
                       "type": "string"
@@ -906,11 +790,11 @@
                       }
                     },
                     "then": {
-                      "description": "На одном ПК с актуальными Agent и Service администратор может открыть VODKA, запустить обычную GTA 6 (app-open-gta6) или расширенную версию (app-open-gta6-plus). Пути, ссылки и аргументы запуска не передаются.",
+                      "description": "На каждом ПК с актуальными Agent и Service администратор может открыть VODKA, запустить обычную GTA 6 (app-open-gta6) или расширенную версию (app-open-gta6-plus). Пути, ссылки и аргументы запуска не передаются.",
                       "properties": {
                         "agentIds": {
                           "minItems": 1,
-                          "maxItems": 1
+                          "maxItems": 100
                         },
                         "color": {
                           "type": "null"
@@ -931,7 +815,7 @@
                       }
                     },
                     "then": {
-                      "description": "Временный или сохранённый в F5 цвет проводной Redragon Ucal Pro или Pro Max и возврат управления клавиатуре. Только администратор и актуальные агенты Windows. Сохранить можно на группе, временный цвет и возврат управления действуют на одном ПК.",
+                      "description": "Временный или сохранённый в F5 цвет проводной Redragon Ucal Pro или Pro Max и возврат управления клавиатуре. Только администратор и актуальные агенты Windows. Все три операции доступны для группы.",
                       "properties": {
                         "agentIds": {
                           "maxItems": 100,
@@ -953,7 +837,7 @@
                           "then": {
                             "properties": {
                               "agentIds": {
-                                "maxItems": 1
+                                "maxItems": 100
                               }
                             }
                           }
@@ -998,14 +882,14 @@
                       }
                     },
                     "then": {
-                      "description": "Автоматическая установка проверенного по SHA-256 пакета Redragon K673RGB-PRO 2.0 без цифровой подписи только при точном совпадении модели. Один свободный ПК с актуальными Agent и Service.",
+                      "description": "Автоматическая установка проверенного по SHA-256 пакета Redragon K673RGB-PRO 2.0 без цифровой подписи только при точном совпадении модели. Свободные ПК с актуальными Agent и Service.",
                       "required": [
                         "confirmServicing",
                         "confirmInstallation"
                       ],
                       "properties": {
                         "agentIds": {
-                          "maxItems": 1
+                          "maxItems": 100
                         },
                         "color": {
                           "type": "null"
@@ -1031,13 +915,13 @@
                       }
                     },
                     "then": {
-                      "description": "Проверка модели и утилиты либо подготовка пакета для подключённой клавиатуры без установки. Один ПК Windows с актуальной службой. Срок доставки 2 минуты.",
+                      "description": "Проверка модели и утилиты либо подготовка пакета для подключённой клавиатуры без установки. Каждый ПК Windows с актуальной службой. Срок доставки 2 минуты.",
                       "required": [
                         "confirmServicing"
                       ],
                       "properties": {
                         "agentIds": {
-                          "maxItems": 1
+                          "maxItems": 100
                         },
                         "confirmServicing": {
                           "const": true
@@ -1101,7 +985,7 @@
                         },
                         "agentIds": {
                           "minItems": 1,
-                          "maxItems": 1
+                          "maxItems": 100
                         },
                         "confirmInstallation": {
                           "const": true
@@ -1176,7 +1060,7 @@
                         },
                         "agentIds": {
                           "minItems": 1,
-                          "maxItems": 1
+                          "maxItems": 100
                         },
                         "confirmInstallation": {
                           "const": true
@@ -1242,6 +1126,38 @@
                         }
                       }
                     }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "app-close-ghub",
+                            "app-close-msi",
+                            "app-close-nvidia-app",
+                            "app-close-discord",
+                            "app-close-steam",
+                            "app-close-epic",
+                            "app-close-riot",
+                            "app-close-battlenet",
+                            "app-close-tlauncher",
+                            "app-close-ea-app",
+                            "app-close-ubisoft",
+                            "app-close-gog"
+                          ]
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": [
+                        "confirmServicing"
+                      ],
+                      "properties": {
+                        "confirmServicing": {
+                          "const": true
+                        }
+                      }
+                    }
                   }
                 ],
                 "properties": {
@@ -1252,11 +1168,12 @@
                     "items": {
                       "type": "string",
                       "pattern": "^[a-fA-F0-9]{32}$"
-                    }
+                    },
+                    "uniqueItems": true
                   },
                   "kind": {
                     "type": "string",
-                    "description": "На Windows с текущим агентом chrome-check проверяет Selenium локально. Команды chrome-check-steam, chrome-check-discord и chrome-check-youtube открывают только соответствующие публичные страницы. Аргументы запрещены. Команды rgb-msi-board (плата) и rgb-msi-dram (память) используют MSI Center, при ошибке автоматически пробуют OpenRGB. Для мыши используется rgb-mouse, для клавиатуры rgb-keyboard-persist. Цвет передавайте в color в формате #RRGGBB. Для fix-faceit-ac нужен один ПК с текущей службой Windows и confirmInstallation=true. Для rgb-setup-ghub и rgb-setup-msi нужен один ПК с агентом Windows и флагом setupAvailable. Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Один пилотный ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом."
+                    "description": "На Windows с текущим агентом chrome-check проверяет Selenium локально. Команды chrome-check-steam, chrome-check-discord и chrome-check-youtube открывают только соответствующие публичные страницы. Аргументы запрещены. Команды rgb-msi-board (плата) и rgb-msi-dram (память) используют MSI Center, при ошибке автоматически пробуют OpenRGB. Для мыши используется rgb-mouse, для клавиатуры rgb-keyboard-persist. Цвет передавайте в color в формате #RRGGBB. Для fix-faceit-ac нужны ПК с текущей службой Windows и confirmInstallation=true. Для rgb-setup-ghub и rgb-setup-msi нужны ПК с агентом Windows и флагом setupAvailable. Поддерживаемый тип MaintenanceJobs; отдельные операции требуют специальных маршрутов и подтверждений. Обслуживание клиентов: update-launcher-steam, update-launcher-epic, update-launcher-riot, update-launcher-battlenet, update-launcher-tlauncher, update-launcher-ea-app, update-launcher-ubisoft, update-launcher-gog. Список пилотных ПК, confirmInstallation, локальный профиль; update-steam является совместимым псевдонимом. Утилиты открываются командами app-open-ghub, app-open-msi, app-open-nvidia-app. Для закрытия клиента в текущем сеансе требуется confirmServicing. Путь, PID и аргументы не передаются."
                   },
                   "color": {
                     "type": [
@@ -1277,7 +1194,7 @@
                   "waitForDesktop": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Выполнить после игры. Доступно администратору из веб-панели для обновления NVIDIA App, Game Ready или G HUB на одном ПК Windows с актуальными Agent и Service. Требуется confirmInstallation=true. Срок ожидания свободного рабочего стола и завершения игр составляет 30 минут. Команду можно отменить в очереди."
+                    "description": "Выполнить после игры. Доступно администратору из веб-панели для обновления NVIDIA App, Game Ready или G HUB на каждом ПК Windows с актуальными Agent и Service. Требуется confirmInstallation=true. Срок ожидания свободного рабочего стола и завершения игр составляет 30 минут. Команду можно отменить в очереди."
                   },
                   "confirmNvidiaBundle": {
                     "type": "boolean",
@@ -1287,7 +1204,7 @@
                   "confirmNvidiaAppTerms": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Только для отдельной установки update-nvidia-app с confirmInstallation=true на одном ПК Windows с актуальными Agent и Service. Администратор из веб-панели подтверждает лицензионные условия и передачу данных NVIDIA для этой установки. Worker применяет подтверждение только для NVIDIA App 11.0.9.603 с проверенной контрольной суммой SHA-256. Для другого пакета или без подтверждения решение принимают на ПК. Каждая повторная команда требует нового подтверждения."
+                    "description": "Только для отдельной установки update-nvidia-app с confirmInstallation=true на каждом ПК Windows с актуальными Agent и Service. Администратор из веб-панели подтверждает лицензионные условия и передачу данных NVIDIA для этой установки. Worker применяет подтверждение только для NVIDIA App 11.0.9.603 с проверенной контрольной суммой SHA-256. Для другого пакета или без подтверждения решение принимают на ПК. Каждая повторная команда требует нового подтверждения."
                   },
                   "confirmRestart": {
                     "type": "boolean",
@@ -1300,17 +1217,17 @@
                   "confirmServicing": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Явное подтверждение обслуживания Windows или переподключения USB-устройства на одном ПК."
+                    "description": "Явное подтверждение обслуживания Windows или переподключения USB-устройства на каждом ПК."
                   },
                   "silentRestart": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Один ПК с Service 1.1.7+, confirmRestart и restartReason. Без диалога гостя."
+                    "description": "Каждый ПК с Service 1.1.7+, confirmRestart и restartReason. Без диалога гостя."
                   },
                   "urgentRestart": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Срочный запрос одного ПК без обязательного согласия гостя; требуется причина и confirmRestart."
+                    "description": "Срочный запрос для выбранных ПК без обязательного согласия гостя; требуется причина и confirmRestart."
                   },
                   "restartReason": {
                     "type": [
@@ -1409,7 +1326,7 @@
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
         },
-        "description": "update-rgb-sdk: проверка и загрузка библиотек подсветки без смены цвета, при отсутствии MSVCR120.dll установка проверенного Microsoft Visual C++ 2013 x64 без автоматической перезагрузки, служба 1.1.16+, один ПК, confirmInstallation=true, без color. update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Для обновлений G HUB и NVIDIA служба может запустить FlaUI Worker по запросу. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, один пилотный ПК и утверждённый локальный профиль. device-test-local требует ровно один ПК. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду.",
+        "description": "Передайте от 1 до 100 уникальных ID. Сервер проверяет каждого адресата отдельно. Ответ содержит статус по каждому ПК. jobId присваивается при постановке в очередь. Не повторяйте отправку при потере ответа, проверьте историю заданий. update-rgb-sdk: проверка и загрузка библиотек подсветки без смены цвета, при отсутствии MSVCR120.dll установка проверенного Microsoft Visual C++ 2013 x64 без автоматической перезагрузки, служба 1.1.16+, каждый выбранный ПК, confirmInstallation=true, без color. update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Для обновлений G HUB и NVIDIA служба может запустить FlaUI Worker по запросу. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, явный список пилотных ПК и утверждённый локальный профиль. device-test-local требует готовый ПК для каждого задания. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду.",
         "tags": [
           "Задания и связь"
         ],
@@ -11920,6 +11837,10 @@
                       "items": {
                         "type": "object"
                       }
+                    },
+                    "accountsEnabled": {
+                      "type": "boolean",
+                      "description": "Вход игрока и игровые функции работают независимо от состояния ИИ."
                     }
                   },
                   "required": [
@@ -35744,7 +35665,9 @@
               "firmware-unavailable",
               "automation-not-ready",
               "offline",
-              "old-agent"
+              "old-agent",
+              "release-applying",
+              "queue-failed"
             ]
           },
           "jobId": {
@@ -37073,7 +36996,7 @@
           },
           "setupAvailable": {
             "type": "boolean",
-            "description": "Windows Agent поддерживает сценарии rgb-setup-ghub и rgb-setup-msi через jobs/batch для одного ПК."
+            "description": "Windows Agent поддерживает сценарии rgb-setup-ghub и rgb-setup-msi через jobs/batch для 1–100 ПК."
           },
           "ghubSettings": {
             "type": [
