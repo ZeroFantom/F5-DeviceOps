@@ -194,6 +194,7 @@ with tempfile.TemporaryDirectory() as temp:
                     body=route.request.post_data_json
                     assert set(body)=={'requestId','agentIds','confirm'} and re.fullmatch('[a-f0-9]{32}',body['requestId']) and body['confirm'] and body['agentIds']==[pcid]
                     vpn_requests.append(body)
+                    fixtures['admin/agents']=[{**pc,'networkBadges':dict(publicIp='203.0.113.72',countryCode='DE',country='Germany',region=None,zapret=False,warp=False,fixnet=False,vpn=None,langameVpnByIp=True)} if pc['id']==pcid else pc for pc in fixtures['admin/agents']]
                     return route.fulfill(json=[{'id':pcid,'status':'sent','jobId':None,'detail':'API ответ получен. VPN не подтверждён.'}])
                 if path==trust_path and method=='POST':
                     info=fixtures[path]
@@ -3264,7 +3265,7 @@ with tempfile.TemporaryDirectory() as temp:
             review_action(lambda:page.get_by_role('button',name='Сохранить токен').click(),'Сохранить API-токен','не отправляются')
             expect(page.get_by_text('Настроено',exact=True)).to_be_visible()
             expect(vpn_input).to_have_value('')
-            fixtures['admin/agents']=[{**station,'name':'PC37','jobs':[]}]
+            fixtures['admin/agents']=[{**station,'name':'PC37','jobs':[],'networkBadges':dict(publicIp='203.0.113.74',countryCode='RU',country='Russia',region=None,zapret=False,warp=False,fixnet=False,vpn=None,langameVpnByIp=False)}]
             page.evaluate("location.hash='stations?view=commands'")
             page.get_by_role('heading',name='Действия на ПК',exact=True).wait_for()
             picker=page.locator('.command-picker')
@@ -3275,9 +3276,12 @@ with tempfile.TemporaryDirectory() as temp:
             vpn_pc=page.get_by_role('checkbox',name=re.compile('PC37'))
             expect(vpn_pc).to_be_enabled()
             vpn_pc.check()
+            expect(page.get_by_role('region',name='VPN LANGAME по внешнему IP').get_by_text('PC37 · VPN LANGAME · вероятно выключен (IP РФ)',exact=True)).to_be_visible()
             review_action(lambda:page.get_by_role('button',name='Выполнить · 1 ПК',exact=True).click(),'на противоположное','только один раз')
             expect(page.get_by_text('PC37 · Команда передана',exact=True)).to_be_visible()
             expect(page.get_by_text('API ответ получен. VPN не подтверждён.',exact=True)).to_be_visible()
+            expect(page.locator('.vpn-by-ip-result')).to_contain_text('вероятно включён (IP вне РФ: DE)')
+            expect(page.locator('.vpn-by-ip-result')).to_contain_text('Внешний IP изменился')
             assert len(vpn_requests)==1
             page.get_by_role('button',name='Меню профиля').click()
             page.get_by_role('button',name='Выйти',exact=True).click()

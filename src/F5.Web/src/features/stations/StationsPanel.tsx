@@ -93,6 +93,7 @@ import {
   NetworkBadges,
   NetworkFilters,
   networkDescription,
+  langameVpnLabel,
   networkMatch,
   type NetworkFilter,
 } from '../network/NetworkBadges';
@@ -638,6 +639,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       : 'Ввод с переподключаемого устройства может ненадолго прерваться.';
   const nvidiaApp = kind === commandId.UpdateNvidiaApp;
   const vpn = useResource<{ configured: boolean }>(view === 'commands' && kind === vpnToggle ? '/langame-vpn' : null, props, timing.poll.fleet);
+  const [vpnBefore, setVpnBefore] = useState<Record<string, string | null>>({});
   const targets = rows.filter((p) => ids.includes(p.id));
   const [brightness, setBrightness] = useState(75);
   const [devicesForColor, setDevicesForColor] = useState<Record<string, string>>({});
@@ -1021,6 +1023,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       if (!(await askConfirm('Переключить VPN: ' + plan.names + '?\nКаждая станция изменит текущее состояние на противоположное. Связь может прерваться. Команда отправляется только один раз.' + plan.omitted))) return;
       await m.run(async () => {
         setResult([]);
+        setVpnBefore(Object.fromEntries(targets.filter(p => ids.includes(p.id)).map(p => [p.id, p.networkBadges?.publicIp || null])));
         const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
         const response = await writeAdmin<BatchResult[]>('/langame-vpn/toggle', props.session, { requestId, agentIds: ids, confirm: true });
         const expected = new Set(ids);
@@ -1344,6 +1347,16 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                     : jobStates[state] || state}
               </p>
               {r.detail && <small>{r.detail}</small>}
+              {kind === vpnToggle && ['sent', 'uncertain'].includes(r.status) && (
+                <small className="vpn-by-ip-result">
+                  {langameVpnLabel(fresh ? station?.networkBadges : null)}
+                  {fresh && vpnBefore[r.id] && station?.networkBadges?.publicIp
+                    ? vpnBefore[r.id] === station.networkBadges.publicIp
+                      ? ' · Внешний IP пока не изменился'
+                      : ' · Внешний IP изменился'
+                    : ''}
+                </small>
+              )}
               {r.status === 'queued' && (
                 <>
                   {fresh && first?.mouseAfterGHub && (
@@ -1829,6 +1842,12 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                         <strong>{names.get(kind) || kind}</strong>
                         {!simple && <p>{commandDescription(kind)}</p>}
                       </div>
+                      {kind === vpnToggle && targets.length > 0 && (
+                        <section aria-label="VPN LANGAME по внешнему IP" className="batch-preflight">
+                          <small>Оценка по последнему IP, не подтверждение VPN от API.</small>
+                          {targets.map(p => <p key={p.id}>{p.name} · {langameVpnLabel(fresh ? p.networkBadges : null)}</p>)}
+                        </section>
+                      )}
                       {usbReconnect ? (
                         <>
                           <SelectField

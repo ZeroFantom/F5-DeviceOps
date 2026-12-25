@@ -34026,6 +34026,17 @@
               }
             ],
             "description": "Состояние распознанных VPN-адаптеров. true при активном подключении, false при отключённых адаптерах, null при отсутствии сведений. Страна, WARP и виртуальные коммутаторы Hyper-V не считаются признаком VPN."
+          },
+          "langameVpnByIp": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Предположение по свежему внешнему IP клуба: true — вне РФ, false — РФ. null при неизвестной стране, WARP/Fixnet или недостающих данных. Не подтверждает конкретный VPN."
           }
         },
         "required": [
@@ -34036,7 +34047,8 @@
           "zapret",
           "warp",
           "fixnet",
-          "vpn"
+          "vpn",
+          "langameVpnByIp"
         ]
       },
       "NetworkStation": {

@@ -839,8 +839,8 @@ try{
     await call(bTrafficPath,'POST',b.serviceToken,{...bTraffic,stationNetwork:{...bTraffic.stationNetwork,adapters:[bAdapter,bAdapter]}},400);
     await call(bTrafficPath,'POST',b.serviceToken,bTraffic,204);
     {
-        const badgesA={publicIp:traffic.publicIp,countryCode:null,country:null,region:null,...traffic.tools,vpn:null};
-        const badgesB={publicIp:null,countryCode:null,country:null,region:null,zapret:null,warp:null,fixnet:null,vpn:true};
+        const badgesA={publicIp:traffic.publicIp,countryCode:null,country:null,region:null,...traffic.tools,vpn:null,langameVpnByIp:null};
+        const badgesB={publicIp:null,countryCode:null,country:null,region:null,zapret:null,warp:null,fixnet:null,vpn:true,langameVpnByIp:null};
         const views=await call('admin/agents');
         checkResponse('get','/api/v1/admin/agents',views);
         assert.deepEqual(views.find(pc=>pc.id===a.id).networkBadges,badgesA);

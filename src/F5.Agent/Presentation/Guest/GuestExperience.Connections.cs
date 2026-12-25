@@ -18,25 +18,37 @@ internal sealed partial class GuestExperience {
         string[] descriptions=[
             "Запустить подготовленный Zapret и проверить разрешённые клубом ресурсы. Может временно изменить подключение.",
             "Запустить Zapret и подключить утверждённый WARP в глобальном режиме UDP. Меняет маршрут всего ПК и может прервать текущее соединение.",
-            "Переключить VPN LANGAME только на этом ПК. Если VPN включён, команда выключит его, и наоборот. Состояние VPN неизвестно, поэтому проверьте его перед повтором.",
+            "Переключить VPN LANGAME только на этом ПК. Если VPN включён, команда выключит его, и наоборот. Состояние оценивается по внешнему IP, но не подтверждается API. Проверьте его перед повтором.",
             "Если Discord не открывается или не подключается, Zapret проверит доступ к сервису. Голосовой канал проверьте в приложении.",
             "Если YouTube не загружается, Zapret проверит доступ к сайту. Видео можно открыть в браузере."
         ];
         int selected=0;
-        bool busy=false,vpnConfirmed=false;
+        bool busy=false,vpnConfirmed=false,vpnAttempted=false;
+        string? vpnBeforeIp=null;
         bool IsVpn()=>targets[selected]=="langame-vpn";
         bool RegionBlocked()=>!IsVpn()&&mcp.RegionBlocks(ToolIds.Zapret);
         var detail=Portal.Text("",14);
         var status=Portal.Text("",13,Portal.Accent);
+        var vpnStatus=Portal.Text("",13,Portal.Muted);
         var run=Portal.Button("",primary:true);
         var close=Portal.Button("‹   В профиль",quiet:true);
         close.Click+=(_,_)=>{vpnConfirmed=false;back();};
-        var panel=new StackPanel{Spacing=12,IsVisible=false,Children={title,hint,options,detail,run,status,close}};
+        var panel=new StackPanel{Spacing=12,IsVisible=false,Children={title,hint,options,detail,vpnStatus,run,status,close}};
         void Update(){
             if(!panel.IsVisible||!LanAvailable||!networkTools||!GuestSignedIn||!GuestLeaseAvailable)vpnConfirmed=false;
             if(!panel.IsVisible)return;
             options.IsEnabled=!busy&&LanAvailable&&networkTools&&GuestSignedIn&&GuestLeaseAvailable;
             bool blocked=RegionBlocked();
+            var badges=GuestNetworkCurrent();
+            vpnStatus.IsVisible=IsVpn();
+            vpnStatus.Text="VPN LANGAME · "+(badges?.LangameVpnByIp switch{
+                true=>"вероятно включён (IP вне РФ: "+badges.CountryCode+")",
+                false=>"вероятно выключен (IP РФ)",
+                _=>badges?.Warp==true||badges?.Fixnet==true?"неизвестно: активен WARP/Fixnet":"неизвестно: нет свежих данных"
+            });
+            if(vpnAttempted&&vpnBeforeIp!=null&&badges?.PublicIp!=null)
+                vpnStatus.Text+="\n"+(vpnBeforeIp==badges.PublicIp?"Внешний IP пока не изменился.":"Внешний IP изменился. Это не подтверждение VPN от API.");
+
             run.Content=targets[selected] switch {
                 "zapret"=>"Включить Zapret",
                 "zapret-warp"=>"Включить Zapret + WARP",
@@ -50,7 +62,7 @@ internal sealed partial class GuestExperience {
             status.IsVisible=!string.IsNullOrEmpty(status.Text);
         }
         void Select(int index){
-            selected=index;vpnConfirmed=false;
+            selected=index;vpnConfirmed=false;vpnAttempted=false;vpnBeforeIp=null;
             detail.Text=descriptions[index];
             status.Text="";
             for(int i=0;i<options.Children.Count;i++){
@@ -73,6 +85,7 @@ internal sealed partial class GuestExperience {
             bool vpn=IsVpn();
             if(vpn&&!vpnConfirmed){vpnConfirmed=true;status.Text="Подтвердите однократное переключение. Если VPN уже включён, он выключится.";Update();return;}
             vpnConfirmed=false;
+            if(vpn){vpnBeforeIp=GuestNetworkCurrent()?.PublicIp;vpnAttempted=true;}
             var epoch=accountEpoch;
             var token=guestAccount?.Token;
             bool Live()=>epoch==accountEpoch&&GuestLeaseAvailable&&GuestSignedIn&&guestAccount?.Token==token&&networkTools;
