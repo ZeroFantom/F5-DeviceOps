@@ -19,3 +19,8 @@ dc08127e6ccefb947790c2d563eb25a7806b33d5:src/F5.Agent/GuestModel.cs:generic-api-
 124fe96695d3bf9745657d4b6e014f20bfb08de0:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:193
 124fe96695d3bf9745657d4b6e014f20bfb08de0:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:196
 124fe96695d3bf9745657d4b6e014f20bfb08de0:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:199
+# Reviewed public model catalog fixtures reintroduced by squash merge of PR 72.
+f399a89b9b4be388d6feb8f36e560224762008de:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:196
+f399a89b9b4be388d6feb8f36e560224762008de:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:197
+f399a89b9b4be388d6feb8f36e560224762008de:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:199
+f399a89b9b4be388d6feb8f36e560224762008de:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:202
