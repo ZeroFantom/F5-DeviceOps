@@ -55,6 +55,7 @@ internal static class ServiceConsoleGuard {
             var started=ProcessTree.Start(root.Id);
             if(started is not {} stamp||stamp!=root.StartTime.ToUniversalTime())return;
             var tracked=new Dictionary<int,DateTime>{{root.Id,stamp}};
+            var nextProbe=DateTime.UtcNow;
             while(!token.IsCancellationRequested){
                 var living=ProcessTree.Update(tracked);
                 if(living.Count==0)return;
@@ -70,6 +71,26 @@ internal static class ServiceConsoleGuard {
                     }
                     return true;
                 },IntPtr.Zero);
+                if(DateTime.UtcNow>=nextProbe&&living.Contains(root.Id)){
+                    nextProbe=DateTime.UtcNow.AddSeconds(3);
+                    foreach(var pid in living.Where(p=>p!=root.Id).Take(4)){
+                        token.ThrowIfCancellationRequested();
+                        if(ProcessTree.Start(pid)!=tracked[pid])continue;
+                        using var child=Process.GetProcessById(pid);
+                        if(!string.Equals(child.ProcessName,"node",StringComparison.OrdinalIgnoreCase))continue;
+                        var executable=Environment.ProcessPath;
+                        if(string.IsNullOrEmpty(executable))continue;
+                        var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
+                        foreach(var arg in new[]{"--service-console-probe",root.Id.ToString(),stamp.Ticks.ToString(),pid.ToString()})info.ArgumentList.Add(arg);
+                        using var probe=Process.Start(info);
+                        if(probe!=null){
+                            using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);
+                            budget.CancelAfter(TimeSpan.FromSeconds(2));
+                            try{await probe.WaitForExitAsync(budget.Token).ConfigureAwait(false);}
+                            catch(OperationCanceledException){try{if(!probe.HasExited)probe.Kill();}catch{}token.ThrowIfCancellationRequested();}
+                        }
+                    }
+                }
                 await Task.Delay(150,token).ConfigureAwait(false);
             }
         }catch(OperationCanceledException)when(token.IsCancellationRequested){}
