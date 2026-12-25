@@ -73,11 +73,16 @@ internal static class ServiceConsoleGuard {
                 },IntPtr.Zero);
                 if(DateTime.UtcNow>=nextProbe&&living.Contains(root.Id)){
                     nextProbe=DateTime.UtcNow.AddSeconds(3);
-                    foreach(var pid in living.Where(p=>p!=root.Id).Take(4)){
+                    int probes=0;
+                    foreach(var pid in living.Where(p=>p!=root.Id)){
+                        if(probes>=4)break;
                         token.ThrowIfCancellationRequested();
                         if(ProcessTree.Start(pid)!=tracked[pid])continue;
-                        using var child=Process.GetProcessById(pid);
-                        if(!string.Equals(child.ProcessName,"node",StringComparison.OrdinalIgnoreCase))continue;
+                        try{
+                            using var child=Process.GetProcessById(pid);
+                            if(!string.Equals(child.ProcessName,"node",StringComparison.OrdinalIgnoreCase))continue;
+                        }catch(ArgumentException){continue;}catch(InvalidOperationException){continue;}
+                        probes++;
                         var executable=Environment.ProcessPath;
                         if(string.IsNullOrEmpty(executable))continue;
                         var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
