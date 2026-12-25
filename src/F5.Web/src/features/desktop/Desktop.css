@@ -91,6 +91,8 @@
 .desktop-board .desktop-icon:hover:not(:disabled),.desktop-board .desktop-icon[aria-pressed=true]{border-color:#b9a2ff;background:#b9a2ff29;z-index:1;translate:none;color:var(--fg)}
 .desktop-board .desktop-icon:active{cursor:grabbing}
 .desktop-board .desktop-icon[data-excluded=true]{opacity:.42}
+.desktop-board .desktop-icon[data-system]{border:1px dashed #88bad666;background:#88bad611;cursor:help;font-size:11px;touch-action:auto}
+.desktop-board .desktop-icon[data-system] svg,.desk-mini [data-system] svg{color:#8fcee8}
 .desk-app-dialog{width:min(560px,94vw);padding:0;background:var(--panel);color:var(--fg);border:1px solid var(--line);box-shadow:0 14px 80px #0009;border-radius:18px}
 .desk-app-dialog::backdrop{background:#060611aa}
 .desk-app-dialog>div{display:grid;gap:12px;padding:18px;min-width:0;grid-template-columns:minmax(0,1fr)}
@@ -129,6 +131,7 @@
 .desk-photos button[aria-pressed=true] i{background:#c0aaff;border-color:transparent;color:#211d32}
 .desk-photo-source button[aria-pressed=true],.desk-photos button[aria-pressed=true]{border-color:#ad92f5;color:#f5edff;background:#b9a2ff1a}
 @media(max-width:600px){.desk-photos{grid-template-columns:minmax(0,1fr)}.desk-capture>button{width:100%}}
+.desk-status[data-state=partial],.policy-step small[data-state=partial]{color:#ffbd83}
 .desk-panel .desk-results+.records{container:desk-jobs / inline-size}
 @container desk-jobs (max-width:740px){
  .desk-panel .desk-results+.records .record-table{overflow:visible}

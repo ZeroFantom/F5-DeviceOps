@@ -24,7 +24,7 @@ try{
  const diagnose=(kind,color=null)=>call('admin/jobs/batch','POST',key,{agentIds:[c.id],kind,color},color?400:200);
  assert.equal((await diagnose('chrome-check'))[0].status,'old-agent');
  await diagnose('chrome-check','https://invalid.example/');
- const browserPoll=()=>call('agent/'+c.id+'/heartbeat','POST',c.token,{snapshot:{machine:'Layout-C',os:'Windows',devices:[],agentVersion:'1.2.1'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const browserPoll=()=>call('agent/'+c.id+'/heartbeat','POST',c.token,{snapshot:{machine:'Layout-C',os:'Windows',devices:[],agentVersion:'1.2.2'},pinProtection:true,stationTools:true,remoteCommands:true});
  await browserPoll();
  for(const kind of browserKinds){
    assert.equal((await diagnose(kind))[0].status,'queued');
@@ -33,7 +33,7 @@ try{
  }
  console.log('PASS: Chrome diagnostics on a current Agent, no URL or arbitrary input accepted');
  // Readiness is rechecked at dispatch. A stale service must never receive the queued installer.
- const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.2.1',...body});
+ const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.2.2',...body});
  const station=async p=>(await call('admin/agents')).find(row=>row.id===p.id);
  // Client preflight must not disclose raw digests to the dashboard or mask a local conflict.
  const network={combinedNetworkReady:true,clubNetworkInstallers:true,fixesReady:true,apexNetworkReady:true,warpFallbackReady:true};
@@ -155,7 +155,7 @@ try{
  assert.equal(apps.length,30);
  for(const kind of local)assert.equal(apps.filter(app=>app.kind===kind).length,1);
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
- await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:{machine:'Layout-D',os:'Windows',devices:[],agentVersion:'1.2.1'},pinProtection:true,stationTools:true,remoteCommands:true});
+ await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:{machine:'Layout-D',os:'Windows',devices:[],agentVersion:'1.2.2'},pinProtection:true,stationTools:true,remoteCommands:true});
  await serviceState(shell);
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
  await serviceState(ready);
@@ -253,7 +253,7 @@ try{
  // A different station receives the same approved plan. A web stop invalidates its next permit.
  const receiver=await create('Playback-E','LAB'),lease=randomBytes(16).toString('hex');
  const target='admin/agents/'+receiver.id+'/recording',rxPlay='agent/'+receiver.id+'/recording/play';
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.2.1',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.2.2',automationStatus:'on-demand'});
  const other=await call(target,'POST',key,{leaseId:lease,command:'play',key:save.key,revision:1});
  const waiting={...step,id:other.frame.id};
  const permit=await call(rxPlay,'POST',receiver.token,waiting);
@@ -285,7 +285,7 @@ try{
  const flow=await call(list,'POST',key,mixed);
  assert.equal(flow.target,'free');
  assert.deepEqual(flow.steps.map(x=>[x.application,x.windowIndex]),[['explorer',1],['Example',1],['Example',2]]);
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.2.1',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.2.2',automationStatus:'on-demand'});
  const multi=await call(target,'POST',key,{leaseId:lease,command:'play',key:mixed.key,revision:1});
  const multiPlay=state=>({id:multi.frame.id,state,completed:0});
  assert.deepEqual((await call(rxPlay,'POST',receiver.token,multiPlay('waiting'))).steps,flow.steps);
@@ -332,7 +332,7 @@ try{
  await hubSettings('waiting');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'waiting');
  await hubSettings('applied');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'applied');
  console.log('PASS: G HUB preference state, changed report without process scan, invalid and future state rejection');
- const pcReport=(mode='msi',pkg='ready',status=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.2.1',maintenanceAllowed:true,
+ const pcReport=(mode='msi',pkg='ready',status=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.2.2',maintenanceAllowed:true,
     rgb:{...rgb,setupAvailable:true,pcLighting:{mode,package:pkg}}},adminSession:a.session,pinProtection:true,stationTools:true},status);
  const openRgb={agentIds:[a.id],kind:'rgb-openrgb-pc',color:'#F58911'};
  const offerOpen=async payload=>(await call('admin/jobs/batch','POST',key,payload))[0].status;
@@ -366,7 +366,7 @@ try{
    assert.deepEqual([desired.pc,desired.dram],[kind.endsWith('dram')?'#00A0FF':specific.color,specific.color]);
  }
  console.log('PASS: managed OpenRGB capability, startup mode and independent board/DRAM persistence');
- const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.2.1',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
+ const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.2.2',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
  await lampReport(false);
  assert.equal((await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'rgb-setup-msi'}))[0].status,'old-agent');
  for(const kind of ['rgb-msi-board','rgb-msi-dram','rgb-msi-both']){
@@ -409,7 +409,7 @@ try{
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true,stationTools:true});
  // Disallow capture on versions that still send entire files and unfiltered previews.
  await call('admin/desktop/capture','POST',key,{sourceId:a.id},409);
- const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.2.1'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.2.2'},pinProtection:true,stationTools:true,remoteCommands:true});
  for(const p of [a,b,c])await modernDesktop(p);
  const unknown='0'.repeat(32);
  await call('admin/desktop/capture','POST',a.token,{sourceId:a.id},401);
@@ -530,7 +530,7 @@ try{
  console.log('PASS: shortcut-only desktop, screenshot rejection, atomic validation and ordered wallpaper rollout');
  // The source is an authorized remote agent with no PIN and no local admin session.
  await modernDesktop(remote);
- const imageWork=(pc,code=200)=>call('agent/'+pc.id+'/desktop/work?shortcuts=1&backgrounds=1','GET',pc.token,undefined,code);
+ const imageWork=(pc,code=200)=>call('agent/'+pc.id+'/desktop/work?shortcuts=1&backgrounds=1&slides=1','GET',pc.token,undefined,code);
  const grab={sourceId:remote.id,includeContent:true,confirm:true,captureBackgrounds:'both'};
  const detailImages=async()=>(await call('admin/desktop/layouts?detail='+remote.id)).profiles[0];
  const jpeg=Buffer.from(picture.jpeg,'base64');
@@ -596,6 +596,81 @@ try{
  await result(b,{id:backgroundJob.id,success:true,summary:'ok'});
  await call('agent/'+remote.id+'/admin-pin/software','POST',remote.token,{session:'invalid'},403);
  console.log('PASS: immediate PIN-free capture, opt-in backgrounds, isolated summaries, revisions, partial and combined rollout');
+ // Two independent streams, including one crossing a chunk boundary, with a stale revision in flight.
+ {
+  const agentJob=(pc,code=200)=>call('agent/'+pc.id+'/desktop/work?shortcuts=1&backgrounds=1&exact=1&folders=1&slides=1','GET',pc.token,undefined,code);
+  const chunk=(pc,action,body,code)=>call('agent/'+pc.id+'/desktop/archive/'+action,'POST',pc.token,body,code);
+  const block=256*1024;
+  const frame2=Buffer.from(backdrops.lock,'base64');
+  const shots=[...Array.from({length:Math.ceil(block/jpeg.length)},()=>jpeg),frame2];
+  const desktop=Buffer.concat(shots),lock=Buffer.concat([frame2,jpeg]);
+  const album=(id,frames,intervalMs,shuffle,position)=>({
+    id,sha256:createHash('sha256').update(Buffer.concat(frames)).digest('hex'),
+    lengths:frames.map(f=>f.length),intervalMs,shuffle,position
+  });
+  const start=async()=>{
+    await call(captureUrl,'POST',key,grab,204);
+    return (await agentJob(remote)).id;
+  };
+  const id=await start();
+  const desktopSlides=album(id,shots,60000,true,4),lockSlides=album(id,[frame2,jpeg],0,false,0);
+  const both={...backdrops,desktopSlides,lockSlides};
+  const uploadPart={jobId:id,screen:'desktop',offset:0,data:desktop.subarray(0,block).toString('base64')};
+  await chunk(b,'upload',uploadPart,404);
+  await chunk(remote,'upload',{...uploadPart,screen:'../desktop'},400);
+  await chunk(remote,'upload',uploadPart,204);
+  await result(remote,{...captured,id,backdrops:both},400);
+  assert.equal((await detailImages()).capturedAt,justWallpaper.capturedAt);
+  await chunk(remote,'upload',{...uploadPart,offset:block,data:desktop.subarray(block).toString('base64')},204);
+  await chunk(remote,'upload',{...uploadPart,screen:'lock',data:lock.toString('base64')},204);
+  for (const bad of [{id:remote.id},{sha256:'0'.repeat(64)},{lengths:[1,desktop.length-1]},{position:6},{intervalMs:-1}]){
+    await result(remote,{...captured,id,backdrops:{...both,desktopSlides:{...desktopSlides,...bad}}},400);
+  }
+  const exactGrid={width:2560,height:1392,stepX:75,stepY:98,
+    icons:[{key:'Discord.lnk',x:679,y:792},{key:'Звук.lnk',x:360,y:798}],
+    systemIcons:[{key:'recycleBin',x:2160,y:113}]};
+  const exactContent={entries:[{path:'Discord.lnk',kind:'shortcut',recipe:'discord'},{path:'Звук.lnk',kind:'shortcut',recipe:'windows-sound'}]};
+  const complete={...captured,id,backdrops:both,grid:exactGrid,content:exactContent,incompleteGrid:false};
+  await result(remote,{...complete,grid:{...exactGrid,systemIcons:[{key:'other',x:1,y:2}]}},400);
+  await result(remote,complete);
+  const reference=await detailImages();
+  assert.deepEqual(reference.grid.icons.map(i=>i.y),[792,798]);
+  assert.equal(reference.desktopSlideCount,shots.length);
+  assert.equal(reference.lockSlideCount,2);
+  assert.deepEqual(reference.backdrops,backdrops);
+  assert.equal(reference.grid.systemIcons[0].key,'recycleBin');
+  await call('admin/desktop/rollout','POST',key,{agentIds:[b.id],confirm:true,
+    background:{target:'desktop',jpeg:backdrops.desktop,slideshow:desktopSlides}},400);
+  const batch={...sendPhotos,capturedAt:reference.capturedAt};
+  await rollout({...batch,skipGrid:false,includeContent:true,exact:true});
+  const sync=await agentJob(b);
+  assert.equal(sync.kind,'apply-content-exact');
+  assert.equal(sync.content.entries[0].recipe,'discord');
+  assert.deepEqual(sync.grid.icons.map(i=>i.y),[792,798]);
+  await result(b,{id:sync.id,success:true,partial:true,summary:'partial'});
+  assert.equal((await call('admin/desktop/layouts')).tasks.find(t=>t.id===sync.id).state,'partial');
+  const replacement=await start();
+  await result(remote,{...captured,id:replacement});
+  assert.equal((await detailImages()).desktopSlideCount,0);
+  for(const [screen,bytes,expected] of [['desktop',desktop,desktopSlides],['lock',lock,lockSlides]]){
+   const task=await agentJob(b);
+   assert.equal(task.kind,'wallpaper-'+screen);
+   assert.equal(task.background.slideshow.sha256.toLowerCase(),expected.sha256);
+   assert.equal(task.background.slideshow.intervalMs,expected.intervalMs);
+   assert.equal(task.background.slideshow.shuffle,expected.shuffle);
+   const request={jobId:task.id,screen,offset:0};
+   await chunk(remote,'read',request,404);
+   await chunk(b,'read',{...request,screen:screen==='lock'?'desktop':'lock'},409);
+   for(let offset=0;offset<bytes.length;offset+=block){
+    const read=await chunk(b,'read',{...request,offset},200);
+    assert.equal(read.screen,screen);
+    assert.deepEqual(Buffer.from(read.data,'base64'),bytes.subarray(offset,offset+block));
+   }
+   await result(b,{id:task.id,success:true,summary:'ok'});
+   await chunk(b,'read',request,404);
+  }
+  console.log('PASS: exact coordinates, local shortcut recipes, native icons, partial status, both slideshows, integrity, blocks and in-flight reference isolation');
+ }
  const studio='admin/agents/'+a.id+'/process-view',leaseId='f'.repeat(32);
  const startup={leaseId,startup:true};
  const entry={id:'a'.repeat(64),name:'Steam',source:'run',enabled:true,canChange:true};

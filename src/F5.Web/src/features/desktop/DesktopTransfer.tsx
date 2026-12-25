@@ -3,7 +3,8 @@ import { FolderSync } from 'lucide-react';
 import type { Grid } from './DesktopEditor';
 import { bytes } from '../../shared/stations/TelemetryUi';
 
-export type TransferMode = 'positions' | 'copy' | 'exact';
+import { transferTitle, type TransferMode } from './desktopTasks';
+
 export type Archive = {
   folders: { key: string; x: number; y: number }[];
   bytes: number;
@@ -11,11 +12,6 @@ export type Archive = {
   excluded: number;
 };
 type Profile = { canCopy?: boolean; canSync?: boolean; grid: Grid; archive?: Archive | null };
-export const transferTitle = {
-  positions: 'Только сетка',
-  copy: 'Ярлыки и сетка',
-  exact: 'Точная синхронизация',
-};
 export function layoutGrid(p: Profile): Grid {
   if (!p.archive) return p.grid;
   return {
@@ -36,7 +32,7 @@ export function archiveStats(a: Archive) {
 }
 export function exactNotice(archive?: Archive | null) {
   return (
-    'Агент подстроит сетку под экран и исправит пути. Если программы нет, ячейка останется пустой. Эталон не изменится.\n' +
+    'Координаты сохранятся. На другом разрешении агент подстроит сетку под экран. Если программы нет, ячейка останется пустой. Эталон не изменится.\n' +
     'Лишние .lnk и .url с личного и общего рабочих столов переместятся в резервную папку. ' +
     (archive?.folders.length
       ? '\n' +
@@ -116,7 +112,7 @@ export function DesktopTransfer({
         </small>
       ) : (
         <small>
-          {value === 'copy' ? 'Недостающие ярлыки добавятся. ' : ''}Ярлыки вне сетки останутся на месте.
+          {value === 'copy' ? 'Недостающие ярлыки добавятся. ' : ''}Лишние ярлыки останутся на месте.
         </small>
       )}
       {profile.archive && value !== 'exact' && (

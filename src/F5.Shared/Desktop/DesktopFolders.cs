@@ -3,7 +3,9 @@ namespace F5.Shared;
 // Archive contents are never embedded in the dashboard, the grid or a result.
 // Each chunk travels under the currently delivered job's station identity.
 /// <summary>Фрагмент архива папок с идентификатором задания и смещением в байтах.</summary>
-public sealed record DesktopArchiveChunk(string JobId,long Offset,byte[]? Data=null);
+public sealed record DesktopArchiveChunk(string JobId,long Offset,byte[]? Data=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Screen=null);
 /// <summary>Метаданные отдельного архива папок, включая размер, контрольную сумму и расположение папок.</summary>
 public sealed record DesktopFolderArchive(string Id,long Bytes,string Sha256,int FileCount,int Excluded,DesktopIcon[] Folders){
     /// <summary>Размер блока передачи архива между сервером и агентом в байтах.</summary>

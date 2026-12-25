@@ -5,6 +5,12 @@ using System.Text;
 namespace F5.AgentInternal;
 
 internal static partial class DesktopContentTransfer {
+    /// <summary>Извлекает имя файла из переносимых метаданных Windows независимо от платформы проверки.</summary>
+    static string? ExeFile(string? path)=>Path.GetFileName(path?.Replace('\\',Path.DirectorySeparatorChar));
+    /// <summary>Определяет ближайший каталог программы для сравнения одноимённых исполняемых файлов.</summary>
+    static string? ExeParent(string? path)=>Path.GetFileName(Path.GetDirectoryName(path?.Replace('\\',Path.DirectorySeparatorChar)));
+
+    /// <summary>Допускает точное применение только полного валидного задания с согласованными метаданными.</summary>
     internal static bool ExactRequest(DesktopTask job){
         if(job.Kind is not ("apply-content-exact" or "apply-content-exact-edited")||
            !Guid.TryParseExact(job.Id,"N",out _)||job.Background!=null||job.CaptureBackgrounds!=null||
@@ -13,8 +19,8 @@ internal static partial class DesktopContentTransfer {
            job.Archive!=null&&!job.Archive.Valid(grid))return false;
         var icons=grid.Icons.ToDictionary(i=>i.Key,LinkNames);
         return job.Content!.Entries.All(e=>icons.TryGetValue(e.Path,out var i)&&
-            (i.OriginalTarget==null||LinkNames.Equals(Path.GetFileName(i.OriginalTarget),e.Exe)&&
-                LinkNames.Equals(Path.GetFileName(Path.GetDirectoryName(i.OriginalTarget)),e.Parent)));
+            (i.OriginalTarget==null||e.Recipe==null&&LinkNames.Equals(ExeFile(i.OriginalTarget),e.Exe)&&
+                LinkNames.Equals(ExeParent(i.OriginalTarget),e.Parent)));
     }
 
     // ICCup and HoYoPlay both use Launcher.exe. Never substitute one product for
@@ -22,13 +28,13 @@ internal static partial class DesktopContentTransfer {
     static bool RequireParent(string exe,IEnumerable<DesktopContentEntry> entries)=>
         LinkNames.Equals(exe,"Launcher.exe")||entries.Where(x=>LinkNames.Equals(x.Exe,exe))
             .Select(x=>x.Parent).Distinct(LinkNames).Skip(1).Any();
-    static bool SameParent(string? path,string? parent)=>LinkNames.Equals(Path.GetFileName(Path.GetDirectoryName(path)),parent);
+    static bool SameParent(string? path,string? parent)=>LinkNames.Equals(ExeParent(path),parent);
 
     // Preserve a working installation on another drive when it matches the source executable.
     // A selected override always wins. Never choose among equally plausible matches.
     static string? ResolvePath(string key,string? preferred,string? current,string exe,string parent,
         Func<string,bool> usable,Func<IEnumerable<string>> candidates,Func<(string? Path,bool Absent)> lookup,bool requireParent=false){
-        bool Match(string path)=>LinkNames.Equals(Path.GetFileName(path),exe)&&
+        bool Match(string path)=>LinkNames.Equals(ExeFile(path),exe)&&
             (!requireParent||SameParent(path,parent))&&DesktopAppearance.ValidTarget(key,path)&&usable(path);
         static DesktopReadError Ambiguous()=>new("Не удалось однозначно определить путь к программе. Проверьте установку или укажите цель вручную.");
         if(preferred!=null&&Match(preferred))return preferred;
@@ -166,7 +172,8 @@ internal static partial class DesktopContentTransfer {
         thread.Start();
         return completion.Task;
     }
-    internal static string Synchronize(DesktopTask job,string folder,CancellationToken token,DesktopFolderStage? folders=null){
+    /// <summary>Сверяет эталон с личным и общим рабочими столами, сохраняет лишние ярлыки в резерв и проверяет результат.</summary>
+    internal static DesktopTransferResult Synchronize(DesktopTask job,string folder,CancellationToken token,DesktopFolderStage? folders=null){
         if(!ExactRequest(job)||(job.Archive!=null)!=(folders!=null))throw new InvalidDataException();
         var deadline=DateTime.UtcNow.AddSeconds(folders==null?70:14*60);
         void Check(){
@@ -194,6 +201,7 @@ internal static partial class DesktopContentTransfer {
             grid.Icons.Select(i=>Path.GetFileName(i.Target??i.OriginalTarget)??metadata.GetValueOrDefault(i.Key)?.Exe)
                 .OfType<string>().ToHashSet(LinkNames),Check));
         var targets=new Dictionary<string,string>(LinkNames);
+        var launches=new Dictionary<string,DesktopLocalLaunch>(LinkNames);
         var kept=new Dictionary<string,string>(LinkNames);
         var originalDigests=files.ToDictionary(p=>p.Key,p=>Fingerprint(p.Value),LinkNames);
         int created=0,repaired=0,renamed=0,removed=0,notInstalled=0,redirected=0,incomplete=0;
@@ -213,14 +221,47 @@ internal static partial class DesktopContentTransfer {
                 var target=icon.Target??icon.OriginalTarget;
                 bool requireParent=false;
                 string? current=null;
+                var info=metadata.GetValueOrDefault(key);
+                var recipe=target==null?info?.Recipe:null;
+                if(target==null&&info==null){
+                    if(existing==null)recipe=LegacyRecipe(shell,key);
+                    else if(icon.UseTargetIcon==true&&key.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase))
+                        recipe=ReadRecipe(shell,existing);
+                }
+                if(recipe!=null){
+                    var launch=DesktopLocalLaunch.Resolve(recipe);
+                    if(launch!=null){
+                        launches.Add(key,launch);
+                        if(file!=null&&icon.IconPng==null&&MatchesLaunch(shell,file,launch,true)){
+                            kept.Add(file,originalDigests[key]);
+                            continue;
+                        }
+                        var localStage=tx.Stage(key);
+                        WriteLaunch(shell,folder,icon,launch,localStage);
+                        var localDestination=file??Under(existing==null?roots[0]:Path.GetDirectoryName(existing)!,key);
+                        tx.Plan(localDestination,file==null?null:originalDigests[key],localStage);
+                        if(file==null){if(existing!=null)renamed++;else created++;}
+                        else repaired++;
+                        continue;
+                    }
+                    // Lack of access or an unverified publisher cannot authorize removal of a local shortcut.
+                    if(existing==null){unavailable.Add(key);continue;}
+                    if(file!=null)kept.Add(file,originalDigests[key]);
+                    else{
+                        var copy=tx.Stage(key);
+                        File.Copy(existing,copy,false);
+                        tx.Plan(Under(Path.GetDirectoryName(existing)!,key),null,copy);
+                        renamed++;
+                    }
+                    continue;
+                }
                 if(existing!=null)try{current=ReadTarget(shell,existing);}
-                catch(System.Runtime.InteropServices.COMException)when(target==null&&!metadata.ContainsKey(key)&&!icon.Customized){
+                catch(System.Runtime.InteropServices.COMException)when(target==null&&info==null&&!icon.Customized){
                     // Some registered shell applications expose no WScript TargetPath.
                     // Preserve their on-station shortcut byte for byte and count it as unverified.
                 }
                 if(key.EndsWith(".url",StringComparison.OrdinalIgnoreCase))target??=current;
                 else{
-                    var info=metadata.GetValueOrDefault(key);
                     // An opaque reference cannot authorize replacing a station-specific command.
                     if(target==null&&info==null&&current!=null&&UsableTarget(key,current))target=current;
                     if(PreserveRedirected(target,current,File.GetAttributes)){
@@ -282,7 +323,9 @@ internal static partial class DesktopContentTransfer {
                     continue;
                 }
                 var stage=tx.Stage(key);
-                PrepareFile(shell,folder,icon,existing,current,target,stage,requireParent);
+                var staged=fix&&icon.IconPng==null&&icon.UseTargetIcon!=true
+                    ?icon with{IconPng=icon.OriginalIconPng}:icon;
+                PrepareFile(shell,folder,staged,existing,current,target,stage,requireParent);
                 if(target!=null&&!LinkNames.Equals(ReadTarget(shell,stage),target))
                     throw new DesktopReadError("Не удалось подтвердить путь в подготовленном ярлыке.");
                 var destination=file??Under(existing==null?roots[0]:Path.GetDirectoryName(existing)!,key);
@@ -304,6 +347,10 @@ internal static partial class DesktopContentTransfer {
                 if(!SameKeys(grid,actual))throw new DesktopReadError("Состав ярлыков отличается от эталона.");
                 tx.Verify();
                 foreach(var (file,digest) in kept)RequireFile(file,digest);
+                foreach(var (key,launch) in launches)
+                    if(!DesktopShortcutRepair.NoLinks(launch.Target)||!File.Exists(launch.Target)||
+                       !MatchesLaunch(shell,actual[key],launch,false))
+                        throw new DesktopReadError("Не удалось подтвердить локальный ярлык "+key+".");
                 foreach(var (key,target) in targets)
                     if(!UsableTarget(key,target)||!LinkNames.Equals(ReadTarget(shell,actual[key]),target))
                         throw new DesktopReadError("Не удалось подтвердить все пути ярлыков.");
@@ -311,14 +358,18 @@ internal static partial class DesktopContentTransfer {
             Verify();
             if(tx.Modified||folderCommit)Thread.Sleep(1500);
             Check();
-            var result=DesktopShell.Apply(grid,folder,job.Id,exact:true,folders:job.Archive?.Folders);
+            var result=DesktopShell.Arrange(grid,folder,job.Id,exact:true,folders:job.Archive?.Folders);
             placed=true;
             Verify();
-            return $"По эталону · {names.Count} из {job.Grid!.Icons.Length}. Нет программы · {notInstalled}. Нет местного ярлыка · {unavailable.Count-notInstalled-incomplete}. "+
+            var unverified=names.Where(k=>!targets.ContainsKey(k)&&!launches.ContainsKey(k)).ToArray();
+            var summary=$"По эталону · {names.Count} из {job.Grid!.Icons.Length}. "+
+                (unavailable.Count>0?$"Пропущено · {unavailable.Count}{ReferenceNames(unavailable)}. Нет программы · {notInstalled}. Нет подтверждённого местного ярлыка · {unavailable.Count-notInstalled-incomplete}. ":"")+
                 (redirected>0?$"Сохранены совпадающие цели с перенаправлением без проверки · {redirected}. ":"")+
                 (incomplete>0?$"Цель отсутствует, поиск замены неполный · {incomplete}. ":"")+
                 $"Создано · {created}. Переименовано · {renamed}. Убрано в резерв · {removed-renamed}. "+
-                $"Проверено целей · {targets.Count}. Исправлено путей · {repaired}. Сохранено без проверки цели · {names.Count-targets.Count}. "+result;
+                $"Проверено целей · {targets.Count+launches.Count}. Исправлено путей · {repaired}. "+
+                (unverified.Length>0?$"Сохранено без проверки цели · {unverified.Length}{ReferenceNames(unverified)}. ":"")+result.Summary;
+            return new(summary,result.Partial||unavailable.Count>0||unverified.Length>0);
         }catch(Exception e)when(tx.Modified||placed||folderCommit){
             var restored=tx.Undo();
             if(folders!=null)restored&=folders.Undo();

@@ -16,6 +16,10 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
             if(p==null||!TransferPolicyId(p.SourceId))throw new InvalidDataException("Invalid desktop profile");
             if(DesktopLayout.Migrate(p) is { } profile){
                 if(profile.Archive!=null&&!profile.Archive.Valid(profile.Grid))throw new InvalidDataException("Invalid desktop archive metadata");
+                if(profile.DesktopSlideCount is <0 or >DesktopSlideshow.MaxFrames||
+                   profile.LockSlideCount is <0 or >DesktopSlideshow.MaxFrames||
+                   (profile.DesktopSlideCount+profile.LockSlideCount>0?!TransferPolicyId(profile.SlideshowId):profile.SlideshowId!=null))
+                    throw new InvalidDataException("Invalid slideshow metadata");
                 safe.Add(profile.SourceId,profile);
             }
         }
@@ -49,7 +53,10 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
         if(!p.HasDesktop&&!p.HasLock)return null;
         using var c=database.Open();
         var pair=EquipmentHistory.Read<DesktopBackdrops>(c,null,ImagesKey(p.SourceId));
-        return pair!=null&&pair.ValidFor("both")&&p.HasDesktop==(pair.Desktop!=null)&&p.HasLock==(pair.Lock!=null)?pair:null;
+        return pair!=null&&pair.ValidFor("both")&&p.HasDesktop==(pair.Desktop!=null)&&p.HasLock==(pair.Lock!=null)&&
+            p.DesktopSlideCount==(pair.DesktopSlides?.Lengths.Length??0)&&p.LockSlideCount==(pair.LockSlides?.Lengths.Length??0)&&
+            (pair.DesktopSlides==null||pair.DesktopSlides.Id==p.SlideshowId)&&
+            (pair.LockSlides==null||pair.LockSlides.Id==p.SlideshowId)?pair:null;
     }
 
     long sequence;
@@ -153,7 +160,7 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
         bool IncludeContent=false,string[]? ExcludeIcons=null,bool ApplySource=false,bool Repair=false,bool QuarantineMissing=false,
         DesktopBackground? Background=null,string? ProfileBackgrounds=null,bool SkipGrid=false,bool Exact=false);
     IResult Schedule(Rollout? r){
-        if(r is not {Confirm:true}||r.QuarantineMissing&&!r.Repair||r.Background!=null&&!DesktopAppearance.ValidBackground(r.Background)||
+        if(r is not {Confirm:true}||r.Background?.Slideshow!=null||r.QuarantineMissing&&!r.Repair||r.Background!=null&&!DesktopAppearance.ValidBackground(r.Background)||
             r.Exact&&(r.SourceId==null||!r.IncludeContent||r.Repair||r.SkipGrid||r.ApplySource||r.ExcludeIcons is {Length:>0})||
             r.ProfileBackgrounds is not (null or "desktop" or "lock" or "both")||
             r.ProfileBackgrounds!=null&&(r.Background!=null||r.SourceId==null)||r.SkipGrid&&(r.ProfileBackgrounds==null||r.IncludeContent||r.ExcludeIcons!=null))
@@ -181,6 +188,8 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
             if(profileBackgrounds!=null){
                 images=ReadImages(p)?.Select(profileBackgrounds);
                 if(images==null)return Results.Conflict(new{error="Выбранных изображений нет в эталоне. Снимите его заново."});
+                if(images.Any(bg=>bg.Slideshow is {} slides&&!ArchivePresent(slides.Id,bg.Target,slides.Bytes)))
+                    return Results.Conflict(new{error="Файлы слайдшоу недоступны. Снимите эталон заново."});
                 if(skipGrid)return Queue(r.AgentIds,"images",source:r.SourceId,images:images,applySource:r.ApplySource,repair:repair);
             }
             if(r.IncludeContent&&p.Content==null)return Results.Conflict(new{error="Снимите эталон заново, чтобы копировать ярлыки."});
@@ -189,11 +198,12 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
             if(!excluded.IsSubsetOf(p.Grid.Icons.Select(i=>i.Key)))return Results.BadRequest();
             // The source program inventory is only for the administrator's picker.
             // A layout-only task doesn't need to disclose the source PC's original paths.
-            var grid=p.Grid with{Programs=null,Icons=p.Grid.Icons.Where(i=>!excluded.Contains(i.Key)).ToArray()};
+            var grid=p.Grid with{Programs=null,Icons=p.Grid.Icons.Where(i=>!excluded.Contains(i.Key)).ToArray(),
+                SystemIcons=p.Grid.SystemIcons?.Select(i=>new DesktopIcon(i.Key,i.X,i.Y)).ToArray()};
             if(grid.Icons.Length==0)return Results.BadRequest();
             grid=grid with{Icons=grid.Icons.Select(i=>i with{
                 IconPng=i.IconPng??(!r.Exact&&(r.IncludeContent||i.Target!=null)&&i.UseTargetIcon!=true?i.OriginalIconPng:null),
-                OriginalIconPng=null,OriginalTarget=r.IncludeContent&&i.Target==null?i.OriginalTarget:null
+                OriginalIconPng=r.Exact&&i.IconPng==null&&i.UseTargetIcon!=true?i.OriginalIconPng:null,OriginalTarget=r.IncludeContent&&i.Target==null?i.OriginalTarget:null
             }).ToArray()};
             var aliases=p.Renames?.Where(x=>!excluded.Contains(x.To)).ToArray();
             if((p.Renames is {Length:>0}||grid.Icons.Any(i=>i.Customized)||r.ApplySource)&&r.CapturedAt==null)
@@ -205,7 +215,7 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
                 archive:r.Exact?p.Archive:null);
         }
     }
-    IResult Poll(string id,bool supportsShortcuts,bool supportsImages=false,bool supportsExact=false,bool supportsFolders=false){
+    IResult Poll(string id,bool supportsShortcuts,bool supportsImages=false,bool supportsExact=false,bool supportsFolders=false,bool supportsSlides=false){
         lock(gate){
             Prune();
             var agent=store.Views().FirstOrDefault(a=>a.Id==id);
@@ -222,14 +232,16 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
             if(e.Task.Kind!="repair"&&agent!.Snapshot?.AgentVersion!=ReleaseVersion.Current||
                !supportsShortcuts&&e.Task.Kind is ("capture" or "capture-content")||e.Task.CaptureBackgrounds!=null&&!supportsImages||
                (!supportsShortcuts||!supportsExact)&&e.Task.Kind is ("apply-content-exact" or "apply-content-exact-edited")||
-               !supportsFolders&&(e.Task.IncludeFolders||e.Task.Archive!=null)){
+               !supportsFolders&&(e.Task.IncludeFolders||e.Task.Archive!=null)||
+               !supportsSlides&&(e.Task.Background?.Slideshow!=null||e.Task.CaptureBackgrounds!=null)){
                 jobs[e.Task.Id]=Finish(e,"failed","Обновите Agent и Service для работы с эталонами.");
                 signals.Fleet();
                 return Results.NoContent();
             }
             if(e.State=="queued"){
                 jobs[e.Task.Id]=e with{State="delivered"};
-                SetDeadline(id,DateTimeOffset.UtcNow+(e.Task.IncludeFolders||e.Task.Archive!=null?TimeSpan.FromMinutes(15):ResultWindow));
+                var transfer=e.Task.IncludeFolders||e.Task.Archive!=null||e.Task.CaptureBackgrounds!=null||e.Task.Background?.Slideshow!=null;
+                SetDeadline(id,DateTimeOffset.UtcNow+(transfer?TimeSpan.FromMinutes(15):ResultWindow));
                 signals.Fleet();
             }
             return Results.Ok(jobs[e.Task.Id].Task);
@@ -252,7 +264,7 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
     IResult Complete(string id,DesktopTaskResult r){
         if(r.Preview!=null)return Results.BadRequest();
         if(!TransferPolicyId(r.Id)||r.Summary is not {Length:>=1 and <=3000})return Results.BadRequest();
-        lock(gate){Prune();if(!jobs.TryGetValue(r.Id,out var e)||e.AgentId!=id)return Results.NotFound();if(e.State is "completed" or "failed")return Results.NoContent();if(e.State!="delivered")return Results.Conflict();
+        lock(gate){Prune();if(!jobs.TryGetValue(r.Id,out var e)||e.AgentId!=id)return Results.NotFound();if(e.State is "completed" or "failed" or "partial")return Results.NoContent();if(e.State!="delivered")return Results.Conflict();
             if(e.Task.Kind is ("capture" or "capture-content")&&r.Success){
                 if(r.Backdrops!=null&&!r.Backdrops.ValidFor(e.Task.CaptureBackgrounds)||
                     !DesktopLayout.ShortcutsOnly(r.Grid)||r.Grid!.Icons.Length==0&&r.Backdrops==null||r.Grid.Icons.Any(i=>i.Customized)||
@@ -261,6 +273,8 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
                 if(e.Task.IncludeFolders!=(r.Archive!=null)||r.Archive!=null&&
                    (r.Archive.Id!=r.Id||!r.Archive.Valid(r.Grid)||r.IncompleteGrid!=false||!SealArchive(r.Archive)))
                     return Results.BadRequest();
+                if(r.Backdrops is {} images&&(!SealSlides(r.Id,"desktop",images.DesktopSlides,images.Desktop)||
+                   !SealSlides(r.Id,"lock",images.LockSlides,images.Lock)))return Results.BadRequest();
                 var a=store.Views().FirstOrDefault(x=>x.Id==id);
                 if(a==null)return Results.NotFound();
                 var next=new Dictionary<string,DesktopLayoutProfile>(profiles,StringComparer.Ordinal);
@@ -285,16 +299,21 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
                     var icons=next[id].Grid.Icons;
                     r=r with{Summary=$"Значки в эталоне · {icons.Count(i=>i.OriginalIconPng!=null||i.IconPng!=null)} из {icons.Length}. Раскладка сохранена."};
                 }else{
-                    next[id]=DesktopLayout.AlignCapture(new(id,a.Name,DateTimeOffset.UtcNow,r.Grid,r.Content,r.Content?.Entries.Length??0,
-                        HasDesktop:r.Backdrops?.Desktop!=null,HasLock:r.Backdrops?.Lock!=null,IncompleteGrid:r.IncompleteGrid,Archive:r.Archive),out var adjusted);
-                    if(adjusted>0)r=r with{Summary=r.Summary+$" Слегка выровнено в эталоне · {adjusted}."};
+                    // Preserve Explorer's exact coordinates. A hand-placed group can span several grid origins.
+                    int desktopCount=r.Backdrops?.DesktopSlides?.Lengths.Length??0;
+                    int lockCount=r.Backdrops?.LockSlides?.Lengths.Length??0;
+                    next[id]=new(id,a.Name,DateTimeOffset.UtcNow,r.Grid,r.Content,r.Content?.Entries.Length??0,
+                        HasDesktop:r.Backdrops?.Desktop!=null,HasLock:r.Backdrops?.Lock!=null,IncompleteGrid:r.IncompleteGrid,Archive:r.Archive,
+                        SlideshowId:desktopCount+lockCount==0?null:r.Id,DesktopSlideCount:desktopCount,LockSlideCount:lockCount);
                 }
                 try{SaveProfiles(next,e.RefreshVersion==null?id:null,r.Backdrops);}catch(InvalidDataException){
                     jobs[r.Id]=e with{State="failed",Summary="Исчерпан лимит хранилища эталонов. Предыдущий эталон сохранён."};
                     signals.Fleet();return Results.NoContent();
                 }}
             else if(r.Grid!=null||r.Content!=null||r.Backdrops!=null||r.Archive!=null)return Results.BadRequest();
-            jobs[r.Id]=Finish(e,r.Success?"completed":"failed",r.Summary);Advance(id);return Results.NoContent();}
+            jobs[r.Id]=Finish(e,!r.Success?"failed":r.Partial?"partial":"completed",r.Summary);
+            if(e.Task.CaptureBackgrounds!=null||e.Task.Background?.Slideshow!=null||e.Task.IncludeFolders||e.Task.Archive!=null)PruneArchives();
+            Advance(id);return Results.NoContent();}
     }
     internal static void DispatchSelfTest(){
         var root=Directory.CreateTempSubdirectory("f5-offline-layouts-");
@@ -419,10 +438,11 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
             lock(gate){
                 Prune();
                 var list=profiles.Values.Where(p=>detail==null||p.SourceId==detail).Select(p=>new{
-                    p.SourceId,p.SourceName,p.CapturedAt,p.ContentCount,canCopy=p.Content!=null,canSync=p.CanSync,p.HasDesktop,p.HasLock,
+                    p.SourceId,p.SourceName,p.CapturedAt,p.ContentCount,canCopy=p.Content!=null,canSync=p.CanSync,p.HasDesktop,p.HasLock,p.DesktopSlideCount,p.LockSlideCount,
                     archive=p.Archive==null?null:new{p.Archive.Folders,p.Archive.Bytes,p.Archive.FileCount,p.Archive.Excluded},
-                    backdrops=detail!=null?ReadImages(p):null,
-                    grid=detail!=null?p.Grid:p.Grid with{Programs=null,Icons=p.Grid.Icons.Select(i=>new DesktopIcon(i.Key,i.X,i.Y)).ToArray()}
+                    backdrops=detail!=null&&ReadImages(p) is {} images?new{images.Desktop,images.Lock}:null,
+                    grid=detail!=null?p.Grid:p.Grid with{Programs=null,
+                        SystemIcons=p.Grid.SystemIcons?.Select(i=>new DesktopIcon(i.Key,i.X,i.Y)).ToArray(),Icons=p.Grid.Icons.Select(i=>new DesktopIcon(i.Key,i.X,i.Y)).ToArray()}
                 }).ToArray();
                 var tasks=jobs.Values.OrderBy(j=>j.Order).Select(e=>new DesktopTaskView(e.Task.Id,e.AgentId,e.Task.Kind,e.State,e.Summary,e.Task.ExpiresAt,e.CreatedAt)).ToArray();
                 return Results.Ok(new{profiles=list,tasks});
@@ -451,7 +471,7 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
         });
         admin.MapPost("/desktop/apply",(DesktopApplyRequest r)=>Apply(r));
         admin.MapPost("/desktop/repair",(DesktopRepairRequest r)=>r.Confirm?Queue(r.AgentIds,r.TaskKind()):Results.BadRequest());
-        agent.MapGet("/desktop/work",(HttpContext c,string id)=>store.Auth(id,bearer(c))?Poll(id,c.Request.Query["shortcuts"]=="1",c.Request.Query["backgrounds"]=="1",c.Request.Query["exact"]=="1",c.Request.Query["folders"]=="1"):Results.Unauthorized());
+        agent.MapGet("/desktop/work",(HttpContext c,string id)=>store.Auth(id,bearer(c))?Poll(id,c.Request.Query["shortcuts"]=="1",c.Request.Query["backgrounds"]=="1",c.Request.Query["exact"]=="1",c.Request.Query["folders"]=="1",c.Request.Query["slides"]=="1"):Results.Unauthorized());
         agent.MapPost("/desktop/archive/upload",(HttpContext c,string id)=>ArchiveRequest(c,id,bearer,true));
         agent.MapPost("/desktop/archive/read",(HttpContext c,string id)=>ArchiveRequest(c,id,bearer,false));
         agent.MapPost("/desktop/result",async Task<IResult>(HttpContext c,string id)=>{
