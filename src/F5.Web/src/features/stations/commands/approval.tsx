@@ -168,6 +168,8 @@ export async function approveCommand(
   message: string,
   windows = false,
 ): Promise<{ confirmNvidiaBundle?: true; confirmGHubBeforeMouse?: true } | null> {
+  if (kind === commandId.FixApexWarp)
+    message += '\n\nWARP переключится в глобальный режим с DNS по UDP. Связь со станцией может временно прерваться.';
   if (windows && colorJob(kind)) message += '\n\n' + controllerNotice;
   if (kind === commandId.RgbMouse && windows)
     return (await askConfirm(message + '\n\n' + mouseApproval + '\n\n' + mouseHelp))

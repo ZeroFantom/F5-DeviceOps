@@ -166,7 +166,7 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
         const path='admin/jobs/batch';
         const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
-        const ready={version:'1.2.3',firmwareRestartReady:true,restartConsentReady:true};
+        const ready={version:'1.2.4',firmwareRestartReady:true,restartConsentReady:true};
         await call(path,'POST',pc.token,req,401);
         await call(path,'POST',key,{...req,confirmRestart:false},400);
         await call(path,'POST',key,{...req,agentIds:[pc.id,pc.id]},400);
@@ -240,7 +240,7 @@ try{
     const pending=async pc=>(await agent(pc,{})).guest.notices;
     {
         const offline=await call('admin/agents','POST',key,{name:'LAB-Notice',club:'LAB'});
-        await service(offline,{version:'1.2.3'});
+        await service(offline,{version:'1.2.4'});
         assert.equal((await noticeAgent(a,'1.1.18')).guest.enabled,false);
         assert.equal((await noticeAgent(b,'1.1.17')).guest.enabled,false);
         await call(noticePath,'POST',a.token,notice,401);
@@ -884,6 +884,7 @@ try{
     // A different adapter with the same name must not receive the queued restart.
     await call(bTrafficPath,'POST',b.serviceToken,{...bTraffic,stationNetwork:{...bTraffic.stationNetwork,adapters:[{...bAdapter,id:randomUUID()}]}},204);
     await sleep(5200);
+    traffic.stationNetwork.adapters[0].linkMbps=100;
     traffic.stationNetwork.result={id:command.id,success:true,message:'Applied'};
     await call(trafficPath,'POST',a.serviceToken,traffic,204);
     assert.equal((await call('admin/network-traffic/'+a.id)).latest.sample.stationNetwork.result.id,command.id);

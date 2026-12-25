@@ -38,6 +38,13 @@ sealed partial class NetworkTrafficStore(ClubAnalytics analytics) {
     public IResult Receive(string id,IPAddress? source,NetworkSample sample){
         if(!Valid(sample))return Results.BadRequest();
         lock(gate){
+            if(sample.StationNetwork is {Result:{Success:true} outcome} state){
+                // A service acknowledgement and the reported configuration must agree.
+                if(pending.TryGetValue(id,out var expected)&&expected.Id==outcome.Id&&!state.Confirms(expected.Request))
+                    sample=sample with{StationNetwork=state with{Result=outcome with{Success=false,Message="Служба ответила, но новое состояние не подтверждено."}}};
+                else if(latest.TryGetValue(id,out var prior)&&prior.Sample.StationNetwork?.Result is {Success:false} rejected&&rejected.Id==outcome.Id)
+                    sample=sample with{StationNetwork=state with{Result=rejected}};
+            }
             if(!Append(id,source,sample))return Results.StatusCode(429);
             if(!pending.TryGetValue(id,out var cmd))return Results.NoContent();
             if(cmd.Expires<=DateTimeOffset.UtcNow||sample.StationNetwork?.Result?.Id==cmd.Id){
@@ -175,5 +182,5 @@ sealed partial class NetworkTrafficStore(ClubAnalytics analytics) {
     }
     internal string? Target(string id,AgentView[] all){lock(gate){var now=DateTimeOffset.UtcNow;if(!latest.TryGetValue(id,out var e)||now-e.At>SampleLifetime||!IPAddress.TryParse(e.ObservedIp,out var ip)||ip.AddressFamily!=System.Net.Sockets.AddressFamily.InterNetwork||!e.Sample.LocalIps.Contains(ip.ToString()))return null;var b=ip.GetAddressBytes();if(!(b[0]==10||b[0]==192&&b[1]==168||b[0]==172&&b[1]>=16&&b[1]<=31))return null;if(all.Any(a=>a.Id!=id&&latest.TryGetValue(a.Id,out var other)&&now-other.At<=SampleLifetime&&other.ObservedIp==e.ObservedIp))return null;return ip.ToString();}}
     public void Remove(string id){lock(gate){latest.Remove(id);pending.Remove(id);}}
-    internal static void SelfTest(){var s=new NetworkSample(["192.168.1.2"],125,25,[new("steam",100,5,false)],"estimated");if(!Valid(s)||Valid(s with{DownloadMbps=-1})||Valid(s with{LocalIps=["not-ip"]})||Valid(s with{PublicIp="192.168.1.1"}))throw new InvalidOperationException("Network contract");ZapretRegionSelfTest();}
+    internal static void SelfTest(){var s=new NetworkSample(["192.168.1.2"],125,25,[new("steam",100,5,false)],"estimated");if(!Valid(s)||Valid(s with{DownloadMbps=-1})||Valid(s with{LocalIps=["not-ip"]})||Valid(s with{PublicIp="192.168.1.1"}))throw new InvalidOperationException("Network contract");NetworkOutcomeSelfTest();ZapretRegionSelfTest();}
 }

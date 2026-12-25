@@ -45,6 +45,16 @@ public sealed record StationNetwork(StationAdapter[] Adapters, int? UploadLimitM
         !x.Name.Any(char.IsControl) && x.Description is { Length: <= 512 } && !x.Description.Any(char.IsControl)) &&
         Adapters.Select(x => x.Id).Distinct().Count() == Adapters.Length && UploadLimitMbps is null or >= 0 and <= 10000 &&
         (Result == null || Result.Id != Guid.Empty && Result.Message is { Length: > 0 and <= 512 });
+    /// <summary>Проверяет результат команды по фактическому свежему отчёту станции.</summary>
+    public bool Confirms(NetworkAction request) => request.Valid() && (request.Action switch
+    {
+        "limit" => UploadLimitMbps == request.Mbps,
+        "link" => Adapters.Any(a => a.Id == request.AdapterId && a.Enabled && a.LinkMbps == request.Mbps),
+        "disable" => Adapters.Any(a => a.Id == request.AdapterId && !a.Enabled),
+        "enable" or "restart" => Adapters.Any(a => a.Id == request.AdapterId && a.Enabled),
+        _ => false
+    });
+
     // Recheck the target on every delivery. An adapter may have disappeared
     // or changed state since this station's previous report.
     /// <summary>Повторно проверяет наличие адаптера и возможность выполнить действие при его текущем состоянии.</summary>

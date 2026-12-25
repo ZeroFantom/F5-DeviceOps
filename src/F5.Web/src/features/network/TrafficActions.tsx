@@ -171,7 +171,7 @@ export function useTrafficActions(
               phase: 'pending',
               text: 'Ожидаем службу…',
               command: response.id,
-              deadline: Date.parse(response.expires) + 15000,
+              deadline: Date.parse(response.expires) + 90000,
             });
           }
         } catch (error) {
@@ -462,8 +462,8 @@ function Limits({
       : !valid
         ? 'QoS недоступна'
         : mbps
-          ? speed(mbps)
-          : 'Без лимита';
+          ? 'Правило QoS: ' + speed(mbps)
+          : 'Без правила QoS';
     return { pc, valid, text, canRemove: router ? l?.state !== 'none' : !!mbps };
   });
   const available = records.every((x) => x.valid);
@@ -524,7 +524,7 @@ function Limits({
         <small>
           {router
             ? 'RouterOS · требуется статическая DHCP-привязка. Фактическая скорость зависит от маршрута.'
-            : 'Windows QoS · на каждый исходящий поток. Для ограничения обоих направлений выберите режим Ethernet в адаптерах.'}
+            : 'Windows QoS · отдельные исходящие потоки, не общий лимит ПК. Для обоих направлений используйте маршрутизатор или поддерживаемый режим Ethernet.'}
         </small>
       )}
     </div>

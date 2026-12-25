@@ -8,21 +8,25 @@ $script:nic=[pscustomobject]@{Name='Ethernet';InterfaceDescription='LAN';Interfa
 $script:tun=[pscustomobject]@{Name='fixnet-tun';InterfaceDescription='Tunnel';InterfaceGuid=[guid]::NewGuid();HardwareInterface=$false;ifType=6;Status='Up'}
 $script:property=[pscustomobject]@{RegistryKeyword='*SpeedDuplex';RegistryValue=@('0');ValidRegistryValues=@('0','1','2','3','4','6')}
 $script:rule=$null
+$script:effective=$true
+$script:adapterUnavailableReads=0
 $script:badNic=[pscustomobject]@{Name='Bad driver';InterfaceGuid='invalid';Status='Up'}
 function Get-NetAdapter { $script:nic; $script:badNic; $script:tun }
 function Get-NetAdapterAdvancedProperty($Name,$RegistryKeyword,[switch]$AllProperties) {
     if($Name -ne 'Ethernet') {throw 'Wrong target'}
+    if($script:adapterUnavailableReads -gt 0){$script:adapterUnavailableReads--;throw 'Adapter restarting'}
     $script:property
 }
 function Set-NetAdapterAdvancedProperty($Name,$RegistryKeyword,$RegistryValue,[switch]$Confirm) {
     if($Name -ne 'Ethernet' -or $RegistryKeyword -ne '*SpeedDuplex') {throw 'Wrong target'}
     $script:property.RegistryValue=@($RegistryValue)
+    $script:adapterUnavailableReads=2
 }
 function Start-Sleep($Seconds) {}
 function Disable-NetAdapter([switch]$Confirm) { process { $_.Status='Disabled' } }
 function Enable-NetAdapter([switch]$Confirm) { process { $_.Status='Up' } }
 function Restart-NetAdapter([switch]$Confirm) { process { $_.Status='Up' } }
-function Get-NetQosPolicy($PolicyStore) { $script:rule }
+function Get-NetQosPolicy($PolicyStore) { if($PolicyStore -ne 'ActiveStore' -or $script:effective){ $script:rule } }
 function New-NetQosPolicy($Name,$PolicyStore,[switch]$Default,$ThrottleRateActionBitsPerSecond){
     $script:rule=[pscustomobject]@{Name=$Name;ThrottleRateAction=$ThrottleRateActionBitsPerSecond}
 }
@@ -59,4 +63,13 @@ Run-TestAction limit 80
 if($rule.ThrottleRateAction -ne 80000000){throw 'Wrong rate'}
 Run-TestAction limit 0
 if($rule){throw 'Rule not removed'}
-'PASS: simulated Ethernet, adapter control and local QoS'
+# The persisted rule may not be effective (e.g. policy conflict). A saved rule is not success.
+$script:effective=$false
+$failed=$false
+try { Run-TestAction limit 100 } catch { $failed=$true }
+if(!$failed){throw 'Persisted but inactive QoS reported success'}
+if($rule.ThrottleRateAction -ne 100000000){throw 'Test did not simulate persisted rule'}
+$script:effective=$true
+Run-TestAction limit 100
+Run-TestAction limit 0
+'PASS: simulated Ethernet, adapter control and effective QoS verification'

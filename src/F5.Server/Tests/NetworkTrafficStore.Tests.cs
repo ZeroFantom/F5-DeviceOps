@@ -2,6 +2,32 @@ using System.Text.Json;
 using F5.Shared;
 
 sealed partial class NetworkTrafficStore {
+    static void NetworkOutcomeSelfTest(){
+        var root=Directory.CreateTempSubdirectory("f5-network-outcome-");
+        try{
+            var traffic=new NetworkTrafficStore(new ClubAnalytics(new Database(root.FullName)));
+            var adapter=new StationAdapter(Guid.NewGuid(),"Ethernet","Test",true,true,0,[0,100]);
+            var state=new StationNetwork([adapter],0,null);
+            var sample=new NetworkSample([],null,null,[],"unavailable",StationNetwork:state);
+            var source=System.Net.IPAddress.Loopback;
+            const string id="test";
+            void Age(){traffic.latest[id]=traffic.latest[id] with{At=DateTimeOffset.UtcNow.AddSeconds(-6)};}
+            if(!traffic.Append(id,source,sample))throw new Exception("Initial network sample");
+            foreach(var request in new NetworkAction[]{new("limit",null,100,true),new("link",adapter.Id,100,true)}){
+                if(traffic.Schedule(id,request) is not IValueHttpResult {Value:NetworkCommand cmd})throw new Exception("Queue network action");
+                var claimed=sample with{StationNetwork=state with{Result=new(cmd.Id,true,"Applied")}};
+                Age();traffic.Receive(id,source,claimed);
+                if(traffic.latest[id].Sample.StationNetwork?.Result?.Success!=false)throw new Exception("Contradictory network acknowledgement accepted");
+                Age();traffic.Receive(id,source,claimed);
+                if(traffic.latest[id].Sample.StationNetwork?.Result?.Success!=false)throw new Exception("Repeated false success accepted");
+                Age();traffic.Receive(id,source,sample);
+            }
+            if(traffic.Schedule(id,new("limit",null,100,true)) is not IValueHttpResult {Value:NetworkCommand valid})throw new Exception("Queue verified network action");
+            Age();traffic.Receive(id,source,sample with{StationNetwork=state with{UploadLimitMbps=100,Result=new(valid.Id,true,"Applied")}});
+            if(traffic.latest[id].Sample.StationNetwork?.Result?.Success!=true)throw new Exception("Verified network acknowledgement rejected");
+            Console.WriteLine("PASS: network command acknowledgement requires matching observed state");
+        }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();root.Delete(true);}
+    }
     // All public IPs and lookup responses in this test are synthetic. No network request.
     static void ZapretRegionSelfTest(){
         var root=Directory.CreateTempSubdirectory("f5-zapret-region-");

@@ -8,7 +8,7 @@ public static class WarpConnectionPolicy {
     const RegexOptions Options=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant|RegexOptions.NonBacktracking;
     static readonly Regex ModeRow=new(@"^(?:\([^)]*\)[ \t]*)?Mode[ \t]*:",Options);
     static readonly Regex StatusRow=new(@"^(?:(?:\([^)]*\)[ \t]*)?Status(?:[ \t]+update)?[ \t]*:|(?:Connected|Disconnected|Connecting)$)",Options);
-    static readonly Regex Mode=new(@"^(?:\([^\r\n)]{1,80}\)[ \t]*)?Mode:[ \t]*(WarpWithDnsOverHttps|TunnelOnly|DnsOverHttps|WarpProxy)$",Options);
+    static readonly Regex Mode=new(@"^(?:\([^\r\n)]{1,80}\)[ \t]*)?Mode[ \t]*:[ \t]*(Warp|WarpWithDnsOverHttps|WarpWithDnsOverTls|TunnelOnly|DnsOverHttps|DnsOverTls|WarpProxy(?: on port [0-9]{1,5})?|PostureOnly)$",Options);
     static readonly Regex Status=new(@"^(?:(?:Status update|Status):[ \t]*)?(Connected|Disconnected|Connecting)$",Options);
     static string? Read(string text,Regex row,Regex syntax,string field,out string? issue){
         if(text.Length>65536){issue="Ответ клиента слишком длинный.";return null;}
@@ -31,12 +31,18 @@ public static class WarpConnectionPolicy {
     /// <summary>Проверяет режим туннеля и передаёт вызывающему коду причину ошибки распознавания.</summary>
     public static bool TunnelMode(string text,out string? issue){
         switch(Read(text,ModeRow,Mode,"Mode",out issue)){
-            case "warpwithdnsoverhttps" or "tunnelonly":return true;
-            case "dnsoverhttps":issue="Включён режим «Только DNS».";return false;
-            case "warpproxy":issue="Включён режим прокси.";return false;
+            case "warp" or "warpwithdnsoverhttps" or "tunnelonly":return true;
+            case "dnsoverhttps" or "dnsovertls":issue="Включён режим «Только DNS».";return false;
+            case "warpwithdnsovertls":issue="Включён WARP с DNS по TLS вместо утверждённого режима.";return false;
+            case "postureonly":issue="Включён режим проверки устройства без туннеля.";return false;
+            case string mode when mode.StartsWith("warpproxy",StringComparison.Ordinal):issue="Включён режим прокси.";return false;
             default:return false;
         }
     }
+    /// <summary>Распознаёт однозначное известное значение Mode; не разрешает произвольные режимы.</summary>
+    public static string? KnownMode(string text,out string? issue)=>Read(text,ModeRow,Mode,"Mode",out issue);
+    /// <summary>Проверяет именно глобальный WARP с обычным UDP DNS, а не DoH/DoT или прокси.</summary>
+    public static bool UdpMode(string text)=>KnownMode(text,out _)=="warp";
     /// <summary>Извлекает состояние соединения из вывода клиента.</summary>
     public static string? State(string text)=>State(text,out _);
     /// <summary>Извлекает состояние соединения и пояснение для нераспознанного ответа.</summary>
@@ -45,7 +51,10 @@ public static class WarpConnectionPolicy {
     public static bool SelfTest(){
         static bool RejectMode(string text,string message)=>!TunnelMode(text,out var reason)&&reason?.Contains(message)==true;
         static bool RejectState(string text,string message)=>State(text,out var reason)==null&&reason?.Contains(message)==true;
-        return TunnelMode("(network policy)    Mode: WarpWithDnsOverHttps\r\n")&&TunnelMode("Mode: TunnelOnly")&&
+        return TunnelMode("(user set)\tMode: Warp\r\n")&&TunnelMode("(network policy)    Mode: WarpWithDnsOverHttps\r\n")&&TunnelMode("Mode: TunnelOnly")&&
+            UdpMode("(default) Mode: Warp")&&!UdpMode("Mode: TunnelOnly")&&!UdpMode("Mode: WarpWithDnsOverHttps")&&
+            !UdpMode("Mode: Warp\nMode: WarpProxy")&&!UdpMode("Mode: WarpWithDnsOverTls")&&
+            RejectMode("Mode: WarpProxy on port 40000","прокси")&&RejectMode("Mode: PostureOnly","без туннеля")&&
             RejectMode("Mode: WarpProxy","прокси")&&RejectMode("Mode: DnsOverHttps","DNS")&&
             RejectMode("Mode: unknown","распознать")&&RejectMode("Other: TunnelOnly","нет строки")&&
             RejectMode("Mode:\nTunnelOnly","распознать")&&RejectMode("Mode: TunnelOnly\nMode: WarpProxy","несколько")&&

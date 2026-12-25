@@ -7,6 +7,7 @@ internal sealed class StationNetworkControl {
     static readonly string RecoveryFile=Path.Combine(Operations.Root,"adapter-recovery.json");
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     NetworkOutcome? result;
+    NetworkAction? expected;
     // The marker stores the rollback operation, never a remote instruction to replay.
     NetworkCommand? recovery;
     bool markerInvalid;
@@ -31,10 +32,19 @@ internal sealed class StationNetworkControl {
         $ProgressPreference='SilentlyContinue'
         [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
         $name='F5-DeviceOps-Upload'
-        function Read-F5Limit {
-            $rule=Get-NetQosPolicy -PolicyStore localhost | Where-Object Name -eq $name
-            if ($null -eq $rule) { return 0 }
-            return [int]([long]$rule.ThrottleRateAction / 1000000)
+        function Read-F5Limit($store='localhost') {
+            $rules=@(Get-NetQosPolicy -PolicyStore $store | Where-Object Name -eq $name)
+            if ($rules.Count -eq 0) { return [long]0 }
+            if ($rules.Count -ne 1) { throw 'Ambiguous QoS policy' }
+            return [long]$rules[0].ThrottleRateAction
+        }
+        function Wait-F5Verified([scriptblock]$check) {
+            # Driver restart and effective policy propagation are asynchronous.
+            for ($attempt=0; $attempt -lt 6; $attempt++) {
+                try { if (& $check) { return } } catch { }
+                if ($attempt -lt 5) { Start-Sleep -Seconds 2 }
+            }
+            throw 'Windows verification failed'
         }
         # NDIS *SpeedDuplex. Only auto and the explicitly advertised full duplex modes.
         $speeds=@{'0'=0;'2'=10;'4'=100;'6'=1000}
@@ -60,7 +70,7 @@ internal sealed class StationNetworkControl {
                 try { $link=Read-F5Link $nic } catch { $link=$null }
                 [pscustomobject]@{linkMbps=$link.current;linkOptions=$link.options;id=([guid]$_.InterfaceGuid).ToString(); name=$_.Name; description=[string]$_.InterfaceDescription; enabled=($_.Status -ne 'Disabled'); connected=($_.Status -eq 'Up')}
             })
-            try { $limit=Read-F5Limit } catch { $limit=$null }
+            try { $limit=[int]((Read-F5Limit) / 1000000) } catch { $limit=$null }
             [pscustomobject]@{adapters=$list;uploadLimitMbps=$limit} | ConvertTo-Json -Compress -Depth 4
         } elseif ($env:F5_ACTION -eq 'limit') {
             $before=Read-F5Limit
@@ -72,7 +82,7 @@ internal sealed class StationNetworkControl {
             } else {
                 New-NetQosPolicy -Name $name -PolicyStore localhost -Default -ThrottleRateActionBitsPerSecond ($rate*1000000) | Out-Null
             }
-            if ((Read-F5Limit) -ne $rate) { throw 'QoS verification failed' }
+            Wait-F5Verified { (Read-F5Limit) -eq ($rate*1000000) -and (Read-F5Limit 'ActiveStore') -eq ($rate*1000000) }
         } else {
             $id=[guid]$env:F5_ADAPTER
             function Find-F5Adapter {
@@ -97,9 +107,15 @@ internal sealed class StationNetworkControl {
                 'restart' { if ($adapter.Status -eq 'Disabled') { throw 'Disabled' }; $adapter | Restart-NetAdapter -Confirm:$false }
                 default { throw 'Unknown action' }
             }
-            Start-Sleep -Seconds 2
-            if ($env:F5_ACTION -eq 'link' -and (Read-F5Link (Find-F5Adapter)).current -ne $rate) { throw 'Link verification failed' }
-            if (((Find-F5Adapter).Status -eq 'Disabled') -ne ($env:F5_ACTION -eq 'disable')) { throw 'Adapter verification failed' }
+            Wait-F5Verified {
+                $current=Find-F5Adapter
+                if (($current.Status -eq 'Disabled') -ne ($env:F5_ACTION -eq 'disable')) { return $false }
+                if ($env:F5_ACTION -eq 'link') {
+                    $observed=Read-F5Link $current
+                    return ($null -ne $observed -and $observed.current -eq $rate)
+                }
+                return $true
+            }
         }
         """;
     sealed class StaleLinkException:IOException { }
@@ -114,7 +130,7 @@ internal sealed class StationNetworkControl {
         info.Environment["F5_MBPS"]=action?.Mbps.ToString(System.Globalization.CultureInfo.InvariantCulture);
         using var process=Process.Start(info)??throw new IOException();
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(25));
+        timeout.CancelAfter(TimeSpan.FromSeconds(action?.Action is "link" or "restart" or "limit" ? 45 : 25));
         try{
             var output=process.StandardOutput.ReadToEndAsync(timeout.Token);
             var error=process.StandardError.ReadToEndAsync(timeout.Token);
@@ -125,13 +141,18 @@ internal sealed class StationNetworkControl {
             return await output;
         }catch{try{process.Kill(true);}catch{}throw;}
     }
+    internal bool AwaitingConfirmation => recovery!=null&&result?.Success==true;
     public void Invalidate(){refreshAt=0;snapshot=null;}
     public async Task<StationNetwork?> Read(CancellationToken ct){
         if(Environment.TickCount64>=refreshAt){
-            refreshAt=Environment.TickCount64+60000;
+            // Retry failed reads on the next sample instead of suppressing state for a minute.
             snapshot=null;
             var data=JsonSerializer.Deserialize<StationNetwork>(await Invoke(null,ct),Json);
-            if(data?.Valid()==true)snapshot=data;
+            if(data?.Valid()==true){snapshot=data;refreshAt=Environment.TickCount64+60000;}
+        }
+        if(snapshot!=null&&result is {Success:true} acknowledged&&expected!=null&&!snapshot.Confirms(expected)){
+            result=acknowledged with{Success=false,Message="Windows не подтвердила новое состояние."};
+            if(recovery!=null)restoreAt=0;
         }
         return snapshot is null?null:snapshot with{Result=result};
     }
@@ -141,6 +162,7 @@ internal sealed class StationNetworkControl {
     }
     public void ConfirmConnection(NetworkOutcome? sent){
         if(recovery!=null&&sent?.Id==recovery.Id&&sent.Success)ClearRecovery();
+        if(sent!=null&&sent.Id==result?.Id)expected=null;
     }
     public async Task Recover(CancellationToken ct){
         if(recovery==null||Environment.TickCount64<restoreAt)return;
@@ -159,6 +181,7 @@ internal sealed class StationNetworkControl {
         if(markerInvalid||cmd.Id==Guid.Empty||cmd.Id==result?.Id||recovery!=null||cmd.Request?.Valid()!=true||
            cmd.Expires<=DateTimeOffset.UtcNow||cmd.Expires>DateTimeOffset.UtcNow.AddMinutes(2))return;
         var action=cmd.Request;
+        expected=null;
         try{
             if(snapshot?.Supports(action)!=true||File.Exists(Path.Combine(Operations.Root,"migration.json")))throw new IOException();
             int? previous=null;
@@ -174,13 +197,16 @@ internal sealed class StationNetworkControl {
                 restoreAt=Environment.TickCount64+45000;
             }
             await Invoke(action,ct,previous);
-            result=new(cmd.Id,true,"Windows подтвердила изменение настроек.");
+            // Start the confirmation window after Windows finishes, not before a driver restart.
+            if(recovery!=null)restoreAt=Environment.TickCount64+90000;
+            expected=action;
+            result=new(cmd.Id,true,action.Action=="limit"?"Windows подтвердила активную политику QoS (исходящие потоки).":"Windows подтвердила настройку адаптера.");
         }catch(StaleLinkException){
             result=new(cmd.Id,false,"Режим адаптера уже изменился. Проверьте новое состояние перед повтором.");
             ClearRecovery();
         }catch(Exception) when(!ct.IsCancellationRequested){
             result=new(cmd.Id,false,"Команда не подтверждена. Проверьте занятость службы, адаптер и поддержку Windows QoS.");
             restoreAt=0;
-        }finally{refreshAt=0;}
+        }finally{Invalidate();}
     }
 }
