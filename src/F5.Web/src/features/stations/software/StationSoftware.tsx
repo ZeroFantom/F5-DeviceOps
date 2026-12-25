@@ -5,7 +5,7 @@ import { type Station } from '../../../shared/stations/types';
 import { useMutation } from '../../../shared/hooks/useMutation';
 import { timing } from '../../../config/runtime';
 import { askConfirm } from '../../../shared/ui/ActionDialog';
-import { GameTrust } from '../../games/GameTrust';
+import { GtaClub } from '../../games/GtaClub';
 import { useSoftwareScan, type ScanSource } from './SoftwareScan';
 import {
   appReady,
@@ -74,7 +74,7 @@ const [vodka, gta] = localLaunchers;
 const matchesLocal = (g: Game, entry: (typeof localLaunchers)[number]) =>
   g.name === entry.name && g.launcher === entry.launcher;
 const warmup =
-  'Агент сверит SHA-256 с эталоном клуба или локальным разрешением. Если кэш шейдеров не готов, прогрев займёт до 60 минут. При ошибке игра не запустится.';
+  'Агент проверит наличие и целостность файлов во время подготовки. Если кэш шейдеров не готов, прогрев займёт до 60 минут. При ошибке игра не запустится.';
 const terminalGame: Record<string, string> = {
   completed: 'Запуск завершён',
   failed: 'Ошибка запуска',
@@ -130,10 +130,6 @@ function LocalLaunchControls({
         <h4>Локальный запуск</h4>
       )}
       <small>{gameOnly ? warmup : 'Нужен установленный клиент VODKA. ' + localLaunchHelp}</small>
-      <small>
-        При совпадении с эталоном клуба отдельное разрешение на ПК не требуется. Локальное доверие
-        настраивается в Setup Center → «Доверие к VODKA и GTA 6».
-      </small>
       {(gameOnly ? [gta, vodka] : localLaunchers).map((entry) => {
         const isGame = entry.kind === gta.kind,
           matches = isGame ? game : client;
@@ -205,22 +201,7 @@ function LocalLaunchControls({
           </small>
         </section>
       )}
-      {gameOnly && (
-        <GameTrust
-          key={pc.id}
-          {...props}
-          pc={pc}
-          fresh={fresh}
-          busy={busy}
-          launching={launching}
-          complete={
-            client.length === 1 &&
-            game.length === 1 &&
-            ['C:', 'D:'].includes(game[0].drive || '') &&
-            client[0].drive === game[0].drive
-          }
-        />
-      )}
+      {gameOnly && <GtaClub key={pc.id} {...props} disabled={busy || launching} />}
     </section>
   );
 }

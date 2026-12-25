@@ -2208,15 +2208,11 @@ with tempfile.TemporaryDirectory() as temp:
             expect(plus_gta).to_be_disabled()
             expect(gta).to_contain_text('Найдено несколько копий VODKA')
             trust=gta.get_by_role('region',name='Доверие клуба к GTA 6')
-            make_reference=trust.get_by_role('button',name='Сделать эталоном клуба',exact=True)
-            revoke=trust.get_by_role('button',name='Отозвать',exact=True)
-            refresh_trust=trust.get_by_role('button',name='Обновить статус доверия')
-            expect(make_reference).to_be_disabled()
+            expect(trust).to_have_count(0)
             installed_games.pop()
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(play_gta).to_be_enabled()
-            expect(gta).to_contain_text('SHA-256')
-            expect(make_reference).to_be_enabled()
+            expect(gta).not_to_contain_text('Эталон клуба')
             previous_commands=len(commands)
             expect(plus_gta).to_be_enabled()
             club_options=gta.get_by_role('region',name='Настройки GTA 6 для клуба')
@@ -2238,48 +2234,12 @@ with tempfile.TemporaryDirectory() as temp:
             expect(club_options).to_contain_text('Слот SARC0011 · SHA-256 '+slot_sha[:12])
             expect(club_options.get_by_role('button',name='Заменить ZIP',exact=True)).to_be_enabled()
             assert gta_changes==['admin/gta6/lan','admin/gta6'] and len(commands)==previous_commands
-            # The review must not authorize a changed build or launch software.
-            page.evaluate('window.reviewAction=true')
-            make_reference.click()
-            expect(approval).to_contain_text('A'*64)
-            fixtures[trust_path]['observed']='B'*64
-            approval.get_by_role('button',name='Подтвердить').click()
-            page.evaluate('window.reviewAction=false')
-            expect(trust).to_contain_text('Данные изменились')
-            expect(trust).to_contain_text('B'*64)
-            assert not game_trust_requests
-            page.set_viewport_size({'width':390,'height':850})
-            assert trust.evaluate("e=>e.scrollWidth<=e.clientWidth+2")
-            with page.expect_response(lambda r:r.url.endswith(trust_path) and r.request.method=='POST'):
-                review_action(make_reference.click,'LAB-01','B'*64,'без цифровой подписи','Игра сама не запустится')
-            expect(trust).to_contain_text('Сборка совпадает с эталоном')
-            expect(gta).to_contain_text('При совпадении с эталоном клуба отдельное разрешение на ПК не требуется')
-            expect(make_reference).to_have_count(0)
-            assert game_trust_requests==[{'digest':'B'*64,'expected':None}]
-            fixtures[trust_path].update(observed='C'*64,matched=False)
-            refresh_trust.click()
-            expect(trust).to_contain_text('Сборка отличается от эталона')
+            # No club reference is required, including a mismatching legacy reference.
+            fixtures[trust_path].update(observed='C'*64,configured=True,matched=False)
+            expect(trust).to_have_count(0)
             expect(play_gta).to_be_enabled()
-            expect(make_reference).to_be_enabled()
-            assert trust.evaluate("e=>e.scrollWidth<=e.clientWidth+2")
-            with page.expect_response(lambda r:r.url.endswith(trust_path) and r.request.method=='POST'):
-                review_action(revoke.click,'Отозвать доверие клуба','LAB-01','B'*64,'Локальные разрешения')
-            expect(trust).to_contain_text('Эталон не задан')
-            assert game_trust_requests[-1]=={'digest':None,'expected':'B'*64}
-            fixtures[trust_path].update(observed=None)
-            refresh_trust.click()
-            expect(trust).to_contain_text('Ожидаем SHA-256')
-            expect(make_reference).to_be_disabled()
-            fixtures[trust_path].update(owner=False,configured=True,matched=False)
-            refresh_trust.click()
-            expect(trust).to_contain_text('Совпадение не подтверждено')
-            expect(make_reference).to_have_count(0)
-            expect(revoke).to_have_count(0)
-            expect(trust.locator('code')).to_have_count(0)
-            expect(club_options).to_have_count(0)
             expect(plus_gta).to_be_enabled()
-            expect(play_gta).to_be_enabled()
-            assert len(game_trust_requests)==2 and len(commands)==previous_commands
+            assert not game_trust_requests and len(commands)==previous_commands
             page.set_viewport_size({'width':1440,'height':850})
             search_games=page.get_by_label('Поиск игры')
             for term in ('GTA 6','GTA6'):
@@ -2317,16 +2277,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(vice).to_be_checked()
             expect(vice).to_be_disabled()
             expect(club_options.get_by_role('button',name='Заменить ZIP',exact=True)).to_be_disabled()
-            # The previous digest can expire while the agent pauses inventory for warm-up.
-            expect(trust).to_contain_text('Сборка совпадает с эталоном')
-            fixtures[trust_path].update(observed=None,matched=False)
-            refresh_trust.click()
-            expect(trust).to_contain_text('Ждём свежие данные после запуска')
-            expect(trust).not_to_contain_text('Сборка совпадает с эталоном')
-            expect(trust).not_to_contain_text('Ожидаем SHA-256')
-            expect(trust.locator('.game-trust-state')).to_have_attribute('data-match','false')
-            expect(make_reference).to_be_disabled()
-            expect(revoke).to_be_disabled()
+            expect(trust).to_have_count(0)
             for width in (320,390,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert launch_card.evaluate("e=>[e,...e.querySelectorAll('*')].every(x=>!x.clientWidth||x.scrollWidth<=x.clientWidth+2)"),width
@@ -2340,11 +2291,10 @@ with tempfile.TemporaryDirectory() as temp:
             expect(launch_card).to_contain_text('Отмена запрошена')
             refresh_launch(state='cancelled')
             expect(launch_card).to_have_count(0)
-            expect(trust).to_contain_text('Ожидаем SHA-256')
-            expect(trust).not_to_contain_text('Ждём свежие данные после запуска')
+            expect(trust).to_have_count(0)
             expect(play_gta).to_be_enabled()
             with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
-                review_action(plus_gta.click,'Расширенный запуск','Быстрый вход в F5','личные сохранения','SHA-256','до 60 минут')
+                review_action(plus_gta.click,'Расширенный запуск','Быстрый вход в F5','личные сохранения','до 60 минут')
             assert commands.pop()['kind']=='app-open-gta6-plus'
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             enhanced_card=page.get_by_role('region',name='Расширенный запуск GTA 6 через VODKA',exact=True)
@@ -2359,7 +2309,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(play_gta).to_be_enabled()
             state['refuse_gta']=True
             with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST'):
-                review_action(play_gta.click,'GTA 6 через VODKA','SHA-256','до 60 минут')
+                review_action(play_gta.click,'GTA 6 через VODKA','до 60 минут')
             assert commands.pop()['kind']=='app-open-gta6'
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(gta).to_contain_text('Отказ запуска · нет доверия к сборке.')
