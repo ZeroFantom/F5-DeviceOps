@@ -7,7 +7,7 @@ import { timing } from '../../../config/runtime';
 import { useState } from 'react';
 import { ChevronRight, Mouse, Monitor } from 'lucide-react';
 import { Feedback } from '../../../shared/ui/AdminUi';
-import { StationSelect } from '../../../shared/stations/TelemetryUi';
+
 import { linuxMode } from '../../../shared/stations/LinuxStation';
 
 const scenarios = [
@@ -38,70 +38,44 @@ const states: Record<string, string> = {
   failed: 'Ошибка',
 };
 function Setup({ scenario, ...props }: PageProps & { scenario: (typeof scenarios)[number] }) {
-  const [id, select] = useState(''),
-    [jobId, track] = useState('');
+  const [ids, select] = useState<string[]>([]);
+  const [results, track] = useState<{id: string; status: string; jobId?: string | null}[]>([]);
   const m = useMutation(props);
-  const agents = useFleet<Target>(props, jobId ? timing.poll.job : timing.poll.fleet);
-  const station = agents.data?.find((x) => x.id === id);
-  const job = station?.jobs?.find((j) => j.id === jobId);
-  const reason =
-    station &&
-    (!station.online
-      ? 'Агент не на связи.'
-      : linuxMode(station)
-        ? 'Для Linux используйте OpenRGB.'
-        : !station.snapshot?.rgb?.setupAvailable
-          ? 'Обновите агент Windows и дождитесь отчёта о подсветке.'
-          : !station.policyRgbReady
-            ? 'Включите удалённые команды на станции.'
-            : station.jobs?.some((j) => j.state === 'queued' || j.state === 'delivered')
-              ? 'На станции есть активное задание.'
-              : '');
+  const agents = useFleet<Target>(props, results.length ? timing.poll.job : timing.poll.fleet);
+  const stations = agents.data || [];
+  const ready = (station: Target) => station.online && !linuxMode(station) &&
+    !!station.snapshot?.rgb?.setupAvailable && !!station.policyRgbReady &&
+    !station.jobs?.some(j => j.state === 'queued' || j.state === 'delivered');
   async function send() {
-    if (!station || reason || agents.error) return;
-    track('');
+    if (!ids.length || agents.error || m.busy) return;
     await m.run(async () => {
-      const [r] = await submitBatch(props.session, { agentIds: [id], kind: scenario.kind, color: null });
-      if (r?.status !== 'queued' || !r.jobId) {
-        m.setError('Задание не принято · ' + (r?.status || 'нет ответа'));
-        return;
-      }
-      track(r.jobId);
+      track(await submitBatch(props.session, { agentIds: ids, kind: scenario.kind, color: null }));
       agents.refresh();
     });
   }
   return (
     <div className="settings-form">
-      <p>
-        {scenario.summary} На ПК нужны установленное приложение и обычный сеанс Windows. Окно может временно
-        открыться.
-      </p>
-      <StationSelect
-        history
-        stations={agents.data || []}
-        label="ПК для настройки"
-        value={id}
-        disabled={m.busy}
-        onChange={(v) => {
-          select(v);
-          track('');
-          m.setError('');
-        }}
-      />
-      {reason && <small>{reason}</small>}
+      <p>{scenario.summary} Выберите до 100 ПК с готовым агентом Windows.</p>
+      <button type="button" className="secondary" disabled={m.busy}
+        onClick={() => select(stations.filter(ready).slice(0,100).map(s => s.id))}>Выбрать все готовые ПК</button>
+      <button type="button" className="secondary" disabled={m.busy} onClick={() => select([])}>Снять выбор</button>
+      <div role="group" aria-label="ПК для настройки">
+        {stations.map(s => <label key={s.id}>
+          <input type="checkbox" checked={ids.includes(s.id)}
+            disabled={m.busy || (!ids.includes(s.id) && (!ready(s) || ids.length >= 100))}
+            onChange={e => select(old => e.target.checked ? [...old,s.id] : old.filter(id => id !== s.id))} />
+          {s.name}{!ready(s) ? ' · не готов' : ''}
+        </label>)}
+      </div>
       <Feedback error={agents.error || m.error} />
-      {jobId && (
-        <p role="status">
-          {job
-            ? (states[job.state] || job.state) + (job.result ? ' · ' + job.result : '')
-            : 'В очереди · ожидаем отчёт агента'}
-        </p>
-      )}
-      <button
-        disabled={!station || !!reason || !!agents.error || m.busy || (!!jobId && !job)}
-        onClick={() => void send()}
-      >
-        Запустить настройку {scenario.name}
+      {results.map(r => {
+        const station = stations.find(s => s.id === r.id);
+        const job = station?.jobs?.find(j => j.id === r.jobId);
+        const state = job?.state || r.status;
+        return <p role="status" key={r.id}>{station?.name || r.id} · {states[state] || state}{job?.result ? ' · ' + job.result : ''}</p>;
+      })}
+      <button disabled={!ids.length || !!agents.error || m.busy} onClick={() => void send()}>
+        Запустить настройку {scenario.name} ({ids.length})
       </button>
     </div>
   );
