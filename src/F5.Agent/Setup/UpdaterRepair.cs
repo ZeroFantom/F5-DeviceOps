@@ -26,7 +26,7 @@ sealed partial class SetupForm {
         return version;
     }
     static async Task TestUpdater(string directory){
-        var info=new ProcessStartInfo(Path.Combine(directory,StationFiles.UpdaterExecutable)){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=directory};info.ArgumentList.Add("--self-test");
+        var info=new ProcessStartInfo(Path.Combine(directory,StationFiles.UpdaterExecutable)){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,WorkingDirectory=directory};info.ArgumentList.Add("--self-test");
         using var child=Process.Start(info)??throw new IOException("Не запущен самотест Updater");using var stop=new CancellationTokenSource(TimeSpan.FromMinutes(2));try{await child.WaitForExitAsync(stop.Token);}catch(OperationCanceledException){try{child.Kill(true);}catch{}throw new TimeoutException("Самотест Updater не завершился.");}
         if(child.ExitCode!=0)throw new IOException("Самотест Updater: "+child.ExitCode);
     }
