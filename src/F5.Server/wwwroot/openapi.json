@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.2.4",
+    "version": "1.2.5",
     "description": "Контракты REST для панели администратора, агента и службы Windows. Способы авторизации приведены для каждого метода. Идентификатор непредвиденной ошибки доступен в поле errorId и заголовке X-F5-Error-Id, если ответ ещё не начат. Старые операции со статусом 410 оставлены для совместимости."
   },
   "paths": {
@@ -139,7 +139,7 @@
                 },
                 "example": {
                   "status": "ok",
-                  "version": "1.2.4"
+                  "version": "1.2.5"
                 }
               }
             }
@@ -31204,6 +31204,243 @@
         ],
         "operationId": "delete_v1_admin_recordings_key",
         "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
+      }
+    },
+    "/api/v1/admin/langame-vpn": {
+      "get": {
+        "summary": "Состояние локальной настройки переключателя VPN",
+        "description": "Только булев признак наличия зашифрованного ключа, без запроса к LANChat.",
+        "responses": {
+          "200": {
+            "description": "Настройка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "configured",
+                    "canChange"
+                  ],
+                  "properties": {
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "canChange": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        },
+        "operationId": "get_v1_admin_langame_vpn",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "Сеть и SSH"
+        ],
+        "x-access": "Авторизация администратора клуба. Токен VPN локален серверу."
+      }
+    },
+    "/api/v1/admin/langame-vpn/toggle": {
+      "post": {
+        "summary": "Переключить VPN на выбранных ПК через LANChat",
+        "description": "Отправляет одну команду на каждый проверенный зарегистрированный ПК. Повторный идентификатор запроса отклоняется. Результат sent означает только принятие HTTP-запроса, не подтверждение режима VPN.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requestId",
+                  "agentIds",
+                  "confirm"
+                ],
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "agentIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 51,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    }
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Отдельный результат каждого ПК; состояние VPN неизвестно.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 51,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "status",
+                      "jobId",
+                      "detail"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "sent",
+                          "uncertain",
+                          "declined",
+                          "not-ready",
+                          "busy",
+                          "not-found",
+                          "skipped"
+                        ]
+                      },
+                      "jobId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "detail": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный или неподтверждённый запрос"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Ключ не настроен, операция занята или повторный запрос"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        },
+        "operationId": "post_v1_admin_langame_vpn_toggle",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "Сеть и SSH"
+        ],
+        "x-access": "Авторизация администратора клуба. Токен VPN локален серверу."
+      }
+    },
+    "/api/v1/admin/langame-vpn/config": {
+      "post": {
+        "summary": "Сохранить токен переключателя VPN",
+        "description": "Только старший администратор. Заменяет локальный защищённый ключ без обращения к внешнему API. Никогда не возвращает токен.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token",
+                  "confirm"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 512,
+                    "writeOnly": true
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ключ сохранён",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "configured",
+                    "canChange"
+                  ],
+                  "properties": {
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "canChange": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный ключ или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нужен старший администратор и запрос с того же источника"
+          },
+          "409": {
+            "description": "Выполняется переключение"
+          },
+          "500": {
+            "description": "Не удалось сохранить локальную настройку"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "Сеть и SSH"
+        ],
+        "operationId": "post_v1_admin_langame_vpn_config",
+        "x-access": "Только старший администратор клуба."
       }
     }
   },

@@ -132,6 +132,7 @@ import {
 } from './commands/approval';
 import { zapretChecks } from './commands/zapretChecks';
 import {
+  vpnToggle,
   keyboardColors,
   keyboardService,
   usbOptions,
@@ -636,6 +637,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       ? 'Звук и микрофон временно отключатся. Windows может изменить громкость и устройство по умолчанию. Проверьте их после подключения.'
       : 'Ввод с переподключаемого устройства может ненадолго прерваться.';
   const nvidiaApp = kind === commandId.UpdateNvidiaApp;
+  const vpn = useResource<{ configured: boolean }>(view === 'commands' && kind === vpnToggle ? '/langame-vpn' : null, props, timing.poll.fleet);
   const targets = rows.filter((p) => ids.includes(p.id));
   const [brightness, setBrightness] = useState(75);
   const [devicesForColor, setDevicesForColor] = useState<Record<string, string>>({});
@@ -775,6 +777,12 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   );
   /** Объясняет первую причину недоступности выбранной команды на конкретном ПК. */
   function channelIssue(p: Pc, picking = false) {
+    if (kind === vpnToggle) {
+      if (!/^(?:PC(?:0[1-9]|[1-4][0-9]|50)|ADMINPC)$/i.test(p.name) || rows.filter(x => x.name.toUpperCase() === p.name.toUpperCase()).length !== 1)
+        return 'ПК не входит в список переключателя VPN или его имя неоднозначно.';
+      if (!vpn.data?.configured || vpn.error) return 'Выполните локальный импорт ключа VPN на Server.';
+      return null;
+    }
     if (kind === commandId.RgbSetupGhub || kind === commandId.RgbSetupMsi) {
       if (!p.snapshot?.rgb?.setupAvailable) return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
       if (!p.policyRgbReady) return 'Проверьте разрешение на настройку подсветки.';
@@ -1009,6 +1017,21 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       (installKeyboard && !keyboardConsent.accepted)
     )
       return;
+    if (kind === vpnToggle) {
+      if (!(await askConfirm('Переключить VPN: ' + plan.names + '?\nКаждая станция изменит текущее состояние на противоположное. Связь может прерваться. Команда отправляется только один раз.' + plan.omitted))) return;
+      await m.run(async () => {
+        setResult([]);
+        const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+        const response = await writeAdmin<BatchResult[]>('/langame-vpn/toggle', props.session, { requestId, agentIds: ids, confirm: true });
+        const expected = new Set(ids);
+        if (!Array.isArray(response) || response.length !== ids.length || response.some(row => !row || !expected.delete(row.id) || typeof row.detail !== 'string'))
+          throw new Error('Ответ неполный. Проверьте VPN перед повтором.');
+        setResult([...response, ...plan.skipped]);
+        fleet.refresh();
+        if (!response.some(r => r.status === 'sent')) m.setError('Отправка не подтверждена. Проверьте состояние VPN перед повтором.');
+      });
+      return;
+    }
     if (scopedCommand(kind)) {
       const detail =
         kind === commandId.PreparationRecheck
@@ -1297,7 +1320,9 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     result.length > 0 ? (
       <div className="settings-card batch-results">
         <h3>Результат отправки</h3>
-        <BatchProgress states={resultRows.map((row) => row.state)} />
+        {resultRows.some(row => row.state === 'sent' || row.state === 'uncertain')
+          ? <small>Передано: {resultRows.filter(row => row.state === 'sent').length} из {resultRows.length} · VPN не подтверждён</small>
+          : <BatchProgress states={resultRows.map((row) => row.state)} />}
         <div className="batch-outcomes">
           {resultRows.map(({ r, station, job, state, first }) => (
             <article key={r.id} className="batch-result" data-state={state}>
@@ -1306,7 +1331,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                 className={
                   state === 'completed'
                     ? 'online'
-                    : ['queued', 'delivered', 'cancelled', 'skipped'].includes(state)
+                    : ['queued', 'delivered', 'cancelled', 'skipped', 'sent'].includes(state)
                       ? ''
                       : 'feedback error'
                 }

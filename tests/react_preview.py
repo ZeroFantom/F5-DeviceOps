@@ -45,11 +45,11 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.2.4','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.2.5','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['policyRgbReady']=True
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.2.4','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.2.5','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -176,13 +176,25 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/accounts/invitations':[],
                 'admin/guest-support/enabled-stations':[],
                 'admin/accounts/me':{'personal':False},
+                'admin/langame-vpn':{'configured':False,'canChange':False},
             }
+            vpn_requests=[]
             def mock(route):
                 url = route.request.url.split('?')[0]
                 if url.endswith('/api/openapi.json'):
                     return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
                 path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
+                if path=='admin/langame-vpn/config' and method=='POST':
+                    body=route.request.post_data_json
+                    assert body=={'token':'synthetic-ui-token-12345','confirm':True}
+                    fixtures['admin/langame-vpn']={'configured':True,'canChange':True}
+                    return route.fulfill(json=fixtures['admin/langame-vpn'])
+                if path=='admin/langame-vpn/toggle' and method=='POST':
+                    body=route.request.post_data_json
+                    assert set(body)=={'requestId','agentIds','confirm'} and re.fullmatch('[a-f0-9]{32}',body['requestId']) and body['confirm'] and body['agentIds']==[pcid]
+                    vpn_requests.append(body)
+                    return route.fulfill(json=[{'id':pcid,'status':'sent','jobId':None,'detail':'API ответ получен. VPN не подтверждён.'}])
                 if path==trust_path and method=='POST':
                     info=fixtures[path]
                     assert info['owner']
@@ -1232,7 +1244,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.2.4'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.2.5'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -3242,6 +3254,29 @@ with tempfile.TemporaryDirectory() as temp:
             expect(nav.locator('a[href="#admin"]')).to_have_attribute('aria-current','page')
             expect(page.get_by_role('tab',name='Первое подключение',exact=True)).to_have_attribute('aria-selected','true')
             expect(page.get_by_role('tab',name='Обновления F5')).to_have_count(0)
+            fixtures['admin/langame-vpn']={'configured':False,'canChange':True}
+            page.evaluate("location.hash='langame-vpn'")
+            expect(page.get_by_role('heading',name='VPN LANGAME',exact=True)).to_be_visible()
+            vpn_input=page.get_by_label('API-токен LANGAME',exact=True)
+            expect(vpn_input).to_have_attribute('type','password')
+            expect(vpn_input).to_have_value('')
+            vpn_input.fill('synthetic-ui-token-12345')
+            review_action(lambda:page.get_by_role('button',name='Сохранить токен').click(),'Сохранить API-токен','не отправляются')
+            expect(page.get_by_text('Настроено',exact=True)).to_be_visible()
+            expect(vpn_input).to_have_value('')
+            fixtures['admin/agents']=[{**station,'name':'PC37','jobs':[]}]
+            page.evaluate("location.hash='stations?view=commands'")
+            page.get_by_role('heading',name='Действия на ПК',exact=True).wait_for()
+            picker=page.locator('.command-picker')
+            picker.get_by_role('button',name='Переключить VPN (LANGAME)',exact=True).click()
+            page.locator('.compact-station-picker summary').click()
+            vpn_pc=page.get_by_role('checkbox',name=re.compile('PC37'))
+            expect(vpn_pc).to_be_enabled()
+            vpn_pc.check()
+            review_action(lambda:page.get_by_role('button',name='Выполнить · 1 ПК',exact=True).click(),'на противоположное','только один раз')
+            expect(page.get_by_text('PC37 · Команда передана',exact=True)).to_be_visible()
+            expect(page.get_by_text('API ответ получен. VPN не подтверждён.',exact=True)).to_be_visible()
+            assert len(vpn_requests)==1
             page.get_by_role('button',name='Меню профиля').click()
             page.get_by_role('button',name='Выйти',exact=True).click()
             page.get_by_role('heading',name='Вход в F5 DeviceOps').wait_for()

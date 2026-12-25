@@ -7,6 +7,7 @@ import { StaffPanel } from '../../features/access/StaffPanel';
 import { IncidentsPanel } from '../../features/diagnostics/IncidentsPanel';
 import { HardwarePanel } from '../../features/hardware/HardwarePanel';
 import { LanPanel } from '../../features/network/LanPanel';
+import { LangameVpnPanel } from '../../features/network/LangameVpnPanel';
 import { TrafficPanel } from '../../features/network/TrafficPanel';
 import { AnalyticsPanel } from '../../features/analytics/AnalyticsPanel';
 import { TicketsPanel } from '../../features/access/TicketsPanel';
@@ -24,7 +25,7 @@ import { EventsPanel, DiagnosticsPanel } from '../../features/diagnostics/Events
 /** The registry feeds page rendering and section search. Editor subroutes reuse the station workspace. */
 export const descriptions: Record<string, string> = {
   club: 'Группы, зоны, PIN и правила доступа.',
-  admin: 'Администраторы, установка F5, NAS и Telegram.',
+  admin: 'Администраторы, установка F5, NAS, Telegram и VPN LANGAME.',
   parts: 'Комплектующие, модели и распределение по ПК.',
   compare: 'Сравнить оборудование и производительность двух ПК.',
   segments: 'Подключения к шлюзам, каналы, нагрузка локальной сети и пропускная способность.',
@@ -54,6 +55,7 @@ export const descriptions: Record<string, string> = {
   tickets: 'Запросы гостей и очередь обслуживания.',
   events: 'Аудит и события компонентов.',
   telegram: 'Уведомления и команды локального бота.',
+  'langame-vpn': 'Локальная настройка API-токена переключателя VPN.',
   staff: 'Личные аккаунты, доступ и привязка Telegram.',
   ai: 'Admin AI · локальный помощник и настройки AI.',
   guestai: 'Модели и доступ на станциях.',
@@ -82,6 +84,7 @@ export const pages: Record<string, ComponentType<PageProps>> = {
   tickets: TicketsPanel,
   events: EventsPanel,
   telegram: TelegramPanel,
+  'langame-vpn': LangameVpnPanel,
   staff: StaffPanel,
   ai: AiSettingsPanel,
   guestai: GuestAiStations,
