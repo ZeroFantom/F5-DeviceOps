@@ -186,12 +186,12 @@ internal static partial class DesktopContentTransfer {
         var duplicateRoots=Desktops();
         var duplicateCount=DuplicateShortcuts(duplicateRoots).Length;
         Transaction? duplicateReserve=null;
+        try{
         if(duplicateCount>0){
             var beforeCleanup=DesktopShell.Capture(out _);
             duplicateReserve=ReserveDuplicateShortcuts(folder,duplicateRoots,beforeCleanup,Check);
             Thread.Sleep(1500);
         }
-        try{
         try{DesktopShell.RequireManualLayout();}
         catch(InvalidOperationException){throw new DesktopReadError("Отключите автоматическое упорядочивание значков в Проводнике.");}
         var original=DesktopShell.Capture(out var skipped);
