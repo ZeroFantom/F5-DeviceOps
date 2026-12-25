@@ -24,7 +24,7 @@ internal sealed class GuestModel {
     static string? Cli()=>LocalModelSetup.Cli();
     static async Task<string> Run(string exe,string[] args,TimeSpan timeout,CancellationToken ct,bool bootstrap=false){
         ct.ThrowIfCancellationRequested();
-        var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var a in args)info.ArgumentList.Add(a);
+        var info=new ProcessStartInfo(exe){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};foreach(var a in args)info.ArgumentList.Add(a);
         ct.ThrowIfCancellationRequested();
         if(bootstrap){
             info.WorkingDirectory=Path.GetDirectoryName(exe)!;
