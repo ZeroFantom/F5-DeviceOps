@@ -3268,6 +3268,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate("location.hash='stations?view=commands'")
             page.get_by_role('heading',name='Действия на ПК',exact=True).wait_for()
             picker=page.locator('.command-picker')
+            picker.get_by_role('button',name='Сеть и подключения',exact=True).click()
+            expect(picker.get_by_role('button',name='Сеть и подключения',exact=True)).to_have_attribute('aria-pressed','true')
             picker.get_by_role('button',name='Переключить VPN (LANGAME)',exact=True).click()
             page.locator('.compact-station-picker summary').click()
             vpn_pc=page.get_by_role('checkbox',name=re.compile('PC37'))

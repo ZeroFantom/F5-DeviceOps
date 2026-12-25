@@ -780,7 +780,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     if (kind === vpnToggle) {
       if (!/^(?:PC(?:0[1-9]|[1-4][0-9]|50)|ADMINPC)$/i.test(p.name) || rows.filter(x => x.name.toUpperCase() === p.name.toUpperCase()).length !== 1)
         return 'ПК не входит в список переключателя VPN или его имя неоднозначно.';
-      if (!vpn.data?.configured || vpn.error) return 'Выполните локальный импорт ключа VPN на Server.';
+      if (!vpn.data?.configured || vpn.error) return 'Сохраните API-токен в разделе «Администрирование → VPN LANGAME».';
       return null;
     }
     if (kind === commandId.RgbSetupGhub || kind === commandId.RgbSetupMsi) {
