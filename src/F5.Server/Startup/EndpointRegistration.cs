@@ -154,6 +154,9 @@ internal static class EndpointRegistration
         RegisterOperational("website-feeds", ct => websitePolicies.Run(app.Logger, ct));
         new AdminWebPolicyEndpoints(websitePolicies, app, events, store).Map(admin);
         new AdminFleetEndpoints(store, clubMap, hardware, events, stationGroups).Map(admin);
+        var langameVpn = new LangameVpnSwitch(dataDir, app.Services.GetRequiredService<IDataProtectionProvider>());
+        app.Lifetime.ApplicationStopped.Register(langameVpn.Dispose);
+        new LangameVpnEndpoints(langameVpn, store, operations, events, access).Map(admin);
         TelemetryEndpoints.MapNetwork(admin, store, analytics, traffic, trafficLimits, events);
         var lanLabels = new LanLabels(database);
         var deploymentGate = new SemaphoreSlim(1, 1);
@@ -204,7 +207,7 @@ internal static class EndpointRegistration
         new AgentLocalApprovalEndpoints(store).Map(agent);
         guestAccounts.Map(admin, agent, store, guestSupport, Bearer);
         var guestNetwork = new GuestNetworkAccess();
-        new AgentGuestNetworkEndpoints(store, guestSupport, guestAccounts, guestNetwork).Map(agent);
+        new AgentGuestNetworkEndpoints(store, guestSupport, guestAccounts, guestNetwork, langameVpn, operations, events).Map(agent);
         guestFriends.Map(agent, store, guestSupport, Bearer);
         var faceitLinks = new FaceitLinks(database, FaceitClient.FromEnvironment());
         var guestClub = new GuestClub(store, guestAccounts, guestFriends, guestSupport, faceitLinks);

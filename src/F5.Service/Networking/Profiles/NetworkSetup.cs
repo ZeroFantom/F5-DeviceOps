@@ -192,25 +192,37 @@ internal static class NetworkSetup {
         if(!GuestConnection.Valid(job))throw new InvalidOperationException("Недопустимая цель подключения.");
         ApexNetwork.RequireRegion(allowed);
         cancel.ThrowIfCancellationRequested();
-        bool warp=job.Actor=="warp";
+        bool warp=job.Actor is "warp" or "zapret-warp";
+        bool globalUdp=job.Actor=="zapret-warp";
+        var common=job.Actor=="zapret"?MediaNetwork.AllowedTargets(WebsitePolicyAgent.AllowsMedia):null;
         if(warp&&!WarpFallback.Ready())throw new InvalidOperationException("Сначала администратор должен подготовить WARP.");
         var kind=(job.Actor=="youtube"||warp&&!WebsitePolicyAgent.AllowsMedia(DesktopApps.Discord))?DesktopApps.Youtube:DesktopApps.Discord;
-        if(!WebsitePolicyAgent.AllowsMedia(kind))throw new InvalidOperationException("Сайт ограничен правилами клуба.");
+        if(common==null&&!WebsitePolicyAgent.AllowsMedia(kind))throw new InvalidOperationException("Сайт ограничен правилами клуба.");
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         limit.CancelAfter(TimeSpan.FromMinutes(4));
         string result;
         if(ApexNetwork.Ready()){
-            result=ApexNetwork.Run(false,cancel,allowed);
-            if(!warp&&!await MediaNetwork.Reachable(kind,limit.Token))throw new InvalidOperationException("Доступность сервиса не подтверждена.");
+            if(common!=null){
+                using var service=new System.ServiceProcess.ServiceController("zapret");
+                MediaNetwork.BeforeApprovedStart(service.Status==System.ServiceProcess.ServiceControllerStatus.Running);
+                _=ApexNetwork.Run(false,cancel,allowed);
+                result=await MediaNetwork.VerifyApproved(common,limit.Token,allowed);
+                service.Refresh();
+                if(!ApexNetwork.Ready()||service.Status!=System.ServiceProcess.ServiceControllerStatus.Running)throw new InvalidOperationException("Работа Zapret не подтверждена.");
+            }else{
+                result=ApexNetwork.Run(false,cancel,allowed);
+                if(!warp&&!await MediaNetwork.Reachable(kind,limit.Token))throw new InvalidOperationException("Доступность сервиса не подтверждена.");
+            }
         }else{
             if(Present(false)||ExplicitLocalPolicy(false)||File.Exists(Package(false)))
                 throw new InvalidOperationException("Сначала администратор должен проверить профиль Zapret.");
-            result=await MediaNetwork.Prepare(kind,progress,allowed,limit.Token,allowed,cancel,plan);
+            result=common!=null?await MediaNetwork.PrepareProfile(false,progress,limit.Token,allowed,cancel,plan,common):
+                await MediaNetwork.Prepare(kind,progress,allowed,limit.Token,allowed,cancel,plan);
         }
         if(!warp)return result;
         ApexNetwork.RequireRegion(allowed);
         var profile=MediaNetwork.ActiveName;
-        var connected=await WarpFallback.ConnectPrepared(limit.Token);
+        var connected=await WarpFallback.ConnectPrepared(limit.Token,globalUdp:globalUdp,beforeMutation:()=>ApexNetwork.RequireRegion(allowed));
         plan.Connected(profile);
         return result+" "+connected;
     }

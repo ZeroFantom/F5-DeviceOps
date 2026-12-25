@@ -318,7 +318,7 @@ const features = [
     'networkTools',
     'network',
     'Сетевая диагностика',
-    'Разрешить гостю запуск Zapret для Discord и YouTube и подключение WARP из своего профиля.',
+    'Разрешить гостю запуск Zapret, Zapret + WARP и переключение настроенного VPN LANGAME только на своём ПК.',
     'enabled',
     Network,
   ],
@@ -449,7 +449,7 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
                 label="Сетевая диагностика"
                 checked={g.networkTools}
                 disabled={locked}
-                onChange={(v) => void change('network', v, 'Zapret и WARP для гостей')}
+                onChange={(v) => void change('network', v, 'Сетевые подключения для гостей')}
               />
             )}
           </div>

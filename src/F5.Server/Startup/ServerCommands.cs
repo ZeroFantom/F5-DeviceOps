@@ -26,6 +26,18 @@ internal static class ServerCommands
             return true;
         }
 
+        if (args is ["--langame-vpn-self-test"])
+        {
+            await LangameVpnSwitch.SelfTest();
+            return true;
+        }
+
+        if (args is ["--network-traffic-self-test"])
+        {
+            NetworkTrafficStore.SelfTest();
+            return true;
+        }
+
         if (args is ["--station-pool-self-test"])
         {
             GuestInferencePool.SelfTest();
@@ -114,6 +126,7 @@ internal static class ServerCommands
         if (args is ["--software-status-self-test"])
         {
             NetworkPackages.SelfTest();
+            await LangameVpnSwitch.SelfTest();
             GameDiagnostics.SelfTest();
             GameRepairCatalog.SelfTest();
             LauncherMaintenance.SelfTest();

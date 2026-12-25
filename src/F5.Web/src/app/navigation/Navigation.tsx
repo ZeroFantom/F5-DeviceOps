@@ -110,6 +110,7 @@ const settings: Record<string, Link[]> = {
     ['deployment', 'Развёртывание F5', Download],
     ['storage', 'Хранилище', FolderClosed],
     ['telegram', 'Telegram', Send],
+    ['langame-vpn', 'VPN LANGAME', Network],
     ['api', 'Документация API', ScrollText],
   ],
 };

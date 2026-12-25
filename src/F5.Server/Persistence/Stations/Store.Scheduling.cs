@@ -150,7 +150,7 @@ sealed partial class Store
             {
                 if (GuestConnection.Command(actor) != kind || color != null || LinuxStation(a) || !ServiceOnline(a) ||
                     !a.FixesReady || a.ServiceVersion != ReleaseVersion.Current || !a.ApexNetworkReady ||
-                    actor == "warp" && !a.WarpFallbackReady)
+                    kind == CommandId.FixApexWarp && !a.WarpFallbackReady)
                     return new("", kind, DateTimeOffset.UtcNow, "not-ready");
             }
 

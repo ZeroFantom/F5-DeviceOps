@@ -5,9 +5,9 @@ using F5.Shared;
 
 namespace F5.Network;
 
-// Verified Cloudflare client only. Only the explicit combined administrator
-// action may select global WARP UDP; no registration changes, automatic terms
-// acceptance, elevated guest command or arbitrary arguments.
+// Verified Cloudflare client only. Explicit combined commands can select global UDP;
+// guest execution requires the approved client and a live station permission.
+// No registration changes, automatic terms acceptance or arbitrary arguments.
 internal static class WarpFallback {
     internal static string Exe=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Cloudflare","Cloudflare WARP","warp-cli.exe");
     const string Key=@"SOFTWARE\F5\DeviceOps\NetworkProfiles\Apex";
@@ -93,13 +93,13 @@ internal static class WarpFallback {
         if(WarpConnectionPolicy.State(await QueryOrDisconnect(false,verifiedCli,ct))!="connected")return false;
         return WarpConnectionPolicy.TunnelMode(await Call("settings",ct));
     }
-    internal static async Task<string> ConnectPrepared(CancellationToken ct,string? verifiedCli=null,bool globalUdp=false){
+    internal static async Task<string> ConnectPrepared(CancellationToken ct,string? verifiedCli=null,bool globalUdp=false,Action? beforeMutation=null){
         Verify(verifiedCli);
         using var locked=File.OpenRead(Exe);
         Verify(verifiedCli);
         Task<string> CheckedCall(string operation){
             ct.ThrowIfCancellationRequested();
-            if(operation is "mode-warp" or "connect")Verify(verifiedCli);
+            if(operation is "mode-warp" or "connect"){beforeMutation?.Invoke();Verify(verifiedCli);}
             return Call(operation,ct);
         }
         return await ConnectCore(CheckedCall,()=>Task.Delay(TimeSpan.FromSeconds(2),ct),globalUdp);
@@ -111,7 +111,7 @@ internal static class WarpFallback {
         else if(WarpConnectionPolicy.KnownMode(settings,out var reason)==null)throw Unconfirmed(reason!,false);
         var state=RequireState(await call("status"),false);
         if(globalUdp&&!WarpConnectionPolicy.UdpMode(settings)){
-            // Admin selected the combined command, which explicitly requests global UDP.
+            // The explicit combined command requests global UDP.
             // Do not accept terms, register, disconnect, alter split tunnels or guess any other mode.
             _=await call("mode-warp");
             for(var i=0;i<4;i++){

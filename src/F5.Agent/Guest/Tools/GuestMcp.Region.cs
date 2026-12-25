@@ -22,5 +22,12 @@ internal sealed partial class GuestMcp {
 }
 
 internal sealed partial class GuestExperience {
-    internal void UpdateRegion(PollResponse? poll)=>mcp.UpdateRegion(poll);
+    NetworkBadges? guestNetworkBadges;
+    long guestNetworkAt;
+    NetworkBadges? GuestNetworkCurrent()=>Environment.TickCount64-guestNetworkAt<=45_000?guestNetworkBadges:null;
+    internal void UpdateRegion(PollResponse? poll){
+        mcp.UpdateRegion(poll);
+        guestNetworkBadges=poll?.NetworkBadges;guestNetworkAt=Environment.TickCount64;
+        refreshAccount?.Invoke();
+    }
 }

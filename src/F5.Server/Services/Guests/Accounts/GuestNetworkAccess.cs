@@ -1,6 +1,6 @@
 using F5.Shared;
 
-// A guest may request one of three fixed checks on their own station only.
+// A guest may request fixed, permitted connection checks on their own station only.
 // Session generations are kept here, never in the durable job or its audit fields.
 sealed class GuestNetworkAccess {
     sealed record Grant(string Session,string JobId,DateTimeOffset Issued);
@@ -22,6 +22,7 @@ sealed class GuestNetworkAccess {
         }
     }
     internal IResult Request(Store store,string id,string session,GuestConnectionRequest request){
+        if(request.RequestId!=null||request.Confirm)return Results.BadRequest();
         if(!string.IsNullOrEmpty(request.JobId)){
             if(request.Target!=null||!Guid.TryParseExact(request.JobId,"N",out _))return Results.BadRequest();
             if(Permit(id,session,true)!=request.JobId||store.ClubOf(id) is not {} club||
@@ -29,7 +30,9 @@ sealed class GuestNetworkAccess {
             var text=j.State switch{
                 "queued"=>"Запрос передан службе…",
                 "delivered"=>"Проверяем подключение…",
+                "completed" when j.Actor=="zapret-warp"=>"Zapret и WARP в глобальном режиме UDP подключены. Проверьте соединение в игре.",
                 "completed" when j.Actor=="warp"=>"WARP подключён. Проверьте соединение в игре.",
+                "completed" when j.Actor=="zapret"=>"Zapret запущен. Доступ к разрешённым ресурсам проверен.",
                 "completed"=>j.Actor=="discord"?"API и сервер обновлений Discord доступны. Проверьте голос в канале Discord.":"YouTube доступен.",
                 _=>"Подключение не подтверждено. Обратитесь к администратору."
             };

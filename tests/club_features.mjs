@@ -166,7 +166,7 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
         const path='admin/jobs/batch';
         const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
-        const ready={version:'1.2.4',firmwareRestartReady:true,restartConsentReady:true};
+        const ready={version:'1.2.5',firmwareRestartReady:true,restartConsentReady:true};
         await call(path,'POST',pc.token,req,401);
         await call(path,'POST',key,{...req,confirmRestart:false},400);
         await call(path,'POST',key,{...req,agentIds:[pc.id,pc.id]},400);
@@ -240,7 +240,7 @@ try{
     const pending=async pc=>(await agent(pc,{})).guest.notices;
     {
         const offline=await call('admin/agents','POST',key,{name:'LAB-Notice',club:'LAB'});
-        await service(offline,{version:'1.2.4'});
+        await service(offline,{version:'1.2.5'});
         assert.equal((await noticeAgent(a,'1.1.18')).guest.enabled,false);
         assert.equal((await noticeAgent(b,'1.1.17')).guest.enabled,false);
         await call(noticePath,'POST',a.token,notice,401);
@@ -344,6 +344,14 @@ try{
     await call(connection,'POST',a.token,{target:'warp',jobId:uuid()},400);
     await call(connection,'POST',a.token,{jobId:uuid()},404);
     await call(connection,'POST',a.token,{target:'discord'},409);
+    await call(connection,'POST',a.token,{target:'zapret'},409);
+    await call(connection,'POST',a.token,{target:'zapret-warp'},409);
+    const guestVpn={target:'langame-vpn',requestId:uuid(),confirm:true};
+    await call(connection,'POST',a.token,guestVpn,403,null);
+    await call(connection,'POST',b.token,guestVpn,401,guestProfile.token);
+    await call(connection,'POST',a.token,{...guestVpn,confirm:false},400);
+    await call(connection,'POST',a.token,guestVpn,409); // no real LANChat token in the fixture
+
     await call('admin/guest-support/network','POST',key,hideWidget,204);
     console.log('PASS: guest profile network permission, account and station binding, fixed goals and unavailable target');
     await call(widget,'POST',key,uiPolicy,204);
@@ -352,6 +360,30 @@ try{
     const ownerLogin=await fetch(base+'/api/v1/auth/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:ownerFixture.login,password:ownerFixture.password})});
     assert.equal(ownerLogin.status,200);
     const ownerHeaders={Authorization:'Bearer '+(await ownerLogin.json()).token,Cookie:ownerLogin.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
+    // Synthetic static wrapper. No real EXE or club key; import never sends LANChat requests.
+    const importToken='synthetic-import-vpn-token-123456';
+    const importScript=['@echo off','Setlocal EnableDelayedExpansion','set msgtpUrl=https://msgtp.langame.ru/api/channels/send','set msgtpToken='+importToken,
+        'set PC[1]=LAB-01','set PC[2]=LAB-02',':start',
+        String.raw`curl -s -X POST "%msgtpUrl%" -H "Authorization: Bearer %msgtpToken%" -H "Content-Type: application/json" -d "{\"text\":\"VPN!PC[%choice%]!\",\"mediaIds\":[\"\"]}"`].join('\n');
+    const wrapped=Buffer.alloc(77894+Buffer.byteLength(importScript)+37),wrapperKey=Buffer.from('SativaSmok');
+    wrapped.write('MZ',0);wrapped.writeUInt32LE(224,60);wrapped.write('PE',224);wrapped.writeUInt16LE(0x14c,228);
+    for(const [i,v] of Buffer.from(importScript).entries())wrapped[77894+i]=(v+wrapperKey[i%10]+wrapperKey[(i+1)%10])&255;
+    async function importSwitcher(query,auth=ownerHeaders,bytes=wrapped,expected=200){
+        const r=await fetch(base+'/api/v1/admin/langame-vpn/import?'+query,{method:'POST',headers:{...auth,'Content-Type':'application/octet-stream'},body:bytes});
+        const raw=await r.text();assert.equal(r.status,expected,raw.slice(0,200));assert(!raw.includes(importToken));
+        return raw&&r.headers.get('content-type')?.includes('json')?JSON.parse(raw):null;
+    }
+    await importSwitcher('confirm=false',{Authorization:'Bearer '+key},wrapped,403);
+    await importSwitcher('confirm=false',ownerHeaders,Buffer.alloc(262145),413);
+    const switcherPreview=await importSwitcher('confirm=false');
+    assert.deepEqual(switcherPreview.targets,['LAB-01','LAB-02']);assert.equal(switcherPreview.matched,2);
+    assert.equal((await call('admin/langame-vpn')).configured,false);
+    await importSwitcher('confirm=true&sha256='+'0'.repeat(64),ownerHeaders,wrapped,409);
+    const imported=await importSwitcher('confirm=true&sha256='+switcherPreview.sha256);
+    assert.equal(imported.configured,true);assert.equal(imported.imported,true);assert.deepEqual(imported.targets,['LAB-01','LAB-02']);
+    assert.deepEqual(imported.guestTargets,[]);checkResponse('get','/api/v1/admin/langame-vpn',await call('admin/langame-vpn'));
+    console.log('PASS: owner-only switcher preview, bounded binary import, digest recheck, no token disclosure');
+
     async function configurePool(revision,enabled,hosts){
         const r=await fetch(base+'/api/v1/admin/station-pool',{method:'POST',headers:ownerHeaders,body:JSON.stringify({revision,enabled,hosts,gameHosts:[]})});
         assert.equal(r.status,204);
@@ -831,8 +863,8 @@ try{
     await call(bTrafficPath,'POST',b.serviceToken,{...bTraffic,stationNetwork:{...bTraffic.stationNetwork,adapters:[bAdapter,bAdapter]}},400);
     await call(bTrafficPath,'POST',b.serviceToken,bTraffic,204);
     {
-        const badgesA={publicIp:traffic.publicIp,countryCode:null,country:null,region:null,...traffic.tools,vpn:null};
-        const badgesB={publicIp:null,countryCode:null,country:null,region:null,zapret:null,warp:null,fixnet:null,vpn:true};
+        const badgesA={publicIp:traffic.publicIp,countryCode:null,country:null,region:null,...traffic.tools,vpn:null,langameVpnByIp:null};
+        const badgesB={publicIp:null,countryCode:null,country:null,region:null,zapret:null,warp:null,fixnet:null,vpn:true,langameVpnByIp:null};
         const views=await call('admin/agents');
         checkResponse('get','/api/v1/admin/agents',views);
         assert.deepEqual(views.find(pc=>pc.id===a.id).networkBadges,badgesA);
