@@ -135,6 +135,7 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     assert.deepEqual(await starter(),{status:200,tag:tag(third),bytes:third});
 
     await call('admin/guest-support/config','POST',key,{agentIds:[a.id,b.id],enabled:true,confirmed:true},204);
+    await call('admin/guest-support/accounts','POST',key,{agentIds:[a.id,b.id],enabled:true,confirmed:true},204);
     const player=await profile(a,'register');
     const other=await profile(b,'register',{...credentials,nick:'OtherGuest'});
     await status(a,null,403);
