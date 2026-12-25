@@ -183,6 +183,9 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
                 path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
+                if path=='admin/operations/history' and 'offset=50' in route.request.url:
+                    report=fixtures[path]
+                    return route.fulfill(json={**report,'offset':50,'rows':report['rows'][-1:]})
                 if path==trust_path and method=='POST':
                     info=fixtures[path]
                     assert info['owner']
@@ -2434,9 +2437,12 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('.fleet-filters').evaluate("""el=>{const items=el.querySelectorAll('[role=combobox]');return items.length===4&&Array.from(items).every(n=>Math.abs(n.getBoundingClientRect().bottom-items[0].getBoundingClientRect().bottom)<2)}""")
             page.get_by_role('button',name=re.compile('^Все станции')).click()
             pager.get_by_text('1–12 из 13',exact=True).wait_for()
+            relative_fleet_pager=lambda: pager.evaluate("e=>e.getBoundingClientRect().top-e.closest('.fleet-list').getBoundingClientRect().top")
+            fleet_pager_top=relative_fleet_pager()
             pager.get_by_role('button',name='Следующая страница').click()
             page.get_by_role('button',name=re.compile('^LAB-13')).wait_for()
             assert abs(page.locator('.fleet-tile').first.bounding_box()['width']-first_width)<3, 'Single card stretched on final page'
+            assert abs(relative_fleet_pager()-fleet_pager_top)<3, 'Fleet pagination jumped on partial page'
             fixtures['admin/agents']=[station]
             page.screenshot(path=str(root/'react-preview.png'),full_page=True)
             nav.get_by_role('link',name='Проблемы и логи',exact=True).click()
@@ -2578,8 +2584,14 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate("location.hash='operations'")
             page.get_by_text('Передача файла',exact=True).wait_for()
             page.get_by_text('После перезапуска сервера часть результатов неизвестна.',exact=False).wait_for()
+            op_pager=page.get_by_role('group',name='Страницы операций')
+            relative_op_pager=lambda: op_pager.evaluate("e=>e.getBoundingClientRect().top-e.closest('.operation-history').getBoundingClientRect().top")
+            op_pager_top=relative_op_pager()
             with page.expect_request(lambda r:'/admin/operations/history?' in r.url and 'offset=50' in r.url):
-                page.get_by_role('group',name='Страницы операций').get_by_role('button',name='Следующая страница').click()
+                op_pager.get_by_role('button',name='Следующая страница').click()
+            expect(page.locator('.operation-history tbody tr')).to_have_count(1)
+            expect(page.locator('.operation-history tbody tr')).to_contain_text('Завершено')
+            assert abs(relative_op_pager()-op_pager_top)<3, 'Operation pagination jumped on partial page'
             with page.expect_request(lambda r:'/admin/operations/history?' in r.url and 'offset=0' in r.url and 'status=unknown' in r.url):
                 page.get_by_role('button',name=re.compile('^Исход неизвестен')).click()
             with page.expect_request(lambda r:'/admin/operations/history?' in r.url and 'query=NAS' in r.url):

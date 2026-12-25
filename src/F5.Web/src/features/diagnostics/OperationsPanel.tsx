@@ -74,6 +74,12 @@ export function OperationsPanel(props: PageProps) {
       setPage(Math.max(0, Math.ceil(report.total / limit) - 1));
   }, [report, page, limit]);
   const total = report && Object.values(report.counts).reduce((sum, n) => sum + n, 0);
+  // Keep only count metadata in the viewport while fetching a different page.
+  // Never reuse prior page rows for actions under the new query.
+  const [lastTotal, setLastTotal] = useState(0);
+  const [lastUnknown, setLastUnknown] = useState(0);
+  useEffect(() => { if (report) { setLastTotal(report.total); setLastUnknown(report.counts.unknown || 0); } }, [report]);
+
   const reset = () => {
     setStatus('');
     setKind('');
@@ -158,21 +164,17 @@ export function OperationsPanel(props: PageProps) {
           {report && ' Показана последняя полученная страница.'}
         </p>
       )}
-      {report && report.counts.unknown > 0 && (!status || status === 'unknown') && (
+      {(report?.counts.unknown ?? lastUnknown) > 0 && (!status || status === 'unknown') && (
         <p className="operation-warning">
           <HelpCircle size={16} />
           После перезапуска сервера часть результатов неизвестна. Проверьте состояние ПК или хранилища перед
           повторной попыткой.
         </p>
       )}
-      {result.loading && !report ? (
-        <p role="status">Загрузка операций…</p>
-      ) : (
-        report && (
-          <>
-            {report.rows.length ? (
-              <DataTable listOnly paged columns={['Обновление', 'Операция', 'Статус', 'Этап']}>
-                {report.rows.map((x) => (
+      <DataTable listOnly paged pageKey={params.toString()} loading={result.loading && !report}
+        emptyLabel={result.error ? 'Отчёт недоступен.' : status || query || kind ? 'Нет операций по фильтру.' : 'В журнале пока нет операций.'}
+        columns={['Обновление', 'Операция', 'Статус', 'Этап']}>
+                {report?.rows.map((x) => (
                   <tr key={x.id}>
                     <td>
                       <time dateTime={x.updated}>{date(x.updated)}</time>
@@ -195,22 +197,10 @@ export function OperationsPanel(props: PageProps) {
                     <td>{x.stage}</td>
                   </tr>
                 ))}
-              </DataTable>
-            ) : (
-              <p role="status">
-                {status || query || kind ? 'Нет операций по фильтру.' : 'В журнале пока нет операций.'}
-              </p>
-            )}
-            <Pagination
-              label="Страницы операций"
-              page={page}
-              size={limit}
-              total={report.total}
-              onPage={setPage}
-            />
-          </>
-        )
-      )}
+      </DataTable>
+      <Pagination label="Страницы операций" page={page} size={limit} total={report?.total ?? lastTotal}
+        onPage={setPage} disabled={!report} />
+
     </section>
   );
 }

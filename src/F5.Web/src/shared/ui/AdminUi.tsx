@@ -4,6 +4,7 @@ export { Pagination };
 import { stationAvailable } from '../stations/TelemetryUi';
 import { linuxLabel } from '../stations/LinuxStation';
 import { useId, useRef, useState, type PointerEvent } from 'react';
+import { CircleCheck, CircleAlert } from 'lucide-react';
 import * as Checkbox from '@radix-ui/react-checkbox';
 import type { Station } from '../stations/types';
 import { limits } from '../../config/runtime';
@@ -12,12 +13,14 @@ export function Feedback({ error, notice }: { error?: string; notice?: string })
     <>
       {error && (
         <p role="alert" className="feedback error">
-          {error}
+          <CircleAlert size={18} aria-hidden="true" />
+          <span>{error}</span>
         </p>
       )}
       {notice && (
         <p role="status" className="feedback success">
-          {notice}
+          <CircleCheck size={18} aria-hidden="true" />
+          <span>{notice}</span>
         </p>
       )}
     </>

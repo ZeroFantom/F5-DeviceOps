@@ -1,0 +1,49 @@
+/* One visual hierarchy: quiet work surfaces, a distinctive fleet hero, and
+   semantic feedback. Never change control position while hovering. */
+:root { --work-edge: color-mix(in srgb, var(--line) 88%, var(--fg)); --motion-fast: 120ms; --motion-normal: 220ms; }
+.shell .panel:not(.fleet-hero,.ai-control), .shell .settings-card {
+  background-image: none; box-shadow: none; border-color: var(--line);
+  border-radius: 12px;
+}
+.shell .metrics { gap: 1px; border: 1px solid var(--line); background: var(--line); border-radius: 12px; overflow: hidden; }
+.shell .metrics article { border: 0; border-radius: 0; background: var(--panel); box-shadow: none; }
+.shell .metrics article strong { font-weight: 650; letter-spacing: -.045em; }
+.sidebar nav a[aria-current=page] {
+  background: color-mix(in srgb, var(--accent) 12%, var(--sidebar));
+  border-color: transparent; box-shadow: inset 2px 0 var(--accent); color: var(--fg);
+}
+.sidebar nav a[aria-current=page] svg { color: var(--accent); }
+.sidebar nav a:not([aria-current]) svg { opacity: .8; }
+.sidebar nav a:hover:not([aria-current]) { background: var(--raised); border-color: transparent; }
+.shell .profile-link, .shell .transport-status { background: transparent; border-radius: 8px; }
+.shell .page-header h1 { font-weight: 650; }
+.shell .section-heading h2, .shell .panel h2 { letter-spacing: -.018em; }
+.record-table:not(.record-grid) table { font-variant-numeric: tabular-nums; }
+.record-table:not(.record-grid) thead { background: var(--raised); }
+.record-table:not(.record-grid) tbody tr:hover { background-color: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.feedback:has(>svg) {
+  display: grid; grid-template-columns: 20px minmax(0,1fr); align-items: start; gap: 10px;
+  padding: 13px 15px; border-radius: 10px; line-height: 1.55; color: var(--fg);
+  background: color-mix(in srgb, var(--feedback-tone,var(--accent)) 7%, var(--panel));
+  border-color: color-mix(in srgb, var(--feedback-tone,var(--accent)) 36%, var(--line));
+  border-inline-start: 3px solid var(--feedback-tone,var(--accent));
+}
+.feedback.error { --feedback-tone: var(--danger); }
+.feedback.success { --feedback-tone: var(--good); }
+.feedback > svg { color: var(--feedback-tone,var(--accent)); margin-block-start: 1px; }
+.action-dialog { border: 1px solid var(--work-edge); border-radius: 14px; box-shadow: 0 24px 80px #0009; }
+.action-dialog header { padding-block-start: 24px; }
+.action-dialog header span { border: 1px solid color-mix(in srgb,currentColor 22%,transparent); flex: 0 0 40px; }
+.action-dialog footer { background: var(--panel); }
+.action-dialog::backdrop { background: #070910c9; }
+.ref-archive { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; padding: 6px 0; }
+@media(prefers-reduced-motion:no-preference) {
+  .shell .sidebar nav a,.shell .record-table tbody tr,.shell button { transition: background-color var(--motion-fast),color var(--motion-fast),border-color var(--motion-fast),box-shadow var(--motion-fast); }
+  .page-content { animation: work-page-in var(--motion-normal) ease-out; }
+  .feedback:has(>svg) { animation: work-feedback-in var(--motion-normal) ease-out; }
+  @keyframes work-page-in { from { opacity: .55; } to { opacity: 1; } }
+  @keyframes work-feedback-in { from { opacity: .25; } to { opacity: 1; } }
+}
+@media(prefers-reduced-motion:reduce) {
+  .page-content,.feedback,.action-dialog { animation: none !important; }
+}
