@@ -6,7 +6,7 @@ using F5.Shared;
 
 namespace F5.AgentInternal;
 internal sealed class GuestModel {
-    const string Name="qwen2.5-1.5b-instruct", Download="Qwen/Qwen2.5-1.5B-Instruct-GGUF@q4_k_m", Identifier="f5-guest-support";
+    const string Name="qwen2.5-1.5b-instruct", Download="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF@q4_k_m", Identifier="f5-guest-support";
     static readonly HttpClient Http=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){BaseAddress=new Uri("http://127.0.0.1:12344/"),Timeout=TimeSpan.FromSeconds(90)};
     readonly SemaphoreSlim gate=new(1,1);
     bool prepared,mayBeLoaded;
@@ -14,7 +14,7 @@ internal sealed class GuestModel {
     AiInference? lastInference;
     AiPreparation? preparationReport;
     static long RequiredVram(GuestProfile p)=>p.Model==AiResourceProfiles.Balanced.Model?6144:10240;
-    static string? DownloadFor(GuestProfile p)=>p.Model==AiResourceProfiles.Balanced.Model?"Qwen/Qwen2.5-3B-Instruct-GGUF@q4_k_m":p.Model==AiResourceProfiles.Enhanced.Model?"Qwen/Qwen2.5-7B-Instruct-GGUF@q4_k_m":null;
+    static string? DownloadFor(GuestProfile p)=>p.Model==AiResourceProfiles.Balanced.Model?"https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF@q4_k_m":p.Model==AiResourceProfiles.Enhanced.Model?"https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF@q4_k_m":null;
     readonly object metricsGate=new();readonly Queue<AiInference> recent=new();
     static string ProfileKey(GuestProfile p)=>p.Gaming?"gaming":p.Model==AiResourceProfiles.Balanced.Model?"balanced":p.Model!=Name?"enhanced":p.Name=="Economy"?"economy":"standard";
     internal bool Prepared=>prepared;
@@ -65,7 +65,7 @@ internal sealed class GuestModel {
             using var installed=JsonDocument.Parse(models);
             if(FindModelKey(installed.RootElement,Name)==null){
                 Stage("model");
-                await Lms(["get",Download,"--gguf"],TimeSpan.FromMinutes(40),ct);
+                await Lms(["get",Download],TimeSpan.FromMinutes(40),ct);
                 var updated=await Lms(["ls","--json"],TimeSpan.FromSeconds(45),ct);
                 using var downloaded=JsonDocument.Parse(updated);
                 if(FindModelKey(downloaded.RootElement,Name)==null)throw new IOException("Не удалось подтвердить модель на диске.");
@@ -179,7 +179,7 @@ internal sealed class GuestModel {
                 catch{Preparation(p,"cache-failed");return false;}
             }else{
                 Preparation(p,"downloading");
-                await Lms(["get",download,"--gguf"],TimeSpan.FromMinutes(40),ct);
+                await Lms(["get",download],TimeSpan.FromMinutes(40),ct);
             }
             var verified=await Lms(["ls","--json"],TimeSpan.FromSeconds(20),ct);using var result=JsonDocument.Parse(verified);
             bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":grant.UseCache==true?"cache-failed":"failed");await finish(grant.Id);return ready;
@@ -190,13 +190,13 @@ internal sealed class GuestModel {
     internal static void AdaptiveSelfTest(){
         LocalModelSetup.SelfTest().GetAwaiter().GetResult();
         ModelCacheReceiver.SelfTest().GetAwaiter().GetResult();
-        using var basic=JsonDocument.Parse("""[{"modelKey":"qwen2.5-1.5b-instruct","path":"Qwen/Qwen2.5-1.5B-Instruct-GGUF/qwen2.5-1.5b-instruct-q4_k_m.gguf"}]""");
+        using var basic=JsonDocument.Parse("""[{"modelKey":"qwen2.5-1.5b-instruct","path":"https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/qwen2.5-1.5b-instruct-q4_k_m.gguf"}]""");
         using var basicWrong=JsonDocument.Parse("""[{"modelKey":"qwen2.5-1.5b-instruct","path":"qwen2.5-1.5b-instruct-q8_0.gguf"}]""");
         if(FindModelKey(basic.RootElement,Name)!=Name||FindModelKey(basicWrong.RootElement,Name)!=null)throw new Exception("Base model catalog validation failed");
-        using var balanced=JsonDocument.Parse("""[{"modelKey":"qwen2.5-3b-instruct","path":"Qwen/Qwen2.5-3B-Instruct-GGUF/qwen2.5-3b-instruct-q4_k_m.gguf"}]""");
+        using var balanced=JsonDocument.Parse("""[{"modelKey":"qwen2.5-3b-instruct","path":"https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/qwen2.5-3b-instruct-q4_k_m.gguf"}]""");
         if(FindModelKey(balanced.RootElement,AiResourceProfiles.Balanced.Model)!="qwen2.5-3b-instruct"||FindEnhancedKey(balanced.RootElement)!=null||DownloadFor(GuestProfile.Game)!=null)throw new Exception("Balanced model catalog failed");
-        using var sample=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct@q4_k_m","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q4_k_m.gguf"}]""");
-        using var wrong=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q8_0.gguf"}]""");
+        using var sample=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct@q4_k_m","path":"https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q4_k_m.gguf"}]""");
+        using var wrong=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q8_0.gguf"}]""");
         using var ambiguous=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q4_k_m.gguf"},{"modelKey":"qwen2.5-7b-instruct","path":"qwen2.5-7b-instruct-q8_0.gguf"}]""");
         using var metrics=JsonDocument.Parse("""{"usage":{"prompt_tokens":120,"completion_tokens":50}}""");using var missing=JsonDocument.Parse("""{"usage":{"completion_tokens":-1}}""");
         var m=Measure(metrics.RootElement,"standard",2500,DateTimeOffset.UtcNow);var n=Measure(missing.RootElement,"standard",10,DateTimeOffset.UtcNow);
