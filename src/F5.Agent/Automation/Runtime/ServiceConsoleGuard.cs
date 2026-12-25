@@ -16,6 +16,39 @@ internal static class ServiceConsoleGuard {
     // Do not AttachConsole/FreeConsole in the interactive agent: console association
     // is process-wide and can interfere with concurrent automation and redirected I/O.
     // A separate helper would be required to verify console membership safely.
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool AttachConsole(uint pid);
+    [DllImport("kernel32.dll")] static extern bool FreeConsole();
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    [DllImport("kernel32.dll")] static extern uint GetConsoleProcessList([Out] uint[] ids,uint count);
+    // Runs only in an isolated WinExe worker. Never detach the interactive agent.
+    internal static int Probe(string rootText,string stampText,string targetText){
+        if(!int.TryParse(rootText,out var root)||!long.TryParse(stampText,out var ticks)||
+           !int.TryParse(targetText,out var target)||root<=0||target<=0)return 2;
+        try{
+            var stamp=new DateTime(ticks,DateTimeKind.Utc);
+            if(ProcessTree.Start(root)!=stamp)return 3;
+            var tracked=new Dictionary<int,DateTime>{{root,stamp}};
+            if(!ProcessTree.Update(tracked).Contains(target))return 3;
+            if(!AttachConsole((uint)target))return 3;
+            try{
+                var ids=new uint[256];
+                var count=GetConsoleProcessList(ids,(uint)ids.Length);
+                if(count==0||count>ids.Length)return 3;
+                var living=ProcessTree.Update(tracked);
+                if(ProcessTree.Start(root)!=stamp||!living.Contains(target))return 3;
+                for(int i=0;i<count;i++){
+                    var pid=(int)ids[i];
+                    if(pid==Environment.ProcessId)continue;
+                    if(!living.Contains(pid)||!tracked.TryGetValue(pid,out var expected)||ProcessTree.Start(pid)!=expected)return 3;
+                }
+                var hwnd=GetConsoleWindow();
+                if(hwnd==IntPtr.Zero||!IsWindowVisible(hwnd))return 0;
+                var name=new StringBuilder(128);
+                if(GetClassName(hwnd,name,name.Capacity)>0&&name.ToString()=="ConsoleWindowClass")ShowWindowAsync(hwnd,0);
+                return 0;
+            }finally{FreeConsole();}
+        }catch{return 3;}
+    }
     internal static async Task Watch(Process root,CancellationToken token){
         if(!OperatingSystem.IsWindows())return;
         try{
