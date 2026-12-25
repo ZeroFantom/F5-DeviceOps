@@ -78,8 +78,8 @@ sealed class GuestSupport {
         admin.MapPost("/guest-support/config",(HttpContext ctx,Config req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
             try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Подтвердите изменение режима поддержки."});
-                accounts.ApplySupportPolicy(ids,req.Enabled,()=>{
-                    // Revalidate membership after taking the shared lease gate.
+                accounts.ApplySupportPolicy(ids,true,()=>{
+                    // AI policy changes must not revoke account leases.
                     if(ids.Any(id=>!store.Exists(id)))throw new InvalidDataException("Станция удалена. Обновите список.");
                     lock(gate){var next=new HashSet<string>(enabled);foreach(var id in ids){if(req.Enabled)next.Add(id);else next.Remove(id);}Save(configPath,next.ToArray());enabled.Clear();enabled.UnionWith(next);}
                 });
