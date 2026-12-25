@@ -25,7 +25,7 @@ internal sealed partial class GuestExperience {
     async Task<AiDownloadGrant?> ClaimDownload(string key){try{using var r=await send(HttpMethod.Post,"ai-download/claim",new AiDownloadClaim(key));return r.IsSuccessStatusCode?await r.Content.ReadFromJsonAsync<AiDownloadGrant>():null;}catch{return null;}}
     async Task FinishDownload(string id){try{using var r=await send(HttpMethod.Post,"ai-download/finish",new AiDownloadFinish(id));}catch{/* Reservation expires if acknowledgement is lost. */}}
     // Only the automatic installer waits for idle resources. Manual requests use ResumeCore.
-    bool CanStageLocalModel()=>GuestLeaseAvailable&&!poolEnabled&&!maintenanceActive&&!manualPaused&&!unloading&&
+    bool CanStageLocalModel()=>AiLeaseAvailable&&!poolEnabled&&!maintenanceActive&&!manualPaused&&!unloading&&
         !profile.Gaming&&(GuestEntryAvailable||ChatAvailable)&&Automation.Program.DesktopReady();
     async Task Prepare(){
         if(!CanStageLocalModel())return;
