@@ -141,7 +141,7 @@ sealed partial class NetworkTrafficStore {
             if(Status("fix-apex-network")!="queued"||store.Poll(id,null,true,playing) is not {Kind:"fix-apex-network"} active||
                 !store.Complete(id,active.Id,new("completed","Fixture"),true))throw new Exception("Game blocked standalone Zapret");
             Poll();
-            foreach(string goal in new[]{"discord","youtube","warp"}){
+            foreach(string goal in new[]{"zapret","discord","youtube","warp","zapret-warp"}){
                 var access=new GuestNetworkAccess();
                 if((access.Request(store,id,"login",new(goal)) as IValueHttpResult)?.Value is not GuestConnectionStatus queued||
                     access.Permit(id,"login",true)!=queued.JobId)throw new Exception("Guest connection request");

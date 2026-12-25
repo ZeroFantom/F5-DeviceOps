@@ -344,6 +344,14 @@ try{
     await call(connection,'POST',a.token,{target:'warp',jobId:uuid()},400);
     await call(connection,'POST',a.token,{jobId:uuid()},404);
     await call(connection,'POST',a.token,{target:'discord'},409);
+    await call(connection,'POST',a.token,{target:'zapret'},409);
+    await call(connection,'POST',a.token,{target:'zapret-warp'},409);
+    const guestVpn={target:'langame-vpn',requestId:uuid(),confirm:true};
+    await call(connection,'POST',a.token,guestVpn,403,null);
+    await call(connection,'POST',b.token,guestVpn,401,guestProfile.token);
+    await call(connection,'POST',a.token,{...guestVpn,confirm:false},400);
+    await call(connection,'POST',a.token,guestVpn,409); // no real LANChat token in the fixture
+
     await call('admin/guest-support/network','POST',key,hideWidget,204);
     console.log('PASS: guest profile network permission, account and station binding, fixed goals and unavailable target');
     await call(widget,'POST',key,uiPolicy,204);

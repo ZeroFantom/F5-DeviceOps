@@ -32,6 +32,12 @@ internal static class ServerCommands
             return true;
         }
 
+        if (args is ["--network-traffic-self-test"])
+        {
+            NetworkTrafficStore.SelfTest();
+            return true;
+        }
+
         if (args is ["--station-pool-self-test"])
         {
             GuestInferencePool.SelfTest();

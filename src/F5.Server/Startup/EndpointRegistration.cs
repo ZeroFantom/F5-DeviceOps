@@ -207,7 +207,7 @@ internal static class EndpointRegistration
         new AgentLocalApprovalEndpoints(store).Map(agent);
         guestAccounts.Map(admin, agent, store, guestSupport, Bearer);
         var guestNetwork = new GuestNetworkAccess();
-        new AgentGuestNetworkEndpoints(store, guestSupport, guestAccounts, guestNetwork).Map(agent);
+        new AgentGuestNetworkEndpoints(store, guestSupport, guestAccounts, guestNetwork, langameVpn, operations, events).Map(agent);
         guestFriends.Map(agent, store, guestSupport, Bearer);
         var faceitLinks = new FaceitLinks(database, FaceitClient.FromEnvironment());
         var guestClub = new GuestClub(store, guestAccounts, guestFriends, guestSupport, faceitLinks);

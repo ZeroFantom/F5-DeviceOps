@@ -122,7 +122,7 @@ internal sealed partial class GuestExperience {
             if(GuestEntryAvailable)ShowAccount(Destination.Profile);
             try{await logoutTask;}finally{accountBusy=false;refreshAccount?.Invoke();}
         };
-        var network=Portal.Button("Zapret и WARP");
+        var network=Portal.Button("Сетевые подключения");
         var gta=Portal.Button("GTA 6 · создать LAN-комнату");
         gta.Click+=(_,_)=>OpenGtaLan();
         var actions=new StackPanel{Spacing=9,Children={GtaActions(),gta,social,rooms,hub,assistant,network}};

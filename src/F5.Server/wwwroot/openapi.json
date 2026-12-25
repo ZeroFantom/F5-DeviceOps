@@ -28926,7 +28926,7 @@
     "/api/v1/agent/{id}/guest-network": {
       "post": {
         "summary": "Запросить подключение в гостевом профиле или узнать результат",
-        "description": "Только текущая станция, активная учётная запись и разрешённые сетевые инструменты. Передайте либо цель запуска, либо идентификатор своего задания для проверки статуса.",
+        "description": "Только собственная станция и активный профиль F5 при разрешении сетевых инструментов. Для Zapret и WARP передайте цель или ID своего задания. Для VPN LANGAME передайте подтверждение и уникальный ID однократного переключения; оно не является заданием службы и не подтверждает состояние VPN.",
         "security": [
           {
             "bearerAuth": []
@@ -28971,11 +28971,20 @@
                         "enum": [
                           "discord",
                           "youtube",
-                          "warp"
+                          "warp",
+                          "zapret",
+                          "zapret-warp"
                         ]
                       },
                       "jobId": {
                         "type": "null"
+                      },
+                      "requestId": {
+                        "type": "null"
+                      },
+                      "confirm": {
+                        "type": "boolean",
+                        "const": false
                       }
                     }
                   },
@@ -28990,6 +28999,39 @@
                       },
                       "target": {
                         "type": "null"
+                      },
+                      "requestId": {
+                        "type": "null"
+                      },
+                      "confirm": {
+                        "type": "boolean",
+                        "const": false
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "target",
+                      "requestId",
+                      "confirm"
+                    ],
+                    "properties": {
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "langame-vpn"
+                        ]
+                      },
+                      "requestId": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
+                      },
+                      "confirm": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "jobId": {
+                        "type": "null"
                       }
                     }
                   }
@@ -29000,7 +29042,7 @@
         },
         "responses": {
           "200": {
-            "description": "Состояние задания",
+            "description": "Статус гостевого задания или однократной отправки VPN LANGAME (sent не означает, что VPN включён).",
             "content": {
               "application/json": {
                 "schema": {
@@ -29039,7 +29081,7 @@
             "description": "Нет такого запроса в текущей сессии"
           },
           "409": {
-            "description": "ПК или профиль недоступен"
+            "description": "ПК или профиль недоступен, VPN не настроен либо идентификатор уже использован."
           },
           "429": {
             "description": "Повторный запуск"

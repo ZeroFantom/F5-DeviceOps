@@ -69,12 +69,31 @@ internal sealed partial class LangameVpnSwitch : IDisposable {
             return new(id,"uncertain",null,"Ответ API не получен. Не повторяйте переключение до проверки VPN.");
         }
     }
+    internal static bool ValidGuest(GuestConnectionRequest request)=>request.Target=="langame-vpn"&&request.JobId==null&&request.Confirm&&Guid.TryParseExact(request.RequestId,"N",out _);
+    // The guest supplies no station name or recipient. Both authorization and the
+    // current station binding are checked immediately before the single send.
+    internal async Task<IResult> ToggleGuest(string id,GuestConnectionRequest request,Store store,OperationTracker operations,EventStore events,Func<bool> active,CancellationToken cancel){
+        if(!ValidGuest(request))return Results.BadRequest();
+        if(!active())return Results.StatusCode(403);
+        var outcome=await Toggle(new(request.RequestId!,[id],true),store,operations,events,"guest-profile",cancel,active);
+        if(outcome is IValueHttpResult {Value:List<Result> rows}&&rows.Count==1){
+            var row=rows[0];var message=row.Status switch{
+                "sent"=>"Команда VPN передана. Проверьте подключение: состояние VPN не подтверждено.",
+                "uncertain"=>"Ответ VPN не получен или не подтверждён. Не повторяйте переключение до проверки подключения.",
+                _=>"VPN не переключён или отправка не подтверждена. Проверьте подключение и обратитесь к администратору."
+            };
+            return Results.Ok(new GuestConnectionStatus(request.RequestId!,row.Status,message));
+        }
+        // Never expose administrative settings, token errors or other stations to the guest.
+        return Results.StatusCode((outcome as IStatusCodeHttpResult)?.StatusCode??409);
+    }
     /// <summary>Однократная отправка для зарегистрированных уникальных имён; журнал не является очередью повторов.</summary>
-    internal async Task<IResult> Toggle(Request req,Store store,OperationTracker operations,EventStore events,string actor,CancellationToken cancel){
+    internal async Task<IResult> Toggle(Request req,Store store,OperationTracker operations,EventStore events,string actor,CancellationToken cancel,Func<bool>? guestActive=null){
         if(!Valid(req))return Results.BadRequest(new{error="Подтвердите переключение и выберите уникальные станции."});
         var token=readToken();if(!ValidToken(token))return Results.Conflict(new{error="Настройте ключ переключателя VPN локально на сервере."});
         if(!await batchGate.WaitAsync(0,cancel))return Results.Conflict(new{error="Переключение VPN уже выполняется."});
         try{
+            if(guestActive!=null&&(!guestActive()||req.AgentIds.Length!=1))return Results.StatusCode(403);
             if(!operations.Start(req.RequestId,"langame-vpn-toggle"))return Results.Conflict(new{error="Этот запрос уже обработан или выполняется. Проверьте состояние VPN перед повтором."});
             var results=new List<Result>();
             try{
@@ -83,9 +102,16 @@ internal sealed partial class LangameVpnSwitch : IDisposable {
                     var stations=store.Views();var pc=stations.FirstOrDefault(x=>x.Id.Equals(id,StringComparison.OrdinalIgnoreCase));
                     if(pc==null){results.Add(new(id,"not-found",null,"ПК не зарегистрирован."));continue;}
                     if(Target(pc.Name) is not {} name||stations.Count(x=>Target(x.Name)==name)!=1){results.Add(new(id,"declined",null,"Имя ПК не входит в список переключателя или неоднозначно."));continue;}
+                    if(guestActive!=null&&(name=="ADMINPC"||pc.ServerHost||!pc.Online||!guestActive())){
+                        results.Add(new(id,"declined",null,"Гостевая станция недоступна."));continue;
+                    }
                     if(store.PcBusy(pc.Id)){results.Add(new(id,"busy",null,"ПК выполняет другое задание."));continue;}
                     var now=Environment.TickCount64;
                     if(lastAttempt.TryGetValue(name,out var previous)&&now-previous<15000){results.Add(new(id,"busy",null,"Недавнее переключение. Сначала проверьте состояние VPN."));continue;}
+                    // A logged-out/revoked guest cannot start an external send after validation.
+                    if(guestActive!=null&&(!guestActive()||!store.UniqueStation(id,pc.Name))){
+                        results.Add(new(id,"declined",null,"Гостевой доступ изменился."));continue;
+                    }
                     lastAttempt[name]=now;
                     var result=await Send(id,name,token!,cancel);results.Add(result);
                     try{events.Audit($"langame-vpn-toggle pc={pc.Id} result={result.Status} actor={actor}");}catch{ /* do not resend when audit persistence fails */ }

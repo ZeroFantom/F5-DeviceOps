@@ -30,6 +30,26 @@ sealed partial class LangameVpnSwitch {
             if(configured.Configured()||(await configured.Configure(new(fixture,false),CancellationToken.None) as IStatusCodeHttpResult)?.StatusCode!=400)throw new Exception("Unconfirmed VPN configuration accepted");
             if((await configured.Configure(new(fixture,true),CancellationToken.None) as IStatusCodeHttpResult)?.StatusCode!=200||!configured.Configured())throw new Exception("VPN configuration not saved");
             if(File.ReadAllText(SecretPath(tmp.FullName)).Contains(fixture,StringComparison.Ordinal)||LoadToken(tmp.FullName,protector)!=fixture||LoadToken(tmp.FullName,new EphemeralDataProtectionProvider())!=null)throw new Exception("VPN token protection");
+            var db=new Database(tmp.FullName);var store=new Store(db);store.ConfigureClub("LAB");
+            var pc=store.CreateBatch([new("PC37","PC37","LAB")])[0];
+            var admin=store.CreateBatch([new("ADMINPC","ADMINPC","LAB")])[0];
+            store.Poll(pc.Id,new("PC37","Windows",[],null),false);
+            store.Poll(admin.Id,new("ADMINPC","Windows",[],null),false);
+            var events=new EventStore(db);var operations=new OperationTracker(db,events);
+            string RequestId()=>Guid.NewGuid().ToString("N");
+            var guestRequest=new F5.Shared.GuestConnectionRequest("langame-vpn",RequestId:RequestId(),Confirm:true);
+            async Task<IResult> Guest(string station,F5.Shared.GuestConnectionRequest req,Func<bool> active)=>await service.ToggleGuest(station,req,store,operations,events,active,CancellationToken.None);
+            // Calls before this test: one accepted, one transport failure on the separate instance.
+            if((await Guest(pc.Id,guestRequest with{Confirm=false},()=>true) as IStatusCodeHttpResult)?.StatusCode!=400||
+                (await Guest(pc.Id,guestRequest,()=>false) as IStatusCodeHttpResult)?.StatusCode!=403||calls!=2)throw new Exception("Guest authorization and consent");
+            if((await Guest(admin.Id,guestRequest with{RequestId=RequestId()},()=>true) as IValueHttpResult)?.Value is not F5.Shared.GuestConnectionStatus{State:"declined"}||calls!=2)throw new Exception("Guest administrative PC target");
+            var checks=0;
+            if((await Guest(pc.Id,guestRequest with{RequestId=RequestId()},()=>++checks<4) as IValueHttpResult)?.Value is not F5.Shared.GuestConnectionStatus{State:"declined"}||calls!=2)throw new Exception("Revoked guest VPN request before send");
+            if((await Guest(pc.Id,guestRequest,()=>true) as IValueHttpResult)?.Value is not F5.Shared.GuestConnectionStatus{State:"sent"}||calls!=3)throw new Exception("Guest own station VPN request");
+            if((await Guest(pc.Id,guestRequest,()=>true) as IStatusCodeHttpResult)?.StatusCode!=409||calls!=3)throw new Exception("Guest duplicate VPN request");
+            if((await Guest(pc.Id,guestRequest with{RequestId=RequestId()},()=>true) as IValueHttpResult)?.Value is not F5.Shared.GuestConnectionStatus{State:"busy"}||calls!=3)throw new Exception("Guest VPN rate limit");
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
         }finally{tmp.Delete(true);}
         Console.WriteLine("PASS: LANGAME VPN target validation, exact POST, no retries, encrypted credential");
     }

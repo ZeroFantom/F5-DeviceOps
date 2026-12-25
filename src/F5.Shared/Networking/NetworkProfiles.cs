@@ -21,7 +21,7 @@ public sealed record AltHints(string Catalog,string[] Discord,string[] Youtube,s
         (target switch{"discord"=>Discord,"youtube"=>Youtube,"warp"=>Warp,_=>null}??[]).Take(14).Where(AltCheck.Profiles.Contains).Distinct();
 }
 /// <summary>Запрос гостя на подключение или получение статуса задания.</summary>
-public sealed record GuestConnectionRequest(string? Target=null,string? JobId=null);
+public sealed record GuestConnectionRequest(string? Target=null,string? JobId=null,string? RequestId=null,bool Confirm=false);
 /// <summary>Состояние гостевого сетевого задания и пояснение для интерфейса.</summary>
 public sealed record GuestConnectionStatus(string JobId,string State,string Message);
 /// <summary>Правила преобразования целей гостя в разрешённые сетевые задания.</summary>
@@ -30,7 +30,7 @@ public static class GuestConnection {
     public const string Origin="guest-profile";
     /// <summary>Находит команду для выбранной гостем цели подключения.</summary>
     public static string? Command(string? target)=>target switch{
-        "discord" or "youtube"=>CommandId.FixApexNetwork,"warp"=>CommandId.FixApexWarp,_=>null};
+        "zapret" or "discord" or "youtube"=>CommandId.FixApexNetwork,"warp" or "zapret-warp"=>CommandId.FixApexWarp,_=>null};
     /// <summary>Сверяет происхождение задания и соответствие команды заявленной цели.</summary>
     public static bool Valid(Job j)=>j.Origin==Origin&&Command(j.Actor) is {} kind&&kind==j.Kind&&j.Color==null;
 }
