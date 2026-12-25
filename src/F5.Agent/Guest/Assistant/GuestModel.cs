@@ -185,6 +185,9 @@ internal sealed class GuestModel {
     internal static void AdaptiveSelfTest(){
         LocalModelSetup.SelfTest().GetAwaiter().GetResult();
         ModelCacheReceiver.SelfTest().GetAwaiter().GetResult();
+        using var basic=JsonDocument.Parse("""[{"modelKey":"qwen2.5-1.5b-instruct","path":"Qwen/Qwen2.5-1.5B-Instruct-GGUF/qwen2.5-1.5b-instruct-q4_k_m.gguf"}]""");
+        using var basicWrong=JsonDocument.Parse("""[{"modelKey":"qwen2.5-1.5b-instruct","path":"qwen2.5-1.5b-instruct-q8_0.gguf"}]""");
+        if(FindModelKey(basic.RootElement,Name)!=Name||FindModelKey(basicWrong.RootElement,Name)!=null)throw new Exception("Base model catalog validation failed");
         using var balanced=JsonDocument.Parse("""[{"modelKey":"qwen2.5-3b-instruct","path":"Qwen/Qwen2.5-3B-Instruct-GGUF/qwen2.5-3b-instruct-q4_k_m.gguf"}]""");
         if(FindModelKey(balanced.RootElement,AiResourceProfiles.Balanced.Model)!="qwen2.5-3b-instruct"||FindEnhancedKey(balanced.RootElement)!=null||DownloadFor(GuestProfile.Game)!=null)throw new Exception("Balanced model catalog failed");
         using var sample=JsonDocument.Parse("""[{"modelKey":"qwen2.5-7b-instruct@q4_k_m","path":"Qwen/Qwen2.5-7B-Instruct-GGUF/qwen2.5-7b-instruct-q4_k_m.gguf"}]""");
