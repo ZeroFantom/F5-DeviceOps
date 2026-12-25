@@ -182,7 +182,7 @@ internal sealed class GuestModel {
                 await Lms(["get",download,"--gguf"],TimeSpan.FromMinutes(40),ct);
             }
             var verified=await Lms(["ls","--json"],TimeSpan.FromSeconds(20),ct);using var result=JsonDocument.Parse(verified);
-            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":grant.UseCache==true?"cache-failed":"failed");if(ready)await finish(grant.Id);return ready;
+            bool ready=FindModelKey(result.RootElement,p.Model)!=null;Preparation(p,ready?"ready":grant.UseCache==true?"cache-failed":"failed");await finish(grant.Id);return ready;
         }catch(OperationCanceledException){Preparation(p,"cancelled");throw;}
         catch{Preparation(p,"failed");return false;}
         finally{gate.Release();}
