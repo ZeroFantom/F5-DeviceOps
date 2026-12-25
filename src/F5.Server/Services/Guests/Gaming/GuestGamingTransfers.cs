@@ -47,7 +47,7 @@ internal sealed class GuestGamingTransfers {
         }
     }
     internal void Map(RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
-        bool Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.State(id).Enabled;
+        bool Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.AccountsEnabled(id);
         agent.MapPost("/gaming-profile/issue",(HttpContext c,string id,GuestGamingIssue req)=>{
             if(!Auth(c,id)||store.ClubOf(id) is not {} club)return Results.Unauthorized();
             c.Response.Headers.CacheControl="no-store";
@@ -59,7 +59,7 @@ internal sealed class GuestGamingTransfers {
             if(!Auth(c,id)||store.ClubOf(id) is not {} club)return Results.Unauthorized();
             c.Response.Headers.CacheControl="no-store";
             if(!req.Confirmed)return Results.BadRequest();
-            var result=Redeem(id,club,req.Code,DateTimeOffset.UtcNow,source=>string.Equals(store.ClubOf(source),club,StringComparison.OrdinalIgnoreCase)&&support.State(source).Enabled);
+            var result=Redeem(id,club,req.Code,DateTimeOffset.UtcNow,source=>string.Equals(store.ClubOf(source),club,StringComparison.OrdinalIgnoreCase)&&support.AccountsEnabled(source));
             return result.State=="ok"?Results.Ok(result.Profile):result.State=="limit"?Results.StatusCode(429):Results.NotFound();
         });
     }
