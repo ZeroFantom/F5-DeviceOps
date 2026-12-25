@@ -89,17 +89,6 @@ internal static class LocalGameLaunch {
         }
         public void Dispose(){foreach(var stream in held)stream.Dispose();}
     }
-    static bool Approved(string digest){
-        try{
-            var marker=Approval;
-            if(!File.Exists(marker))return false;
-            LauncherWorkflow.RequireOrdinaryFile(marker);
-            using var file=File.OpenRead(marker);
-            if(file.Length!=64)return false;
-            var bytes=new byte[64];file.ReadExactly(bytes);
-            return Encoding.ASCII.GetString(bytes)==digest;
-        }catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException){return false;}
-    }
     internal static LocalGameFiles.Installation? TrustedViceLink(){
         try{
             if(LocalGameFiles.Find() is not [{Game:not null} app])return null;
