@@ -95,8 +95,8 @@ internal sealed partial class GuestExperience {
         if(!uiAutomation&&(uiTargetPid!=0||audioActionRunning))active?.Cancel();
         if(pendingAction is {} a&&(GuestMcp.Network(a.Name)&&!networkTools||GuestPlanner.IsPlanned(a.Name)&&!uiAutomation||a.Name==GuestPlanner.DisplayPreview&&!displayChanges||(GuestPlanner.IsPeripheral(a.Name)||a.Name==ToolIds.KeyboardRgb)&&!peripheralChanges||(AssistantNavigation.IsWorker(a.Name)||a.Name==GuestWindowExplorer.ActionName||GuestScenarioClient.IsPlayback(a.Name))&&!windowExploration))ClearAction();
         accountsEnabled=state.AccountsEnabled??state.Enabled;
-        if(!state.Enabled){CloseAdminChat();lastUiResult=null;lastUiResultAt=default;}
-        if(!accountsEnabled){CloseGuestPages();guestTimer.Stop();CloseLanSurfaces();if(guestAccount!=null)_=LeaveGuestAccount();}
+        if(!state.Enabled){CloseAdminChat();active?.Cancel();ClearAction();lastUiResult=null;lastUiResultAt=default;}
+        if(!accountsEnabled){if(!AdminChatOpen)CloseGuestPages();guestTimer.Stop();CloseLanSurfaces();if(guestAccount!=null)_=LeaveGuestAccount();}
         if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){manualPaused=false;attempted=false;preparationFailures=0;retryPreparation=default;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         if(enabled||accountsEnabled)desktopTimer.Start();else desktopTimer.Stop();
         GuestPolicyApplied?.Invoke();
