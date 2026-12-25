@@ -15,3 +15,7 @@ dc08127e6ccefb947790c2d563eb25a7806b33d5:src/F5.Agent/GuestModel.cs:generic-api-
 # Reviewed Qwen base model catalog fixtures: public model names, not credentials.
 18642cc8b42d7f9618eec232f74bd7f0591e3455:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:188
 18642cc8b42d7f9618eec232f74bd7f0591e3455:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:189
+# Reviewed historical self-test fixtures: public Hugging Face model paths, no credentials.
+124fe96695d3bf9745657d4b6e014f20bfb08de0:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:193
+124fe96695d3bf9745657d4b6e014f20bfb08de0:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:196
+124fe96695d3bf9745657d4b6e014f20bfb08de0:src/F5.Agent/Guest/Assistant/GuestModel.cs:generic-api-key:199
