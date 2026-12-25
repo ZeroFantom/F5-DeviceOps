@@ -31,6 +31,7 @@ internal sealed partial class GuestExperience {
     // Renewal belongs to the guest session, not to the currently visible interface or job queue.
     bool PolicyFresh => !stopping && DateTimeOffset.UtcNow - policyAt < AgentDefaults.Timing.GuestPolicyLifetime;
     bool accountsEnabled;
+    bool AiLeaseAvailable => enabled && desktopSessionAvailable && PolicyFresh;
     bool GuestLeaseAvailable => accountsEnabled && desktopSessionAvailable && PolicyFresh;
     internal bool GuestEntryAvailable=>GuestLeaseAvailable&&!adminMode&&canAct();
     internal Action? OpenAdministrator {get;set;}
