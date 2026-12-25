@@ -31,7 +31,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
     static bool PasswordValid(string? password)=>password==null||password.Length is >=4 and <=64&&!password.Any(char.IsControl);
     static bool PasswordMatches(Room r,string? password)=>r.Hash==null||password!=null&&PasswordValid(password)&&CryptographicOperations.FixedTimeEquals(r.Hash,PasswordHash(password,r.Salt!));
     static bool Eq(string? a,string? b)=>a!=null&&b!=null&&string.Equals(a,b,StringComparison.OrdinalIgnoreCase);
-    bool Ready(string id,string club)=>Eq(store.ClubOf(id),club)&&support.State(id).Enabled&&accounts.Current(id)!=null&&store.Views().Any(a=>a.Id==id&&a.Online);
+    bool Ready(string id,string club)=>Eq(store.ClubOf(id),club)&&support.AccountsEnabled(id)&&accounts.Current(id)!=null&&store.Views().Any(a=>a.Id==id&&a.Online);
     void Prune(DateTimeOffset now){
         // A new login must not inherit the previous guest's invitations, chat access or host room.
         var currentPresence=accounts.Presence();
@@ -163,7 +163,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
     GuestLanLobby Lobby(string id,string club){
         lock(gate){
             var roomsView=List(club);var pending=Pending(id);
-            var peers=store.Views().Where(x=>x.Id!=id&&Eq(x.Club,club)&&x.Online&&support.State(x.Id).Enabled&&accounts.Current(x.Id)!=null)
+            var peers=store.Views().Where(x=>x.Id!=id&&Eq(x.Club,club)&&x.Online&&support.AccountsEnabled(x.Id)&&accounts.Current(x.Id)!=null)
                 .OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal)
                 .Take(1000).Select(x=>new GuestLanPeer(x.Id,accounts.Display(x.Id,x.Name))).ToArray();
             var chatRooms=rooms.Values.Where(r=>Eq(r.Club,club)&&ChatMember(r,id))
@@ -258,7 +258,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
     object Control(){
         lock(gate){
             Prune(DateTimeOffset.UtcNow);var stations=store.Views();
-            var eligible=stations.Where(x=>x.Online&&support.State(x.Id).Enabled&&accounts.Current(x.Id)!=null).Select(x=>new{x.Id,x.Name,x.Club,x.Online,x.ServiceOnline,guest=accounts.Current(x.Id)}).ToArray();
+            var eligible=stations.Where(x=>x.Online&&support.AccountsEnabled(x.Id)&&accounts.Current(x.Id)!=null).Select(x=>new{x.Id,x.Name,x.Club,x.Online,x.ServiceOnline,guest=accounts.Current(x.Id)}).ToArray();
             return new{stations=eligible,rooms=List(null),preparations=preparations.Values.ToArray(),
                 matchControls=rooms.Values.Where(r=>r.Game=="cs2").Select(r=>new{hostId=r.Host,instance=r.Instance,busy=matchBusy.Contains(r.Host),last=matchResults.GetValueOrDefault(r.Host)}).ToArray()};
         }
@@ -379,7 +379,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         Console.WriteLine("PASS: password protected room directory");
     }
     internal void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Func<HttpContext,string> bearer){
-        bool Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.State(id).Enabled&&accounts.Current(id)!=null;
+        bool Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.AccountsEnabled(id)&&accounts.Current(id)!=null;
         admin.MapGet("/game-rooms",()=>Results.Ok(List(null)));
         admin.MapGet("/game-rooms/control",()=>Results.Ok(Control()));
         admin.MapGet("/game-rooms/presets",()=>Results.Ok(library.List()));

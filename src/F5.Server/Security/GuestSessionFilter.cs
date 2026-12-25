@@ -16,7 +16,7 @@ internal sealed class GuestSessionFilter(
         if (GuestAccounts.RequiresProfile(http.Request.Path.Value) && http.Request.RouteValues["id"] is string id &&
             store.Auth(id, Bearer(http)))
         {
-            if (!guestSupport.State(id).Enabled)
+            if (!guestSupport.AccountsEnabled(id))
                 return Results.StatusCode(403);
             var header = http.Request.Headers[LocalTransport.GuestSessionHeader];
             return await guestAccounts.WithGuestSession(id, header.Count == 1 ? header[0] : null, (

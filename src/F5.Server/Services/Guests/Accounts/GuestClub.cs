@@ -40,7 +40,7 @@ sealed class GuestClub(Store store,GuestAccounts accounts,GuestFriends friends,G
         }
     }
     internal void Map(RouteGroupBuilder agent,Func<HttpContext,string> bearer){
-        GuestAccountView? Me(HttpContext c,string station)=>store.Auth(station,bearer(c))&&support.State(station).Enabled?accounts.Current(station):null;
+        GuestAccountView? Me(HttpContext c,string station)=>store.Auth(station,bearer(c))&&support.AccountsEnabled(station)?accounts.Current(station):null;
         agent.MapGet("/guest-club",(HttpContext c,string id)=>{
             if(Me(c,id) is not {} me||store.ClubOf(id) is not {} club||accounts.BrowserRequestSession(id) is not {} session)return Results.Unauthorized();
             var active=accounts.ActiveProfiles();

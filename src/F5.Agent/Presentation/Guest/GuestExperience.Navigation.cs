@@ -7,7 +7,7 @@ using System.Diagnostics;
 namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience {
-    bool ChatAvailable=>AdminChatOpen?AdminChatActive:LanAvailable;
+    bool ChatAvailable=>enabled&&PolicyFresh&&(AdminChatOpen?AdminChatActive:LanAvailable);
     bool AssistantHandoff=>explorationRunning&&ActionRunning&&expanded&&!manualPaused&&windowExploration;
     bool NavigationAvailable=>ChatAvailable&&(!AdminChatOpen||!HasGuestSession)&&windowExploration&&uiAutomation&&
         !manualPaused&&!stopping&&expanded&&AssistantOwner is {IsVisible:true}&&GuestUiAutomation.GuestDesktop();

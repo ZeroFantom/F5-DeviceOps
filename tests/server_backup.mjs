@@ -41,6 +41,8 @@ try{
  const groups=await call('station-groups');
  const groupState=await call('station-groups','POST',{revision:groups.revision,groups:[group],confirm:true});
  await call('guest-support/config','POST',{agentIds:[pc.id],enabled:true,confirmed:true},204);
+ await call('guest-support/accounts','POST',{agentIds:[pc.id],enabled:true,confirmed:true},204);
+ await call('guest-support/config','POST',{agentIds:[pc.id],enabled:false,confirmed:true},204);
  const guestCredentials={nick:'BackupGuest',password:'Fixture-'+uuid()};
  const guest=await request('agent/'+pc.id+'/guest-account/register','POST',guestCredentials,pc.token);
  const idea=await request('agent/'+pc.id+'/guest-ideas','POST',{text:'Backup fixture idea',confirmed:true},pc.token,200,guest.token);
@@ -63,7 +65,7 @@ try{
  const folder=join(root,'.backups');const dirs=await readdir(folder);assert.equal(dirs.length,1);
  const snapshot=join(folder,dirs[0]);assert((await stat(join(snapshot,'.backup-complete.json'))).isFile());assert((await stat(join(snapshot,'deviceops.sqlite3'))).size>0);
  assert(!(await readdir(snapshot)).includes('.server-instance.lock'));
- for(const name of ['server-initialization.json','admin-accounts.json','guest-scenario-drafts.json','guest-scenario-graph-drafts.json']){
+ for(const name of ['server-initialization.json','admin-accounts.json','guest-accounts-enabled.json','guest-scenario-drafts.json','guest-scenario-graph-drafts.json']){
    assert.deepEqual(await readFile(join(snapshot,name)),await readFile(join(root,name)),name+' copied');
  }
  assert.equal(await verify(snapshot),0,'fresh snapshot failed verification');
@@ -92,7 +94,7 @@ try{
    assert.equal(await restore(archive,decrypted),0,'encrypted staging failed');
    assert.equal(await verify(decrypted),0,'restored inventory failed verification');
    assert.deepEqual(await readdir(join(decrypted,emptyClubFolder)),[],'encrypted restore lost empty club folder');
-   for(const name of ['deviceops.sqlite3','.backup-complete.json','admin-accounts.json','restore-test/nested/empty.bin','restore-test/nested/large.bin']){
+   for(const name of ['deviceops.sqlite3','.backup-complete.json','admin-accounts.json','guest-accounts-enabled.json','restore-test/nested/empty.bin','restore-test/nested/large.bin']){
      assert.deepEqual(await readFile(join(decrypted,name)),await readFile(join(snapshot,name)),name+' changed after decryption');
    }
    assert.notEqual(await restore(archive,decrypted),0,'existing decrypted snapshot overwritten');

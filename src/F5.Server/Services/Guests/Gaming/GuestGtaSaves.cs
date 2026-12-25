@@ -96,7 +96,7 @@ internal sealed class GuestGtaSaves(ClubStorage storage,GuestLanRooms rooms){
             // The gaming-profile group uses WithGuestSession, including after a logout or move.
             if(store.ClubOf(id) is not {} club||accounts.RequestProfile(id) is not {} owner||
                !Guid.TryParseExact(owner.Id,"N",out var profile))return Task.FromResult(Results.StatusCode(403));
-            bool Authorized()=>Station()&&support.State(id).Enabled&&store.ClubOf(id)==club&&accounts.RequestProfile(id)==owner;
+            bool Authorized()=>Station()&&support.AccountsEnabled(id)&&store.ClubOf(id)==club&&accounts.RequestProfile(id)==owner;
             return Transfer(ctx,async ()=>{
                 if(HttpMethods.IsPut(ctx.Request.Method))return await UploadProgress(ctx,club,profile,Authorized);
                 var save=await storage.GtaProgress(club,profile,ctx.RequestAborted);

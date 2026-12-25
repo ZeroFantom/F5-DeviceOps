@@ -215,7 +215,7 @@ internal sealed partial class GuestExperience {
             try{
                 using var response=await send(HttpMethod.Post,creating?"guest-account/register":"guest-account/login",new GuestAccountCredentials(value,secret));
                 if(!response.IsSuccessStatusCode){
-                    Error((int)response.StatusCode switch{409=>"Ник уже занят. Войдите или выберите другой.",401=>"Неверный ник или пароль.",429=>"Слишком много попыток. Попробуйте позже.",_=>"Проверьте ник и пароль."});
+                    Error((int)response.StatusCode switch{409=>"Ник уже занят. Войдите или выберите другой.",401=>"Вход не разрешён: проверьте ник, пароль и доступ станции к гостевому профилю.",403=>"Гостевой доступ на станции запрещён.",429=>"Слишком много попыток. Попробуйте позже.",_=>"Проверьте ник и пароль."});
                     return;
                 }
                 var grant=await response.Content.ReadFromJsonAsync<GuestAccountGrant>();

@@ -199,7 +199,7 @@ sealed class GuestAccounts(Database db){
             return Results.Ok(new{profile=StationSession(id),clubSession="unknown"});
         });
         admin.MapPost("/guest-accounts/end-session",(HttpContext c,EndSession req)=>AdminSessions.SameOrigin(c)?End(req):Results.Unauthorized());
-        bool Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.State(id).Enabled;
+        bool Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.AccountsEnabled(id);
         agent.MapPost("/guest-account/register",(HttpContext c,string id,GuestAccountCredentials req)=>Authorized(()=>Auth(c,id),()=>SignIn(id,req,true)));
         agent.MapPost("/guest-account/login",(HttpContext c,string id,GuestAccountCredentials req)=>Authorized(()=>Auth(c,id),()=>SignIn(id,req,false)));
         agent.MapPost("/guest-account/renew",(HttpContext c,string id,GuestAccountSession req)=>Authorized(()=>Auth(c,id),()=>Renew(id,req)));

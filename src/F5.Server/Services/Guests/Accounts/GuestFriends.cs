@@ -42,10 +42,10 @@ sealed class GuestFriends(Database db,GuestAccounts accounts){
         }).OrderBy(x=>x.State=="incoming"?0:x.Online?1:2).ThenBy(x=>x.Nick,StringComparer.OrdinalIgnoreCase).ToArray();}
     }
     internal void Map(RouteGroupBuilder agent,Store store,GuestSupport support,Func<HttpContext,string> bearer){
-        GuestAccountView? Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.State(id).Enabled?accounts.Current(id):null;
+        GuestAccountView? Auth(HttpContext c,string id)=>store.Auth(id,bearer(c))&&support.AccountsEnabled(id)?accounts.Current(id):null;
         agent.MapGet("/guest-friends",(HttpContext c,string id)=>{
             if(Auth(c,id) is not {} me||store.ClubOf(id) is not {} club)return Results.Unauthorized();
-            var presence=accounts.ActiveProfiles();var online=store.Views().Where(x=>x.Online&&x.Club.Equals(club,StringComparison.OrdinalIgnoreCase)&&support.State(x.Id).Enabled&&presence.ContainsKey(x.Id))
+            var presence=accounts.ActiveProfiles();var online=store.Views().Where(x=>x.Online&&x.Club.Equals(club,StringComparison.OrdinalIgnoreCase)&&support.AccountsEnabled(x.Id)&&presence.ContainsKey(x.Id))
                 .ToDictionary(x=>presence[x.Id].Id,x=>x.Name,StringComparer.Ordinal);
             return Results.Ok(List(me,profile=>online.GetValueOrDefault(profile)));
         });

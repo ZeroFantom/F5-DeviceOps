@@ -22,7 +22,7 @@ sealed class GuestFeedback {
         admin.MapGet("/guest-ideas",()=>Results.Ok(List(DateTimeOffset.UtcNow)));
         admin.MapPost("/guest-ideas/{id}",(HttpContext ctx,string id,Decision req)=>!AdminSessions.SameOrigin(ctx)?Results.Unauthorized():Update(id,req)?Results.NoContent():Results.BadRequest());
         agent.MapPost("/guest-ideas",(HttpContext ctx,string id,GuestIdeaRequest req)=>{
-            if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.State(id).Enabled)return Results.StatusCode(403);var club=store.ClubOf(id);return club==null?Results.NotFound():Add(id,club,req,DateTimeOffset.UtcNow);});
+            if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.AccountsEnabled(id))return Results.StatusCode(403);var club=store.ClubOf(id);return club==null?Results.NotFound():Add(id,club,req,DateTimeOffset.UtcNow);});
         agent.MapPost("/guest-bonus-estimate",async Task<IResult>(HttpContext ctx,string id,GuestBonusRequest req)=>{
             if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!support.State(id).Enabled)return Results.StatusCode(403);var club=store.ClubOf(id);if(club==null)return Results.NotFound();if(req.Kind is "tariff" or "hourly-quote"){if(req.Club==null&&req.Zone==null){var context=groups.Context(id,club);if(context.Zone==null)return Results.Ok(new GuestBonusResult(false,null,"Для этого ПК тарифная зона не назначена. Обратитесь к администратору или укажите клуб и зал явно."));req=req with{Club=context.Club,Zone=context.Zone};}return Results.Ok(await tariffs.Estimate(req with{DayType=req.DayType??"now"},ctx.RequestAborted));}return Results.Ok(F5Loyalty.Calculate(req));});
     }

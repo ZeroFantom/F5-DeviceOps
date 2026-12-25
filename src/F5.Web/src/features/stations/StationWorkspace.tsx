@@ -255,6 +255,7 @@ export function StationOverview({ pc, ...props }: PageProps & { pc: StationDetai
 }
 interface GuestConfig {
   enabled: boolean;
+  accountsEnabled?: boolean | null;
   desktopWidget?: boolean;
   networkTools: boolean;
   uiAutomation: boolean;
@@ -379,7 +380,7 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
     a = ai.data;
   const g = guest.data ? { desktopWidget: true, ...guest.data } : null;
   async function change(endpoint: string, enabled: boolean, title: string) {
-    const warning = endpoint === 'config' && !enabled ? ' Открытый сеанс гостя F5 завершится.' : '';
+    const warning = endpoint === 'accounts' && !enabled ? ' Открытый сеанс гостя F5 завершится.' : '';
     if (
       !(await askConfirm(
         (enabled ? 'Включить' : 'Выключить') + ' «' + title + '» на ' + pc.name + '?' + warning,
@@ -434,6 +435,17 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
           )
         }
       >
+        {g && !linux && (
+          <div>
+            <FeatureSwitch
+              label="Гостевые аккаунты"
+              checked={g.accountsEnabled ?? g.enabled}
+              disabled={locked || g.accountsEnabled == null}
+              onChange={(v) => void change('accounts', v, 'Гостевые аккаунты')}
+            />
+            <p>Профили игроков и игровые функции доступны независимо от ИИ.</p>
+          </div>
+        )}
         <Feedback error={guest.error || m.error} notice={m.notice} />
         {!g && !guest.error && <p role="status">Чтение настроек…</p>}
         {g && !g.enabled && (

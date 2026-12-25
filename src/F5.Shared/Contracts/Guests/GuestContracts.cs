@@ -4,7 +4,7 @@ namespace F5.Shared;
 public sealed record GuestNotice(string Id,string Kind,string Text,DateTimeOffset Expires,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? DurationSeconds=null);
 /// <summary>Снимок разрешений и параметров гостевого интерфейса, получаемый агентом при опросе сервера.</summary>
-public sealed record GuestState(bool Enabled,GuestNotice[] Notices,bool NetworkTools=false, AiResourceProfile? AiProfile=null,bool AiAutoDownload=false,bool UiAutomation=false,bool DisplayChanges=false,bool PeripheralChanges=false,bool WindowExploration=false,GuestStationTariff? Tariff=null,bool PoolEnabled=false,bool PoolHost=false,bool MinecraftHost=false,bool DesktopWidget=true);
+public sealed record GuestState(bool Enabled,GuestNotice[] Notices,bool NetworkTools=false, AiResourceProfile? AiProfile=null,bool AiAutoDownload=false,bool UiAutomation=false,bool DisplayChanges=false,bool PeripheralChanges=false,bool WindowExploration=false,GuestStationTariff? Tariff=null,bool PoolEnabled=false,bool PoolHost=false,bool MinecraftHost=false,bool DesktopWidget=true,bool? AccountsEnabled=null);
 /// <summary>Подтверждение обработки объявления по его идентификатору.</summary>
 public sealed record GuestNoticeAck(string Id);
 /// <summary>Запрос гостя на вызов администратора по выбранной категории.</summary>

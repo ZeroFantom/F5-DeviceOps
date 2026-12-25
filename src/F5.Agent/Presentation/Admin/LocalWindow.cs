@@ -72,6 +72,7 @@ internal sealed partial class LocalWindow : Window {
     CancellationTokenSource adminActions=new();readonly ResultRetry resultRetry=new();
     readonly GuestExperience guest; readonly EventJournal journal;
     readonly AgentShutdown shutdown;
+    Action? openAdminFromTray,openGuestFromTray;
     bool exiting=>shutdown.Requesting||shutdown.Stopping;
     WindowsSessionBoundary? sessionBoundary;bool desktopAvailable=true; Settings? cfg; Snapshot? snapshot, sent; DateTimeOffset sentAt,lastScan; bool delta,busy,localBusy,connected,wake,testing,remoteJobPending,desktopJobPending; Job? active,serviceJob; JobResult? pending; Task<JobResult>? work; Task<Snapshot>? scanWork; TrayIcon? tray; Border shell=null!; string? localStage; int? localPercent; WindowState beforeFull;
     readonly Button submit,decline;
@@ -157,7 +158,9 @@ internal sealed partial class LocalWindow : Window {
             if(guestPage){pinBox.Text="";pendingUcal=null;}
             notices.IsVisible=!guestPage||guest.IsAccountPage;
             role.Content=PinValid?"Завершить сеанс":guestPage?"Администратор":"Гостевой режим";
-            role.IsVisible=!remotePanel.IsVisible&&(PinValid||guestPage||guest.GuestEntryAvailable);
+            role.IsVisible=!remotePanel.IsVisible;
+            role.IsEnabled=PinValid||guestPage||guest.GuestEntryAvailable;
+            ToolTip.SetTip(role,role.IsEnabled?null:"Гостевой вход недоступен: проверьте разрешение аккаунтов и связь с сервером.");
         }
         void DefaultGuest(){
             if(!InteractionOpen&&!preferPin&&IsVisible&&WindowState!=WindowState.Minimized&&!guest.GuestHost.IsVisible&&
@@ -175,6 +178,8 @@ internal sealed partial class LocalWindow : Window {
             // Invalidate any outstanding PIN request before making a guest page interactive.
             preferPin=false;LockAdmin();DefaultGuest();
         };
+        openAdminFromTray=ShowAdministrator;
+        openGuestFromTray=()=>{if(exiting||!desktopAvailable||remotePanel.IsVisible)return;preferPin=false;LockAdmin();Reveal();DefaultGuest();};
         guest.OpenAdministrator=ShowAdministrator;
         guest.RevealGuest=()=>{preferPin=false;pinBox.Text="";Reveal();};
         guest.GuestViewChanged=SyncAccess;guest.GuestPolicyApplied=DefaultGuest;
@@ -266,7 +271,8 @@ internal sealed partial class LocalWindow : Window {
             if(stream==null)return;
             tray=new TrayIcon{Icon=new WindowIcon(stream),ToolTipText=AgentDefaults.Activity.IdleTooltip,IsVisible=true};
             var menu=new NativeMenu();
-            var open=new NativeMenuItem("Открыть F5 Agent");open.Click+=(_,_)=>Reveal();menu.Items.Add(open);
+            var open=new NativeMenuItem("Открыть F5 — гостевой режим");open.Click+=(_,_)=>openGuestFromTray?.Invoke();menu.Items.Add(open);
+            var admin=new NativeMenuItem("Администрирование F5 — PIN");admin.Click+=(_,_)=>openAdminFromTray?.Invoke();menu.Items.Add(admin);
             menu.Items.Add(UcalMenu());
             var hide=new NativeMenuItem("Свернуть в трей");hide.Click+=(_,_)=>MinimizeToTray();menu.Items.Add(hide);
             tray.Menu=menu;tray.Clicked+=(_,_)=>Reveal();
