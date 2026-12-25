@@ -975,7 +975,6 @@ try{
     const stillCurrent=await call(stationGuestPath);
     assert.equal(stillCurrent.profile.sessionId,original.profile.sessionId);
     await call('admin/guest-accounts/end-session','POST',key,{profileId:original.profile.profileId,sessionId:original.profile.sessionId,confirmed:true},204);
-    await call('admin/guest-support/accounts','POST',key,{agentIds:[newPc.id],enabled:false,confirmed:true},204);
     assert.equal((await call(stationGuestPath)).profile,null);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token},401);
     const nextGuest=await call('agent/'+newPc.id+'/guest-account/login','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
