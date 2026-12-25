@@ -50,7 +50,12 @@ internal static class ViceLinkPackage {
 
     internal static async Task Ensure(LocalGameFiles.Installation app,Func<bool> allowed,CancellationToken cancel){
         var root=Root(app);
-        if(!LocalGameCache.LocalDirectory(root)){
+        bool repair=false;
+        if(LocalGameCache.LocalDirectory(root)){
+            try{Verify(root);return;}
+            catch(Exception e) when(e is IOException or InvalidDataException){repair=true;}
+        }
+        if(repair||!Directory.Exists(root)){
             using var client=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){
                 Timeout=TimeSpan.FromSeconds(45),MaxResponseContentBufferSize=14*1024*1024};
             var bytes=await client.GetByteArrayAsync(Url,cancel);
@@ -62,7 +67,13 @@ internal static class ViceLinkPackage {
                 Extract(bytes,stage);
                 Verify(stage);
                 if(!allowed())throw new OperationCanceledException();
-                Directory.Move(stage,root);
+                if(repair){
+                    if(!LocalGameCache.LocalDirectory(root))throw new InvalidDataException("ViceLink cache path changed.");
+                    var backup=root+"-invalid-"+Guid.NewGuid().ToString("N");
+                    Directory.Move(root,backup);
+                    try{Directory.Move(stage,root);}
+                    catch{if(!Directory.Exists(root))Directory.Move(backup,root);throw;}
+                }else Directory.Move(stage,root);
             }finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
         }
         Verify(root);
