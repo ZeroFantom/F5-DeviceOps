@@ -25,7 +25,7 @@ internal sealed partial class GuestExperience {
     AdminChatLease? adminChat;
     internal Border AdminChatHost {get;}=new(){IsVisible=false,Background=NeonUi.Canvas};
     internal bool AdminChatOpen=>adminChat!=null;
-    internal bool AdminChatActive=>adminMode&&GuestLeaseAvailable&&adminChat is {Valid:true}&&
+    internal bool AdminChatActive=>adminMode&&AiLeaseAvailable&&adminChat is {Valid:true}&&
         embeddedAssistant&&expanded&&IsAssistantVisible;
     internal bool AllowAdminHandoff()=>AdminChatActive&&!HasGuestSession&&
         adminChat!.HandOff(AssistantHandoff);
@@ -39,7 +39,7 @@ internal sealed partial class GuestExperience {
     }
 
     internal bool OpenAdminChat(Func<bool> permitted,Action<bool> closed){
-        if(!adminMode||AdminChatOpen||!GuestLeaseAvailable||!permitted())return false;
+        if(!adminMode||AdminChatOpen||!AiLeaseAvailable||!permitted())return false;
         accountEpoch++;
         ForgetChat();
         lastUiResult=null;
