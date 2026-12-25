@@ -65,6 +65,9 @@ internal static partial class Program {
         foreach(var arg in args)info.ArgumentList.Add(arg);
         beforeStep(); // Let an already dispatched vendor command report its actual result.
         using var root=Process.Start(info)??throw new IOException("Launcher operation not started");
+        using var consoleLifetime=new CancellationTokenSource();
+        var consoleWatch=ServiceConsoleGuard.Watch(root,consoleLifetime.Token);
+        try{
         var tracked=new Dictionary<int,DateTime>{{root.Id,root.StartTime.ToUniversalTime()}};
         var deadline=DateTime.UtcNow+limit;DateTime? quiet=null;
         while(DateTime.UtcNow<deadline){
@@ -77,6 +80,7 @@ internal static partial class Program {
         }
         // Never start another installer after timeout; leave claim for operator review.
         throw new TimeoutException("Завершение процесса не подтверждено.");
+        }finally{consoleLifetime.Cancel();consoleWatch.GetAwaiter().GetResult();}
     }
     static R ObserveVersion(LauncherWorkflow.Profile p,string before,bool reinstall=false){
         var after=LauncherWorkflow.VersionOf(p);
