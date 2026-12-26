@@ -1326,7 +1326,8 @@ with tempfile.TemporaryDirectory() as temp:
             notice_ui.get_by_role('button',name='5 с',exact=True).click()
             expect(notice_ui).to_contain_text('снимается блокировка')
             send_notice.click()
-            expect(notice_confirm).to_contain_text('перекроет основной экран на 5 с')
+            expect(notice_confirm).to_contain_text('занимает монитор активного приложения на 5 с')
+            expect(notice_confirm).to_contain_text('Windows может ограничить показ поверх эксклюзивного полноэкранного режима')
             notice_confirm.get_by_role('button',name='Назад').click()
             assert len(notices)==1
             for width in (320,390,768,1440):
@@ -1334,7 +1335,7 @@ with tempfile.TemporaryDirectory() as temp:
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
                 assert notice_ui.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
             send_notice.click()
-            notice_confirm.get_by_role('button',name='Показать с блокировкой').click()
+            notice_confirm.get_by_role('button',name='Показать важное уведомление').click()
             expect(report.get_by_role('row').filter(has_text='LAB-Legacy')).to_contain_text('за последнюю минуту')
             expect(report.get_by_role('row').filter(has_text='LAB-Live')).to_contain_text('Агент не в сети')
             assert len(notices)==2 and not commands

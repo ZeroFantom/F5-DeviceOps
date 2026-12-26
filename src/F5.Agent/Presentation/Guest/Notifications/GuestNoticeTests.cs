@@ -5,6 +5,11 @@ namespace F5.AgentInternal;
 internal static class GuestNoticeTests {
     internal static void Run(){
         static void Check(bool value){if(!value)throw new InvalidOperationException("Guest notification display policy failed");}
+        // The Windows monitor rectangle is physical, not a DIP or primary-only rectangle.
+        Check(NoticeDesktop.CenterOfMonitor(-1920,0,0,1080)==new Avalonia.PixelPoint(-960,540));
+        Check(NoticeDesktop.CenterOfMonitor(1920,-200,4480,1240)==new Avalonia.PixelPoint(3200,520));
+        Check(NoticeDesktop.CenterOfMonitor(0,0,0,100)==null);
+        Check(!NoticeDesktop.RaiseOwnNotice(0));
         var utc=DateTimeOffset.UtcNow;
         GuestNotice Notice(string kind,int? duration=null)=>new(Guid.NewGuid().ToString("N"),kind,"Сообщение",utc.AddSeconds(kind=="center"?120:20),duration);
         var inbox=new GuestNoticeInbox();

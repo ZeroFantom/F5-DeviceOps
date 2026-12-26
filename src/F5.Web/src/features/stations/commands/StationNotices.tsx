@@ -10,7 +10,7 @@ import './station-notices.css';
 
 const modes = {
   toast: { label: 'Обычное уведомление', hint: 'Справа вверху · без блокировки', max: 300 },
-  center: { label: 'Важное уведомление', hint: 'По центру · с блокировкой ввода', max: 30 },
+  center: { label: 'Важное уведомление', hint: 'Поверх приложения · временный фокус', max: 30 },
 };
 export type NoticeKind = keyof typeof modes;
 interface Recipient extends Station {
@@ -349,8 +349,8 @@ function NoticeComposer({
         </h3>
         {mode === 'center' && (
           <strong className="notice-warning">
-            Сообщение перекроет основной экран на {seconds} с. Пока оно в фокусе, ввод получает F5. Системные
-            сочетания Windows остаются доступны.
+            Сообщение занимает монитор активного приложения на {seconds} с. Пока окно в фокусе, ввод получает F5.
+            Windows может ограничить показ поверх эксклюзивного полноэкранного режима; системные сочетания остаются доступны.
           </strong>
         )}
         <p>{text}</p>
@@ -361,7 +361,7 @@ function NoticeComposer({
             Назад
           </button>
           <button type="button" disabled={disabled || changed} onClick={() => void send()}>
-            {mode === 'center' ? 'Показать с блокировкой' : 'Подтвердить отправку'}
+            {mode === 'center' ? 'Показать важное уведомление' : 'Подтвердить отправку'}
           </button>
         </div>
       </dialog>

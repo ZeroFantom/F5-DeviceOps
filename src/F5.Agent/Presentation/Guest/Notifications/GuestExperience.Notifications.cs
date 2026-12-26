@@ -105,7 +105,7 @@ internal sealed partial class GuestExperience {
         // predecessor. A displayed ID is never queued for a second showing.
         displayNotice?.Close();
         var central=n.Kind=="center";
-        var w=WindowBase(400,180,!central);
+        var w=WindowBase(400,180,true);
         var display=new GuestNoticeDisplay(w,n);
         notice=w;noticeCentral=central;displayNotice=display;
         w.Closed+=(_,_)=>{

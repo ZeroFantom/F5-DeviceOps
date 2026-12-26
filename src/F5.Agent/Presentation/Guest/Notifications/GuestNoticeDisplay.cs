@@ -24,6 +24,7 @@ internal sealed class GuestNoticeDisplay {
     internal GuestNoticeDisplay(Window window,GuestNotice message){
         this.window=window;this.message=message;center=message.Kind=="center";
         window.Title="F5 · Сообщение администратора";
+        window.Topmost=true;
         window.ShowActivated=center;
         window.Focusable=center;
         window.Closed+=(_,_)=>Stop();
@@ -31,7 +32,10 @@ internal sealed class GuestNoticeDisplay {
     }
 
     internal void Show(){
-        var screen=window.Screens.Primary??window.Screens.All.FirstOrDefault();
+        // Resolve the monitor BEFORE showing; after activation the foreground
+        // window may already be this notice, rather than the guest's game.
+        var point=NoticeDesktop.ForegroundMonitorPoint();
+        var screen=(point is {} p?GuestFloating.ScreenAt(window,p):null)??window.Screens.Primary??window.Screens.All.FirstOrDefault();
         var area=(center?screen?.Bounds:screen?.WorkingArea)??new PixelRect(0,0,800,540);
         double scale=screen?.Scaling??1;
         double width=area.Width/scale,height=area.Height/scale;
@@ -67,7 +71,18 @@ internal sealed class GuestNoticeDisplay {
             GuestFloating.NoActivate(window);
             window.Position=GuestFloating.Fit(window,ToastPosition(area,scale));
         }
+        RaiseAfterShow(activate:center);
         frame.Start();Refresh();
+    }
+    // Reassert the ordinary topmost Z order once after native Show. A toast
+    // remains non-activating. Important notices get one best-effort activation;
+    // Windows may refuse it, and we must not steal focus in a loop.
+    void RaiseAfterShow(bool activate){
+        if(closed||!interactive||!window.IsVisible)return;
+        if(!center)GuestFloating.NoActivate(window);
+        var hwnd=window.TryGetPlatformHandle()?.Handle??IntPtr.Zero;
+        NoticeDesktop.RaiseOwnNotice(hwnd);
+        if(center&&activate&&!window.IsActive)window.Activate();
     }
     PixelPoint ToastPosition(PixelRect area,double scale){
         int margin=(int)Math.Ceiling(16*scale);
@@ -127,7 +142,7 @@ internal sealed class GuestNoticeDisplay {
             window.Hide();
         }else{
             // Same Agent session, same capped deadline, no second delivery or ACK.
-            if(!window.IsVisible){window.WindowState=WindowState.FullScreen;window.Show();}
+            if(!window.IsVisible){window.WindowState=WindowState.FullScreen;window.Show();RaiseAfterShow(activate:true);}
             nextProbe=0;
             frame.Start();
             Refresh();
