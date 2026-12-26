@@ -1182,6 +1182,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.fleet-tile .network-tag')).to_have_text(['Zapret','Fixnet'])
             network_filters.get_by_role('button',name='Zapret',exact=True).click()
             expect(page.locator('.fleet-tile')).to_have_count(3)
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
             # A Linux station needs no Windows service. GUI and terminal modes have different capabilities.
             release=page.locator('html').get_attribute('data-release')
             linux_pc={**station,'online':True,'serviceOnline':False,'serviceVersion':'old','jobs':[],
@@ -2333,6 +2334,14 @@ with tempfile.TemporaryDirectory() as temp:
                 game_button.scroll_into_view_if_needed()
                 baseline=fleet_metrics()
                 if width>850: assert baseline[0]<=height+2, (width,height,baseline)
+                if width==992:
+                    expect(page.locator('.fleet-columns')).to_be_visible()
+                    assert page.locator('.compact-fleet .fleet-tile').first.bounding_box()['height']<100
+                    headers=page.locator('.fleet-column-labels>span').evaluate_all('nodes=>nodes.map(n=>n.getBoundingClientRect().left)')
+                    cells=page.locator('.compact-fleet .fleet-tile').first.evaluate('el=>[".fleet-identity",".fleet-connection",".fleet-versions",".fleet-health",".fleet-tile-bottom"].map(s=>el.querySelector(s).getBoundingClientRect().left)')
+                    assert all(abs(a-b)<3 for a,b in zip(headers,cells)), (width,headers,cells)
+                    assert page.locator('.compact-fleet .fleet-tile').first.evaluate('el=>el.scrollWidth<=el.clientWidth+2')
+
                 page.screenshot(path=str(root/f'react-ux-search-closed-{width}-{height}.png'))
                 with page.expect_response(lambda r:'/software/games?' in r.url and 'query=CS2' in r.url):
                     game_button.click()
@@ -2855,6 +2864,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('.fleet-tile').evaluate_all("""nodes=>{const rows=new Map();for(const n of nodes){const top=Math.round(n.getBoundingClientRect().top);const y=n.querySelector('.fleet-tile-bottom').getBoundingClientRect().top;if(rows.has(top)&&Math.abs(rows.get(top)-y)>2)return false;rows.set(top,y);}return true;}""")
             reveal_fleet_filters()
             assert page.locator('.fleet-filters').evaluate("""el=>{const items=el.querySelectorAll('[role=combobox]');return items.length===4&&Array.from(items).every(n=>Math.abs(n.getBoundingClientRect().bottom-items[0].getBoundingClientRect().bottom)<2)}""")
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
             page.get_by_role('button',name=re.compile('^Все станции')).click()
             pager.get_by_text('1–12 из 13',exact=True).wait_for()
             relative_fleet_pager=lambda: pager.evaluate("e=>e.getBoundingClientRect().top-e.closest('.fleet-list').getBoundingClientRect().top")
