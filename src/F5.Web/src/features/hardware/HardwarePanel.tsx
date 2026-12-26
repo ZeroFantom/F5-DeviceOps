@@ -399,7 +399,7 @@ function LegacyTransitionStatus({id, ...props}: PageProps & {id: string}) {
     {transition.updatedAt && <small>{date(transition.updatedAt)}</small>}
     {error && <p role="alert">{error}</p>}</div>
     {['review','quarantined'].includes(transition.state) && <div className="prep-links">
-      <a href="#bootstrap">Ручной подписанный ZIP</a>
+      <a href="#deployment">Ручной подписанный ZIP</a>
       {transition.canReset === true && <button className="secondary" disabled={resetting} onClick={()=>void reset()}>После проверки разрешить повтор</button>}
     </div>}
   </div>;

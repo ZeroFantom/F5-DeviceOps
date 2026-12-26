@@ -933,7 +933,7 @@ with tempfile.TemporaryDirectory() as temp:
             stale=(checked-timedelta(minutes=11)).isoformat()
             fixtures[ssh_path]={**observation,'at':stale,'console':None}
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            expect(console).to_contain_text('Перепроверить конфигурацию')
+            expect(console).to_contain_text('Дождитесь свежего отчёта либо выполните ручную проверку')
             expect(command_line).to_have_count(0)
             fixtures[ssh_path]={**observation,'lastProbe':stale,'console':None}
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -3741,7 +3741,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(prep.get_by_text('Автоматическое обновление',exact=False)).to_be_visible(timeout=15000)
             expect(prep.get_by_text('Требуется ручной переход через ZIP',exact=True)).to_be_visible()
             expect(prep.get_by_text('подтверждённых неудач 3/3',exact=False)).to_be_visible()
-            expect(prep.get_by_role('link',name='Ручной подписанный ZIP')).to_have_attribute('href','#bootstrap')
+            expect(prep.get_by_role('link',name='Ручной подписанный ZIP')).to_have_attribute('href','#deployment')
             expect(prep.get_by_role('button',name='Перепроверить конфигурацию',exact=True)).to_be_hidden()
             expect(prep.get_by_role('button',name='После проверки разрешить повтор',exact=True)).to_be_visible()
             for width in (1440,390,320):
