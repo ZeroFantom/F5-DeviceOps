@@ -100,7 +100,8 @@ export function UpdaterTransitionPanel({
     [rows, setRows] = useState<Row[]>([]),
     [phase, setPhase] = useState<'idle' | 'check' | 'apply'>('idle'),
     [approval, setApproval] = useState(false),
-    [notice, setNotice] = useState('');
+    [notice, setNotice] = useState(''),
+    [pickerExpanded, setPickerExpanded] = useState(true);
   const stop = useRef(false),
     mounted = useRef(true),
     running = useRef(false);
@@ -272,10 +273,12 @@ export function UpdaterTransitionPanel({
           update(row.id, { state: 'blocked', detail: failure(e) });
         }
       }
-      if (mounted.current)
+      if (mounted.current) {
+        setPickerExpanded(false);
         setNotice(
           'Проверка завершена. Наличие файлов на сервере не подтверждает их подпись. Перед заменой Server повторит проверки.',
         );
+      }
     } finally {
       finish();
     }
@@ -362,6 +365,7 @@ export function UpdaterTransitionPanel({
         <div><dt>SSH сервера</dt><dd data-state={config?.sshReady?'ready':'unknown'}>{config?.sshReady?'Настроен':'Не готов'}</dd></div>
         <div><dt>Проверено / заменено</dt><dd>{rows.filter(r=>r.state==='ready'||r.state==='current'||r.state==='replaced').length} / {rows.filter(r=>r.state==='replaced').length}</dd></div>
       </dl>
+      <div className="transition-body">
       {status.error && <p role="alert">{status.error}</p>}
       <details className="transition-help">
         <summary>Условия и сведения о комплекте</summary>
@@ -374,6 +378,8 @@ export function UpdaterTransitionPanel({
         <p>{!ready?readinessReason:clubStations.length?'Дождитесь связи Service и окончания активных назначений.':'Нет зарегистрированных ПК для настроенного клуба.'}</p>
       </div>}
       {(eligible.length>0 || selected.length>0 || rows.length>0 || phase!=='idle') && <>
+      <details className="transition-stations" open={pickerExpanded} onToggle={e=>setPickerExpanded(e.currentTarget.open)}>
+      <summary>Выбор станций · {selected.length} выбрано / {eligible.length} доступно</summary>
       <StationPicker
         stations={eligible}
         selected={selected}
@@ -381,12 +387,14 @@ export function UpdaterTransitionPanel({
         disabled={!ready || phase !== 'idle'}
         onChange={(ids) => {
           setSelected(ids);
+          setPickerExpanded(true);
           setRows([]);
           reviewed.current = null;
           setApproval(false);
           setNotice('');
         }}
       />
+      </details>
       {selected.length===1 && <LegacyTransitionStatus {...props} id={selected[0]} readOnly/>}
       {phase === 'idle' && <BlockReason reason={readinessReason} />}
       <div className="toolbar">
@@ -407,7 +415,7 @@ export function UpdaterTransitionPanel({
         )}
       </div>
       {rows.length > 0 && (
-        <DataTable columns={['ПК', 'Updater', 'Состояние', 'Подробности']}>
+        <DataTable listOnly columns={['ПК', 'Updater', 'Состояние', 'Подробности']}>
           {rows.map((r) => (
             <tr key={r.id}>
               <td>{r.name}</td>
@@ -427,6 +435,10 @@ export function UpdaterTransitionPanel({
           проверьте снова, если есть недоступные ПК.
         </p>
       )}
+      {rows.length>0 && candidates.length===0 && phase==='idle' && <BlockReason reason={applyReason===readinessReason?null:applyReason} />}
+      </>}
+      {notice && <p role="status">{notice}</p>}
+      </div>
       {(rows.length>0 && candidates.length>0 || phase==='apply') && <div className="transition-apply">
       <label className="check-label transition-consent">
         <input
@@ -446,9 +458,6 @@ export function UpdaterTransitionPanel({
         Запустить последовательную замену
       </button>
       </div>}
-      {rows.length>0 && candidates.length===0 && phase==='idle' && <BlockReason reason={applyReason===readinessReason?null:applyReason} />}
-      </>}
-      {notice && <p role="status">{notice}</p>}
     </section>
   );
 }

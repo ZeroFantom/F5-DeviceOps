@@ -3727,6 +3727,11 @@ with tempfile.TemporaryDirectory() as temp:
                 label=accept.locator('xpath=..')
                 assert label.evaluate("""el=>{const box=el.querySelector('input').getBoundingClientRect();const r=document.createRange();r.selectNodeContents(el);const fragments=[...r.getClientRects()].filter(x=>x.width>20);return fragments.some(x=>x.left>=box.right&&Math.abs(x.top-box.top)<10)}""")
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
+                if width>850:
+                    assert page.evaluate('document.documentElement.scrollHeight<=innerHeight+2')
+                    action=repair.get_by_role('button',name='Назначить восстановление')
+                    assert action.evaluate('e=>e.getBoundingClientRect().bottom<=innerHeight+1')
+                    assert repair.get_by_role('heading').evaluate('e=>e.getBoundingClientRect().top>=0')
                 page.screenshot(path=str(root/f'react-ux-recovery-consent-{width}.png'),animations='disabled')
             fixtures['admin/deployment/remote'],fixtures['admin/agents'],fixtures['admin/releases']=old_remote,old_agents,old_releases
             if old_ssh is None: fixtures.pop(ssh_path,None)

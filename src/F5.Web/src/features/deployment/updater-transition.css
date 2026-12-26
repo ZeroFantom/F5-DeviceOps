@@ -39,3 +39,51 @@
 @media(max-width:600px){.recovery-panel.panel{padding:11px}}
 /* Keep long proof text readable by horizontal scroll, not one-letter wrapping. */
 .updater-transition .record-table:not(.record-grid) table{min-width:540px}
+.recovery-body,.recovery-actions{display:grid;gap:8px;align-content:start;min-width:0}
+.recovery-actions{padding-top:8px;border-top:1px solid var(--line)}
+.recovery-actions>button{width:auto;max-width:100%;justify-self:start;min-height:34px}
+.recovery-body p,.recovery-actions p{margin:0}
+@media(min-width:851px) and (max-height:850px){
+ .shell:has(.recovery-panel,.updater-transition){height:100dvh;min-height:0;overflow:hidden}
+ .shell:has(.recovery-panel,.updater-transition) main{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding-block:8px 10px}
+ .shell:has(.recovery-panel,.updater-transition) main>.page-header{margin-bottom:4px;padding-bottom:4px}
+ .shell:has(.recovery-panel,.updater-transition) main>.download-notice{margin:0 0 6px;padding:5px 8px;gap:6px}
+ .shell:has(.recovery-panel,.updater-transition) .download-notice button{min-height:28px;padding:3px 8px;font-size:12px}
+ .shell:has(.recovery-panel,.updater-transition) main>.page-content,
+ .shell:has(.recovery-panel,.updater-transition) .section-workspace,
+ .shell:has(.recovery-panel,.updater-transition) .section-workspace>.ui-tab-panel,
+ .shell:has(.recovery-panel,.updater-transition) .release-workspace,
+ .shell:has(.recovery-panel,.updater-transition) .release-workspace>.ui-tab-panel{
+  display:flex;flex:1;flex-direction:column;gap:6px;min-height:0;min-width:0
+ }
+ .shell:has(.recovery-panel,.updater-transition) .section-workspace>.task-back{margin:0;padding:2px 0}
+ .shell:has(.recovery-panel,.updater-transition) .section-workspace>.ui-tabs{padding:3px;gap:3px}
+ .shell:has(.recovery-panel,.updater-transition) .section-workspace>.ui-tabs button,
+ .shell:has(.recovery-panel,.updater-transition) .release-workspace>.ui-tabs button{min-height:34px;padding:6px 10px;font-size:12px}
+ .shell:has(.recovery-panel,.updater-transition) .release-workspace>.ui-tab-panel{overflow:hidden}
+ .shell .recovery-panel.panel,.shell .updater-transition.panel{margin:0;min-height:0;max-height:100%;overflow:auto;overscroll-behavior:contain}
+ .shell .recovery-panel.panel{display:flex;flex-direction:column}
+ .shell .recovery-panel.panel .recovery-body{overflow:auto;min-height:0;flex:1}
+ .shell .recovery-panel.panel :is(h2,.recovery-actions){flex:none}
+ .shell .updater-transition.panel .transition-apply{position:sticky;bottom:0;background:var(--panel);padding:8px 0;z-index:2}
+}
+.transition-body{display:grid;align-content:start;gap:10px;min-width:0}
+.transition-body>p{margin:0;font-size:13px}
+.updater-transition .station-picker{padding:7px;gap:5px}
+.updater-transition .station-picker>.toolbar{margin:0;padding:0}
+.updater-transition .station-picker .station-options{gap:6px;padding:3px 0}
+.updater-transition .station-picker .station-option{min-height:44px;padding:6px 9px}
+@media(min-width:851px) and (max-height:850px){
+ .shell .updater-transition.panel{display:flex;flex-direction:column;overflow:hidden}
+ .shell .updater-transition.panel>.transition-body{min-height:0;flex:0 1 auto;overflow:auto;overscroll-behavior:contain}
+ .shell .updater-transition.panel>:is(.section-heading,.transition-summary,.transition-apply){flex:none}
+ .shell .updater-transition.panel .transition-apply{position:static;background:transparent;padding:8px 0 0}
+}
+@media(min-width:992px) and (max-height:850px){
+ .shell:has(.recovery-panel,.updater-transition) main>.page-header .page-title{max-width:none;flex:none}
+ .shell:has(.recovery-panel,.updater-transition) main>.page-header h1{font-size:22px;white-space:nowrap}
+}
+.transition-stations{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--inset)}
+.transition-stations summary{color:var(--fg);font-size:13px;font-weight:600;cursor:pointer}
+.transition-stations .station-picker{border:0;background:transparent;padding:4px 0 0;margin:0}
+.shell .release-workspace .updater-transition>.section-heading{margin-bottom:0}

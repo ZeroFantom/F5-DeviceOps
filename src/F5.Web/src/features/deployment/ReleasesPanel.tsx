@@ -464,6 +464,7 @@ export function ReleasesPanel(props: PageProps) {
         {tab === 'repair' && (
           <section className="panel settings-form recovery-panel">
             <h2>Восстановление установленной версии</h2>
+            <div className="recovery-body">
             <p className="recovery-intro">Восстановление подписанной установленной версии без регистрации заново.</p>
             <details className="transition-help">
               <summary>Условия восстановления</summary>
@@ -505,6 +506,8 @@ export function ReleasesPanel(props: PageProps) {
                 {repairTarget && active(repairTarget.state) ? ' · Есть активное назначение' : ''}
               </p>
             )}
+            </div>
+            <div className="recovery-actions">
             {offline && (
               <label className="check-label">
                 <input
@@ -538,7 +541,7 @@ export function ReleasesPanel(props: PageProps) {
             >
               Назначить восстановление
             </button>
-
+            </div>
           </section>
         )}
         {tab === 'status' && (

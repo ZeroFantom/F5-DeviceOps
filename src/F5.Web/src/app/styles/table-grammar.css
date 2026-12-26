@@ -4,8 +4,6 @@
  --record-hover:color-mix(in srgb,var(--accent) 5%,var(--panel));
  --record-row-line:var(--line);
  border-color:var(--record-row-line);
- scrollbar-width:thin;
- scrollbar-gutter:stable;
  overscroll-behavior:contain
 }
 .shell :is(.table-scroll:not(.record-grid,.heat-grid),.station-activity-table,.seat-results,.leader-window,.nas-list,.monitor-vs) table{font-variant-numeric:tabular-nums}
@@ -59,3 +57,7 @@
 .shell .leader-window .leader-grid th.leader-main{color:var(--accent)}
 .shell .traffic-apps .record-table th:not(:first-child){text-align:right}
 .shell .lan-overview .record-table th:last-child{text-align:right}
+@media(min-width:851px){
+ .shell :is(.seat-results,.station-activity-table) :is(th,td){padding:8px 10px}
+ .shell :is(.seat-results,.station-activity-table) thead th{font-size:12px;font-weight:650}
+}
