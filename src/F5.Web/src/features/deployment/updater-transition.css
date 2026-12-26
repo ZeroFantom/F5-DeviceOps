@@ -87,3 +87,11 @@
 .transition-stations summary{color:var(--fg);font-size:13px;font-weight:600;cursor:pointer}
 .transition-stations .station-picker{border:0;background:transparent;padding:4px 0 0;margin:0}
 .shell .release-workspace .updater-transition>.section-heading{margin-bottom:0}
+/* At extremely short desktop heights, header + summary + approval cannot all
+   stay fixed without starving the evidence. Use one internal panel scroll
+   instead; the page stays bounded and every control remains reachable. */
+@media(min-width:851px) and (max-height:500px){
+ .shell .updater-transition.panel{overflow:auto;overscroll-behavior:contain}
+ .shell .updater-transition.panel>.transition-body{min-height:min-content;flex:0 0 auto;overflow:visible}
+ .shell .updater-transition.panel>.transition-apply{flex:none}
+}
