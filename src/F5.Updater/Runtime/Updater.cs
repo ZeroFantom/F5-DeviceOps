@@ -19,7 +19,7 @@ sealed partial class Updater {
     static readonly string Up=Path.Combine(Root,"updater"), Stage=Path.Combine(Up,"stage"), Backup=Path.Combine(Up,"backup"), Tx=Path.Combine(Up,"transaction.json"), Current=Path.Combine(Up,"version.txt"), Result=Path.Combine(Up,"result.json");
     static readonly (string Name,string Live)[] Parts=[("service",Path.Combine(Root,"bin")),("agent",Agent)];
     static bool StillAssigned(Target requested,Target current)=>
-        current.State=="downloading"&&current.Version==requested.Version&&current.RepairId==requested.RepairId;
+        current.State=="downloading"&&current.Version==requested.Version&&current.RepairId==requested.RepairId&&current.AttemptId==requested.AttemptId;
 
     internal async Task Run(){CheckTree(Root);CheckTree(Agent);using var run=Lock(Path.Combine(Up,"run.lock"));
         if(File.Exists(Path.Combine(Root,"migration.json"))||File.Exists(Path.Combine(Up,"self-repair.json")))return;
@@ -40,6 +40,7 @@ sealed partial class Updater {
         }
         using var http=new HttpClient(LocalTls.Handler(uri,cfg.TlsPin)){BaseAddress=new Uri(uri.GetLeftPart(UriPartial.Authority)+"/api/v1/service/"+cfg.Id+"/release/"),Timeout=TimeSpan.FromMinutes(15)};http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",cfg.Token);http.DefaultRequestHeaders.Add("X-F5-Repair-Protocol","2");
         http.DefaultRequestHeaders.Add("X-F5-Rollout-Check","1");
+        http.DefaultRequestHeaders.Add("X-F5-Update-Attempt","1");
         async Task<bool> Fetch(string path,string file,long limit){
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(15));
             return await ReleaseDownload.Fetch(http,path,file,limit,timeout.Token);
@@ -54,7 +55,10 @@ sealed partial class Updater {
             }
             return;
         }var target=Package.ReadTarget(targetPath);var v=target.Version;if(!Package.ValidVersion(v))throw new InvalidDataException("Invalid target version");var previous=Package.ReadText(Current,256).Trim();if(!Package.ValidVersion(previous))throw new InvalidDataException("Invalid installed version");
-        async Task Finish(string state,string detail){Save(Result,new Report(v,state,detail.Length>1000?detail[..1000]:detail,target.RepairId));await Flush();}
+        // Never introduce new network waits during the transaction. Existing reports carry
+        // evidence from the local boundaries already verified in this run.
+        var milestone="received";
+        async Task Finish(string state,string detail){Save(Result,new Report(v,state,detail.Length>1000?detail[..1000]:detail,target.RepairId,target.AttemptId,milestone));await Flush();}
         if(target.ApplyingSince!=null){
             // Only the first poll under run.lock reaches here, after journal recovery and Flush.
             if(!cfg.AllowInsecureLab&&uri.Scheme=="https"&&CanCheckInterrupted(target,previous))
@@ -62,7 +66,7 @@ sealed partial class Updater {
             return;
         }
         if(Version.Parse(v)<Version.Parse(previous)){await Finish("failed","Downgrades are not accepted");return;}var sameVersion=v==previous;var repair=target.RepairId!=null;if(repair&&!sameVersion){await Finish("failed","Repair requires the installed version");return;}if(target.State=="applying")throw new IOException("Interrupted rollout requires review");
-        Task Wait(string detail)=>Send(new(v,"waiting",detail,target.RepairId));
+        Task Wait(string detail)=>Send(new(v,"waiting",detail,target.RepairId,target.AttemptId,milestone));
         if(repair&&RepairWait(SessionEvidenceExitCode()) is {} sessions){await Wait(sessions);return;}
         if((!sameVersion||repair)&&BeforeDownloadWait(target.Busy) is {} notReady){await Wait(notReady);return;}
         FileStream? gate=null;bool committed=false,pauseRequested=false;
@@ -72,8 +76,8 @@ sealed partial class Updater {
             await ResumeAgent();
         }
         try{
-            await Send(new(v,"downloading","Downloading signed release",target.RepairId));var mp=Path.Combine(Stage,"manifest.json");var sp=Path.Combine(Stage,"manifest.sig");var zip=Path.Combine(Stage,"bundle.zip");if(!await Fetch(v+"/manifest.json",mp,16384)||!await Fetch(v+"/manifest.sig",sp,1024))throw new IOException("Missing manifest");var m=Package.Verify(File.ReadAllBytes(mp),File.ReadAllBytes(sp),Package.ReadText(Path.Combine(Up,"release-public.xml"),16384),v);
-            if(!await Fetch(v+"/bundle.zip",zip,m.Size)||new FileInfo(zip).Length!=m.Size)throw new IOException("Size mismatch");using(var f=File.OpenRead(zip))if(!Convert.ToHexString(SHA256.HashData(f)).Equals(m.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Hash mismatch");var files=Path.Combine(Stage,"files");Package.Extract(zip,files,v);
+            await Send(new(v,"downloading","Downloading signed release",target.RepairId,target.AttemptId,milestone));var mp=Path.Combine(Stage,"manifest.json");var sp=Path.Combine(Stage,"manifest.sig");var zip=Path.Combine(Stage,"bundle.zip");if(!await Fetch(v+"/manifest.json",mp,16384)||!await Fetch(v+"/manifest.sig",sp,1024))throw new IOException("Missing manifest");var m=Package.Verify(File.ReadAllBytes(mp),File.ReadAllBytes(sp),Package.ReadText(Path.Combine(Up,"release-public.xml"),16384),v);
+            if(!await Fetch(v+"/bundle.zip",zip,m.Size)||new FileInfo(zip).Length!=m.Size)throw new IOException("Size mismatch");using(var f=File.OpenRead(zip))if(!Convert.ToHexString(SHA256.HashData(f)).Equals(m.Sha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Hash mismatch");var files=Path.Combine(Stage,"files");Package.Extract(zip,files,v);milestone="verified";
             if(sameVersion&&!repair){
                 // Verification only: never replace an installed version or pause a guest session.
                 // Compare against the authenticated staging files, not a local version marker alone.
@@ -85,7 +89,7 @@ sealed partial class Updater {
                     }
                 }
                 if(!await Health(v))throw new IOException("Installed version heartbeat not confirmed");
-                await Finish("completed","Already installed; signed core files and service heartbeat confirmed");
+                milestone="started";await Finish("completed","Already installed; signed core files and service heartbeat confirmed");
                 DeleteTree(Stage);return;
             }
             // The assignment may have been withdrawn or changed during a long download.
@@ -109,7 +113,7 @@ sealed partial class Updater {
             }
             if(repair&&RepairWait(SessionEvidenceExitCode()) is {} beforeSwap){await Wait(beforeSwap);return;}
             if(repair&&RepairServiceRunning()!=originalServiceRunning)throw new IOException("Service state changed during preparation");
-            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:replacements,OriginalServiceRunning:originalServiceRunning));await Send(new(v,"applying","Replacing binaries",target.RepairId));
+            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:replacements,OriginalServiceRunning:originalServiceRunning,AttemptId:target.AttemptId));await Send(new(v,"applying","Replacing binaries",target.RepairId,target.AttemptId,milestone));
             if(repair)RequireRepairSessionClear();
             Service(false);
             await WaitForStationFiles();
@@ -122,7 +126,7 @@ sealed partial class Updater {
             gate.Dispose();gate=null;Service(true);
             if(!await Health(v,startBoundary))throw new IOException("New heartbeat not confirmed after service start");
             RequireReplacement(Parts,v,replacements,Package.RequireComponent);
-            Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat and replacement fingerprints confirmed",target.RepairId));File.Delete(Tx);committed=true;
+            Atomic(Current,v);Save(Result,new Report(v,"completed","Service heartbeat and replacement fingerprints confirmed",target.RepairId,target.AttemptId,"started"));File.Delete(Tx);committed=true;
             await ResumeOnce();await Flush();DeleteTree(Stage);
         }catch(Exception e){
             gate?.Dispose();gate=null;

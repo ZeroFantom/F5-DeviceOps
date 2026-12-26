@@ -39,4 +39,6 @@ internal record AgentRecord(
     StationPolicyPlan? Policy = null,
     bool ServerHost = false,
     bool LauncherOpenReady = false,
-    string? AppsStatus = null);
+    string? AppsStatus = null,
+    string? AgentImageState = null,
+    string? ServiceScmState = null);

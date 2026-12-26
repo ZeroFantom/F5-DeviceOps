@@ -16,6 +16,7 @@ sealed partial class Store
     /// <param name="remoteCommands">Поддержка команд в интерактивном сеансе агента.</param>
     /// <param name="fromServerHost">Запрос поступил от локального узла сервера.</param>
     /// <param name="guestPermit">Идентификатор задания с действующим разрешением гостя.</param>
+    /// <param name="serviceScmState">Необязательное локальное наблюдение SCM от Agent.</param>
     /// <returns>Доставляемое задание либо null. Доставка не означает успешное исполнение.</returns>
     public Job? Poll(
         string id,
@@ -28,7 +29,8 @@ sealed partial class Store
         bool stationTools = false,
         bool remoteCommands = false,
         bool fromServerHost = false,
-        string? guestPermit = null)
+        string? guestPermit = null,
+        string? serviceScmState = null)
     {
         lock (gate)
         {
@@ -79,7 +81,7 @@ sealed partial class Store
             }
 
             if ((!service && (a.PinProtection != pinProtection || a.StationTools != stationTools ||
-                a.RemoteCommands != remoteCommands)) || (s != null && !SameSnapshot(a.Snapshot, s)) ||
+                a.RemoteCommands != remoteCommands || a.ServiceScmState != ComponentPresence.KnownServiceScm(serviceScmState))) || (s != null && !SameSnapshot(a.Snapshot, s)) ||
                 (service && (a.ServiceVersion != (heartbeat?.Version ?? "0.3.0") || a.AutomationReady != automationReady ||
                 a.AutomationStatus != automationStatus || a.AppsStatus != DesktopApps.KnownStatus(heartbeat?.AppsStatus) ||
                 a.LauncherOpenReady != (heartbeat?.LauncherOpenReady == true) ||
@@ -95,7 +97,8 @@ sealed partial class Store
                 a.BootHealthReady != (heartbeat?.BootHealthReady ?? false) ||
                 a.GameNetworkReady != (heartbeat?.GameNetworkReady ?? false) ||
                 a.BrowserRollbackReady != (heartbeat?.BrowserRollbackReady ?? false) ||
-                a.Updater != (UpdaterObservation.Valid(heartbeat?.Updater) ? heartbeat!.Updater : null))))
+                a.Updater != (UpdaterObservation.Valid(heartbeat?.Updater) ? heartbeat!.Updater : null) ||
+                a.AgentImageState != ComponentPresence.KnownAgentImage(heartbeat?.AgentImageState))))
                 Changed?.Invoke();
             a = service ? a with
             {
@@ -122,7 +125,8 @@ sealed partial class Store
                 RestartConsentReady = heartbeat?.RestartConsentReady ?? false,
                 LauncherWorkflowReady = heartbeat?.LauncherWorkflowReady ?? false,
                 BrowserModes = BrowserModes.Valid(heartbeat?.BrowserModes) ? heartbeat!.BrowserModes : null,
-                Updater = UpdaterObservation.Valid(heartbeat?.Updater) ? heartbeat!.Updater : null
+                Updater = UpdaterObservation.Valid(heartbeat?.Updater) ? heartbeat!.Updater : null,
+                AgentImageState = ComponentPresence.KnownAgentImage(heartbeat?.AgentImageState)
             }
 
             : a with
@@ -131,7 +135,8 @@ sealed partial class Store
                 Snapshot = s ?? a.Snapshot,
                 PinProtection = pinProtection,
                 StationTools = stationTools,
-                RemoteCommands = remoteCommands
+                RemoteCommands = remoteCommands,
+                ServiceScmState = ComponentPresence.KnownServiceScm(serviceScmState)
             };
             if (pause)
             {

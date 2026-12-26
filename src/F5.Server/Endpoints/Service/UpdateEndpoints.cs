@@ -75,6 +75,8 @@ internal sealed class ServiceUpdateEndpoints(
         var target = releases.Target(id);
         if (target == null || target.State is "completed" or "failed" or "rolled-back")
             return Results.NoContent();
+        if (target.RequireAttempt && ctx.Request.Headers["X-F5-Update-Attempt"] != "1")
+            return Results.NoContent();
         if (target.RepairId != null && ctx.Request.Headers["X-F5-Repair-Protocol"].ToString() != "2")
             return Results.NoContent();
         var busy = store.PcBusy(id);
@@ -88,14 +90,14 @@ internal sealed class ServiceUpdateEndpoints(
         {
             var protocol = ctx.Request.Headers["X-F5-Rollout-Check"].ToString();
             if (protocol == "1")
-                return Results.Ok(new { target.Version, target.State, busy, target.RepairId, target.RepairExpires,
+                return Results.Ok(new { target.Version, target.State, busy, target.RepairId, target.RepairExpires, target.AttemptId,
                     applyingSince = target.Updated });
             if (protocol.Length == 0 && !busy && Releases.OfferSelfUpdate(target, store.RolloutEvidence(id), now) &&
                 UpdaterSelfKey(id) is { } selfKey && updaterSelfRelease.Ready(ReleaseVersion.Current, selfKey))
                 return Results.NoContent();
         }
 
-        return Results.Ok(new { target.Version, target.State, busy, target.RepairId, target.RepairExpires });
+        return Results.Ok(new { target.Version, target.State, busy, target.RepairId, target.RepairExpires, target.AttemptId });
     }
 
     /// <summary>Получение подписанного файла релиза.</summary>
@@ -107,6 +109,7 @@ internal sealed class ServiceUpdateEndpoints(
             return Results.Unauthorized();
         var t = releases.Target(id);
         if (t == null || t.Version != version ||
+            t.RequireAttempt && ctx.Request.Headers["X-F5-Update-Attempt"] != "1" ||
             t.RepairId != null && ctx.Request.Headers["X-F5-Repair-Protocol"].ToString() != "2" ||
             t.State is "completed" or "failed" or "rolled-back")
             return Results.NotFound();

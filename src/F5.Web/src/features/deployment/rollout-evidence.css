@@ -1,0 +1,5 @@
+.rollout-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px;list-style:none;padding:0;margin:6px 0}
+.rollout-steps li{border:1px solid var(--border, #455061);border-radius:8px;padding:7px;min-height:44px;font-size:.8rem;display:flex;align-items:center}
+.rollout-steps .rollout-step-confirmed{border-color:var(--success,#56b986);color:var(--success,#56b986)}
+.rollout-postcheck,.rollout-connection{display:block;overflow-wrap:anywhere}
+.rollout-postcheck small{display:block;margin-top:3px}

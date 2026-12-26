@@ -66,7 +66,9 @@ sealed partial class Store {
                     AppsStatus:service?a.AppsStatus:null,LauncherOpenReady:service&&a.LauncherOpenReady,DesktopAppsReady:service&&a.DesktopAppsReady,NetworkIssues:service?a.NetworkIssues:null,
                     ZapretAllowed:badges?.CountryCode=="RU",PolicyBrowsers:PolicyBrowserKeys(a),
                     PolicyRgbReady:PolicyRgbReady(a),NetworkBadges:badges,
-                    ServerHost:a.ServerHost&&ServerName(a.Snapshot?.Machine??a.Name));
+                    ServerHost:a.ServerHost&&ServerName(a.Snapshot?.Machine??a.Name),
+                    AgentImageState:service?a.AgentImageState:null,
+                    ServiceScmState:a.LastSeen is {} localSeen&&DateTimeOffset.UtcNow-localSeen<TimeSpan.FromSeconds(45)?a.ServiceScmState:null);
             }).ToArray();
         }
     }

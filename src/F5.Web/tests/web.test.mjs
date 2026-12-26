@@ -432,3 +432,24 @@ test('seat selection joins observations by station, retains unknowns and never c
   assert.deepEqual(await collectPages(async page=>({page,total:3,size:2,rows:[1,2]}),1),{rows:[1,2],complete:false});
   assert.equal((await collectPages(async page=>({page:0,total:3,size:2,rows:[1,2]}))).complete,false);
 });
+
+test('rollout progress separates terminal report, post-terminal component versions and failed-only retry',async()=>{
+  const {completionProof,evidenceSteps,connectionEvidence,retryEligible}=await import('../src/features/deployment/rolloutEvidence.ts');
+  const target={id:'fx',version:'1.4.0',state:'completed',detail:'fixture',updated:'2026-01-01T10:00:00Z',milestone:'started',attemptId:'test',attemptConfirmed:true};
+  const station={id:'fx',online:true,serviceOnline:true,lastSeen:'2026-01-01T10:00:01Z',serviceLastSeen:'2026-01-01T10:00:01Z',snapshot:{agentVersion:'1.4.0'},serviceVersion:'1.4.0'};
+  assert.equal(completionProof(target,station,false).status,'confirmed');
+  assert.equal(completionProof(target,{...station,lastSeen:target.updated},false).status,'unknown');
+  assert.equal(completionProof(target,{...station,serviceVersion:'1.3.1'},false).status,'different');
+  assert.equal(completionProof(target,station,true).status,'unknown');
+  assert.deepEqual(evidenceSteps({...target,milestone:null},false).map(x=>x.confirmed),[false,false,false,false]);
+  assert.deepEqual(evidenceSteps({...target,milestone:'verified'},false).map(x=>x.confirmed),[true,true,false,false]);
+  assert.match(connectionEvidence({...station,online:false},false),/Service на связи/);
+  assert.match(connectionEvidence({...station,serviceOnline:false,serviceScmState:'stopped'},false),/служба остановлена/);
+  assert.match(connectionEvidence({...station,online:false,agentImageState:'present'},false),/режим и связь не подтверждены/);
+  assert.match(connectionEvidence({...station,online:false,agentImageState:'not-observed'},false),/возможен выход пользователя/);
+  assert.match(connectionEvidence({...station,serviceOnline:false,online:false},false),/причина неизвестна/);
+  assert.equal(retryEligible({...target,state:'failed'},station,['1.4.0'],false),true);
+  assert.equal(retryEligible({...target,state:'failed',attemptConfirmed:false},station,['1.4.0'],false),false);
+  assert.equal(retryEligible({...target,state:'failed',repairId:'x'},station,['1.4.0'],false),false);
+  assert.equal(retryEligible(target,station,['1.4.0'],false),false);
+});

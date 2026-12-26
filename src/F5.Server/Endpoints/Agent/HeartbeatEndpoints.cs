@@ -71,7 +71,8 @@ internal sealed class AgentHeartbeatEndpoints(
                 adminSession: req.AdminSession,
                 pinProtection: req.PinProtection,
                 stationTools: req.StationTools,
-                remoteCommands: req.RemoteCommands);
+                remoteCommands: req.RemoteCommands,
+                serviceScmState: req.ServiceScmState);
             clubGameDigest = store.ExchangeGameBuild(id, req.GameBuild);
             cancelJobId = store.PendingCancellation(id, false);
             if (req.Snapshot != null)

@@ -5,9 +5,11 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 record ReleaseAssignment(string Version,string[] AgentIds);
-record ReleaseReport(string Version,string State,string Detail,string? RepairId=null,RolloutIdleCheck? IdleCheck=null);
+record ReleaseReport(string Version,string State,string Detail,string? RepairId=null,RolloutIdleCheck? IdleCheck=null,string? AttemptId=null,string? Milestone=null);
 record ReleaseRepairRequest(string Version,bool Confirm,bool AcceptOriginalRollback,bool AllowOffline=false);
-record ReleaseTarget(string Id,string Version,string State,string Detail,DateTimeOffset Updated,string? RepairId=null,DateTimeOffset? RepairExpires=null);
+record ReleaseTarget(string Id,string Version,string State,string Detail,DateTimeOffset Updated,string? RepairId=null,DateTimeOffset? RepairExpires=null,string? AttemptId=null,bool AttemptConfirmed=false,bool RequireAttempt=false,string? Milestone=null);
+record ReleaseRetryItem(string Id,string Version,string State,DateTimeOffset Updated,string AttemptId);
+record ReleaseRetryRequest(bool Confirm,ReleaseRetryItem[] Targets);
 sealed partial class Releases {
     // Read once at startup, before the first station can poll. Invalid configuration holds distribution.
     internal static string? ReadPilot(){
@@ -122,7 +124,7 @@ sealed partial class Releases {
         return TelegramWidgets.ReleaseReply(F5.Shared.ReleaseVersion.Current,List(),states);
     }
     public ReleaseTarget[] Views(){lock(gate){ExpireRepairs();return targets.ToArray();}}
-    public void Assign(string version,string[] ids){lock(gate){ExpireRepairs();if(!F5.Shared.ReleaseVersion.UpdateCompatible(version)||!F5.Shared.ReleaseVersion.ServiceCompatible(version))throw new InvalidDataException("Сервер не поддерживает протокол или рабочие API выбранного выпуска. Сначала обновите Server.");if(!Exists(version))throw new InvalidDataException("Пакет не опубликован на сервере");if(ids.Any(id=>targets.Any(x=>x.Id==id&&(x.State=="applying"||x.RepairId!=null&&x.State is ("queued" or "waiting" or "downloading")))))throw new InvalidDataException("Один из ПК уже обновляется");var next=targets.ToList();foreach(var id in ids){next.RemoveAll(x=>x.Id==id);next.Add(new(id,version,"queued","",DateTimeOffset.UtcNow));}Commit(next);}}
+    public void Assign(string version,string[] ids){lock(gate){ExpireRepairs();if(!F5.Shared.ReleaseVersion.UpdateCompatible(version)||!F5.Shared.ReleaseVersion.ServiceCompatible(version))throw new InvalidDataException("Сервер не поддерживает протокол или рабочие API выбранного выпуска. Сначала обновите Server.");if(!Exists(version))throw new InvalidDataException("Пакет не опубликован на сервере");if(ids.Any(id=>targets.Any(x=>x.Id==id&&(x.State=="applying"||x.RepairId!=null&&x.State is ("queued" or "waiting" or "downloading")))))throw new InvalidDataException("Один из ПК уже обновляется");var next=targets.ToList();foreach(var id in ids){next.RemoveAll(x=>x.Id==id);next.Add(new(id,version,"queued","",DateTimeOffset.UtcNow,AttemptId:Guid.NewGuid().ToString("N")));}Commit(next);}}
     internal void QueueAutomatic(string id){
         lock(gate){
             var current=targets.Find(t=>t.Id==id);
@@ -146,7 +148,57 @@ sealed partial class Releases {
     internal ReleaseTarget? ObservedTarget(string id){lock(gate)return targets.Find(x=>x.Id==id);}
     public ReleaseTarget? Target(string id){lock(gate){ExpireRepairs();return targets.Find(x=>x.Id==id && x.State!="cancelled");}}
     public bool Cancel(string id){lock(gate){var t=Target(id);if(t==null||t.State=="applying")return false;var next=targets.ToList();next[next.IndexOf(t)]=t with{State="cancelled",Detail="",Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}
-    public bool Report(string id,ReleaseReport report){lock(gate){ExpireRepairs();var i=targets.FindIndex(x=>x.Id==id&&x.Version==report.Version);if(i<0||report.State is not ("waiting" or "downloading" or "applying" or "completed" or "failed" or "rolled-back")||report.Detail==null||report.Detail.Length>1000)return false;var old=targets[i];if(old.State=="cancelled"||old.RepairId!=report.RepairId)return false;if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;if(old.RepairId!=null&&report.State is ("completed" or "rolled-back")&&old.State!="applying")return false;if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;var next=targets.ToList();next[i]=old with{State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow};Commit(next);return true;}}
+    // Milestones are explicitly emitted by compatible Updater at existing safe reporting
+    // boundaries. They describe historical evidence, not current process health.
+    static int MilestoneRank(string? stage)=>stage switch{null=>0,"received"=>1,"verified"=>2,"started"=>3,_=>-1};
+    static bool MilestoneValid(ReleaseReport r)=>r.Milestone switch{
+        null=>true,
+        "received"=>r.State is "waiting" or "downloading" or "failed",
+        "verified"=>r.State is "waiting" or "applying" or "failed" or "rolled-back",
+        "started"=>r.State=="completed",
+        _=>false
+    };
+    public bool Report(string id,ReleaseReport report){
+        lock(gate){
+            ExpireRepairs();var i=targets.FindIndex(x=>x.Id==id&&x.Version==report.Version);
+            if(i<0||report.State is not ("waiting" or "downloading" or "applying" or "completed" or "failed" or "rolled-back")||report.Detail==null||report.Detail.Length>1000||!MilestoneValid(report))return false;
+            var old=targets[i];
+            if(old.State=="cancelled"||old.RepairId!=report.RepairId||
+               report.AttemptId!=null&&(!Guid.TryParseExact(report.AttemptId,"N",out _)||old.AttemptId!=report.AttemptId)||
+               (old.RequireAttempt||old.AttemptConfirmed)&&report.AttemptId==null)return false;
+            if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;
+            if(report.AttemptId!=null&&report.State=="completed"&&old.State is not ("downloading" or "applying"))return false;
+            if(old.RepairId!=null&&report.State is ("completed" or "rolled-back")&&old.State!="applying")return false;
+            if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;
+            var next=targets.ToList();
+            next[i]=old with{ State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow,
+                AttemptConfirmed=old.AttemptConfirmed||report.AttemptId!=null,
+                Milestone=MilestoneRank(report.Milestone)>MilestoneRank(old.Milestone)?report.Milestone:old.Milestone };
+            Commit(next);return true;
+        }
+    }
+
+    /// <summary>Atomically requeues only the exact failed attempts explicitly selected. Legacy reports without correlation require manual review.</summary>
+    internal bool Retry(ReleaseRetryItem[] items){
+        lock(gate){
+            ExpireRepairs();
+            if(items is not {Length:>=1 and <=100}||items.Any(x=>x==null)||items.Select(x=>x.Id).Distinct(StringComparer.Ordinal).Count()!=items.Length)return false;
+            foreach(var item in items){
+                var old=targets.Find(t=>t.Id==item.Id);
+                if(old==null||old.RepairId!=null||old.State is not ("failed" or "rolled-back")||
+                    !old.AttemptConfirmed||old.AttemptId==null||old.AttemptId!=item.AttemptId||old.Updated!=item.Updated||
+                    old.Version!=item.Version||old.State!=item.State||
+                    !ReleaseVersion.UpdateCompatible(old.Version)||!ReleaseVersion.ServiceCompatible(old.Version)||!Exists(old.Version))return false;
+            }
+            var next=targets.ToList();var now=DateTimeOffset.UtcNow;
+            foreach(var item in items){
+                var index=next.FindIndex(t=>t.Id==item.Id);
+                next[index]=new(item.Id,item.Version,"queued","",now,AttemptId:Guid.NewGuid().ToString("N"),RequireAttempt:true);
+            }
+            Commit(next);return true;
+        }
+    }
+
 
     /// <summary>Проверяет устойчивость назначений к ошибке записи и повторное чтение с диска.</summary>
     internal static void SelfTest(){
@@ -208,6 +260,27 @@ sealed partial class Releases {
                !rollout.Report(id,new(version,"applying","repair",repair.RepairId))||rollout.Cancel(id)||
                !rollout.Report(id,new(version,"rolled-back","originals restored",repair.RepairId)))
                 throw new Exception("Repair assignment correlation failed");
+            // Retry only terminal ordinary attempts with explicit identity; stale and legacy reports cannot settle a new attempt.
+            rollout.Assign(version,[other]);
+            var attempt=rollout.Target(other)!;
+            if(attempt.AttemptId==null||!rollout.Report(other,new(version,"downloading","fixture",AttemptId:attempt.AttemptId,Milestone:"received"))||
+               !rollout.Report(other,new(version,"waiting","fixture",AttemptId:attempt.AttemptId,Milestone:"verified"))||
+               !rollout.Report(other,new(version,"downloading","fixture",AttemptId:attempt.AttemptId,Milestone:"received"))||
+               rollout.Target(other)?.Milestone!="verified"||
+               rollout.Report(other,new(version,"applying","fixture",AttemptId:attempt.AttemptId,Milestone:"started"))||
+               !rollout.Report(other,new(version,"failed","fixture",AttemptId:attempt.AttemptId,Milestone:"verified")))throw new Exception("Rollout milestone correlation");
+            var terminal=rollout.Target(other)!;
+            var retry=new ReleaseRetryItem(other,version,"failed",terminal.Updated,terminal.AttemptId!);
+            if(rollout.Retry([retry with{Updated=retry.Updated.AddSeconds(-1)}])||
+               rollout.Retry([retry,retry])||!rollout.Retry([retry])||rollout.Retry([retry]))throw new Exception("Failed attempt retry identity");
+            var fresh=rollout.Target(other)!;
+            if(!fresh.RequireAttempt||fresh.AttemptId==terminal.AttemptId||fresh.Milestone!=null||fresh.State!="queued"||
+               rollout.Report(other,new(version,"completed","premature",AttemptId:fresh.AttemptId,Milestone:"started"))||
+               rollout.Report(other,new(version,"completed","stale",AttemptId:terminal.AttemptId))||
+               rollout.Report(other,new(version,"downloading","legacy"))||
+               !rollout.Report(other,new(version,"downloading","fixture",AttemptId:fresh.AttemptId,Milestone:"received"))||
+               !rollout.Report(other,new(version,"completed","fixture",AttemptId:fresh.AttemptId,Milestone:"started"))||
+               new Releases(data).Target(other)!=rollout.Target(other))throw new Exception("Attempt replay or persisted stage mismatch");
             // A signed synthetic archive: no real program is executed.
             var bundle=Path.Combine(folder,"bundle.zip");File.Delete(bundle);
             var agentBytes=new byte[]{1,2,3};var serviceBytes=new byte[]{4,5,6};
