@@ -5,7 +5,7 @@ internal sealed class DeploymentOperationGate { internal readonly SemaphoreSlim 
 /// <summary>Один контролируемый переход за раз, только уже доверенная старая станция в настроенном клубе.</summary>
 internal sealed class AutomaticLegacyTransition(Database db,Store store,BootstrapEnrollment bootstrap,Releases releases,
     ReleasePersistenceGate persistence,LegacyTransitionAuthorizations permits,LegacyTransitionLedger ledger,DeploymentOperationGate deployment,
-    InitializationGate initialization,BundledStationRelease stationRelease,string dataDir,string? pilot,ILogger<AutomaticLegacyTransition> log):BackgroundService {
+    InitializationGate initialization,BundledStationRelease stationRelease,HardwareStore hardware,string dataDir,string? pilot,ILogger<AutomaticLegacyTransition> log):BackgroundService {
     internal record Status(string State,string Target,int Failures,DateTimeOffset? UpdatedAt,string Detail,bool Automatic,bool CanReset);
     static bool Old(string? version)=>ReleaseVersion.UpdateCompatible(version)&&Version.Parse(version!)<Version.Parse(ReleaseVersion.Current);
     static bool Current(AgentView? station)=>station is {ServiceOnline:true,Online:true}&&station.ServiceVersion==ReleaseVersion.Current&&
@@ -19,12 +19,42 @@ internal sealed class AutomaticLegacyTransition(Database db,Store store,Bootstra
     internal Status View(string id,bool owner){
         var row=ledger.View(id);var pc=store.Views().FirstOrDefault(x=>x.Id==id);var policy=bootstrap.RemoteDefaults();
         if(Current(pc)){ledger.ConfirmHealthy(pc!,DateTimeOffset.UtcNow);row=ledger.View(id);}
-        var automatic=bootstrap.ReleaseDefaults()?.AutoLegacyMigration==true;
+        var releasePolicy=bootstrap.ReleaseDefaults();var automatic=releasePolicy?.AutoLegacyMigration==true;
         var state=row.State;var detail=row.Detail;
-        if(state=="waiting"&&Current(pc)){state="not-required";detail="Компоненты уже обновлены.";}
-        else if(state=="waiting"&&!automatic){state="disabled";detail="Автоматический переход и подтверждённые повторы отключены политикой.";}
-        else if(state=="waiting"&&row.Failures==0&&!persistence.LegacyCandidate(id)){state="not-required";detail="Отдельный совместимый переход не требуется.";}
-        else if(state=="waiting"&&pc!=null&&policy!=null&&Candidate(pc,policy)&&Trusted(id,policy.Ssh)!=null){state="eligible";}
+        if(state=="waiting"){
+            if(Current(pc)){state="not-required";detail="Компоненты уже обновлены.";}
+            else if(bootstrap.LegacyAutoChoice()==false){state="disabled";detail="Автоматический переход и подтверждённые повторы отключены политикой.";}
+            else if(pc?.ServiceOnline!=true)detail="Ожидается подключение Service и свежая телеметрия станции.";
+            else if(!Old(pc.ServiceVersion)){
+                if(pc.ServiceVersion==ReleaseVersion.Current){state="not-required";detail="Service уже актуален. Сверьте остальные компоненты на вкладке «Версии на ПК».";}
+                else detail="Не подтверждена совместимая старая версия Service.";
+            }
+            else if(pc.Snapshot?.AgentVersion is {} agent&&agent!=pc.ServiceVersion)detail="Версии Agent и Service различаются; совместимый переход ожидает проверки компонентов.";
+            else{
+                var report=persistence.LegacyReadiness(id);
+                if(report.NotRequired){state="not-required";detail=report.Detail;}
+                else if(!report.Candidate)detail=report.Detail;
+                else if(releasePolicy==null)detail="Не настроена политика клуба или доверенный ключ выпуска.";
+                else if(policy==null)detail="Ожидается готовая политика SSH клуба и соответствующий ключ сервера.";
+                else if(!pc.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase))detail="Станция не относится к настроенному клубу.";
+                else if(!Releases.Allowed(pilot,id))detail="Совместимый переход ограничен пилотной станцией.";
+                else if(pc.Jobs.Any(j=>j.Kind==MaintenanceJobs.PreparationRecheck&&j.State is "queued" or "delivered"))detail="Ожидается результат перепроверки SSH на самой станции. Это не установка обновления.";
+                else if(store.PcBusy(id))detail="Ожидается завершение активного задания станции.";
+                else if(releases.Target(id)?.State is "downloading" or "applying")detail="Станция уже получает или применяет обычное обновление.";
+                else if(Trusted(id,policy.Ssh)==null){
+                    if(!policy.AutoRefreshSshLogin)detail="Автоматическая проверка SSH-входа отключена; ожидается действующее подтверждение.";
+                    else if(StationSshTrust.LegacyPreparationDue(db,id,policy.Ssh,DateTimeOffset.UtcNow,LegacyPreparationRefresh.Interval(id))){
+                        var now=DateTimeOffset.UtcNow;var sample=hardware.ReadRecommendationInput(pc,now).Latest;
+                        detail=sample?.Sample.PreparationSupported!=true||sample.At>now.AddMinutes(1)||now-sample.At>TimeSpan.FromMinutes(3)
+                            ?"Ожидается свежая телеметрия подготовки с поддержкой перепроверки SSH."
+                            :LegacyPreparationRefresh.Cooldown(pc.Jobs,id,now)?"Ожидается автоматическая локальная перепроверка SSH-отчёта старой службы. Передача ещё не началась."
+                            :"Перепроверка SSH-отчёта уже запрашивалась. Ожидается свежий отчёт или следующая проверка после паузы.";
+                    }else detail="Ожидается свежий доверенный SSH-вход и свежий отчёт станции.";
+                }
+                else if(row.UpdatedAt==null&&Candidate(pc,policy)){state="eligible";detail="Ожидается независимая проверка технического режима и подписанного комплекта. Передача ещё не началась.";}
+                // Last observed wait (package, preflight or admission) remains visible until a later attempt updates it.
+            }
+        }
         return new(state,row.Target,row.Failures,row.UpdatedAt,detail,automatic,owner&&(state is "review" or "quarantined"));
     }
     internal bool Reset(string id)=>ledger.Reset(id,DateTimeOffset.UtcNow);
@@ -39,11 +69,28 @@ internal sealed class AutomaticLegacyTransition(Database db,Store store,Bootstra
                     if(await deployment.Value.WaitAsync(0,stoppingToken)){try{RetryConfirmedHttps(stations,now);}finally{deployment.Value.Release();}lastRetryCheck=now;}
                 }
                 if(OperatingSystem.IsWindows()&&bootstrap.RemoteDefaults() is {AutoLegacyMigration:true,ReleasePublicKey:{} key} policy){
-                    var next=stations.Where(pc=>Candidate(pc,policy)&&ledger.Eligible(pc.Id,now))
-                        .OrderBy(pc=>ledger.View(pc.Id).UpdatedAt??DateTimeOffset.MinValue).ThenBy(pc=>pc.Id,StringComparer.Ordinal).FirstOrDefault();
-                    if(next!=null&&await deployment.Value.WaitAsync(0,stoppingToken)){
-                        try{await StationSshTrust.WithLegacyProbe(()=>Attempt(next,policy,key,stoppingToken),stoppingToken);}
-                        finally{deployment.Value.Release();}
+                    if(await deployment.Value.WaitAsync(0,stoppingToken)){
+                        try{
+                            // One local read-only preparation job per pass; no SSH on an expired report.
+                            // It uses the old client's authenticated Service and existing receipt path.
+                            // This is separate from all migration/download admission predicates.
+                            var queued=false;
+                            if(policy.AutoRefreshSshLogin){
+                                foreach(var pc in stations.Where(pc=>Candidate(pc,policy)&&ledger.View(pc.Id).State is "waiting" or "failed")
+                                    .OrderBy(pc=>LegacyPreparationRefresh.LastJob(pc.Jobs)?.Updated??LegacyPreparationRefresh.LastJob(pc.Jobs)?.Created??DateTimeOffset.MinValue).ThenBy(pc=>pc.Id,StringComparer.Ordinal)){
+                                    var latest=hardware.ReadRecommendationInput(pc,now).Latest;
+                                    var supported=latest?.Sample.PreparationSupported==true&&latest.At<=now.AddMinutes(1)&&now-latest.At<=TimeSpan.FromMinutes(3);
+                                    var current=bootstrap.RemoteDefaults();
+                                    if(current is {AutoLegacyMigration:true,AutoRefreshSshLogin:true}&&current.ReleasePublicKey==key&&
+                                       LegacyPreparationRefresh.TryQueue(db,store,pc,current,now,supported,Candidate(pc,current))){queued=true;break;}
+                                }
+                            }
+                            if(!queued){
+                                var next=stations.Where(pc=>Candidate(pc,policy)&&ledger.Eligible(pc.Id,now))
+                                    .OrderBy(pc=>ledger.View(pc.Id).UpdatedAt??DateTimeOffset.MinValue).ThenBy(pc=>pc.Id,StringComparer.Ordinal).FirstOrDefault();
+                                if(next!=null)await StationSshTrust.WithLegacyProbe(()=>Attempt(next,policy,key,stoppingToken),stoppingToken);
+                            }
+                        }finally{deployment.Value.Release();}
                     }
                 }
             }catch(OperationCanceledException)when(stoppingToken.IsCancellationRequested){break;}

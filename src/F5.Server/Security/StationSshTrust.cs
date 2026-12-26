@@ -118,6 +118,16 @@ internal static class StationSshTrust {
            !SshManagement.PrivateIp(row.Ip)||Collision(c,t,id,row.Ip,row.HostPublicKey))return null;
         return row;
     }
+    // A stale candidate is never admitted to SSH. It can only request a local read-only
+    // report from its already authenticated Service, retaining the existing pin.
+    internal static bool LegacyPreparationDue(Database db,string id,SshProfile? policy,DateTimeOffset now,TimeSpan interval){
+        using var c=db.Open();using var t=c.BeginTransaction(deferred:true);
+        var row=EquipmentHistory.Read<Candidate>(c,t,Key(id));
+        return row is {State:"candidate",Conflict:null,EvidenceIssue:null,ProbeState:"verified",LastProbe:{} login}&&
+            policy!=null&&row.ServerPublicKey==policy.PublicKey&&row.AdminUser==policy.AdminUser&&
+            login<=now&&row.ObservedAt<=now&&now-row.ObservedAt>=interval&&SshManagement.PrivateIp(row.Ip)&&
+            !Collision(c,t,id,row.Ip,row.HostPublicKey);
+    }
     internal static bool Eligible(Candidate? row,SshProfile? policy,DateTimeOffset now)=>row is {State:"candidate"}&&row.ProbeState!="unconfirmed"&&policy!=null&&
         row.ServerPublicKey==policy.PublicKey&&row.AdminUser==policy.AdminUser&&row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10)&&
         (row.LastProbe==null||now-row.LastProbe>=TimeSpan.FromSeconds(30));

@@ -3667,6 +3667,7 @@ with tempfile.TemporaryDirectory() as temp:
             idle_id='f'*32
             fixtures['admin/agents'].append({**confirmed,'id':idle_id,'name':'LAB-NO-TARGET'})
             fixtures['admin/station-compatibility/'+idle_id+'/policy']={'persistence':{'decision':{'state':'service-history-unsupported','allowed':False,'reason':'Для этой станции требуется обновление Service.'}}}
+            fixtures['admin/agents/'+idle_id+'/legacy-transition']={'state':'disabled','target':'1.4.2','failures':0,'updatedAt':None,'detail':'Автоматический переход отключён политикой.','automatic':False,'canReset':False}
             def rollout_target(i,status,attempt=True):
                 return dict(id=rollout_ids[i],version='1.4.2',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
             fixtures['admin/releases']={'versions':['1.4.2'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
@@ -3686,6 +3687,7 @@ with tempfile.TemporaryDirectory() as temp:
             selector.click()
             page.get_by_role('option',name='LAB-NO-TARGET',exact=False).click()
             expect(rollout.get_by_text('Для этой станции требуется обновление Service.')).to_be_visible()
+            expect(rollout.get_by_text('Автоматический переход отключён политикой.',exact=True)).to_be_visible()
             expect(rollout.get_by_text('Для этого ПК назначения нет.',exact=False)).to_be_visible()
             selector.click()
             page.get_by_role('option',name='Все ПК',exact=True).click()
@@ -3775,6 +3777,12 @@ with tempfile.TemporaryDirectory() as temp:
                 'gpus':[],'disks':[],'volumes':[],'warnings':[],'preparationSupported':True,'preparationAutomatic':True,
                 'preparationRecheck':{'stationId':pcid,'at':prep_at,'sshService':'running','sshPolicy':'unknown',
                     'board':'Fixture board','bios':'Fixture BIOS','wakeOnLan':'unknown','windowsWakeAdapters':[]}}},'history':[]}
+            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'not-required','target':'1.4.2','failures':0,'updatedAt':None,'detail':'Отдельный переход не требуется.','automatic':True,'canReset':False}
+            page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
+            prep=page.locator('.preparation-overview')
+            expect(prep.get_by_text('Отдельный переход не требуется.',exact=True)).to_be_visible(timeout=15000)
+            page.evaluate("location.hash='releases'")
+            expect(page.get_by_role('tab',name='Обновления F5',exact=True)).to_be_visible()
             fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.2','failures':3,
                 'updatedAt':prep_at,'detail':'Три подтверждённые неудачи перехода','automatic':True,'canReset':True}
             page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")

@@ -70,6 +70,19 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
         lock(gate){return p.Mode!="diskless"&&Complete(r,n)&&r!.Products is [{Product:"langame"}]&&
             !r.UwfHistorySupported&&r.UwfCurrent!=true&&r.UwfNext!=true&&r.UwfHistory?.Blocks()!=true;}
     }
+    // Presentation only; never used to grant package bytes or a transition permit.
+    internal record LegacyReportStatus(bool Candidate,bool NotRequired,string Detail);
+    internal LegacyReportStatus LegacyReadiness(string id){
+        var (p,r,n)=Inputs(id);
+        if(p.Mode=="diskless")return new(false,false,"Бездисковая станция: автоматический совместимый переход недоступен.");
+        if(!Complete(r,n))return new(false,false,"Ожидается свежий полный отчёт Service о совместимости (не старше 3 минут).");
+        if(r!.UwfCurrent==true||r.UwfNext==true||r.UwfHistory?.Blocks()==true)
+            return new(false,false,"Есть признак защиты записи, ожидающего перехода или противоречия. Передача запрещена.");
+        if(Ordinary(p.Mode,r,n))return new(false,true,"Подтверждена обычная конфигурация. Отдельный переход LANGAME не требуется; обычное HTTPS-обновление проверяется отдельно.");
+        if(r.Products is not [{Product:"langame"}])return new(false,false,"Не подтверждена конфигурация только LANGAME. Проверьте раздел совместимости станции.");
+        if(r.UwfHistorySupported)return new(false,true,"Service уже поддерживает историю UWF. Допуск обычного обновления проверяется отдельно.");
+        return new(true,false,"Старый Service LANGAME: требуется независимая проверка SSH, загрузки Windows, томов и отсутствия интерактивных сеансов.");
+    }
     internal void RecordLegacyNegative(string id,UpdatePersistenceContext context,UwfHistoryEvidence history){
         if(!history.Blocks()||!history.Valid(context,time.GetUtcNow()))return;
         lock(gate){BlockBoot(id,context);observed.Remove(id);}
@@ -198,12 +211,17 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
                 fake.Now=fake.Now.AddSeconds(1);monitor.Observe(id,sample with{ObservedAt=fake.Now},fake.Now);
             }
             Require(!service.Check(id,target,request,true,true).Allowed,"default blocked");
+            Require(service.LegacyReadiness(id) is {Candidate:false,NotRequired:false},"missing old report visible as wait");
             Report(plain);
             Require(service.Check(id,target,request,true,true) is {Allowed:false,State:"disk-policy-unknown"},"unconfirmed disk policy explained");
             Require(policies.Set(id,new(0,"ordinary",true))!=null,"ordinary declaration");
             Require(service.Check(id,target,null).Allowed&&service.OrdinaryAllowed(id),"legacy ordinary allowed");
+            Require(service.LegacyReadiness(id) is {Candidate:false,NotRequired:true},"confirmed ordinary not required");
             Report(langame);
             Require(service.Check(id,target,null).State=="service-history-unsupported"&&!service.OrdinaryAllowed(id),"LANGAME legacy Service identified");
+            Require(service.LegacyReadiness(id) is {Candidate:true,NotRequired:false},"known old LANGAME needs separate proof");
+            fake.Now=fake.Now.AddMinutes(4);
+            Require(!service.LegacyCandidate(id)&&service.LegacyReadiness(id) is {Candidate:false,NotRequired:false},"expired report is waiting, not not-required");
             Report(langame with{UpdateContext=null});
             Require(service.Read(id).Decision is {Allowed:false,State:"service-history-unsupported"},"legacy Service without boot context visible in panel");
             Require(!service.Check(id,target,request,true,true,self:true).Allowed,"self update protected");
