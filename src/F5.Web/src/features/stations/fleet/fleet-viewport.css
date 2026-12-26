@@ -1,0 +1,135 @@
+/* Fleet tools are out of layout flow. Keep the viewport, rows and pager still. */
+.fleet-lookup-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.fleet-lookup-tools button{min-height:32px;padding:5px 10px;font-size:13px}
+.fleet-lookup-dialog:not([open]){display:none}
+.fleet-lookup-dialog[open]{display:flex;flex-direction:column;position:fixed;inset:0;margin:auto;padding:0;width:min(1040px,calc(100vw - 24px));height:min(740px,calc(100dvh - 24px));max-width:none;max-height:none;overflow:hidden;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 40px #0008}
+.fleet-lookup-dialog::backdrop{background:#080d14a8}
+.fleet-lookup-header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);flex:none}
+.fleet-lookup-header>div{display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.fleet-lookup-header button{min-height:36px;padding:6px 10px;font-size:13px}
+.fleet-lookup-header button[aria-pressed=true]{background:var(--tint);border-color:var(--accent);color:var(--fg)}
+.fleet-lookup-content{min-height:0;min-width:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:12px;scrollbar-gutter:stable}
+.fleet-lookup-content>[hidden]{display:none}
+.fleet-lookup-content .seat-picker{border:0;padding:0;gap:10px}
+.fleet-lookup-content .seat-results{max-height:min(450px,44dvh)}
+.fleet-game-lookup{min-width:0}
+.fleet-game-lookup .table-scroll{block-size:clamp(120px,calc(100dvh - 290px),480px)!important}
+.fleet-game-lookup .toolbar input{flex:1;min-width:0}
+.fleet-game-lookup td{white-space:normal;overflow-wrap:anywhere}
+.fleet-game-lookup td small{display:block;color:var(--muted)}
+/* Only the station overview owns a viewport shell. Other routes keep their normal layout. */
+@media(min-width:851px){
+ .shell:has(.fleet-workspace[data-view=fleet]){height:100dvh;min-height:0;overflow:hidden}
+ .shell:has(.fleet-workspace[data-view=fleet]) main{height:100%;min-height:0;display:flex;flex-direction:column;padding-bottom:10px;overflow:hidden}
+ .shell:has(.fleet-workspace[data-view=fleet]) main>.page-content{display:flex;flex:1;min-height:0;min-width:0;flex-direction:column}
+ .shell .fleet-workspace[data-view=fleet],.shell .fleet-workspace[data-view=fleet]>.ui-tab-panel{display:flex;flex:1;flex-direction:column;min-height:0;min-width:0}
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list.panel{display:flex;flex:1;flex-direction:column;min-height:0;overflow:auto;scrollbar-gutter:stable}
+ .fleet-list>.fleet-body{flex:1 1 0;min-height:80px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+ .fleet-list>.fleet-body>.fleet-card-grid{block-size:auto;max-height:none;overflow:visible;align-content:start;grid-auto-rows:max-content;scrollbar-gutter:auto}
+ .fleet-list> :not(.fleet-body){flex-shrink:0}
+ .fleet-list .fleet-controls{position:static}
+}
+@media(max-height:700px) and (min-width:851px){
+ .shell:has(.fleet-workspace[data-view=fleet]) main{padding-block:8px}
+ .shell:has(.fleet-workspace[data-view=fleet]) .page-header{margin-bottom:4px;padding-bottom:4px;gap:4px}
+ .shell:has(.fleet-workspace[data-view=fleet]) .page-header .page-title p{display:none}
+ .fleet-list .fleet-pulse{padding-block:8px;gap:8px}
+ .shell .fleet-workspace .fleet-list :is(.fleet-summary,.simple-stats){padding:3px;gap:2px}
+ .shell .fleet-list :is(.fleet-summary,.simple-stats) button{min-height:32px}
+ .fleet-list .fleet-controls{min-height:42px;padding-block:4px}
+}
+@media(max-width:600px){
+ .fleet-lookup-dialog[open]{width:calc(100vw - 12px);height:calc(100dvh - 12px)}
+ .fleet-lookup-content{padding:9px}
+ .fleet-lookup-header{padding:8px}
+ .fleet-lookup-tools{padding:6px}
+}
+@media(max-height:700px) and (min-width:851px){
+ .shell .fleet-list .fleet-pulse{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:8px;padding:8px 10px}
+ .shell .fleet-list .fleet-pulse-heading{gap:7px;min-width:0}
+ .shell .fleet-list .fleet-pulse-heading h3{font-size:13px}
+ .shell .fleet-list .fleet-pulse-heading p{font-size:10px;line-height:1.15}
+ .shell .fleet-list .fleet-pulse-heading>strong{font-size:21px}
+ .shell .fleet-list .fleet-pulse-symbol{display:none}
+ .shell .fleet-list .fleet-pulse-key{gap:3px 8px;font-size:10px}
+ .shell .fleet-workspace .fleet-list :is(.fleet-summary,.simple-stats){grid-template-columns:repeat(6,minmax(0,1fr));padding:3px;gap:2px}
+ .shell .fleet-workspace .fleet-list .simple-stats{grid-template-columns:repeat(5,minmax(0,1fr))}
+ .shell .fleet-workspace .fleet-list :is(.fleet-summary,.simple-stats) button{min-height:36px;padding:3px;gap:4px}
+ .shell .fleet-list :is(.fleet-summary,.simple-stats) button strong{font-size:16px}
+ .shell .fleet-list :is(.fleet-summary,.simple-stats) button span{font-size:10px}
+ .shell .fleet-list :is(.fleet-summary,.simple-stats) button svg{width:13px;height:13px}
+ .shell .fleet-list .fleet-controls{min-height:34px;padding:3px 8px}
+ .shell .fleet-list .fleet-controls button{min-height:28px;padding:3px 7px;font-size:12px}
+ .shell .fleet-list>.pagination{padding:3px 8px;min-height:36px}
+ .shell .fleet-list>.pagination :is(button,[role=combobox]){min-height:28px;height:28px}
+ .shell .fleet-list>.pagination label{display:flex;align-items:center;gap:6px}
+}
+.fleet-lookup-content:has(>div:not([hidden]) .fleet-game-lookup){display:flex;flex-direction:column}
+.fleet-lookup-content>div:not([hidden]):has(.fleet-game-lookup){display:flex;flex:1;min-height:0;flex-direction:column}
+.fleet-game-lookup{display:flex;flex-direction:column;flex:1;min-height:0;gap:8px}
+.fleet-game-lookup>p{margin:0}
+.fleet-game-lookup>.records{display:flex;flex-direction:column;min-height:0;flex:1}
+.fleet-game-lookup .table-scroll{flex:1;min-height:80px;block-size:auto!important}
+.fleet-game-lookup>.pagination{flex:none;padding:4px 0}
+@media(min-width:851px) and (max-height:850px){
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list .fleet-summary{
+   display:flex;flex-wrap:nowrap;overflow-x:auto;gap:3px;padding:3px 6px;scrollbar-width:thin
+ }
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list .fleet-summary button{
+   flex:1 0 100px;min-height:34px;padding:3px 4px;gap:4px
+ }
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list .fleet-summary button span{font-size:10px}
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list .fleet-summary button strong{font-size:17px}
+}
+@media(min-width:851px) and (max-height:500px){
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list .fleet-pulse{padding:4px 8px}
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list .fleet-pulse-heading p{font-size:9px}
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list .fleet-lookup-tools{padding:3px 8px}
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list .fleet-lookup-tools button{min-height:28px;padding-block:3px}
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list .fleet-body{min-height:48px}
+}
+/* Native auto popover keeps the normal filters outside the fleet layout too.
+   Outside clicks and Escape dismiss it; selections stay applied. */
+.shell .fleet-workspace[data-view=fleet] .fleet-list :is(.fleet-filter-fields,.simple-filter-panel)[popover]:not(:popover-open){display:none}
+.shell .fleet-workspace[data-view=fleet] .fleet-list :is(.fleet-filter-fields,.simple-filter-panel)[popover]:popover-open{
+ position:fixed;inset:0 auto auto 50%;transform:translateX(-50%);margin:clamp(12px,14dvh,100px) 0 0;
+ width:min(820px,calc(100vw - 24px));max-width:none;max-height:calc(86dvh - 12px);overflow:auto;
+ background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:12px;
+ box-shadow:0 12px 40px #0009;overscroll-behavior:contain
+}
+.fleet-filter-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px}
+.fleet-filter-heading button{min-height:32px;padding:4px 10px}
+/* A desktop "List" remains one row per station even when the sidebar leaves
+   less than 920px of content width. Cards are still an explicit view choice. */
+@media(min-width:992px){
+ @container(max-width:919px){
+  .shell:not(.simple-shell) .fleet-list>:is(.fleet-columns,.fleet-body){
+   --fleet-columns-layout:minmax(96px,1.15fr) minmax(88px,1fr) minmax(112px,1.2fr) minmax(50px,.58fr) minmax(92px,1fr);
+   --fleet-actions-rail:120px
+  }
+  .shell:not(.simple-shell) .fleet-list .fleet-columns{
+   display:grid;grid-template-columns:minmax(0,1fr) var(--fleet-actions-rail);padding:0;gap:0;align-items:center;font-size:10px;overflow:auto;scrollbar-gutter:stable
+  }
+  .shell:not(.simple-shell) .fleet-list .fleet-column-labels,
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet article.fleet-tile>.fleet-tile-main{
+   display:grid;grid-template-columns:var(--fleet-columns-layout);grid-template-rows:auto;
+   align-items:center;align-content:center;justify-content:stretch;justify-items:stretch;gap:6px;padding:6px 6px 6px 10px
+  }
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet article.fleet-tile{
+   display:grid;grid-template-columns:minmax(0,1fr) var(--fleet-actions-rail);
+   border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:64px
+  }
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet .fleet-tile .fleet-tile-heading{display:contents}
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet .fleet-identity{grid-template-columns:32px minmax(0,1fr);gap:5px}
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet .fleet-identity .fleet-monitor{width:32px;height:34px}
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet .station-model{font-size:5.5px}
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet .fleet-identity strong{font-size:13px}
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet .fleet-identity small{font-size:10px}
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet .fleet-tile .fleet-tile-bottom{padding:0}
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet .fleet-tile :is(.timestamp-label,.score-label,.fleet-health-empty){display:none}
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet .fleet-tile .fleet-versions{padding-left:0}
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet .fleet-tile .fleet-tile-actions{padding:0 28px 0 0}
+  .shell:not(.simple-shell) .fleet-list .fleet-body .compact-fleet .fleet-tile .fleet-tile-actions>button{width:90px;padding:4px;font-size:11px;gap:3px}
+  .shell:not(.simple-shell) .fleet-list .fleet-actions-label{padding:6px 28px 6px 0;text-align:center}
+ }
+}

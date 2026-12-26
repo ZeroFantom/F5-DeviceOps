@@ -58,8 +58,9 @@ function PassportEditor({ seat, props, close, refresh }: {seat:Seat; props:PageP
     {error&&<p role="alert">{error}</p>}
   </form>;
 }
-export function SeatPreferencesPanel(props:PageProps & { openStation?:(id:string)=>void }) {
-  const [expanded,setExpanded]=useState(false);
+export function SeatPreferencesPanel(props:PageProps & { openStation?:(id:string)=>void; active?:boolean }) {
+  const [localExpanded,setExpanded]=useState(false);
+  const expanded=props.active??localExpanded;
   const [preferences,setPreferences]=useState<Preferences>(emptyPreferences);
   const [query,setQuery]=useState(''),[edit,setEdit]=useState<Seat|null>(null);
   const [gameInput,setGameInput]=useState(''),[game,setGame]=useState(''),[count,setCount]=useState(1),[nearby,setNearby]=useState(false),[preferIdle,setPreferIdle]=useState(false),[epoch,setEpoch]=useState(0);
@@ -79,7 +80,7 @@ export function SeatPreferencesPanel(props:PageProps & { openStation?:(id:string
   const suggested=nearby?(map.error?[]:adjacentGroup(matches,map.data?.seats??[],count)):clubGroup(matches,count);
   const change=(key:keyof Preferences)=>(value:string)=>setPreferences(p=>({...p,[key]:value}));
   return <section className="seat-picker" aria-label="Подбор места">
-    <div className="section-heading"><h2>Подбор места</h2><button className="secondary" aria-expanded={expanded} onClick={()=>{setExpanded(!expanded);setEdit(null);}}>{expanded?'Свернуть':'Подобрать ПК'}</button></div>
+    {props.active===undefined&&<div className="section-heading"><h2>Подбор места</h2><button className="secondary" aria-expanded={expanded} onClick={()=>{setExpanded(!expanded);setEdit(null);}}>{expanded?'Свернуть':'Подобрать ПК'}</button></div>}
     {expanded&&<>
       <p>Уточните пожелания гостя (все поля необязательны). Список не подтверждает наличие свободного места или бронирование.</p>
       <form className="seat-search" onSubmit={e=>{e.preventDefault();setGame(gameInput.trim());setEpoch(x=>x+1);}}>
