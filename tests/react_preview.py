@@ -1261,6 +1261,11 @@ with tempfile.TemporaryDirectory() as temp:
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
                 assert help_dialog.evaluate('el=>el.scrollWidth <= el.clientWidth+2'), width
                 page.screenshot(path=str(root/f'react-ux-help-{width}.png'))
+                if width==320:
+                    help_dialog.get_by_role('button',name='Темы и поиск',exact=True).click()
+                    expect(help_dialog.get_by_role('searchbox')).to_be_visible()
+                    help_dialog.get_by_role('button',name='К инструкции',exact=True).click()
+                    expect(help_dialog.get_by_text('Шаг 2 из 3',exact=True)).to_be_visible()
             page.keyboard.press('Escape')
             help_dialog.wait_for(state='hidden')
             assert help_button.evaluate('el=>document.activeElement===el')
@@ -1381,7 +1386,10 @@ with tempfile.TemporaryDirectory() as temp:
             notice_ui.get_by_role('button',name='5 с',exact=True).click()
             expect(notice_ui).to_contain_text('снимается блокировка')
             send_notice.click()
-            expect(notice_confirm).to_contain_text('занимает монитор активного приложения на 5 с')
+            expect(notice_confirm).to_contain_text('запрашивает показ на мониторе активного приложения на 5 с')
+            expect(notice_confirm).to_contain_text('Только если Windows разрешит, окно действительно на переднем плане и текст целиком виден')
+            expect(notice_confirm).to_contain_text('ввод может быть заблокирован не более чем на 30 с')
+            expect(notice_confirm).to_contain_text('Ctrl+Alt+Del')
             expect(notice_confirm).to_contain_text('Windows может ограничить показ поверх эксклюзивного полноэкранного режима')
             notice_confirm.get_by_role('button',name='Назад').click()
             assert len(notices)==1
@@ -2492,6 +2500,50 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.get_by_role('switch',name='Гостевой AI')).to_be_checked()
             page.get_by_role('tab',name='История команд',exact=True).click()
             page.get_by_text('История команд пока пуста.').wait_for()
+            page.get_by_role('button',name='Закрыть',exact=True).click()
+            # A completed failure remains in history, but the live fleet indicator has a fixed,
+            # absolute 30-second lifetime. The same stale snapshot must never renew it.
+            seen=datetime.now(timezone.utc)
+            older=(seen-timedelta(minutes=5)).isoformat()
+            recent=(seen-timedelta(seconds=18)).isoformat()
+            recent_job={'id':'recent-job','kind':'inventory','state':'failed','created':older,'updated':recent,'result':'Синтетическая ошибка для проверки истории'}
+            old_job={**recent_job,'id':'old-job','updated':older}
+            pending_job={**recent_job,'id':'pending-job','state':'queued','created':seen.isoformat(),'updated':seen.isoformat()}
+            old_id='e'*32
+            pending_id='f'*32
+            versions={'version':'1.2.1','state':'ready'}
+            fixture_snapshot={**station['snapshot'],'agentVersion':'1.2.2'}
+            fixtures['admin/agents']=[
+                {**station,'jobs':[recent_job],'snapshot':fixture_snapshot,'serviceVersion':'1.2.2','updater':versions,'health':{'score':95,'coverage':100,'state':'good'}},
+                {**station,'id':old_id,'name':'LAB-OLD','jobs':[old_job],'snapshot':{**fixture_snapshot,'machine':'LAB-OLD'},'serviceVersion':'1.2.2','updater':versions},
+                {**station,'id':pending_id,'name':'LAB-ACTIVE','jobs':[pending_job,recent_job],'snapshot':{**fixture_snapshot,'machine':'LAB-ACTIVE'},'serviceVersion':'1.2.2','updater':versions},
+            ]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.compact-fleet .fleet-tile')).to_have_count(3,timeout=9000)
+            recent_tile=page.locator('.fleet-tile[data-seat-id="'+pcid+'"]')
+            old_tile=page.locator('.fleet-tile[data-seat-id="'+old_id+'"]')
+            pending_tile=page.locator('.fleet-tile[data-seat-id="'+pending_id+'"]')
+            expect(recent_tile.locator('.seat-failed')).to_have_count(1)
+            expect(old_tile.locator('.seat-failed')).to_have_count(0)
+            expect(pending_tile.locator('.seat-failed')).to_have_count(0)
+            expect(recent_tile.locator('.fleet-version-cells')).to_contain_text('Agent / Service')
+            expect(recent_tile.locator('.fleet-version-cells')).to_contain_text('1.2.2')
+            expect(recent_tile.locator('.fleet-version-cells')).to_contain_text('1.2.1')
+            expect(recent_tile.locator('.fleet-version-alert')).to_have_attribute('title',re.compile('Версия Updater отличается'))
+            before_height=recent_tile.bounding_box()['height']
+            assert before_height<120
+            page.screenshot(path=str(root/'react-ux-fleet-recent-1440.png'))
+            expect(recent_tile.locator('.seat-failed')).to_have_count(0,timeout=17000)
+            assert abs(recent_tile.bounding_box()['height']-before_height)<2, 'Transient failure changed row height'
+            expect(recent_tile.locator('.fleet-version-alert')).to_have_attribute('title',re.compile('Версия Updater отличается'))
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
+                assert recent_tile.evaluate('el=>el.scrollWidth <= el.clientWidth+2'), width
+                page.screenshot(path=str(root/f'react-ux-fleet-{width}.png'))
+            recent_tile.locator('[data-pick-open]').click()
+            page.get_by_role('tab',name='История команд',exact=True).click()
+            expect(page.get_by_text('Синтетическая ошибка для проверки истории',exact=True)).to_be_visible()
             page.get_by_role('button',name='Закрыть',exact=True).click()
             fixtures['admin/agents']=[station]+[{**station,'id':f'{n:032x}','name':f'LAB-{n:02d}','online':False,'serviceOnline':True} for n in range(2,14)]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")

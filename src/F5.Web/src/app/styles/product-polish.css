@@ -133,3 +133,21 @@
 @media(min-width:950px) and (max-width:1200px) {
  .auth-identity>strong { font-size:clamp(34px,4vw,48px); overflow-wrap:anywhere; }
 }
+
+/* Stable title/action rails on desktop; condensed secondary controls keep
+   readable accessible names and tooltips when the viewport gets narrow. */
+@media(min-width:1050px){
+ .shell:not(.simple-shell) .page-header{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:16px}
+ .shell:not(.simple-shell) .page-header .header-actions{max-width:none;flex-wrap:nowrap;align-self:start;justify-content:flex-end}
+ .shell:not(.simple-shell) .page-header .page-title{min-width:0}
+}
+@media(min-width:1050px) and (max-width:1180px), (max-width:600px){
+ .shell .page-header .header-actions > .help-trigger span,.shell .page-header .header-actions > .design-button span,
+ .shell .page-header .header-actions > .design-button svg:last-child{display:none}
+ .shell .page-header .header-actions > .mode-toggle{font-size:0;gap:0}
+ .shell .page-header .header-actions > :is(.mode-toggle,.design-button,.help-trigger,.section-search){width:44px;justify-content:center;padding-inline:0}
+}
+@media(max-width:600px){
+ .shell .page-header .header-actions{width:100%;gap:7px;max-width:100%}
+ .shell .page-header .header-actions > button,.shell .page-header .header-actions .account-menu .menu-trigger{min-width:44px;min-height:44px}
+}

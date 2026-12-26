@@ -17,14 +17,19 @@ export function HelpDialog({ simple, onNavigate }: { simple: boolean; onNavigate
   const [active, select] = useState('stations');
   const [query, search] = useState('');
   const [step, setStep] = useState(0);
+  const [mobilePane, setMobilePane] = useState<'article' | 'themes'>('article');
   const all = findHelp('');
   const selected = all.find(row => row.id === active);
   const matches = findHelp(query);
 
   function choose(id: string) {
     select(id);
+    setMobilePane('article');
     setStep(0);
     if (article.current) article.current.scrollTop = 0;
+    if (window.matchMedia('(max-width:680px)').matches) {
+      requestAnimationFrame(() => { if (dialog.current?.open) { dialog.current.scrollTop = 0; article.current?.focus({ preventScroll: true }); } });
+    }
   }
   function show() {
     if (!dialog.current || document.querySelector('dialog[open]')) return;
@@ -35,7 +40,8 @@ export function HelpDialog({ simple, onNavigate }: { simple: boolean; onNavigate
     search('');
     choose(current);
     dialog.current.showModal();
-    input.current?.focus({ preventScroll: true });
+    if (window.matchMedia('(max-width:680px)').matches) article.current?.focus({ preventScroll: true });
+    else input.current?.focus({ preventScroll: true });
     dialog.current.scrollTop = 0;
   }
   function close() { dialog.current?.close(); }
@@ -70,7 +76,7 @@ export function HelpDialog({ simple, onNavigate }: { simple: boolean; onNavigate
       title="Справка по открытому разделу" aria-haspopup="dialog" onClick={show}>
       <CircleHelp size={18} aria-hidden="true"/><span>Справка</span>
     </button>
-    <dialog ref={dialog} className="help-dialog" aria-labelledby={titleId}
+    <dialog ref={dialog} className="help-dialog" data-mobile-pane={mobilePane} aria-labelledby={titleId}
       onClose={() => {
         if (!navigating.current && trigger.current?.isConnected) trigger.current.focus({ preventScroll: true });
         navigating.current = false;
@@ -85,6 +91,17 @@ export function HelpDialog({ simple, onNavigate }: { simple: boolean; onNavigate
       <header className="help-heading">
         <BookOpen size={22} aria-hidden="true"/>
         <div><h2 id={titleId}>Справка и обучение</h2><p>Локальные инструкции · без ИИ и отправки команд</p></div>
+        <button type="button" className="secondary help-pane-switch" onClick={() => {
+          const next = mobilePane === 'article' ? 'themes' : 'article';
+          setMobilePane(next);
+          requestAnimationFrame(() => {
+            if (dialog.current?.open) {
+              dialog.current.scrollTop = 0;
+              if (next === 'themes') input.current?.focus({ preventScroll: true });
+              else article.current?.focus({ preventScroll: true });
+            }
+          });
+        }}>{mobilePane === 'article' ? 'Темы и поиск' : 'К инструкции'}</button>
         <button type="button" className="secondary" aria-label="Закрыть справку" onClick={close}><X size={20} aria-hidden="true"/></button>
       </header>
       <div className="help-grid">
@@ -112,7 +129,7 @@ export function HelpDialog({ simple, onNavigate }: { simple: boolean; onNavigate
             {!matches.length && <p>Совпадений нет. Попробуйте другое слово или вернитесь к текущему разделу.</p>}
           </div>
         </nav>
-        {selected && <article className="help-detail" ref={article} aria-label="Инструкция">
+        {selected && <article className="help-detail" ref={article} tabIndex={-1} aria-label="Инструкция">
           <span className="eyebrow">{selected.kind === 'guide' ? 'ПОШАГОВОЕ ОБУЧЕНИЕ' : selected.item.group}</span>
           <h3>{selected.title}</h3>
           <p>{selected.description}</p>

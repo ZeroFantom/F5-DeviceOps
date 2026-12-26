@@ -51,3 +51,15 @@
 }
 @media(max-width:360px){.help-trigger span{display:none}.help-dialog{width:calc(100vw - 16px);max-width:calc(100vw - 16px)}}
 @media(prefers-reduced-motion:reduce){.help-dialog *{scroll-behavior:auto!important;transition:none!important}}
+
+.help-heading{position:sticky;top:0;z-index:2;background:var(--panel)}
+.help-heading .help-pane-switch{display:none}
+.help-detail:focus{outline:none}
+@media(max-width:680px){
+ .help-heading{flex-wrap:wrap}
+ .help-heading .help-pane-switch{display:inline-flex;order:4;flex-basis:100%;min-height:44px;justify-content:center}
+ .help-dialog[data-mobile-pane=article] .help-index,.help-dialog[data-mobile-pane=themes] .help-detail{display:none}
+ .help-dialog[data-mobile-pane=themes] .help-list{max-height:min(58dvh,460px)}
+ .help-heading .secondary[aria-label="Закрыть справку"]{min-width:44px;min-height:44px}
+ .help-list button,.guide-actions button,.help-route{min-height:44px}
+}

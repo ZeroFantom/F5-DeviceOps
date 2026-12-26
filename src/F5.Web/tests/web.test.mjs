@@ -356,3 +356,32 @@ test('operator help search accepts natural Russian questions, never executes a c
   assert.equal(findHelp('zzzzzzzyyy').length, 0);
   assert.equal(new Set(findHelp('').map(row => row.id)).size, findHelp('').length);
 });
+
+test('fleet failure indicator expires without changing job history', async () => {
+  const { recentFailure, failureLifetimeMs, seenAge } = await import('../src/features/stations/fleet/fleetSignals.ts');
+  const now = Date.parse('2026-03-01T12:00:00Z');
+  const at = ms => new Date(now + ms).toISOString();
+  const fail = { id: 'one', kind: 'inventory', state: 'failed', created: at(-60000), updated: at(-1000) };
+  assert.equal(failureLifetimeMs, 30000);
+  assert.equal(recentFailure([fail], now)?.job, fail);
+  assert.equal(recentFailure([fail], now)?.expiresAt, now + 29000);
+  assert.equal(recentFailure([fail], now + 28999)?.job, fail);
+  assert.equal(recentFailure([fail], now + 29000), null);
+  assert.equal(recentFailure([{ ...fail, updated: at(-30001) }], now), null);
+  assert.equal(recentFailure([{ ...fail, updated: at(1) }], now), null);
+  assert.equal(recentFailure([{ ...fail, updated: 'wrong', created: at(-1) }], now), null);
+  assert.equal(recentFailure([{ ...fail, updated: '', created: at(-1) }], now), null);
+  assert.equal(recentFailure([{ ...fail, updated: undefined, created: at(-1) }], now)?.job.state, 'failed');
+  assert.equal(recentFailure([{ ...fail, updated: undefined, created: '' }], now), null);
+  for (const state of ['queued', 'delivered', 'done', 'cancelled']) {
+    const next = { ...fail, id: 'next', state };
+    assert.equal(recentFailure([fail, next], now), null);
+    if (state === 'queued' || state === 'delivered') assert.equal(recentFailure([next, fail], now), null);
+  }
+  assert.equal(recentFailure([], now), null);
+  assert.equal(fail.state, 'failed');
+  assert.equal(seenAge(at(-90000), now), '1 мин назад');
+  assert.equal(seenAge(at(-1000), now), '1 с назад');
+  assert.equal(seenAge(at(1), now), null);
+  assert.equal(seenAge(null, now), null);
+});
