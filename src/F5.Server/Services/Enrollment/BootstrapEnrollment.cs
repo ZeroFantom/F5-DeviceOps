@@ -79,7 +79,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
             bundles.EnablePersistence(ServerDataSafety.DataDirectory(),app.Services.GetRequiredService<IDataProtectionProvider>());
         admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,automaticReady=bundles.Ready,automaticSshReady=RemoteDefaults()!=null,sshPublicKey=SshDeployment.SuggestedPublicKey(),tlsPin,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,sshSetup=DeploymentTrust.Status(),pending=pending.Values.Select(e=>e.View).ToArray()});}});
         admin.MapPost("/bootstrap/ssh-identity",(SshIdentityPreparation r,HttpContext ctx)=>DeploymentTrust.Prepare(r.Confirm,ctx.RequestAborted));
-        admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d)=>Configure(d));
+        admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d,HttpContext ctx)=>AdminSessions.SameOrigin(ctx)?Configure(d):Results.Unauthorized());
         admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));
         admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(r.Id!=null&&pending.TryGetValue(r.Id,out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});
         // Bind as a typed route handler: RequestDelegate would discard Task<IResult>.

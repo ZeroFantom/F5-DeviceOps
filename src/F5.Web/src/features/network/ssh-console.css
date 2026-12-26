@@ -14,3 +14,5 @@
 .ssh-maintenance[data-tone=warn]{border-left-color:#f6b865}
 .ssh-maintenance[data-tone=waiting]{border-left-color:var(--accent)}
 .ssh-maintenance small{color:var(--muted)}
+
+.ssh-evidence-times{display:flex;flex-wrap:wrap;gap:4px 14px;min-width:0}.ssh-evidence-times small{white-space:normal;overflow-wrap:anywhere;min-width:0}

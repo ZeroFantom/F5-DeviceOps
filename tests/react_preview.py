@@ -598,7 +598,7 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(status=204)
                 if path == 'admin/bootstrap/defaults' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload == {'club':'Fixture','agentUser':'USER','releasePublicKey':None,'ssh':{'adminUser':'operator','publicKey':'ssh-ed25519 fixture-public','allowPreviewMsi':False,'useGitHubPackage':False}}, payload
+                    assert payload == {'club':'Fixture','agentUser':'USER','releasePublicKey':None,'ssh':{'adminUser':'operator','publicKey':'ssh-ed25519 fixture-public','allowPreviewMsi':False,'useGitHubPackage':False},'autoRefreshSshLogin':state.get('ssh_refresh_opt_in',False)}, payload
                     fixtures['admin/bootstrap'].update(defaults=payload,automaticSshReady=True,suggestions=None)
                     return route.fulfill(status=204)
                 if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
@@ -918,6 +918,17 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures[ssh_path]={**observation,'lastProbe':stale,'console':None}
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(console).to_contain_text('Проверка входа устарела')
+            expect(command_line).to_have_count(0)
+            expect(console).to_contain_text('Автообновление входа выключено или недоступно')
+            fixtures[ssh_path].update(autoRefreshEnabled=True,nextAutoProbeAt=stale,probeOrigin='refresh')
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(console).to_contain_text('Ожидается автоматическая проверка')
+            expect(console).to_contain_text('Отчёт станции')
+            expect(console).to_contain_text('Проверка входа ·')
+            expect(command_line).to_have_count(0)
+            fixtures[ssh_path].update(probeState='denied',nextAutoProbeAt=None)
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(console).to_contain_text('нужен явный успешный вход')
             expect(command_line).to_have_count(0)
             page.evaluate('delete navigator.clipboard; delete window.savedSSH')
             fixtures[ssh_path]=old_ssh
@@ -3403,11 +3414,20 @@ with tempfile.TemporaryDirectory() as temp:
             ssh_source=page.get_by_role('combobox',name='Источник OpenSSH для игровых ПК')
             expect(ssh_source).to_have_value('github')
             ssh_source.select_option('windows')
+            refresh_opt=page.get_by_role('checkbox',name='Автоматически обновлять подтверждение SSH-входа')
+            expect(refresh_opt).not_to_be_checked()
+            refresh_opt.check()
+            state['ssh_refresh_opt_in']=True
             page.get_by_role('button',name='Сохранить политику').click()
             page.get_by_text('Политика SSH сохранена. Уже зарегистрированные ПК не переустанавливаются.').wait_for()
             page.get_by_role('button',name='Изменить политику SSH').click()
             expect(ssh_source).to_have_value('windows')
-            page.get_by_role('button',name='Отмена',exact=True).click()
+            expect(refresh_opt).to_be_checked()
+            refresh_opt.uncheck()
+            state['ssh_refresh_opt_in']=False
+            page.get_by_role('button',name='Сохранить политику').click()
+            expect(page.get_by_text('Автообновление подтверждения входа · выключено',exact=True)).to_be_visible()
+            state.pop('ssh_refresh_opt_in',None)
             assert page.get_by_label('Код с экрана Updater').count()==0
             host={'ip':'10.0.0.10','hostname':'LAB-10','reachable':True,'deviceType':'windows-workstation','ports':['SSH'],'nameSource':'dns','checkedAt':now}
             fixtures['admin/lan']['hosts']=[host,{**host,'ip':'10.0.0.11','hostname':'LAB-11','ports':[]},{**host,'ip':'10.0.0.12','hostname':'LAB-12','reachable':False}]

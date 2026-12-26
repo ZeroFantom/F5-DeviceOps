@@ -21,7 +21,7 @@ public record BootstrapEnvelope(string Nonce,string Ciphertext,string Tag);
 /// <summary>Состояние привязки и защищённый ответ сервера при наличии выданных данных.</summary>
 public record BootstrapReply(string State,BootstrapEnvelope? Envelope=null);
 /// <summary>Клуб и параметры установки, предлагаемые для новых станций.</summary>
-public record BootstrapDefaults(string Club,string AgentUser,string? ReleasePublicKey,SshProfile Ssh);
+public record BootstrapDefaults(string Club,string AgentUser,string? ReleasePublicKey,SshProfile Ssh,bool AutoRefreshSshLogin=false);
 /// <summary>Заявка на привязку с адресом станции, версией установщика и сроком ожидания.</summary>
 public record BootstrapPending(string Id,string Machine,string Ip,string Version,DateTimeOffset ExpiresAt,string State);
 /// <summary>Проверяет параметры регистрации, обрабатывает сообщения привязки и определяет допустимые адреса сервера.</summary>

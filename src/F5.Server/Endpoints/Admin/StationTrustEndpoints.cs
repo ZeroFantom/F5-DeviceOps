@@ -33,7 +33,7 @@ internal sealed class AdminStationTrustEndpoints(
         var policy = initializationGate.Ready && station.ServiceOnline ? bootstrap.RemoteDefaults() : null;
         var profile = policy != null && station.Club.Equals(policy.Club, StringComparison.OrdinalIgnoreCase) &&
             SshDeployment.Ready() ? policy.Ssh : null;
-        return Results.Ok(StationSshTrust.View(database, id, profile));
+        return Results.Ok(StationSshTrust.View(database, id, profile, policy?.AutoRefreshSshLogin==true));
     }
 
     /// <summary>Проверить вход по кандидату SSH.</summary>

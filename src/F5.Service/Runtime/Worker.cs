@@ -54,7 +54,7 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         Task? lightingPackage=null,browserPackage=null;
         var browserCheck=DateTimeOffset.MinValue;
         int maintenanceActive=0;
-        var addressReports=new StationAddressReports(cfg.Id,Post,log,stoppingToken);
+        var addressReports=new StationAddressReports(cfg.Id,Post,log,stoppingToken,u.Scheme=="https"&&!cfg.AllowInsecureLab);
         var networkMonitoring=ServiceBackgroundTasks.MonitorNetwork(network,publicHttp,addressReports.Updated,()=>Volatile.Read(ref maintenanceActive)==0,()=>Volatile.Read(ref connected),Post,journal,log,stoppingToken);
         using var softwareGate=new SemaphoreSlim(1,1);
         Task<string> RefreshSoftware()=>ServiceBackgroundTasks.RefreshSoftware(softwareGate,Post,journal,stoppingToken);

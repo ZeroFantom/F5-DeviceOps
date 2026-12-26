@@ -14,6 +14,7 @@ interface Bootstrap {
   origin: string | null;
   defaults?: {
     agentUser: string;
+    autoRefreshSshLogin?: boolean;
     releasePublicKey?: string | null;
     ssh: { adminUser: string; publicKey: string; allowPreviewMsi?: boolean; useGitHubPackage?: boolean };
   } | null;
@@ -38,6 +39,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
     [sshAdmin, setSshAdmin] = useState(''),
     [releaseKey, setReleaseKey] = useState('');
   const [useGitHubPackage, setUseGitHubPackage] = useState(true);
+  const [autoRefreshSshLogin,setAutoRefreshSshLogin]=useState(false);
   const publicKey = b?.sshPublicKey || b?.suggestions?.sshPublicKey || '';
   const clientReady = setup?.client === 'ready',
     keyReady = setup?.identity === 'available' && !!publicKey;
@@ -96,6 +98,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
     setSshAdmin(policy?.ssh.adminUser || b?.suggestions?.adminUser || '');
     setReleaseKey(policy?.releasePublicKey || b?.suggestions?.releasePublicKey || '');
     setUseGitHubPackage(policy?.ssh.useGitHubPackage !== false);
+    setAutoRefreshSshLogin(policy?.autoRefreshSshLogin===true);
     setEditing(true);
   }
   async function savePolicy() {
@@ -106,7 +109,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
     if (
       !(await askConfirm(
         (keyChanged ? 'Заменить сохранённый публичный ключ ключом сервера? ' : '') +
-          'Сохранить политику SSH для установки и восстановления на станциях? Она разрешит доступ указанному локальному администратору Windows.',
+          'Сохранить политику SSH для установки и восстановления на станциях? Она разрешит доступ указанному локальному администратору Windows.' + (autoRefreshSshLogin?' Разрешить также автоматическую проверку входа каждые 5 минут для ранее подтверждённых станций? После неудачи нужен ручной вход.':''),
       ))
     )
       return;
@@ -116,6 +119,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
         agentUser: agentUser.trim(),
         releasePublicKey: releaseKey.trim() || null,
         ssh: { adminUser: sshAdmin.trim(), publicKey, allowPreviewMsi: false, useGitHubPackage },
+        autoRefreshSshLogin,
       });
       setEditing(false);
       data.refresh();
@@ -222,6 +226,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
                 : 'GitHub · Microsoft 10.4 Preview'}
             </small>
           )}
+          {policy&&<small>Автообновление подтверждения входа · {policy.autoRefreshSshLogin?'разрешено':'выключено'}</small>}
           {sshProblem && (
             <p className="feedback" role="status">
               {sshProblem}
@@ -303,6 +308,11 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
                   ? 'F5 проверит подпись и хеш. Если версия на станции старше, служба перезапустится с прежними ключами и настройками. Правила брандмауэра не меняются.'
                   : 'Для новых установок нужен источник компонентов Windows. Windows может добавить правило TCP/22. Установленные версии обслуживает Windows.'}
               </small>
+              <label className="checkbox-row">
+                <input type="checkbox" checked={autoRefreshSshLogin} onChange={e=>setAutoRefreshSshLogin(e.target.checked)} />
+                Автоматически обновлять подтверждение SSH-входа
+              </label>
+              <small>Только ранее успешно проверенные станции с действующей привязкой и ключом; не чаще пяти минут на ПК. После ошибки, смены ключа или адреса — ручная проверка. Не запускает установку или ремонт.</small>
               {keyChanged && (
                 <label>
                   Сохранённый публичный ключ

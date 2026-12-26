@@ -159,6 +159,12 @@ internal static class ServerCommands
             return true;
         }
 
+        if (args is ["--ssh-freshness-self-test"])
+        {
+            StationSshTrust.SelfTest();
+            return true;
+        }
+
         if (args is ["--ssh-deployment-self-test"])
         {
             Releases.SelfTest();

@@ -9698,7 +9698,14 @@
                       "type": [
                         "object",
                         "null"
-                      ]
+                      ],
+                      "properties": {
+                        "autoRefreshSshLogin": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Явное разрешение администратора на периодический read-only вход только ранее verified станции. По умолчанию выключено."
+                        }
+                      }
                     },
                     "suggestions": {
                       "type": [
@@ -9820,6 +9827,11 @@
                   "ssh": {
                     "type": "object",
                     "description": "SshProfile; см. BOOTSTRAP.md и SshManagement.cs"
+                  },
+                  "autoRefreshSshLogin": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Разрешить периодическую проверку входа после прежней успешной проверки; только при свежей привязке и текущей политике, не чаще 5 минут, без автоматического повтора неудачи."
                   }
                 },
                 "required": [
@@ -23138,8 +23150,18 @@
                       "enum": [
                         "initial",
                         "manual",
+                        "refresh",
                         null
                       ]
+                    },
+                    "autoRefreshEnabled": {
+                      "type": "boolean",
+                      "description": "Действующая политика и готовность сервера разрешают повторную проверку ранее подтверждённого входа."
+                    },
+                    "nextAutoProbeAt": {
+                      "type": ["string", "null"],
+                      "format": "date-time",
+                      "description": "Самый ранний срок следующей проверки, не гарантирует выполнение. Null после ошибки или без допуска."
                     },
                     "recoveryAttempt": {
                       "type": [
@@ -23388,8 +23410,18 @@
                       "enum": [
                         "initial",
                         "manual",
+                        "refresh",
                         null
                       ]
+                    },
+                    "autoRefreshEnabled": {
+                      "type": "boolean",
+                      "description": "Действующая политика и готовность сервера разрешают повторную проверку ранее подтверждённого входа."
+                    },
+                    "nextAutoProbeAt": {
+                      "type": ["string", "null"],
+                      "format": "date-time",
+                      "description": "Самый ранний срок следующей проверки, не гарантирует выполнение. Null после ошибки или без допуска."
                     },
                     "recoveryAttempt": {
                       "type": [
@@ -23600,8 +23632,18 @@
                       "enum": [
                         "initial",
                         "manual",
+                        "refresh",
                         null
                       ]
+                    },
+                    "autoRefreshEnabled": {
+                      "type": "boolean",
+                      "description": "Действующая политика и готовность сервера разрешают повторную проверку ранее подтверждённого входа."
+                    },
+                    "nextAutoProbeAt": {
+                      "type": ["string", "null"],
+                      "format": "date-time",
+                      "description": "Самый ранний срок следующей проверки, не гарантирует выполнение. Null после ошибки или без допуска."
                     },
                     "recoveryAttempt": {
                       "type": [
