@@ -179,6 +179,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/langame-vpn':{'configured':False,'canChange':False},
             }
             vpn_requests=[]
+            held_fleet=[]
             def mock(route):
                 url = route.request.url.split('?')[0]
                 if url.endswith('/api/openapi.json'):
@@ -625,6 +626,9 @@ with tempfile.TemporaryDirectory() as temp:
                     if state['saved']:
                         config.update(root=nasroot,user='fixture',local=False)
                     return route.fulfill(json=[config])
+                if method == 'GET' and path=='admin/agents' and state.get('hold_fleet_reads'):
+                    held_fleet.append(route)
+                    return
                 if method == 'GET' and path in fixtures:
                     return route.fulfill(json=fixtures[path])
                 unexpected.append(method+' '+path)
@@ -2503,9 +2507,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Закрыть',exact=True).click()
             # A completed failure remains in history, but the live fleet indicator has a fixed,
             # absolute 30-second lifetime. The same stale snapshot must never renew it.
-            seen=datetime.now(timezone.utc)
+            # Anchor to the browser's clock, not a long-lived fixture timestamp.
+            seen=datetime.fromtimestamp(page.evaluate('Date.now()')/1000,timezone.utc)
             older=(seen-timedelta(minutes=5)).isoformat()
-            recent=(seen-timedelta(seconds=18)).isoformat()
+            recent=(seen-timedelta(seconds=5)).isoformat()
+            expires_at=int((seen+timedelta(seconds=25)).timestamp()*1000)
             recent_job={'id':'recent-job','kind':'inventory','state':'failed','created':older,'updated':recent,'result':'Синтетическая ошибка для проверки истории'}
             old_job={**recent_job,'id':'old-job','updated':older}
             pending_job={**recent_job,'id':'pending-job','state':'queued','created':seen.isoformat(),'updated':seen.isoformat()}
@@ -2520,10 +2526,15 @@ with tempfile.TemporaryDirectory() as temp:
             ]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(page.locator('.compact-fleet .fleet-tile')).to_have_count(3,timeout=9000)
-            recent_tile=page.locator('.fleet-tile[data-seat-id="'+pcid+'"]')
-            old_tile=page.locator('.fleet-tile[data-seat-id="'+old_id+'"]')
-            pending_tile=page.locator('.fleet-tile[data-seat-id="'+pending_id+'"]')
-            expect(recent_tile.locator('.seat-failed')).to_have_count(1)
+            # data-seat-id is for movable cards only; data-pick-id identifies a
+            # station in both compact rows and cards. Require every row to exist.
+            recent_tile=page.locator('.compact-fleet .fleet-tile[data-pick-id="'+pcid+'"]')
+            old_tile=page.locator('.compact-fleet .fleet-tile[data-pick-id="'+old_id+'"]')
+            pending_tile=page.locator('.compact-fleet .fleet-tile[data-pick-id="'+pending_id+'"]')
+            for fixture_tile in (recent_tile,old_tile,pending_tile):
+                expect(fixture_tile).to_be_visible(timeout=9000)
+            expect(recent_tile.locator('.seat-failed')).to_have_count(1,timeout=9000)
+            assert page.evaluate('Date.now()')<expires_at
             expect(old_tile.locator('.seat-failed')).to_have_count(0)
             expect(pending_tile.locator('.seat-failed')).to_have_count(0)
             expect(recent_tile.locator('.fleet-version-cells')).to_contain_text('Agent / Service')
@@ -2533,8 +2544,22 @@ with tempfile.TemporaryDirectory() as temp:
             before_height=recent_tile.bounding_box()['height']
             assert before_height<120
             page.screenshot(path=str(root/'react-ux-fleet-recent-1440.png'))
-            expect(recent_tile.locator('.seat-failed')).to_have_count(0,timeout=17000)
-            assert abs(recent_tile.bounding_box()['height']-before_height)<2, 'Transient failure changed row height'
+            # Deliberately hold subsequent fleet reads: disappearance must be the
+            # local deadline, not a fresh server snapshot or an API error.
+            state['hold_fleet_reads']=True
+            try:
+                expect(recent_tile.locator('.seat-failed')).to_have_count(0,timeout=32000)
+                assert page.evaluate('Date.now()')>=expires_at, 'Failure indicator expired before its real deadline'
+                assert held_fleet, 'No fleet refresh was held; local expiry was not isolated'
+                expect(recent_tile).to_be_visible()
+                expect(old_tile).to_be_visible()
+                expect(pending_tile).to_be_visible()
+                assert abs(recent_tile.bounding_box()['height']-before_height)<2, 'Transient failure changed row height'
+            finally:
+                state.pop('hold_fleet_reads',None)
+                for held in held_fleet:
+                    held.fulfill(json=fixtures['admin/agents'])
+                held_fleet.clear()
             expect(recent_tile.locator('.fleet-version-alert')).to_have_attribute('title',re.compile('Версия Updater отличается'))
             for width in (320,390,1440):
                 page.set_viewport_size({'width':width,'height':850})
