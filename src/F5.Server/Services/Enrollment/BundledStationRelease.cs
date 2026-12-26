@@ -26,7 +26,7 @@ sealed class BundledStationRelease(string data, Releases releases, Func<string?>
                 if (effective != VerifiedKey || !releases.Exists(version)) VerifiedKey = null;
                 if (effective != null && VerifiedKey == null && releases.ReadExecutableReference(version, effective, ct) != null)
                     VerifiedKey = effective;
-                Status = VerifiedKey != null ? "Пакет проверен. Свободные станции получат новую версию автоматически."
+                Status = VerifiedKey != null ? "Пакет проверен. Станции запрашивают его по HTTPS каждые 5 минут. Допуск проверяется отдельно для каждого ПК."
                     : effective != null ? "Опубликуйте комплект текущей версии с подписью настроенного ключа клуба."
                     : "Для автоматической публикации установите Server из комплекта Windows.";
             } catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }

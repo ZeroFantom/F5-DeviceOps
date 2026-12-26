@@ -10,11 +10,13 @@ internal sealed class AutomaticStationSshProbe(Database db,Store store,Bootstrap
             try{
                 if(bootstrap.RemoteDefaults() is {} policy){
                     var now=DateTimeOffset.UtcNow;
-                    var stations=store.Views();
+                    var onlineIds=store.Views()
+                        .Where(s=>s.ServiceOnline && s.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase))
+                        .Select(s=>s.Id).ToHashSet(StringComparer.Ordinal);
                     var pending=StationSshTrust.Pending(db,now,policy.AutoRefreshSshLogin?policy.Ssh:null);
                     var next=pending.FirstOrDefault(row=>(StationSshTrust.AutoEligible(row,policy.Ssh,now)||
                         policy.AutoRefreshSshLogin&&StationSshTrust.RefreshEligible(row,policy.Ssh,now))&&
-                        stations.Any(a=>a.Id==row.Id&&a.ServiceOnline&&a.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase))&&
+                        onlineIds.Contains(row.Id)&&
                         SshManagement.OnLink(row.Ip));
                     if(next!=null){
                         var refresh=next.LastProbe.HasValue;
@@ -32,7 +34,12 @@ internal sealed class AutomaticStationSshProbe(Database db,Store store,Bootstrap
                             catch{await cancellation.CancelAsync();}
                         }
                         var watch=Watch();
-                        try{await StationSshTrust.Check(db,dataDir,next.Id,CurrentPolicy,cancellation.Token,automatic:true,refresh:refresh,expected:next,corroborate:persistence.ObserveSsh);}
+                        try{
+                            var result=await StationSshTrust.Check(db,dataDir,next.Id,CurrentPolicy,cancellation.Token,
+                                automatic:true,refresh:refresh,expected:next,corroborate:persistence.ObserveSsh);
+                            // The claim was consumed. Drain the next due station without a five-second idle interval.
+                            if(result is IStatusCodeHttpResult {StatusCode:StatusCodes.Status200OK})continue;
+                        }
                         catch(OperationCanceledException) when(cancellation.IsCancellationRequested&&!stoppingToken.IsCancellationRequested){}
                         finally{await cancellation.CancelAsync();await watch;}
                     }

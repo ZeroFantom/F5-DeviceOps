@@ -15,7 +15,7 @@
 .shell[data-layout] .header-actions .account-menu button>span:first-child{background:var(--raised);border-color:var(--line);color:var(--fg)}
 .shell[data-layout] .design-dialog{--accent:#a9baff;--tint:#2b3350}
 @media(min-width:1050px){
- .shell[data-layout]:not(.simple-shell){grid-template-columns:212px minmax(0,1fr)}
+ .shell[data-layout]:not(.simple-shell){grid-template-columns:clamp(228px,16vw,248px) minmax(0,1fr)}
  .shell[data-layout] main{padding-inline:clamp(16px,1.5vw,32px)}
 }
 .shell[data-layout] .fleet-workspace .fleet-list.panel{

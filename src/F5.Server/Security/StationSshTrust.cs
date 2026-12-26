@@ -123,7 +123,7 @@ internal static class StationSshTrust {
         var ips=rows.GroupBy(x=>x.Ip,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.Ordinal);
         var keys=rows.GroupBy(x=>x.HostPublicKey,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.Ordinal);
         return rows.Where(row=>((row is {State:"candidate",AutoPending:true,LastProbe:null}&&row.ProbeState!="unconfirmed"&&row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10))||RefreshEligible(row,refreshPolicy,now))&&ips[row.Ip]==1&&keys[row.HostPublicKey]==1)
-            .OrderBy(x=>x.LastProbe.HasValue).ThenBy(x=>x.LastProbe??x.ObservedAt).Take(100).ToArray();
+            .OrderBy(x=>x.LastProbe.HasValue).ThenBy(x=>x.LastProbe??x.ObservedAt).ToArray();
     }
     static bool SameIdentity(Candidate a,Candidate b)=>a.Id==b.Id&&a.Ip==b.Ip&&
         a.Machine.Equals(b.Machine,StringComparison.OrdinalIgnoreCase)&&a.HostPublicKey==b.HostPublicKey&&
@@ -457,7 +457,16 @@ internal static class StationSshTrust {
             if(FinishProbe(c,t,cancelled,null,nextDue,"verified")||Read(recurring)?.ProbeState!="invalidated"||RefreshEligible(Read(recurring),policy,nextDue.AddMinutes(5)))
                 throw new Exception("Revoked policy or cancellation must invalidate refresh");
             Console.WriteLine("PASS: opt-in refresh cadence, durable claim, no automatic retry after failure, manual recovery and revocation (no network)");
+            // A ready station after a hundred earlier pending records must reach the online-club filter.
+            var lastId="";
+            for(int i=0;i<101;i++){
+                lastId=Guid.NewGuid().ToString("N");
+                var queued=New(lastId,(byte)(100+i)) with{At=now.AddMilliseconds(i)};
+                Observe(c,t,lastId,"192.168.11."+(i+1),queued,policy,now.AddSeconds(1),true);
+            }
             t.Commit();
+            if(!Pending(db,now.AddSeconds(1)).Any(x=>x.Id==lastId))
+                throw new Exception("Eligible station hidden by truncated queue");
             if(Pending(db,now).Any(x=>x.Id==fresh||x.Id==manual||x.Id==recheck||x.Id==abandoned))throw new Exception("Claim replay after database reopen");
             Console.WriteLine("PASS: SSH candidate identity, freshness, collision and durable one-time attempt (no network)");
         }finally{SqliteConnection.ClearAllPools();try{Directory.Delete(root,true);}catch{}}

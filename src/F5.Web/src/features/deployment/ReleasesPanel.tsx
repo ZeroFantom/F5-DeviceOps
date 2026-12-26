@@ -140,7 +140,7 @@ export function ReleasesPanel(props: PageProps) {
         : 'Updater ожидает завершения процесса F5, игры или локального обслуживания. Проверьте открытые окна Setup, Worker и Studio.';
     }
     if (x.state === 'queued' && Date.now() - Date.parse(x.updated) > 10 * 60 * 1000)
-      return 'Нет ответа более 10 минут. Проверьте задачу SYSTEM, версию Updater в Setup и HTTPS до Local.';
+      return 'Более 10 минут без отчёта. Нажмите «Проверить допуск». Если обновление разрешено, проверьте задачу Updater в планировщике Windows и HTTPS до сервера клуба.';
     if (x.state === 'waiting')
       return 'Проверьте активные задания, приложения и пользовательские сеансы. Повторять назначение не нужно.';
     if (x.state === 'failed')
@@ -545,10 +545,14 @@ export function ReleasesPanel(props: PageProps) {
         {tab === 'status' && (
           <section className="panel">
             <h3>Состояние назначений</h3>
+            {data.data?.automaticStatus && <p>{data.data.automaticStatus}</p>}
+            {data.data?.pilotStationId && <p role="status">{data.data.pilotStationId === 'invalid'
+              ? 'Настройка пилотного ПК недействительна. Автоматическая выдача приостановлена.'
+              : 'Обновление ограничено пилотной станцией · ' + (names.get(data.data.pilotStationId) || data.data.pilotStationId)}</p>}
             <p>Выберите ПК для проверки допуска сохранности. Повтор постановки в очередь не разрешает запись на защищённые диски.</p>
             <div className="toolbar">
               <StationSelect
-                stations={stations.filter((s) => targets.some((t) => t.id === s.id))}
+                stations={stations}
                 value={stationId}
                 onChange={setStationId}
                 empty="Все ПК"
@@ -564,7 +568,7 @@ export function ReleasesPanel(props: PageProps) {
             </div>
             {stationId&&<div className="rollout-safety" role="status">
               <strong>Сохранность обновления · {names.get(stationId)||'ПК'}</strong>
-              <p>{safety?.decision.reason??'Нет свежего подтверждения сохранности записи.'}</p>
+              <p>{selectedSafety.error || safety?.decision.reason || (selectedSafety.loading ? 'Получаем состояние станции…' : 'Нет свежего отчёта о режиме диска.')}</p>
               {safety?.observation&&<small>Тома: {safety.observation.context.volumes.join(', ')} · наблюдение {date(safety.observation.at)}</small>}
               {safety?.decision.eventCorroborated&&<small>Автоматическая краткая сверка до {date(safety.decision.until||"")}. Будет повторена перед записью.</small>}
               {safety?.ssh&&<small>Дополнительное SSH-наблюдение {date(safety.ssh.observedAt)} · не самостоятельный допуск.</small>}
@@ -631,7 +635,9 @@ export function ReleasesPanel(props: PageProps) {
                   </article>
                 ))}
             </div>
-            {!targets.length && <p>Нет назначений.</p>}
+            {!stale && !visibleTargets.length && <p>{filter ? 'По этому запросу назначений нет.'
+              : stationId ? 'Для этого ПК назначения нет. Плановая задача F5DeviceOpsUpdater запрашивает выпуск по HTTPS каждые 5 минут.'
+              : 'Нет назначений.'}</p>}
           </section>
         )}
       </WorkspaceTabPanel>

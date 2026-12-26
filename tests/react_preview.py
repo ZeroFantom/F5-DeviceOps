@@ -3620,6 +3620,9 @@ with tempfile.TemporaryDirectory() as temp:
             rollout_ids=[f'{n:032x}' for n in range(181,185)]
             confirmed={**station,'id':rollout_ids[0],'name':'LAB-OK','online':True,'serviceOnline':True,'lastSeen':fresh_stamp,'serviceLastSeen':fresh_stamp,'snapshot':{**station['snapshot'],'agentVersion':'1.4.1'},'serviceVersion':'1.4.1','jobs':[]}
             fixtures['admin/agents']=[confirmed,{**confirmed,'id':rollout_ids[1],'name':'LAB-WAIT','lastSeen':finished},{**confirmed,'id':rollout_ids[2],'name':'LAB-FAIL','serviceVersion':'1.4.0'},{**confirmed,'id':rollout_ids[3],'name':'LAB-OLD','serviceVersion':'1.4.0'}]
+            idle_id='f'*32
+            fixtures['admin/agents'].append({**confirmed,'id':idle_id,'name':'LAB-NO-TARGET'})
+            fixtures['admin/station-compatibility/'+idle_id+'/policy']={'persistence':{'decision':{'state':'service-history-unsupported','allowed':False,'reason':'Для этой станции требуется обновление Service.'}}}
             def rollout_target(i,status,attempt=True):
                 return dict(id=rollout_ids[i],version='1.4.1',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
             fixtures['admin/releases']={'versions':['1.4.1'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
@@ -3635,6 +3638,13 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.get_by_role('tab',name='Назначить',exact=True)).to_have_count(0)
             rollout=page.locator('.release-workspace')
             expect(rollout.get_by_role('tab',name='Назначения',exact=True)).to_have_attribute('aria-selected','true')
+            selector=rollout.get_by_role('combobox',name='Рабочая станция')
+            selector.click()
+            page.get_by_role('option',name='LAB-NO-TARGET',exact=False).click()
+            expect(rollout.get_by_text('Для этой станции требуется обновление Service.')).to_be_visible()
+            expect(rollout.get_by_text('Для этого ПК назначения нет.',exact=False)).to_be_visible()
+            selector.click()
+            page.get_by_role('option',name='Все ПК',exact=True).click()
             ok=rollout.locator('.account-list article').filter(has_text='LAB-OK')
             waiting=rollout.locator('.account-list article').filter(has_text='LAB-WAIT')
             failed=rollout.locator('.account-list article').filter(has_text='LAB-FAIL')

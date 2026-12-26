@@ -1,8 +1,10 @@
 .rollout-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:6px;list-style:none;padding:0;margin:6px 0}
-.rollout-steps li{border:1px solid var(--border, #455061);border-radius:8px;padding:7px;min-height:44px;font-size:.8rem;display:flex;align-items:center}
+.rollout-steps li{border:1px solid var(--border, #455061);border-radius:8px;padding:7px;min-height:44px;font-size:max(14px, .9375rem);display:flex;align-items:center}
 .rollout-steps .rollout-step-confirmed{border-color:var(--success,#56b986);color:var(--success,#56b986)}
 .rollout-postcheck,.rollout-connection{display:block;overflow-wrap:anywhere}
 .rollout-postcheck small{display:block;margin-top:3px}
+.release-workspace .account-list small,.release-workspace .rollout-safety small{font-size:14px;line-height:1.55}
+.release-workspace .rollout-safety strong{font-size:16px}
 
 .release-workspace,.release-workspace .account-list,.release-workspace .settings-card,.release-workspace .toolbar{min-width:0;max-width:100%}
 .release-workspace .settings-card :is(strong,small,p,code,button),.release-workspace .rollout-steps li{white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%}
