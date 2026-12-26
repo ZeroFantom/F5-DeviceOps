@@ -57,7 +57,7 @@ internal sealed partial class LocalWindow {
             serviceJob != null || pending != null);
         guest.MaintenanceActivity(running);
 
-        var tooltip = ActivityPresentation.TrayTooltip(running, transferPending, audioStatusEnabled);
+        var tooltip = ActivityPresentation.TrayTooltip(running, transferPending, audioStatusEnabled) + (transitionTimer.IsEnabled ? " · Наблюдение кнопок в играх" : useTimer.IsEnabled ? " · Периферия: замеры" : "");
         if (!exiting && tray != null && tray.ToolTipText != tooltip)
             tray.ToolTipText = tooltip;
 

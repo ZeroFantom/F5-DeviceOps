@@ -30309,7 +30309,7 @@
     "/api/v1/admin/agents/{id}/device-use": {
       "post": {
         "summary": "Настроить сбор суточных показателей",
-        "description": "Отключение удаляет собранные минутные суммы станции.",
+        "description": "Включает/выключает существующие минутные замеры и отдельно разрешает частые выборочные переходы с transitions=true. Отключение удаляет соответствующие собранные показатели.",
         "security": [
           {
             "bearerAuth": []
@@ -30369,7 +30369,7 @@
     "/api/v1/admin/agents/{id}/device-care/dismiss": {
       "post": {
         "summary": "Снять предупреждение",
-        "description": "Закрывает признаки указанного переключателя до конкретного времени доказательства.",
+        "description": "Закрывает признаки указанного переключателя до конкретного времени доказательства. При checkedOk оператор явно подтверждает личный осмотр без замечаний; сохраняется дата, новые свидетельства снова могут создать предупреждение.",
         "security": [
           {
             "bearerAuth": []
@@ -30429,7 +30429,7 @@
     "/api/v1/agent/{id}/device-use/record": {
       "post": {
         "summary": "Передать минутные суммы",
-        "description": "Завершённая минута UTC, аппаратные состояния фиксированного набора кнопок и доступность микрофона. Повторная доставка идемпотентна.",
+        "description": "Завершённая минута UTC, состояния фиксированных кнопок и доступность микрофона; при отдельном разрешении также агрегаты выборочных переходов. Никаких событий ввода. Повторная доставка идемпотентна; без разрешения данные переходов отклоняются.",
         "security": [
           {
             "bearerAuth": []
@@ -38623,6 +38623,11 @@
             "type": "boolean",
             "default": false,
             "description": "Для текущего внешнего IP подтверждена Россия (country_code=RU). Требуются сетевой отчёт не старше 45 секунд и геоданные моложе 12 часов. Без подтверждения запуск Zapret запрещён, остановка доступна."
+          },
+          "deviceTransitionEnabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Отдельно разрешённые выборочные переходы фиксированных контролов; старые агенты игнорируют поле."
           }
         },
         "required": [
@@ -44937,6 +44942,17 @@
               0,
               1
             ]
+          },
+          "transitions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceTransitionMinute"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Необязательные минутные суммы при отдельно разрешённых выборочных замерах переходов."
           }
         },
         "required": [
@@ -44952,6 +44968,11 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          },
+          "transitions": {
+            "type": "boolean",
+            "default": false,
+            "description": "Отдельное явное разрешение частых выборочных замеров; только вместе с enabled. Снятие разрешения удаляет соответствующие агрегаты."
           }
         },
         "required": [
@@ -44967,6 +44988,11 @@
           },
           "evidence": {
             "type": "integer"
+          },
+          "checkedOk": {
+            "type": "boolean",
+            "default": false,
+            "description": "Администратор лично проверил устройство и не выявил замечаний; сохраняется дата осмотра. Без флага — только снятие предупреждения."
           }
         },
         "required": [
@@ -45044,6 +45070,109 @@
                 "evidence"
               ]
             }
+          },
+          "transitionEnabled": {
+            "type": "boolean"
+          },
+          "transitionCoverage": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "samples": {
+                    "type": "integer"
+                  },
+                  "coveredMilliseconds": {
+                    "type": "integer"
+                  },
+                  "minutes": {
+                    "type": "integer"
+                  },
+                  "latest": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "samples",
+                  "coveredMilliseconds",
+                  "minutes",
+                  "latest"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Фактические замеры, непрерывное покрытие и последняя UTC-минута. Null — неизвестно."
+          },
+          "transitions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "control": {
+                  "type": "string"
+                },
+                "presses": {
+                  "type": "integer"
+                },
+                "releases": {
+                  "type": "integer"
+                },
+                "rapid": {
+                  "type": "integer"
+                },
+                "holdDrops": {
+                  "type": "integer"
+                },
+                "rapidMinutes": {
+                  "type": "integer"
+                },
+                "holdDropMinutes": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "control",
+                "presses",
+                "releases",
+                "rapid",
+                "holdDrops",
+                "rapidMinutes",
+                "holdDropMinutes"
+              ]
+            },
+            "description": "Суммы по пяти кнопкам мыши и группе служебных клавиш за 24 часа. Только наблюдаемые переходы, не аппаратные клики; отсутствие данных не означает ноль."
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "control": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "type": "integer"
+                },
+                "reviewedAt": {
+                  "type": "integer"
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "checked-ok"
+                  ]
+                }
+              },
+              "required": [
+                "control",
+                "evidence",
+                "reviewedAt",
+                "outcome"
+              ]
+            },
+            "description": "Подтверждённые оператором осмотры, до 100 на станцию за 30 дней. Не подтверждение ремонта или гарантии исправности."
           }
         },
         "required": [
@@ -46772,6 +46901,67 @@
           "state",
           "bootId",
           "observedAt"
+        ]
+      },
+      "DeviceTransitionMinute": {
+        "type": "object",
+        "description": "Только суммы наблюдаемых переходов за завершённую UTC-минуту: пять кнопок мыши и общая группа пяти служебных клавиш. Никаких отдельных событий, клавиш группы, времён нажатий, последовательностей, колеса или идентификаторов гостя.",
+        "additionalProperties": false,
+        "properties": {
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000
+          },
+          "coveredMilliseconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000
+          },
+          "presses": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 6,
+            "maxItems": 6
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 6,
+            "maxItems": 6
+          },
+          "rapid": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 6,
+            "maxItems": 6
+          },
+          "holdDrops": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 6,
+            "maxItems": 6
+          }
+        },
+        "required": [
+          "samples",
+          "coveredMilliseconds",
+          "presses",
+          "releases",
+          "rapid",
+          "holdDrops"
         ]
       }
     }

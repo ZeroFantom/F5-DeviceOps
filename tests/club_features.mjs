@@ -55,13 +55,21 @@ try{
     await call(deviceRecord,'POST',a.token,reading,403);
     await call(devicePolicy,'POST',key,{enabled:true},204);
     assert.equal((await agent(a,{})).deviceUseEnabled,true);
+    assert.equal((await agent(a,{})).deviceTransitionEnabled,false);
     assert.equal((await agent(b,{})).deviceUseEnabled,false);
     await call(deviceRecord,'POST',b.token,reading,401);
     await call(deviceRecord,'POST',a.token,{...reading,samples:13},400);
     await call(deviceRecord,'POST',a.token,reading,403); // Minute predates opt-in.
-    await call('admin/agents/'+a.id+'/device-care/dismiss','POST',key,{control:'mic',evidence:1},409);
+    const transition={samples:1000,coveredMilliseconds:25000,presses:[20,0,0,0,0,10],releases:[20,0,0,0,0,10],rapid:[3,0,0,0,0,1],holdDrops:[1,0,0,0,0,0]};
+    await call(deviceRecord,'POST',a.token,{...reading,transitions:{...transition,events:[{timestamp:1,key:'fixture'}]}},400);
+    await call(devicePolicy,'POST',key,{enabled:false,transitions:true},400);
+    await call(devicePolicy,'POST',key,{enabled:true,transitions:true},204);
+    assert.equal((await agent(a,{})).deviceTransitionEnabled,true);
+    await call(deviceRecord,'POST',a.token,{...reading,transitions:transition},403); // Predates separate opt-in.
+    await call('admin/agents/'+a.id+'/device-care/dismiss','POST',key,{control:'mic',evidence:1,checkedOk:true},409);
     await call(devicePolicy,'POST',key,{enabled:false},204);
     assert.equal((await agent(a,{})).deviceUseEnabled,false);
+    assert.equal((await agent(a,{})).deviceTransitionEnabled,false);
     console.log('PASS: device use policy, station authorization, opt-in boundary and heartbeat');
     const compat=()=>call('admin/station-compatibility');
     await call('admin/station-compatibility','GET',a.token,undefined,401);

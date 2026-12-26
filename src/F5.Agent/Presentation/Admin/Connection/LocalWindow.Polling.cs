@@ -114,7 +114,7 @@ internal sealed partial class LocalWindow {
         guest.UpdateRegion(data);
         if(work is {IsCompleted:false})jobControl?.Observe(data);
         UpdateNetworkBadges(data.NetworkBadges);
-        SetDeviceUse(data?.DeviceUseEnabled==true);
+        SetDeviceUse(data?.DeviceUseEnabled==true,data?.DeviceTransitionEnabled==true);
         if(downloadLoop==null||downloadLoop.IsCompleted){
             var stop=lifetime.Token;
             downloadLoop=Task.Run(()=>new DownloadMonitor().Run(async item=>{

@@ -113,6 +113,7 @@ internal sealed class AgentHeartbeatEndpoints(
             ZapretAllowed: badges?.CountryCode == "RU",
             NetworkBadges: badges,
             RgbRefresh: store.RgbRefresh(id),
-            ClubGameDigest: clubGameDigest));
+            ClubGameDigest: clubGameDigest,
+            DeviceTransitionEnabled: deviceUse.TransitionEnabled(id)));
     }
 }
