@@ -1,0 +1,15 @@
+.station-activity-hint{min-width:0}
+.station-activity-hint summary{font-weight:650;font-size:16px;cursor:pointer;min-height:36px;padding:7px 0}
+.station-activity-hint p{max-width:90ch}
+.station-activity-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-block:8px;color:var(--muted);font-size:13px}
+.station-activity-table{max-width:100%;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.station-activity-table table{width:100%;border-collapse:collapse;text-align:left;font-variant-numeric:tabular-nums}
+.station-activity-table th,.station-activity-table td{padding:10px 12px;vertical-align:top;border-bottom:1px solid var(--line)}
+.station-activity-table thead th{background:var(--raised);font-size:12px;color:var(--muted)}
+.station-activity-table tbody tr:last-child>*{border-bottom:0}
+.station-activity-table tbody th{white-space:nowrap;min-width:90px}
+.station-activity-table td small{display:block;color:var(--muted);margin-top:3px;line-height:1.4}
+.station-activity-state{display:inline-block;color:var(--muted)}
+.station-activity-state[data-state=likely-occupied]{color:var(--f5-warn)}
+.station-activity-state[data-state=likely-idle]{color:var(--fg)}
+@media(max-width:680px){.station-activity-table table{min-width:650px}.station-activity-toolbar button{min-height:44px}}

@@ -19962,6 +19962,191 @@
         "x-access": "Токен агента этой станции. Дополнительно требуется активный гостевой сеанс на ней."
       }
     },
+    "/api/v1/admin/analytics/station-activity": {
+      "get": {
+        "summary": "Предполагаемая активность станций",
+        "description": "Только консультативная оценка по существующим свежим агрегатам CPU/GPU и признаку известной активной игры. Не подтверждает присутствие гостя, свободное место, биллинг и разрешение на обслуживание. Без новой телеметрии и без изменения состояния. До 25 станций, до 10 точек за последние 6 минут на станцию.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Идентификатор выбранной станции; без него список зарегистрированных станций."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            },
+            "description": "Номер страницы с нуля."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Страница оценок с временем и набором доказательств.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "at",
+                    "page",
+                    "total",
+                    "pageSize",
+                    "rows"
+                  ],
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "pageSize": {
+                      "type": "integer",
+                      "const": 25
+                    },
+                    "rows": {
+                      "type": "array",
+                      "maxItems": 25,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "state",
+                          "reason",
+                          "usageAt",
+                          "hardwareAt",
+                          "validUntil",
+                          "samples",
+                          "spanSeconds",
+                          "cpuPeak",
+                          "gpuPeak"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "likely-idle",
+                              "likely-occupied",
+                              "unknown"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string",
+                            "enum": [
+                              "connection-incomplete",
+                              "usage-stale",
+                              "desktop-unavailable",
+                              "hardware-missing",
+                              "hardware-stale",
+                              "load-missing",
+                              "foreground-game",
+                              "game-without-active-foreground",
+                              "foreground-app",
+                              "insufficient-history",
+                              "load-not-low-stable",
+                              "low-stable-load"
+                            ]
+                          },
+                          "usageAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "hardwareAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "validUntil": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "samples": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10
+                          },
+                          "spanSeconds": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 360
+                          },
+                          "cpuPeak": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "gpuPeak": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимый параметр"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "Аналитика"
+        ],
+        "operationId": "get_v1_admin_analytics_station_activity",
+        "x-access": "Авторизация администратора клуба. Только чтение."
+      }
+    },
     "/api/v1/admin/analytics/hourly": {
       "get": {
         "summary": "Почасовые измерения выбранной игры или лаунчера",

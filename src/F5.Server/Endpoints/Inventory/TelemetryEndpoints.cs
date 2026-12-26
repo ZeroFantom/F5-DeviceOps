@@ -11,6 +11,12 @@ internal static class TelemetryEndpoints
         // Game titles are canonical display names (e.g. PUBG: BATTLEGROUNDS), not process names.
         static bool ValidSubject(string name,bool game)=>UsageCatalog.ValidName(name)||game&&UsageCatalog.GameTitles.Contains(name,StringComparer.Ordinal);
         admin.MapGet("/analytics",(string? id,int? days)=>{var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();return Results.Ok(analytics.Read(id==null?all:all.Where(a=>a.Id==id).ToArray(),days??7,DateTimeOffset.UtcNow));});
+        admin.MapGet("/analytics/station-activity", (string? id, int? page) => {
+            if (page is < 0 or > 10000 || id != null && !Guid.TryParseExact(id, "N", out _)) return Results.BadRequest();
+            var all = store.Views();
+            if (id != null && !all.Any(a => a.Id == id)) return Results.NotFound();
+            return Results.Ok(analytics.ReadStationActivity(all, id, page ?? 0, DateTimeOffset.UtcNow));
+        });
         admin.MapGet("/analytics/hourly",(string name,bool game,string? id,int? hours)=>{
             if(!ValidSubject(name,game)||hours is <1 or >168)return Results.BadRequest();
             var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();

@@ -178,6 +178,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/accounts/me':{'personal':False},
                 'admin/langame-vpn':{'configured':False,'canChange':False},
             }
+            activity_hint_reads=[]
             vpn_requests=[]
             def mock(route):
                 url = route.request.url.split('?')[0]
@@ -185,6 +186,17 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
                 path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
+                if path == 'admin/analytics/station-activity':
+                    assert method == 'GET'
+                    activity_hint_reads.append(route.request.url)
+                    at = datetime.now(timezone.utc)
+                    def hint(n, state, reason, valid=True):
+                        return dict(id=f'{n:032x}', name=f'HINT-{n}', state=state, reason=reason,
+                            usageAt=at.isoformat(), hardwareAt=at.isoformat(), validUntil=(at+timedelta(seconds=24 if valid else -1)).isoformat(),
+                            samples=5, spanSeconds=240, cpuPeak=7, gpuPeak=5)
+                    return route.fulfill(json=dict(at=at.isoformat(),page=0,total=4,pageSize=25,rows=[
+                        hint(1,'likely-occupied','foreground-game'),hint(2,'likely-idle','low-stable-load'),
+                        hint(3,'unknown','game-without-active-foreground'),hint(4,'likely-occupied','foreground-game',False)]))
                 if path=='admin/operations/history' and 'offset=50' in route.request.url:
                     report=fixtures[path]
                     return route.fulfill(json={**report,'offset':50,'rows':report['rows'][-1:]})
@@ -2949,6 +2961,21 @@ with tempfile.TemporaryDirectory() as temp:
                 applications=[dict(name=f'App-{n}',runningSeconds=n*100,activeSeconds=n*40,observedStarts=n,stations=1) for n in range(1,21)],
                 activity=[dict(id=pcid,name='LAB-01',activeSeconds=12200,gameSeconds=3800)])
             nav.get_by_role('link',name='Аналитика',exact=True).click()
+            # Station activity is opt-in, advisory and independent of command selection.
+            assert not activity_hint_reads
+            before_hints=len(commands)
+            hint_panel=page.locator('.station-activity-hint')
+            hint_panel.locator('summary').click()
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-1'))).to_contain_text('Вероятно занят')
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-2'))).to_contain_text('Вероятно простаивает')
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-3'))).to_contain_text('Неизвестно')
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-4'))).to_contain_text('Оценка устарела')
+            expect(hint_panel).to_contain_text('не данные LANGAME')
+            page.set_viewport_size({'width':390,'height':845})
+            assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth')
+            page.set_viewport_size({'width':1440,'height':850})
+            hint_panel.locator('summary').click()
+            assert activity_hint_reads and len(commands)==before_hints
             graph=page.get_by_role('slider',name=re.compile('Динамика по дням'))
             expect(graph).to_have_attribute('data-mode','2d')
             assert graph.locator('.trend-line').count()==2, 'Missing days must break the curve'
