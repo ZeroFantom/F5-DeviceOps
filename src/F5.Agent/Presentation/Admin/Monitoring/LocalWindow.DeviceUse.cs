@@ -32,7 +32,8 @@ internal sealed partial class LocalWindow {
             if(gameChecked==0||now-gameChecked>=500){
                 gameChecked=now;
                 using var process=Process.GetProcessById((int)pid);
-                gameAllowed=GuestResources.KnownForegroundGame(process.ProcessName);
+                using var self=Process.GetCurrentProcess();
+                gameAllowed=process.SessionId==self.SessionId&&GuestResources.KnownForegroundGame(process.ProcessName);
                 if(!gameAllowed)transitions.Break();
             }
             // Never interpret access failure or a different desktop as released keys.
@@ -45,10 +46,16 @@ internal sealed partial class LocalWindow {
     void SampleTransitions(){
         if(!transitionTimer.IsEnabled)return;
         if(!connected||DateTimeOffset.UtcNow>=useLease||exiting){SetDeviceUse(false);return;}
-        if(!GameScope(out var hwnd,out var pid)){transitions.Break();return;}
-        ushort mask=0;for(int i=0;i<DeviceKeys.Length;i++)if(GetAsyncKeyState(DeviceKeys[i])<0)mask|=(ushort)(1<<i);
-        if(!SameGameScope(hwnd,pid)){ResetTransitionScope();return;}
-        transitions.Observe(DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60,Environment.TickCount64,mask);
+        try{
+            if(!GameScope(out var hwnd,out var pid)){transitions.Break();return;}
+            ushort mask=0;for(int i=0;i<DeviceKeys.Length;i++)if(GetAsyncKeyState(DeviceKeys[i])<0)mask|=(ushort)(1<<i);
+            if(!SameGameScope(hwnd,pid)){ResetTransitionScope();return;}
+            transitions.Observe(DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60,Environment.TickCount64,mask);
+        }catch(Exception e) when(e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){
+            // A failing native observation must never escape the dispatcher or
+            // synthesize releases. The next eligible sample is only a baseline.
+            ResetTransitionScope();
+        }
     }
     void SetDeviceUse(bool enabled,bool transitionEnabled=false){
         useNotice.IsVisible=enabled&&!exiting;
