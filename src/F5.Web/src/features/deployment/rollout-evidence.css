@@ -9,3 +9,11 @@
 .release-workspace .rollout-safety{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border-left:2px solid var(--accent,#6699a5);padding:10px 12px;margin:12px 0;overflow-wrap:anywhere;white-space:normal}
 .release-workspace .rollout-safety p{margin:0}.release-workspace .rollout-safety a{justify-self:start;max-width:100%;white-space:normal}
 .updater-observations table :is(th,td){white-space:normal;overflow-wrap:anywhere;min-width:0;vertical-align:top}
+
+.release-workspace .account-list article.settings-card{gap:8px;padding:12px}
+.release-workspace .account-list article.settings-card>button{justify-self:start;width:auto}
+.release-workspace .account-list article.settings-card p{margin:0}
+@media(max-width:600px){
+ .release-workspace>.ui-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible}
+ .release-workspace>.ui-tabs button{min-width:0;white-space:normal;overflow-wrap:anywhere;min-height:44px}
+}

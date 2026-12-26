@@ -12,7 +12,7 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
     internal sealed record Approval(string Version,string Attempt,UpdatePersistenceContext Context,long Revision,DateTimeOffset Until,string Actor);
     internal sealed record ConfirmRequest(string Version,string Attempt,UpdatePersistenceContext Context,long Revision,bool Confirm);
     internal sealed record Decision(bool Allowed,string State,string Reason,DateTimeOffset? Until=null,bool Manual=false,bool EventCorroborated=false);
-    internal sealed record View(Decision Decision,Observation? Observation,Approval? Approval,long Revision);
+    internal sealed record View(Decision Decision,Observation? Observation,Approval? Approval,long Revision,SshPersistenceEvidence.Observation? Ssh=null);
     const int WindowMinutes=5;
     static bool Active(ReleaseTarget? t)=>t is {State:"queued" or "waiting" or "downloading" or "applying"};
     static string? Attempt(ReleaseTarget? t)=>t?.AttemptId??t?.RepairId;
@@ -48,9 +48,18 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
     void BlockBoot(string id,UpdatePersistenceContext? context){
         if(context is { } c&&c.Valid()&&blockedBoots.Count<10000)blockedBoots.Add((id,c.BootId));
     }
+    bool SshBlocked(string id,StationCompatibilityObservation? report,DateTimeOffset now){
+        var ssh=SshPersistenceEvidence.Read(id,now);
+        if(ssh==null)return false;
+        if(report?.UwfHistory is {BootAt: {} b} history&&report.UpdateContext is {} ctx&&history.Valid(ctx,now)){
+            if(!SshPersistenceEvidence.Conflicts(ssh,b,history.ObservedAt,now))return false;
+            BlockBoot(id,ctx);return true;
+        }
+        return SshPersistenceEvidence.Protective(ssh);
+    }
     internal bool OrdinaryAllowed(string id){
         var (p,r,n)=Inputs(id);
-        lock(gate){return !BootBlocked(id,r?.UpdateContext)&&Ordinary(p.Mode,r,n);}
+        lock(gate){return !SshBlocked(id,r,n)&&!BootBlocked(id,r?.UpdateContext)&&Ordinary(p.Mode,r,n);}
     }
     static Decision Wait(string state,string reason)=>new(false,state,reason);
     static Decision Unknown()=>Wait("unknown","Не подтверждена сохранность записи. Проверьте конфигурацию диска и свежий отчёт Service.");
@@ -73,6 +82,7 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
             observed.Remove(id);
             return Wait("event-protection-warning","Журнал Windows указывает на вероятную защиту, ожидающий переход или противоречие. Допуск отозван.");
         }
+        if(SshBlocked(id,report,now)){observed.Remove(id);return Wait("event-protection-warning","Свежая дополнительная SSH-проверка противоречит локальному отчёту. Допуск отозван.");}
         if(BootBlocked(id,report?.UpdateContext??request?.Context)||request!=null&&BootBlocked(id,request.Context)){observed.Remove(id);return Wait("event-protection-warning","Защитное или противоречивое событие уже наблюдалось в этой загрузке Windows. Ожидается новая достоверная загрузка.");}
         if(Ordinary(policy.Mode,report,now)){observed.Remove(id);return new(true,"ordinary-declared","Подтверждена обычная конфигурация без обнаруженных признаков клубной защиты.");}
         if(policy.Mode=="diskless"){observed.Remove(id);return Wait("diskless","Бездисковая станция: автоматическое обновление не допускается.");}
@@ -115,7 +125,7 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
             var seen=observed.GetValueOrDefault(id);
             var request=seen==null?null:new RequestContext(seen.Context,true,seen.Attempt,seen.HistoryAware,seen.History);
             var decision=CheckCore(id,p,r,n,target,request,false,true,false);
-            return new(decision,observed.GetValueOrDefault(id),null,p.Revision);
+            return new(decision,observed.GetValueOrDefault(id),null,p.Revision,SshPersistenceEvidence.Read(id,n));
         }
     }
     // Legacy endpoint remains documented but cannot override missing or contradictory history.

@@ -3599,7 +3599,7 @@ with tempfile.TemporaryDirectory() as temp:
                 return dict(id=rollout_ids[i],version='1.4.1',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
             fixtures['admin/releases']={'versions':['1.4.1'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
             safety_path='admin/station-compatibility/'+rollout_ids[2]+'/policy'
-            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'waiting-tech-mode','reason':'LANGAME: подтвердите технический режим и сохранность указанных томов.'},'observation':{'version':'1.4.1','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
+            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.1','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
             state['rollout_fixture']=True
             before_rollout=len(commands)
             page.evaluate("location.hash='releases'")
@@ -3623,9 +3623,10 @@ with tempfile.TemporaryDirectory() as temp:
                 page.set_viewport_size({'width':width,'height':850})
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
                 assert rollout.locator('.account-list article').evaluate_all('nodes=>nodes.every(e=>e.scrollWidth<=e.clientWidth+2)'),width
+                assert rollout.locator(':scope > .ui-tabs').evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
                 page.screenshot(path=str(root/f'react-ux-rollout-{width}.png'),full_page=True)
             failed.get_by_role('button',name='Проверить допуск').click()
-            expect(rollout.get_by_text('LANGAME: подтвердите технический режим и сохранность указанных томов.',exact=True)).to_be_visible()
+            expect(rollout.get_by_text('Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.',exact=True)).to_be_visible()
             expect(rollout.get_by_text('Тома: C:',exact=False)).to_be_visible()
             assert not release_retry_requests and len(commands)==before_rollout
             page.screenshot(path=str(root/'react-ux-rollout-safety-1440.png'),full_page=True)

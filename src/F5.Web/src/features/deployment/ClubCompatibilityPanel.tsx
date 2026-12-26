@@ -39,7 +39,7 @@ export function ClubCompatibilityPanel(props: PageProps & { pcId: string }) {
     persistence?: {
       decision: { allowed: boolean; state: string; reason: string; until?: string | null; manual: boolean; eventCorroborated?: boolean };
       observation?: { version: string; attempt: string; context: { bootId: string; volumes: string[] }; at: string } | null;
-      approval?: { until: string } | null;
+      ssh?: { state: string; observedAt: string } | null;
       revision: number;
     };
     releaseEvidence?: {
@@ -208,6 +208,7 @@ export function ClubCompatibilityPanel(props: PageProps & { pcId: string }) {
           {history?.transitionAt && <p>Последний наблюдаемый переход {date(history.transitionAt)}{history.bootAt && ' · загрузка ' + date(history.bootAt)}</p>}
           <p>Журнал не доказывает текущее состояние каждого тома. Допуск рассчитывается автоматически по свежей сверке Service, Updater, загрузки, томов и отсутствия пользователя.</p>
           {observation && <p>Релиз {observation.version} · тома {observation.context.volumes.join(', ')} · наблюдение {date(observation.at)}</p>}
+          {persistence.ssh && <p>Дополнительное SSH-наблюдение: {historyStates[persistence.ssh.state] || historyStates.unknown} · {date(persistence.ssh.observedAt)}. Не самостоятельный допуск.</p>}
           {persistence.decision.eventCorroborated && <p>Автоматическая краткая сверка: {date(persistence.decision.until || '')}. Будет повторена перед записью.</p>}
           {row?.serviceOnline && obs?.serviceScanComplete && !obs.products.length && obs.uwfCurrent !== true &&
             obs.uwfNext !== true && !['likely-protected', 'transition-pending', 'conflict'].includes(history?.state || '') && policy?.mode !== 'ordinary' && (

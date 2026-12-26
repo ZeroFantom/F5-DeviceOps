@@ -17529,7 +17529,61 @@
                                     "context": {
                                       "$ref": "#/components/schemas/UpdatePersistenceContext"
                                     },
-                                    "revision": {
+                                    "ssh": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "state": {
+                                      "type": "string",
+                                      "enum": [
+                                        "unknown",
+                                        "conflict",
+                                        "likely-protected",
+                                        "likely-unprotected",
+                                        "transition-pending"
+                                      ]
+                                    },
+                                    "observedAt": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "bootAt": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "format": "date-time"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "transitionAt": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "format": "date-time"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "state",
+                                    "observedAt",
+                                    "bootAt",
+                                    "transitionAt"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "revision": {
                                       "type": "integer",
                                       "format": "int64",
                                       "minimum": 0

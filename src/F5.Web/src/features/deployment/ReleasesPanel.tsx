@@ -116,7 +116,7 @@ export function ReleasesPanel(props: PageProps) {
       !targets.some((t) => t.id === s.id && active(t.state)),
   );
   const stale = !!data.error || !!fleet.error || !data.data || !fleet.data;
-  const selectedSafety = useResource<{persistence?:{decision:{allowed:boolean;state:string;reason:string;until?:string|null;manual?:boolean};observation?:{version:string;context:{volumes:string[]};at:string}|null;approval?:{until:string}|null}|null}>(tab==='status'&&stationId&&!stale?'/station-compatibility/'+encodeURIComponent(stationId)+'/policy':null,props,timing.poll.operations);
+  const selectedSafety = useResource<{persistence?:{decision:{allowed:boolean;state:string;reason:string;until?:string|null;manual?:boolean;eventCorroborated?:boolean};observation?:{version:string;context:{volumes:string[]};at:string}|null;ssh?:{state:string;observedAt:string}|null}|null}>(tab==='status'&&stationId&&!stale?'/station-compatibility/'+encodeURIComponent(stationId)+'/policy':null,props,timing.poll.operations);
   const safety=selectedSafety.error?null:selectedSafety.data?.persistence;
   const differences = versionDifferences(stale ? [] : targets, stations, versions);
   const stationById = new Map(stations.map(s=>[s.id,s]));
@@ -566,7 +566,8 @@ export function ReleasesPanel(props: PageProps) {
               <strong>Сохранность обновления · {names.get(stationId)||'ПК'}</strong>
               <p>{safety?.decision.reason??'Нет свежего подтверждения сохранности записи.'}</p>
               {safety?.observation&&<small>Тома: {safety.observation.context.volumes.join(', ')} · наблюдение {date(safety.observation.at)}</small>}
-              {safety?.approval&&<small>Ручной допуск до {date(safety.approval.until)}. Не измерение состояния заморозки.</small>}
+              {safety?.decision.eventCorroborated&&<small>Автоматическая краткая сверка до {date(safety.decision.until||"")}. Будет повторена перед записью.</small>}
+              {safety?.ssh&&<small>Дополнительное SSH-наблюдение {date(safety.ssh.observedAt)} · не самостоятельный допуск.</small>}
               <ActionLink href={'#stations?pc='+encodeURIComponent(stationId)+'&tab=equipment'}>Открыть карточку ПК для проверки допуска</ActionLink>
             </div>}
             <div className="toolbar">

@@ -167,7 +167,8 @@ internal static class StationSshTrust {
                 if(claimed==null)return Results.Conflict(new{error="Нет свежей однозначной привязки и действующей политики SSH. Перепроверьте конфигурацию станции."});
                 row=claimed;t.Commit();
             }
-            var outcome=await SshDeployment.ProbeCandidate(dataDir,row,ct);
+            SshPersistenceEvidence.Observation? evidence=null;
+            var outcome=await SshDeployment.ProbeCandidate(dataDir,row,ct,refresh||!automatic?x=>evidence=x:null);
             if(ct.IsCancellationRequested){
                 // A cancelled or interrupted claimed refresh is terminal, never silently re-armed.
                 using var c=db.Open();using var t=c.BeginTransaction();
@@ -180,6 +181,7 @@ internal static class StationSshTrust {
                 accepted=FinishProbe(c,t,row,latestPolicy,DateTimeOffset.UtcNow,outcome);t.Commit();
             }
             if(!accepted)return Results.Conflict(new{error="Привязка, политика или актуальность наблюдения изменилась; результат не принят."});
+            if(outcome=="verified"&&evidence!=null)SshPersistenceEvidence.Record(id,evidence,DateTimeOffset.UtcNow);
             return Results.Ok(View(db,id));
         }finally{Probes.Release();}
     }
