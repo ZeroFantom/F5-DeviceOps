@@ -320,3 +320,13 @@ test('batch skips offline recipients, preserves order and counts individual resu
   assert.deepEqual(result.skipped.map(x=>x.status),['skipped','not-found']);
   assert.deepEqual(batchProgress(['completed','skipped','not-found','failed','delivered']),{total:5,done:1,pending:1,skipped:2,errors:1});
 });
+
+test('seat preferences keep unknown candidates and use current mode, not rated maximum', async () => {
+  const { seatMatch, emptyPreferences } = await import('../src/features/hardware/seatMatch.ts');
+  const seat = {online:true, approxClass:'24', width:1920,height:1080,hertz:144,ramBytes:32*1024**3,passport:{diagonal:24.5,curvature:'flat',maxHz:240,nativeWidth:2560,nativeHeight:1440}};
+  assert.equal(seatMatch(seat,emptyPreferences).rank,0);
+  assert.equal(seatMatch(seat,{...emptyPreferences,diagonal:'24',curvature:'flat',hertz:'144'}).rank,0);
+  assert.equal(seatMatch(seat,{...emptyPreferences,hertz:'240',resolution:'2560×1440'}).rank,2);
+  assert.equal(seatMatch({...seat,passport:null},{...emptyPreferences,curvature:'curved'}).rank,1);
+  assert.equal(seatMatch({...seat,online:false},emptyPreferences).rank,1);
+});

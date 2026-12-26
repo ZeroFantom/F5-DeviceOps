@@ -1,0 +1,13 @@
+.seat-picker{display:grid;gap:12px}
+.seat-picker p{margin:0;color:var(--text-muted,inherit);line-height:1.45}
+.seat-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.seat-filters label{display:grid;gap:5px;font-size:.85rem;min-width:0}
+.seat-filters input,.seat-filters select{max-width:100%;width:100%;min-width:0}
+.seat-results{overflow:auto;max-height:450px}
+.seat-results table{min-width:660px;width:100%;table-layout:fixed}
+.seat-results td{vertical-align:top;overflow-wrap:anywhere;padding:10px}
+.seat-results small{display:block;margin:4px 0}
+.seat-rank-0{color:#56b986}.seat-rank-1{color:#e2a94f}.seat-rank-2{color:#d58b8b}
+.seat-passport{display:grid;gap:12px;border-top:1px solid currentColor;padding-top:12px}
+.seat-sources{display:grid;gap:8px;overflow-wrap:anywhere}
+.seat-sources label{display:grid;gap:5px}

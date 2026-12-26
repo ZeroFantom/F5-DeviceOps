@@ -34,7 +34,7 @@ public record HardwarePoint(DateTimeOffset At,double? CpuLoad,double? CpuTempera
 /// <summary>Полный снимок оборудования с отметкой времени измерения.</summary>
 public record HardwareReading(DateTimeOffset At,HardwareSample Sample);
 /// <summary>Название модели и код монитора для сопоставления с текущим режимом экрана.</summary>
-public record MonitorIdentity(string Model,string Code);
+public record MonitorIdentity(string Model,string Code,int? WidthCm=null,int? HeightCm=null);
 /// <summary>Активное разрешение экрана, частота в герцах и признак основного дисплея.</summary>
 public record DisplayMode(string Name,string? Code,int Width,int Height,int? Hertz,bool Primary);
 /// <summary>Последний перечень устройств и экранов с доступностью станции и причиной ошибки опроса.</summary>

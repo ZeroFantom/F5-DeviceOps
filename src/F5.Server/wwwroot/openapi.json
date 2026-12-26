@@ -31724,6 +31724,155 @@
         "operationId": "post_v1_admin_langame_vpn_import",
         "x-access": "Только старший администратор клуба."
       }
+    },
+    "/api/v1/admin/hardware/seat-preferences": {
+      "get": {
+        "summary": "Подбор места",
+        "description": "Только чтение: зарегистрированные ПК, текущий режим, свежесть, приблизительный EDID, подтверждённый паспорт. Не занятость и не бронирование.",
+        "operationId": "get_v1_admin_hardware_seat_preferences",
+        "tags": [
+          "Оборудование"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access": "Авторизация администратора клуба. Запись только с доверенного origin.",
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SeatPreferenceRow"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/hardware/monitor-passport": {
+      "post": {
+        "summary": "Подтвердить паспорт монитора",
+        "description": "Сохраняет подтверждённые характеристики для точной модели и кода. Не меняет режим станции.",
+        "operationId": "post_v1_admin_agents_id_hardware_monitor_passport",
+        "tags": [
+          "Оборудование"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access": "Авторизация администратора клуба. Запись только с доверенного origin.",
+        "responses": {
+          "204": {
+            "description": "Сохранено"
+          },
+          "400": {
+            "description": "Неверная модель, параметры или источник"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "409": {
+            "description": "Изменилась модель/версия или внешний источник недоступен"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Идентификатор зарегистрированной станции с актуальной моделью.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeatMonitorUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/agents/{id}/hardware/monitor-lookup": {
+      "post": {
+        "summary": "Поиск публичных характеристик монитора",
+        "description": "Ограниченный поиск точной модели в ENERGY STAR или поддерживаемой официальной странице. Сохраняет кандидатов, но не подтверждает паспорт. Без refresh повторно использует кэш.",
+        "operationId": "post_v1_admin_agents_id_hardware_monitor_lookup",
+        "tags": [
+          "Оборудование"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access": "Авторизация администратора клуба. Запись только с доверенного origin.",
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeatMonitorLookup"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверная модель, параметры или источник"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "409": {
+            "description": "Изменилась модель/версия или внешний источник недоступен"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Идентификатор зарегистрированной станции с актуальной моделью.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeatMonitorLookupRequest"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -32184,6 +32333,30 @@
           },
           "code": {
             "type": "string"
+          },
+          "widthCm": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 10,
+                "maximum": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "heightCm": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 10,
+                "maximum": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -44778,6 +44951,480 @@
             "description": "Значение DESKTOP_WALLPAPER_POSITION. Для блокировки укажите 0."
           }
         }
+      },
+      "SeatMonitorPassport": {
+        "type": "object",
+        "description": "Подтверждённый оператором паспорт модели; не текущий режим Windows.",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "diagonal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "curvature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nativeWidth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nativeHeight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxHz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model",
+          "code",
+          "checkedAt",
+          "revision"
+        ]
+      },
+      "SeatMonitorUpdate": {
+        "type": "object",
+        "description": "Подтверждение паспорта точной модели и версии записи.",
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "diagonal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "curvature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nativeWidth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nativeHeight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxHz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "confirm",
+          "model",
+          "code",
+          "revision"
+        ]
+      },
+      "SeatMonitorCandidate": {
+        "type": "object",
+        "description": "Кандидат внешнего источника; отсутствующие свойства неизвестны.",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagonal": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nativeWidth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nativeHeight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxHz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "curvature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "model"
+        ]
+      },
+      "SeatMonitorLookup": {
+        "type": "object",
+        "description": "Ограниченный результат поиска, сохранённый по модели.",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "candidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeatMonitorCandidate"
+            }
+          },
+          "limited": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "checkedAt",
+          "candidates",
+          "limited"
+        ]
+      },
+      "SeatMonitorLookupRequest": {
+        "type": "object",
+        "description": "Передача точной публичной модели. Без sourceUrl — сертифицированные дисплеи ENERGY STAR; иначе поддерживаемый официальный HTTPS адрес без query.",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "sourceUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refresh": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model",
+          "code"
+        ]
+      },
+      "SeatPreferenceRow": {
+        "type": "object",
+        "description": "Текущий режим основного монитора, свежие данные EDID, отдельно паспорт и результаты внешнего поиска.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "club": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "modeAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hertz": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detailAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "widthCm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "heightCm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approxClass": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "passport": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SeatMonitorPassport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ramBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpus": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lookups": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/SeatMonitorLookup"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "club",
+          "online"
+        ]
       }
     }
   },

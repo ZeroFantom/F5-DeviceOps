@@ -153,6 +153,12 @@ internal static class ServerCommands
             return true;
         }
 
+        if(args is ["--seat-preferences-self-test"]){
+            SeatPreferences.SelfTest();
+            MonitorSources.SelfTest();
+            return true;
+        }
+
         if (args is ["--ssh-deployment-self-test"])
         {
             Releases.SelfTest();
@@ -191,6 +197,8 @@ internal static class ServerCommands
             EquipmentHistory.PersistenceTest();
             AutomaticPassport.SelfTest();
             FleetInventory.SelfTest();
+            SeatPreferences.SelfTest();
+            MonitorSources.SelfTest();
             PeripheralConfirmation.SelfTest();
             EquipmentRuntime.SelfTest();
             MaintenanceTrends.SelfTest();

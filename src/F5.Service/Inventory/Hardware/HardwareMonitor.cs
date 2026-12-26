@@ -53,11 +53,18 @@ if(-not $warnings.Contains('GPU: CIM unavailable') -and $r.gpus.Count -gt 0 -and
 }
 try { $r.software=@(Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object {$_.DisplayName -match '^(Logitech G HUB|NVIDIA App|NVIDIA Graphics Driver|NVIDIA GeForce Experience|MSI Center)(\s|$)'} | Select-Object -First 32 | ForEach-Object {@{name=[string]$_.DisplayName;version=[string]$_.DisplayVersion}}) } catch {$warnings.Add('Software versions: registry unavailable')}
 try {
+    $sizes=@()
+    try { $sizes=@(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorBasicDisplayParams -ErrorAction Stop | Where-Object Active | Select-Object -First 17); if($sizes.Count -gt 16){$sizes=@()} } catch {}
     $r.monitors=@(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | Where-Object Active | Select-Object -First 16 | ForEach-Object {
         $m=$_; $name=-join @($m.UserFriendlyName | Where-Object {$_ -gt 0} | ForEach-Object {[char]$_})
         $parts=$m.InstanceName.Split('\');$code=if($parts.Length -gt 1){$parts[1]}else{''}
         if(-not $name){$name=$code}
-        if($name -and $code){@{model=$name;code=$code}}
+        if($name -and $code){
+            $size=@($sizes | Where-Object {$_.InstanceName -eq $m.InstanceName})
+            $w=$null;$h=$null
+            if($size.Count -eq 1 -and $size[0].MaxHorizontalImageSize -ge 10 -and $size[0].MaxHorizontalImageSize -le 120 -and $size[0].MaxVerticalImageSize -ge 10 -and $size[0].MaxVerticalImageSize -le 120){$w=[int]$size[0].MaxHorizontalImageSize;$h=[int]$size[0].MaxVerticalImageSize}
+            @{model=$name;code=$code;widthCm=$w;heightCm=$h}
+        }
     })
 } catch {$warnings.Add('Monitor EDID: WMI unavailable')}
 try {
