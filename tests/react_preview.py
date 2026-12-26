@@ -743,6 +743,24 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button', name='Войти').click()
             page.get_by_role('button',name='LAB-01 · открыть компьютер',exact=True).wait_for()
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
+            # The sidebar brand, active fill, accent and geometry must be route invariant.
+            sidebar=page.locator('.sidebar')
+            nav_link=sidebar.get_by_role('link',name='Рабочие станции',exact=True)
+            active_style=lambda link:link.evaluate('''el=>{const s=getComputedStyle(el),b=getComputedStyle(el,'::before'),r=el.getBoundingClientRect(),icon=el.querySelector('svg').getBoundingClientRect();return [s.backgroundColor,s.color,s.boxShadow,s.borderInlineStartColor,b.backgroundColor,b.width,b.height,r.width,r.height,Math.abs(r.top+r.height/2-icon.top-icon.height/2)]}''')
+            brand_color=lambda:sidebar.locator('.brand>b').evaluate('el=>getComputedStyle(el).backgroundColor')
+            baseline_nav=active_style(nav_link)
+            assert baseline_nav[2]=='none' and baseline_nav[5]=='2px' and baseline_nav[6]=='18px' and baseline_nav[-1]<=1
+            base_brand=brand_color()
+            sidebar.screenshot(path=str(root/'react-ux-sidebar-fleet.png'),animations='disabled')
+            action_link=sidebar.get_by_role('link',name='Действия на ПК',exact=True)
+            action_link.click()
+            expect(action_link).to_have_attribute('aria-current','page')
+            expect(action_link).to_have_css('background-color',baseline_nav[0])
+            actual_nav=active_style(action_link)
+            assert actual_nav==baseline_nav and brand_color()==base_brand, (baseline_nav,actual_nav,base_brand,brand_color())
+            sidebar.screenshot(path=str(root/'react-ux-sidebar-actions.png'),animations='disabled')
+            nav_link.click()
+            expect(nav_link).to_have_attribute('aria-current','page')
             # Three station surfaces use the same set of recipients. Choosing a
             # design, inspecting a seat or pressing Escape must never dispatch a job.
             def design(advanced,quick):
@@ -2823,6 +2841,14 @@ with tempfile.TemporaryDirectory() as temp:
                     label=tile.locator('.fleet-identity .fleet-tile-name strong').first.bounding_box()
                     assert model and label and model['x']+model['width']+2<=label['x'], ('station identity not side by side',width,model,label)
                     assert min(model['y']+model['height'],label['y']+label['height'])>max(model['y'],label['y']), ('station identity stacked',width,model,label)
+                # Measure the actual warning glyph, its badge and version stack,
+                # not just the parent card. The icon cannot drift at narrow widths.
+                badge=recent_tile.locator('.fleet-version-alert')
+                centers=badge.evaluate('''el=>{const a=el.getBoundingClientRect(),b=el.querySelector('svg').getBoundingClientRect(),c=el.previousElementSibling.getBoundingClientRect();return [Math.abs(a.x+a.width/2-b.x-b.width/2),Math.abs(a.y+a.height/2-b.y-b.height/2),Math.abs(a.y+a.height/2-c.y-c.height/2)]}''')
+                assert max(centers)<=1.5, (width,centers)
+                action=pending_tile.get_by_role('button',name='Отменить задание на LAB-ACTIVE',exact=True)
+                assert action.evaluate('''el=>{const a=el.getBoundingClientRect(),b=el.querySelector('svg').getBoundingClientRect();return Math.abs(a.y+a.height/2-b.y-b.height/2)<=2}'''),width
+                recent_tile.locator('.fleet-versions').screenshot(path=str(root/f'react-ux-version-icon-{width}.png'),animations='disabled')
                 if width==1440:
                     header=page.locator('.fleet-column-labels > span').evaluate_all('nodes=>nodes.map(n=>n.getBoundingClientRect().left)')
                     assert len(header)==5
@@ -2861,7 +2887,7 @@ with tempfile.TemporaryDirectory() as temp:
                     held.fulfill(json=fixtures['admin/agents'])
                 held_fleet.clear()
             expect(recent_tile.locator('.fleet-version-alert')).to_have_attribute('title',re.compile('Версия Updater отличается'))
-            for width in (320,390,1440):
+            for width in (320,390,992,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
                 assert_fleet_layout(width)

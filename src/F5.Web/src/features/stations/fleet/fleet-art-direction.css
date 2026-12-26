@@ -1,11 +1,18 @@
 /* Ink & Ice. Scope the new visual language to operator surfaces, not the
    existing preparation workflow or login page. */
 :root{--ink-canvas:#0b1018;--ink-surface:#111923;--ink-raised:#182534;--ink-line:#2b3c4b;--ink-text:#eaf3fa;--ink-muted:#a7bbcb;--ink-ice:#9fe8f3;--ink-green:#62ddb7;--ink-amber:#f3c77f;--ink-rose:#fa9ba7;--ink-violet:#b7a7ff;--ink-unknown:#8c9eae}
-.shell:has(.fleet-list,.analytics,.pc-overview){background:var(--ink-canvas)}
-.shell:has(.fleet-list,.analytics,.pc-overview) .sidebar{background:#101720;border-color:#263746}
-.shell:has(.fleet-list,.analytics,.pc-overview) .sidebar nav a[aria-current=page]{background:#20323f;color:var(--ink-ice);border-inline-start-color:var(--ink-ice)}
-.shell:has(.fleet-list,.analytics,.pc-overview) .sidebar nav a[aria-current=page] svg{color:var(--ink-ice)}
-.shell:has(.fleet-list,.analytics,.pc-overview) :is(.brand>b,.simple-logo){background:#b3eaf0;color:#101c25}
+/* Keep the shell identity invariant when changing routes. The accent stripe is
+   one centered indicator rather than border + inset shadow at the rounded edge. */
+.shell[data-layout]{background:var(--ink-canvas)}
+.shell[data-layout] .sidebar{background:#101720;border-color:#263746}
+.shell[data-layout] .sidebar nav a{position:relative;display:flex;align-items:center;gap:10px;border:1px solid transparent;box-shadow:none;border-radius:8px}
+.shell[data-layout] .sidebar nav a>svg{display:block;width:18px;height:18px;flex:0 0 18px;align-self:center}
+.shell[data-layout] .sidebar nav a:not([aria-current]):hover{background:#182534;color:var(--ink-text);border-color:transparent}
+.shell[data-layout] .sidebar nav a[aria-current=page]{background:#20323f;color:var(--ink-ice);border-color:transparent;box-shadow:none}
+.shell[data-layout] .sidebar nav a[aria-current=page]::before{content:"";position:absolute;inset-inline-start:3px;inset-block:0;margin-block:auto;width:2px;height:18px;border-radius:2px;background:var(--ink-ice)}
+.shell[data-layout] .sidebar nav a[aria-current=page]>svg{color:var(--ink-ice);opacity:1}
+.shell[data-layout] .sidebar nav a:focus-visible{outline:2px solid var(--ink-ice);outline-offset:-2px}
+.shell[data-layout] :is(.brand>b,.simple-logo){background:#b3eaf0;color:#101c25;box-shadow:none}
 .fleet-list,.analytics,.pc-overview{
  --panel:var(--ink-surface);--inset:#0e1721;--raised:var(--ink-raised);--line:var(--ink-line);
  --fg:var(--ink-text);--muted:var(--ink-muted);--accent:var(--ink-ice);--focus:var(--ink-ice);--tint:#203745;--accent-ink:#10212c;
