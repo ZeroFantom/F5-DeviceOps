@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.4.1",
+    "version": "1.4.2",
     "description": "Контракты REST для панели администратора, агента и службы Windows. Способы авторизации приведены для каждого метода. Идентификатор непредвиденной ошибки доступен в поле errorId и заголовке X-F5-Error-Id, если ответ ещё не начат. Старые операции со статусом 410 оставлены для совместимости."
   },
   "paths": {
@@ -139,7 +139,7 @@
                 },
                 "example": {
                   "status": "ok",
-                  "version": "1.4.1"
+                  "version": "1.4.2"
                 }
               }
             }
@@ -2393,6 +2393,13 @@
           }
         },
         "parameters": [
+          {
+            "name": "X-F5-Rollback-Verified",
+            "in": "header",
+            "required": false,
+            "schema": {"type": "string", "const": "1"},
+            "description": "Поддержка нового протокола подтверждённого отката."
+          },
           {
             "name": "id",
             "in": "path",
@@ -6254,6 +6261,13 @@
             "description": "Фильтр по состоянию обслуживания."
           },
           {
+            "name": "provisionedAt",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "format": "date-time" },
+            "description": "Успешное завершение ранее разрешённого управляемого SSH: точное время исходного отчёта. Одноразовое подтверждение; вход всё равно проверяется с закреплённым ключом."
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9839,8 +9853,13 @@
                       "properties": {
                         "autoRefreshSshLogin": {
                           "type": "boolean",
-                          "default": false,
-                          "description": "Явное разрешение администратора на периодический read-only вход только ранее verified станции. По умолчанию выключено."
+                          "default": true,
+                          "description": "Периодический read-only вход только ранее verified станции. По умолчанию включено; сохранённое выключение не меняется."
+                        },
+                        "autoLegacyMigration": {
+                          "type": "boolean",
+                          "default": true,
+                          "description": "Автоматический подписанный переход только ранее доверенных старых станций; при неопределённости ожидание."
                         }
                       }
                     },
@@ -9966,9 +9985,12 @@
                     "description": "SshProfile; см. BOOTSTRAP.md и SshManagement.cs"
                   },
                   "autoRefreshSshLogin": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Разрешить периодическую проверку входа после прежней успешной проверки; только при свежей привязке и текущей политике, не чаще 5 минут, без автоматического повтора неудачи."
+                    "type": ["boolean", "null"],
+                    "description": "Разрешить периодическую проверку входа после прежней успешной проверки; только при свежей привязке и текущей политике, не чаще 5 минут, без автоматического повтора неудачи. Отсутствие или null сохраняет существующий выбор, а для новой политики означает true."
+                  },
+                  "autoLegacyMigration": {
+                    "type": ["boolean", "null"],
+                    "description": "Автоматический подписанный переход только ранее доверенных старых станций. Отсутствие или null сохраняет существующий выбор, для новой политики означает true."
                   }
                 },
                 "required": [
@@ -24017,6 +24039,173 @@
         "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
       }
     },
+    "/api/v1/admin/agents/{id}/legacy-transition": {
+      "get": {
+        "summary": "Состояние совместимого перехода",
+        "description": "Только состояние и подтверждённые неудачи; регистрация и история сохраняются.",
+        "operationId": "get_v1_admin_agents_id_legacy_transition",
+        "tags": [
+          "Развёртывание и версии"
+        ],
+        "x-access": "Авторизация администратора клуба.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "description": "Идентификатор зарегистрированной станции."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояние перехода",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "waiting",
+                        "eligible",
+                        "preflight",
+                        "running",
+                        "failed",
+                        "review",
+                        "quarantined",
+                        "completed",
+                        "not-required",
+                        "disabled"
+                      ]
+                    },
+                    "target": {
+                      "type": "string"
+                    },
+                    "failures": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 3
+                    },
+                    "updatedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "automatic": {
+                      "type": "boolean"
+                    },
+                    "canReset": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "target",
+                    "failures",
+                    "updatedAt",
+                    "detail",
+                    "automatic",
+                    "canReset"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется токен"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      },
+      "post": {
+        "summary": "Разрешить повтор после проверки",
+        "description": "Только владелец, подтверждение проверки; не запускает сразу установку, сбрасывает статус проверки или карантин.",
+        "operationId": "post_v1_admin_agents_id_legacy_transition",
+        "tags": [
+          "Развёртывание и версии"
+        ],
+        "x-access": "Только владелец клуба и допустимый источник запроса.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "description": "Идентификатор зарегистрированной станции."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Проверка разрешена"
+          },
+          "400": {
+            "description": "Нет подтверждения"
+          },
+          "401": {
+            "description": "Требуется токен"
+          },
+          "403": {
+            "description": "Недостаточно прав"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "409": {
+            "description": "Нужна запись проверки или карантина"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
     "/api/v1/admin/agents/{id}/updater-transition": {
       "post": {
         "summary": "Одноразовая замена Updater зарегистрированной станции",
@@ -32628,6 +32817,105 @@
         }
       }
     },
+    "/api/v1/service/{id}/legacy-transition/admission": {
+      "post": {
+        "summary": "Одноразовая сверка подписанного помощника",
+        "description": "Точный контекст выданной попытки, исходные версии, комплект, загрузка, тома, история и отсутствие пользователя. TLS и токен существующей службы. Отказ не разрешает запись.",
+        "operationId": "post_v1_service_id_legacy_transition_admission",
+        "tags": [
+          "Развёртывание и версии"
+        ],
+        "x-access": "Токен службы Windows именно этой станции через HTTPS.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            },
+            "description": "Идентификатор зарегистрированной станции."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "attempt": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$"
+                  },
+                  "phase": {
+                    "type": "string",
+                    "enum": [
+                      "prepare",
+                      "commit",
+                      "deny"
+                    ]
+                  },
+                  "previous": {
+                    "type": "string"
+                  },
+                  "previousUpdater": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "kitSha256": {
+                    "type": "string",
+                    "pattern": "^[A-Fa-f0-9]{64}$"
+                  },
+                  "context": {
+                    "$ref": "#/components/schemas/UpdatePersistenceContext"
+                  },
+                  "history": {
+                    "$ref": "#/components/schemas/UwfHistoryEvidence"
+                  },
+                  "noUser": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "attempt",
+                  "phase",
+                  "previous",
+                  "previousUpdater",
+                  "version",
+                  "kitSha256",
+                  "context",
+                  "history",
+                  "noUser"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Сверка принята; отрицательное наблюдение только отзывает допуск"
+          },
+          "401": {
+            "description": "Требуется HTTPS и токен службы"
+          },
+          "409": {
+            "description": "Допуск отсутствует, отозван, истёк или не совпадает"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
     "/api/v1/service/{id}/release-safety": {
       "get": {
         "summary": "Допуск до новой загрузки и применения",
@@ -33766,6 +34054,10 @@
               "null"
             ],
             "description": "Service supports explicit read-only preparation recheck."
+          },
+          "preparationAutomatic": {
+            "type": ["boolean", "null"],
+            "description": "Service periodically refreshes the read-only preparation report; older services omit this."
           }
         },
         "required": [
@@ -39958,6 +40250,10 @@
           "requireAttempt": {
             "type": "boolean",
             "description": "Назначение повтора требует поддержку X-F5-Update-Attempt и соответствующий идентификатор в отчётах."
+          },
+          "rollbackVerified": {
+            "type": "boolean",
+            "description": "Новая коррелированная попытка действительно переместила компоненты и восстановила прежнюю службу; только такой откат учитывается при автоматическом повторе."
           }
         },
         "required": [

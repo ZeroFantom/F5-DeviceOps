@@ -108,6 +108,7 @@ export interface Sample {
   preparation?: Preparation | null;
   preparationRecheck?: Preparation | null;
   preparationSupported?: boolean | null;
+  preparationAutomatic?: boolean | null;
   manageability?: {
     meiDetected: boolean | null;
     lmsState: 'unknown' | 'not-detected' | 'running' | 'stopped' | 'other';
@@ -364,6 +365,46 @@ function magicSummary(r: Preparation) {
   if (rows.every((n) => n.magicPacket === first)) return nicLabels[first] || 'Нет данных';
   return 'Включён на ' + rows.filter((n) => n.magicPacket === 'enabled').length + ' из ' + rows.length;
 }
+interface LegacyTransition {
+  state: 'waiting' | 'eligible' | 'preflight' | 'running' | 'failed' | 'review' | 'quarantined' | 'completed' | 'not-required' | 'disabled';
+  target: string;
+  failures: number;
+  updatedAt: string | null;
+  detail: string;
+  automatic: boolean;
+  canReset?: boolean;
+}
+export function LegacyTransitionStatus({id,readOnly,...props}: PageProps & {id:string;readOnly?:boolean}) {
+  const path = '/agents/' + encodeURIComponent(id) + '/legacy-transition';
+  const status = useResource<LegacyTransition>(path, props, 10000);
+  const [resetting, setResetting] = useState(false);
+  const [error, setError] = useState('');
+  const transition = status.data;
+  if (!transition || ['not-required','disabled'].includes(transition.state)) return null;
+  const labels: Record<LegacyTransition['state'],string> = {
+    waiting:'Ожидание безопасного окна', eligible:'Готов к переходу', preflight:'Проверка условий', running:'Переход выполняется',
+    failed:'Неудачная попытка перехода', review:'Нужно проверить результат', quarantined:'Требуется ручной переход через ZIP',
+    completed:'Переход подтверждён', 'not-required':'Не требуется', disabled:'Отключено'
+  };
+  async function reset() {
+    if(resetting || !(await askConfirm('Разрешить повторное рассмотрение перехода после проверки станции? Обновление не запускается немедленно.'))) return;
+    setResetting(true); setError('');
+    try { await writeAdmin(path,props.session,{confirm:true}); status.refresh(); }
+    catch(e){setError(messageOf(e));}
+    finally{setResetting(false);}
+  }
+  return <div className="prep-access-bar">
+    <div><strong>{labels[transition.state]}</strong><small>Целевая версия {transition.target} · подтверждённых неудач {transition.failures}/3</small>
+    {transition.detail && <p>{transition.detail}</p>}
+    {transition.updatedAt && <small>{date(transition.updatedAt)}</small>}
+    {error && <p role="alert">{error}</p>}</div>
+    {['review','quarantined'].includes(transition.state) && <div className="prep-links">
+      <a href="#deployment">Ручной подписанный ZIP</a>
+      {!readOnly && transition.canReset === true && <button className="secondary" disabled={resetting} onClick={()=>void reset()}>После проверки разрешить повтор</button>}
+    </div>}
+  </div>;
+}
+
 function PreparationOverview({
   sample,
   id,
@@ -396,11 +437,16 @@ function PreparationOverview({
           <h3>Подготовка станции</h3>
           {latest && <small>Последняя проверка · {date(latest.at)}</small>}
         </div>
+        {sample?.preparationAutomatic && <small>Автоматическое обновление · каждые 5–7 мин при доступной службе</small>}
+      </header>
+      <LegacyTransitionStatus {...props} id={id} />
+      <details>
+        <summary>Дополнительно · ручная перепроверка</summary>
         <button className="secondary" disabled={!canRecheck} onClick={onRecheck}>
           <ScanLine size={17} aria-hidden="true" />
           Перепроверить конфигурацию
         </button>
-      </header>
+      </details>
       {notice && <p role="status">{notice}</p>}
       {!canRecheck && !notice && (
         <small>Для проверки нужна служба F5 с поддержкой опроса и свежей телеметрией.</small>
@@ -521,7 +567,7 @@ function PreparationOverview({
             {reports.map((r) => (
               <div key={r === sample?.preparation ? 'initial' : 'recheck'} className="prep-report">
                 <strong>
-                  {r === sample?.preparation ? 'При установке' : 'Ручная перепроверка'} · {date(r.at)}
+                  {r === sample?.preparation ? 'При установке' : 'Перепроверка'} · {date(r.at)}
                 </strong>
                 <span>
                   {r.board || 'Плата не определена'} · BIOS {r.bios || '—'}
@@ -917,23 +963,26 @@ function SshCandidatePanel(props: PageProps & { stationId: string }) {
                   : delayed
                     ? 'Ответ не получен. Автоповтор отключён.'
                     : refresh === 'station'
-                      ? 'Нужен новый отчёт станции'
+                      ? 'Ожидается свежий отчёт станции'
                       : refresh === 'login'
-                        ? 'Нужно повторить проверку входа'
+                        ? r.autoRefreshEnabled ? 'Ожидается проверка входа; при необходимости доступна ручная' : 'Нужно повторить проверку входа'
                         : status(r.probeState)}
               {r.state !== 'conflict' && r.lastProbe ? ' · ' + date(r.lastProbe) : ''}
             </small>
           )}
         </div>
         {r && !result.error && r.state !== 'not-observed' && (
-          <div className="prep-links">
+          <details>
+            <summary>Дополнительно · ручная проверка SSH</summary>
+            <div className="prep-links">
             <button className="secondary" disabled={busy || !canCheck} onClick={() => void check()}>
               {busy ? 'Проверка…' : 'Проверить SSH-подключение'}
             </button>
             <button className="secondary" disabled={busy || !canDiagnose} onClick={() => void diagnose()}>
               SSH-диагностика компонентов
             </button>
-          </div>
+            </div>
+          </details>
         )}
       </div>
       {r && !result.error && r.state !== 'not-observed' && (

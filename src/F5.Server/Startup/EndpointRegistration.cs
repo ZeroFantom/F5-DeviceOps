@@ -46,6 +46,7 @@ internal static class EndpointRegistration
         var assets = app.Services.GetRequiredService<AssetStore>();
         var releases = app.Services.GetRequiredService<Releases>();
         var persistence = app.Services.GetRequiredService<ReleasePersistenceGate>();
+        var legacyTransitions = app.Services.GetRequiredService<LegacyTransitionAuthorizations>();
         var updaterSelfRelease = app.Services.GetRequiredService<UpdaterSelfRelease>();
         var hardware = app.Services.GetRequiredService<HardwareStore>();
         var stationGroups = app.Services.GetRequiredService<StationGroups>();
@@ -160,7 +161,7 @@ internal static class EndpointRegistration
         new LangameVpnEndpoints(langameVpn, store, operations, events, access).Map(admin);
         TelemetryEndpoints.MapNetwork(admin, store, analytics, traffic, trafficLimits, events);
         var lanLabels = new LanLabels(database);
-        var deploymentGate = new SemaphoreSlim(1, 1);
+        var deploymentGate = app.Services.GetRequiredService<DeploymentOperationGate>().Value;
         RemoteDeployment.Map(admin, new RemoteDeployment(dataDir, discovery, store, operations, events, bootstrap,
             deploymentGate, database, releases, stationRelease) { UpdatePilot = updatePilot });
         new DeploymentPreflight(discovery, bootstrap, dataDir, deploymentGate).Map(admin);
@@ -169,7 +170,7 @@ internal static class EndpointRegistration
         new AdminProcessEndpoints(releases, store, recordings, live, signals).Map(admin);
         TelemetryEndpoints.MapInventory(admin, store, software, vendorCatalog, hardware);
         new AdminStationTrustEndpoints(store, initializationGate, bootstrap, database, access, dataDir, releases,
-            updatePilot, deploymentGate, persistence).Map(admin);
+            updatePilot, deploymentGate, persistence, app.Services.GetRequiredService<AutomaticLegacyTransition>()).Map(admin);
         new PeripheralAssets(database).Map(admin, store);
         var peripheralPresence = new PeripheralPresenceStore(database);
         var downloadPolicies = new DownloadPolicies(database);
@@ -271,7 +272,7 @@ internal static class EndpointRegistration
         new ServicePoolWorkerEndpoints(store, inferencePool, poolAccess).Map(service);
         new ServiceManagementEndpoints(store, bootstrap).Map(service);
         // Service token and current club policy, not the guest or Agent token.
-        new ServiceUpdateEndpoints(updatePilot, store, updaterSelfRelease, bootstrap, stationRelease, releases, persistence).Map(service);
+        new ServiceUpdateEndpoints(updatePilot, store, updaterSelfRelease, bootstrap, stationRelease, releases, persistence, legacyTransitions).Map(service);
         var networkPackages = new NetworkPackages(Path.Combine(dataDir, "network-profiles"));
         new ServicePackageEndpoints(store, networkPackages, assets).Map(service);
         new ServiceInventoryEndpoints(store, software, signals, traffic, peripheralPresence, hardware).Map(service);

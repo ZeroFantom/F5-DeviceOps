@@ -18,6 +18,20 @@ sealed partial class Updater {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)=>
             Task.FromResult(responses[Calls++]);
     }
+    // A real local rollback remains a terminal outcome in the explicitly permitted
+    // loopback HTTP lab, but it must never be submitted as countable HTTPS evidence.
+    static void RollbackTransportSelfTest(){
+        var marked=new Report(ReleaseVersion.Current,"rolled-back","Previous bytes restored",AttemptId:Guid.NewGuid().ToString("N"),Milestone:"verified",RollbackVerified:true);
+        var labOrigin=new Uri("http://127.0.0.1:5275");
+        var httpsOrigin=new Uri("https://127.0.0.1:5275");
+        if(VerifiedRollbackChannel(labOrigin,true)||VerifiedRollbackChannel(httpsOrigin,true)||
+           !VerifiedRollbackChannel(httpsOrigin,false)||
+           ReportForTransport(marked,false)!=(marked with{RollbackVerified=false})||
+           ReportForTransport(marked,true)!=marked||
+           ReportForTransport(marked with{RollbackVerified=false},true).RollbackVerified||
+           !marked.RollbackVerified)
+            throw new Exception("Rollback transport must preserve correlated terminal outcome and only count HTTPS evidence");
+    }
     static void WaitingSelfTest(){
         var folder=Directory.CreateTempSubdirectory("f5-wait-test-");
         try{
@@ -87,6 +101,7 @@ sealed partial class Updater {
         Console.WriteLine("PASS: release retry, size, access and assignment checks");
     }
     internal static void RecoverySelfTest(){
+        RollbackTransportSelfTest();
         SessionEvidenceSelfTest();
         var root=Path.Combine(Path.GetTempPath(),"f5-updater-recovery-"+Guid.NewGuid().ToString("N"));
         const string previous="1.1.4",target="1.1.5";
@@ -159,6 +174,11 @@ sealed partial class Updater {
             foreach(var p in upgradeParts){Directory.Move(p.Item2,Path.Combine(upgradeBackup,p.Item1));Fixture(p.Item2,target);}
             var upgradeReplacements=upgradeParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
             var upgradeTx=new Transaction(target,previous,Originals:upgradeOriginals,Replacements:upgradeReplacements);
+            var realAttempt=upgradeTx with{AttemptId=Guid.NewGuid().ToString("N"),AppliedWrites=true};
+            if(!VerifiedRollback(realAttempt,true)||VerifiedRollback(realAttempt,false)||
+               VerifiedRollback(realAttempt with{AppliedWrites=false},true)||VerifiedRollback(realAttempt with{AttemptId=null},true)||
+               VerifiedRollback(realAttempt with{OriginalServiceRunning=false},true)||VerifiedRollback(realAttempt with{RepairId=Guid.NewGuid().ToString("N")},true))
+                throw new Exception("Verified rollback must require real component write, restored Service and exact non-repair attempt");
             ValidateTransaction(upgradeTx);
             Save(tx,upgradeTx);ValidateTransaction(Package.Read<Transaction>(tx));
             if(!Package.Read<Transaction>(tx).Replacements!.SequenceEqual(upgradeReplacements))

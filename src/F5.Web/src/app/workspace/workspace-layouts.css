@@ -29,7 +29,7 @@ body:has(.design-dialog[open]){overflow:hidden}
  .shell:not(.simple-shell) .page-header{gap:12px}
  .shell:not(.simple-shell) .page-header .header-actions{max-width:76%;gap:6px}
  .shell:not(.simple-shell) .page-header .page-title p{max-width:42ch}
- .shell:not(.simple-shell):is([data-layout=duty],[data-layout=hall]){grid-template-columns:210px minmax(0,1fr)}
+ .shell:not(.simple-shell):is([data-layout=duty],[data-layout=hall]){grid-template-columns:clamp(228px,16vw,248px) minmax(0,1fr)}
  .shell:not(.simple-shell):is([data-layout=duty],[data-layout=hall]) .page-header p{display:none}
  .shell:not(.simple-shell):is([data-layout=duty],[data-layout=hall]) .sidebar{padding-inline:10px}
  .shell:not(.simple-shell):is([data-layout=duty],[data-layout=hall]) .fleet-filters{margin-block:0;gap:10px}

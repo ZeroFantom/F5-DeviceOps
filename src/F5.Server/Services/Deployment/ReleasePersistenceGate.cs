@@ -1,7 +1,7 @@
 using F5.Shared;
 
 /// <summary>Отдельный допуск сохранности обновления. Не считает пассивную историю измеренной разморозкой отдельных томов.</summary>
-internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonitor monitor,ClubCompatibilityPolicy policies,Releases releases,TimeProvider? clock=null)
+internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonitor monitor,ClubCompatibilityPolicy policies,Releases releases,TimeProvider? clock=null,LegacyTransitionLedger? legacyLedger=null)
 {
     readonly TimeProvider time=clock??TimeProvider.System;
     readonly object gate=new();
@@ -60,7 +60,32 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
     }
     internal bool OrdinaryAllowed(string id){
         var (p,r,n)=Inputs(id);
-        lock(gate){return !SshBlocked(id,r,n)&&!BootBlocked(id,r?.UpdateContext)&&Ordinary(p.Mode,r,n);}
+        lock(gate){return legacyLedger?.Blocked(id)!=true&&!SshBlocked(id,r,n)&&!BootBlocked(id,r?.UpdateContext)&&Ordinary(p.Mode,r,n);}
+    }
+    // Legacy compatibility lane is isolated from ordinary HTTPS/self-update gates.
+    // It may only consider a known old LANGAME service; positive independent
+    // SSH/local proof is still required before any station write.
+    internal bool LegacyCandidate(string id){
+        var (p,r,n)=Inputs(id);
+        lock(gate){return p.Mode!="diskless"&&Complete(r,n)&&r!.Products is [{Product:"langame"}]&&
+            !r.UwfHistorySupported&&r.UwfCurrent!=true&&r.UwfNext!=true&&r.UwfHistory?.Blocks()!=true;}
+    }
+    internal void RecordLegacyNegative(string id,UpdatePersistenceContext context,UwfHistoryEvidence history){
+        if(!history.Blocks()||!history.Valid(context,time.GetUtcNow()))return;
+        lock(gate){BlockBoot(id,context);observed.Remove(id);}
+    }
+    internal bool LegacyAllowed(string id,UpdatePersistenceContext context,UwfHistoryEvidence history){
+        var (p,r,n)=Inputs(id);
+        lock(gate){
+            if(p.Mode=="diskless"||!Complete(r,n)||r!.Products is not [{Product:"langame"}]||
+               r.UwfHistorySupported||r.UwfCurrent==true||r.UwfNext==true||r.UwfHistory?.Blocks()==true||
+               history is not {State:"likely-unprotected"}||!history.Valid(context,n)||BootBlocked(id,context))return false;
+            if(r.UpdateContext is {} actual&&!actual.Matches(context))return false;
+            if(SshPersistenceEvidence.Conflicts(SshPersistenceEvidence.Read(id,n),history.BootAt,history.ObservedAt,n)){
+                BlockBoot(id,context);return false;
+            }
+            return true;
+        }
     }
     static Decision Wait(string state,string reason)=>new(false,state,reason);
     static Decision Unknown()=>Wait("unknown","Не подтверждена сохранность записи. Проверьте конфигурацию диска и свежий отчёт Service.");
@@ -75,6 +100,7 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
     Decision CheckCore(string id,ClubCompatibilityPolicy.Policy policy,StationCompatibilityObservation? report,DateTimeOffset now,
         ReleaseTarget? target,RequestContext? request,bool record,bool requireAttempt,bool self)
     {
+        if(legacyLedger?.Blocked(id)==true)return Wait("legacy-transition-review","Автоматическое обновление приостановлено: требуется проверка результата перехода или подписанный ZIP.");
         // Ordinary is an explicit declaration plus fresh complete absence of known club
         // protection indicators; null UWF fields by themselves never authorize anything.
         if(report?.UwfHistory?.Blocks()==true||request?.History?.Blocks()==true||report?.UwfCurrent==true||report?.UwfNext==true){
@@ -89,6 +115,14 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
         if(policy.Mode=="diskless"){observed.Remove(id);return Wait("diskless","Бездисковая станция: автоматическое обновление не допускается.");}
         if(!Complete(report,now)){observed.Remove(id);return Unknown();}
         if(report!.UwfCurrent==true){observed.Remove(id);return Frozen();}
+        if(report.Products is [{Product:"langame"}] && !report.UwfHistorySupported){
+            observed.Remove(id);
+            return Wait("service-history-unsupported","Служба этой станции не передаёт историю UWF. В подтверждённом техническом режиме LANGAME обновите Service и Updater локальным подписанным комплектом клуба.");
+        }
+        if(report.Products.Length==0 && policy.Mode=="unknown"){
+            observed.Remove(id);
+            return Wait("disk-policy-unknown","Режим диска не задан. Проверьте конфигурацию станции и укажите фактический режим в разделе совместимости.");
+        }
         if(!TechnicalPossible(policy.Mode,report,now)){observed.Remove(id);return Unknown();}
         if(self)return Wait("protected-updater","Самообновление Updater на защищённой или неопределённой станции отложено. Используйте проверенный подписанный комплект в подтверждённом техническом режиме LANGAME.");
         if(!Active(target)||!Canonical(Attempt(target))||request==null||!request.NoUser||!report.UpdateContext!.Matches(request.Context)||
@@ -165,11 +199,13 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
             }
             Require(!service.Check(id,target,request,true,true).Allowed,"default blocked");
             Report(plain);
-            Require(!service.Check(id,target,request,true,true).Allowed,"unconfirmed ordinary blocked");
+            Require(service.Check(id,target,request,true,true) is {Allowed:false,State:"disk-policy-unknown"},"unconfirmed disk policy explained");
             Require(policies.Set(id,new(0,"ordinary",true))!=null,"ordinary declaration");
             Require(service.Check(id,target,null).Allowed&&service.OrdinaryAllowed(id),"legacy ordinary allowed");
             Report(langame);
-            Require(!service.Check(id,target,null).Allowed&&!service.OrdinaryAllowed(id),"LANGAME overrides ordinary declaration");
+            Require(service.Check(id,target,null).State=="service-history-unsupported"&&!service.OrdinaryAllowed(id),"LANGAME legacy Service identified");
+            Report(langame with{UpdateContext=null});
+            Require(service.Read(id).Decision is {Allowed:false,State:"service-history-unsupported"},"legacy Service without boot context visible in panel");
             Require(!service.Check(id,target,request,true,true,self:true).Allowed,"self update protected");
             Require(!service.Check(id,target,request,true,true).Allowed,"legacy protected denied");
             var confirm=new ConfirmRequest(target.Version,target.AttemptId!,boot,1,true);

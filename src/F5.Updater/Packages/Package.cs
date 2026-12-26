@@ -65,7 +65,8 @@ static class Package {
             report.Detail==null||report.Detail.Length>1000||report.RepairId!=null&&!Guid.TryParseExact(report.RepairId,"N",out _)||
             report.AttemptId!=null&&!Guid.TryParseExact(report.AttemptId,"N",out _)||report.Milestone is not (null or "received" or "verified" or "started")||
             report.Milestone=="started"&&report.State!="completed"||report.Milestone=="received"&&report.State!="failed"||
-            report.Milestone=="verified"&&report.State is not ("failed" or "rolled-back"))throw new InvalidDataException("Invalid pending update report");
+            report.Milestone=="verified"&&report.State is not ("failed" or "rolled-back")||
+            report.RollbackVerified&&(report.State!="rolled-back"||report.Milestone!="verified"||report.RepairId!=null||report.AttemptId==null))throw new InvalidDataException("Invalid pending update report");
         return report;
     }
     /// <summary>Проверяет RSA-подпись и соответствие манифеста запрошенной версии и архитектуре.</summary>

@@ -21,6 +21,13 @@ sealed partial class Updater {
     static bool StillAssigned(Target requested,Target current)=>
         current.State=="downloading"&&current.Version==requested.Version&&current.RepairId==requested.RepairId&&current.AttemptId==requested.AttemptId;
 
+    // The local journal describes an actual restored transaction. Only the authenticated
+    // HTTPS production channel can transport that extra proof to the failure ledger.
+    // Explicit loopback lab mode still reports the ordinary terminal outcome.
+    static bool VerifiedRollbackChannel(Uri origin,bool insecureLab)=>origin.Scheme==Uri.UriSchemeHttps&&!insecureLab;
+    static Report ReportForTransport(Report report,bool verifiedChannel)=>
+        report.RollbackVerified&&!verifiedChannel?report with{RollbackVerified=false}:report;
+
     internal async Task Run(){CheckTree(Root);CheckTree(Agent);using var run=Lock(Path.Combine(Up,"run.lock"));
         if(File.Exists(Path.Combine(Root,"migration.json"))||File.Exists(Path.Combine(Up,"self-repair.json")))return;
         // Recovery is local and must not depend on network availability.
@@ -35,6 +42,8 @@ sealed partial class Updater {
         using var http=new HttpClient(LocalTls.Handler(uri,cfg.TlsPin)){BaseAddress=new Uri(uri.GetLeftPart(UriPartial.Authority)+"/api/v1/service/"+cfg.Id+"/release/"),Timeout=TimeSpan.FromMinutes(15)};http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",cfg.Token);http.DefaultRequestHeaders.Add("X-F5-Repair-Protocol","2");
         http.DefaultRequestHeaders.Add("X-F5-Rollout-Check","1");
         http.DefaultRequestHeaders.Add("X-F5-Update-Attempt","1");
+        var verifiedRollbackChannel=VerifiedRollbackChannel(uri,cfg.AllowInsecureLab);
+        if(verifiedRollbackChannel)http.DefaultRequestHeaders.Add("X-F5-Rollback-Verified","1");
         string? safetyAttempt=null;
         UpdatePersistenceDecision? permit=null;
         string? persistenceInterrupted=null;
@@ -76,7 +85,7 @@ sealed partial class Updater {
                 persistenceInterrupted??="Истекло ограниченное окно загрузки по свежей истории UWF.";throw;
             }finally{stopped.Cancel();await watching;}
         }
-        async Task Send(Report r,bool terminal=false){ReleaseSafetyClient.Headers(http,r.AttemptId??r.RepairId);ComponentEventSpool.Add(Root,"updater","updater-"+r.State);using var response=await http.PostAsJsonAsync("report",r,Package.Json);if(terminal&&response.StatusCode==HttpStatusCode.Conflict)return;response.EnsureSuccessStatusCode();}
+        async Task Send(Report r,bool terminal=false){ReleaseSafetyClient.Headers(http,r.AttemptId??r.RepairId);ComponentEventSpool.Add(Root,"updater","updater-"+r.State);using var response=await http.PostAsJsonAsync("report",ReportForTransport(r,verifiedRollbackChannel),Package.Json);if(terminal&&response.StatusCode==HttpStatusCode.Conflict)return;response.EnsureSuccessStatusCode();}
         async Task Flush(){if(!File.Exists(Result))return;await Send(Package.ReadTerminalReport(Result),true);File.Delete(Result);}
         await Flush();DeleteTree(Stage);Directory.CreateDirectory(Stage);var targetPath=Path.Combine(Stage,"target.json");if(!await Fetch("../release",targetPath,8192)){
             // Separate from the Agent/Service rollout. Old servers return 404.
@@ -154,7 +163,7 @@ sealed partial class Updater {
             if(repair&&RepairWait(SessionEvidenceExitCode()) is {} beforeSwap){await Wait(beforeSwap);return;}
             if(repair&&RepairServiceRunning()!=originalServiceRunning)throw new IOException("Service state changed during preparation");
             if(!await PersistenceReady())return;
-            DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:replacements,OriginalServiceRunning:originalServiceRunning,AttemptId:target.AttemptId));await Send(new(v,"applying","Replacing binaries",target.RepairId,target.AttemptId,milestone));
+            DeleteTree(Backup);Directory.CreateDirectory(Backup);var transaction=new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:replacements,OriginalServiceRunning:originalServiceRunning,AttemptId:target.AttemptId);Save(Tx,transaction);await Send(new(v,"applying","Replacing binaries",target.RepairId,target.AttemptId,milestone));
             if(repair||permit?.EventCorroborated==true)RequireRepairSessionClear();
             if(!ReleaseSafetyClient.LocalHistoryAllows(permit?.EventCorroborated==true))throw new IOException("UWF event history no longer supports persistence");
             Service(false);
@@ -163,7 +172,15 @@ sealed partial class Updater {
             if(repair||permit?.EventCorroborated==true)RequireRepairSessionClear();
             if(!ReleaseSafetyClient.LocalHistoryAllows(permit?.EventCorroborated==true))throw new IOException("UWF event history no longer supports persistence");
             if(permit?.Until is {} expiry&&expiry<=DateTimeOffset.UtcNow)throw new IOException("Persistence window expired");
-            foreach(var p in Parts){if(!originals.Single(x=>x.Name==p.Name).Absent)Directory.Move(p.Live,Path.Combine(Backup,p.Name));else if(!PathAbsent(p.Live))throw new IOException("Absent original appeared during repair");Directory.Move(Path.Combine(files,p.Name),p.Live);}
+            // Only a successfully completed physical directory move qualifies as a
+            // real installation attempt. Persist after the move; a crash before
+            // this marker can undercount, never falsely count a pre-write wait.
+            void Applied(){if(!transaction.AppliedWrites){transaction=transaction with{AppliedWrites=true};Save(Tx,transaction);}}
+            foreach(var p in Parts){
+                if(!originals.Single(x=>x.Name==p.Name).Absent){Directory.Move(p.Live,Path.Combine(Backup,p.Name));Applied();}
+                else if(!PathAbsent(p.Live))throw new IOException("Absent original appeared during repair");
+                Directory.Move(Path.Combine(files,p.Name),p.Live);Applied();
+            }
             RequireReplacement(Parts,v,replacements,Package.RequireComponent);
             AgentAcl();File.Delete(Path.Combine(Root,StationFiles.ServiceHealth));
             var startBoundary=DateTimeOffset.UtcNow;

@@ -151,7 +151,15 @@ internal static class DeviceOpsRegistration
             services.AddHostedService<VendorCatalog>(sp => sp.GetRequiredService<VendorCatalog>());
         services.AddSingleton(compatibilityMonitor);
         services.AddSingleton(compatibilityPolicy);
-        services.AddSingleton(new ReleasePersistenceGate(store, compatibilityMonitor, compatibilityPolicy, releases));
+        var legacyLedger=new LegacyTransitionLedger(database);
+        services.AddSingleton(legacyLedger);
+        services.AddSingleton(new ReleasePersistenceGate(store, compatibilityMonitor, compatibilityPolicy, releases,legacyLedger:legacyLedger));
+        services.AddSingleton(new LegacyTransitionAuthorizations());
+        services.AddSingleton(new DeploymentOperationGate());
+        services.AddSingleton<AutomaticLegacyTransition>(sp=>new AutomaticLegacyTransition(database,store,sp.GetRequiredService<BootstrapEnrollment>(),releases,
+            sp.GetRequiredService<ReleasePersistenceGate>(),sp.GetRequiredService<LegacyTransitionAuthorizations>(),legacyLedger,
+            sp.GetRequiredService<DeploymentOperationGate>(),initializationGate,sp.GetRequiredService<BundledStationRelease>(),dataDir,Releases.ReadPilot(),sp.GetRequiredService<ILogger<AutomaticLegacyTransition>>()));
+        services.AddHostedService<AutomaticLegacyTransition>(sp=>sp.GetRequiredService<AutomaticLegacyTransition>());
         services.AddSingleton(assets);
         services.AddSingleton(updaterSelfRelease);
         services.AddSingleton(hardware);

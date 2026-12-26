@@ -15,6 +15,7 @@ interface Bootstrap {
   defaults?: {
     agentUser: string;
     autoRefreshSshLogin?: boolean;
+    autoLegacyMigration?: boolean;
     releasePublicKey?: string | null;
     ssh: { adminUser: string; publicKey: string; allowPreviewMsi?: boolean; useGitHubPackage?: boolean };
   } | null;
@@ -39,7 +40,8 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
     [sshAdmin, setSshAdmin] = useState(''),
     [releaseKey, setReleaseKey] = useState('');
   const [useGitHubPackage, setUseGitHubPackage] = useState(true);
-  const [autoRefreshSshLogin,setAutoRefreshSshLogin]=useState(false);
+  const [autoRefreshSshLogin,setAutoRefreshSshLogin]=useState(true);
+  const [autoLegacyMigration,setAutoLegacyMigration]=useState(true);
   const publicKey = b?.sshPublicKey || b?.suggestions?.sshPublicKey || '';
   const clientReady = setup?.client === 'ready',
     keyReady = setup?.identity === 'available' && !!publicKey;
@@ -98,7 +100,8 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
     setSshAdmin(policy?.ssh.adminUser || b?.suggestions?.adminUser || '');
     setReleaseKey(policy?.releasePublicKey || b?.suggestions?.releasePublicKey || '');
     setUseGitHubPackage(policy?.ssh.useGitHubPackage !== false);
-    setAutoRefreshSshLogin(policy?.autoRefreshSshLogin===true);
+    setAutoRefreshSshLogin(policy?.autoRefreshSshLogin!==false);
+    setAutoLegacyMigration(policy?.autoLegacyMigration!==false);
     setEditing(true);
   }
   async function savePolicy() {
@@ -109,7 +112,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
     if (
       !(await askConfirm(
         (keyChanged ? 'Заменить сохранённый публичный ключ ключом сервера? ' : '') +
-          'Сохранить политику SSH для установки и восстановления на станциях? Она разрешит доступ указанному локальному администратору Windows.' + (autoRefreshSshLogin?' Разрешить также автоматическую проверку входа каждые 5 минут для ранее подтверждённых станций? После неудачи нужен ручной вход.':''),
+          'Сохранить политику SSH для установки и восстановления на станциях? Она разрешит доступ указанному локальному администратору Windows.' + (autoRefreshSshLogin?' Разрешить также автоматическую проверку входа каждые 5 минут для ранее подтверждённых станций? После неудачи нужен ручной вход.':'') + (autoLegacyMigration?' Разрешить автоматический подписанный переход старых доверенных станций только при свежей проверке загрузки, томов и отсутствии сеансов?':''),
       ))
     )
       return;
@@ -119,7 +122,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
         agentUser: agentUser.trim(),
         releasePublicKey: releaseKey.trim() || null,
         ssh: { adminUser: sshAdmin.trim(), publicKey, allowPreviewMsi: false, useGitHubPackage },
-        autoRefreshSshLogin,
+        autoRefreshSshLogin,autoLegacyMigration,
       });
       setEditing(false);
       data.refresh();
@@ -226,7 +229,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
                 : 'GitHub · Microsoft 10.4 Preview'}
             </small>
           )}
-          {policy&&<small>Автообновление подтверждения входа · {policy.autoRefreshSshLogin?'разрешено':'выключено'}</small>}
+          {policy&&<small>Автообновление подтверждения входа · {policy.autoRefreshSshLogin!==false?'разрешено':'выключено'}</small>}
           {sshProblem && (
             <p className="feedback" role="status">
               {sshProblem}
@@ -312,7 +315,12 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
                 <input type="checkbox" checked={autoRefreshSshLogin} onChange={e=>setAutoRefreshSshLogin(e.target.checked)} />
                 Автоматически обновлять подтверждение SSH-входа
               </label>
-              <small>Только ранее успешно проверенные станции с действующей привязкой и ключом; не чаще пяти минут на ПК. После ошибки, смены ключа или адреса — ручная проверка. Не запускает установку или ремонт.</small>
+              <small>По умолчанию разрешено; можно явно отключить. Только ранее успешно проверенные станции с действующей привязкой и ключом; не чаще пяти минут на ПК. После ошибки, смены ключа или адреса — ручная проверка. Не запускает установку или ремонт.</small>
+              <label className="checkbox-row">
+                <input type="checkbox" checked={autoLegacyMigration} onChange={e=>setAutoLegacyMigration(e.target.checked)} />
+                Автоматический совместимый переход и подтверждённые повторы
+              </label>
+              <small>Совместимый SSH-переход только для доверенных зарегистрированных ПК с подписанным комплектом и свежей проверкой. HTTPS повторяется только после подтверждённого отката реальной попытки. При неопределённости не повторяет запись; не переключает защиту и не перерегистрирует ПК.</small>
               {keyChanged && (
                 <label>
                   Сохранённый публичный ключ

@@ -45,11 +45,11 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.4.1','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.4.2','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['policyRgbReady']=True
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.1','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.2','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -117,6 +117,7 @@ with tempfile.TemporaryDirectory() as temp:
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','buildVersion':'123456','evidence':'manifest'}},
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','evidence':'partial'}}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
+                'admin/agents/'+pcid+'/legacy-transition':{'state':'not-required','target':'1.4.2','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False},
                 'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
                 'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'reason':'review','sessionState':'unknown','reviewPending':True},
                 'admin/agents/'+pcid+'/game-recovery-jobs':[{'id':'a'*32,'kind':'game-recovery-pubg','created':now,'state':'completed','result':'FlaUI: наблюдение индикатора проверки Steam — 42%. Это снимок, не подтверждение завершения.','gameDeliveredAt':now}],
@@ -617,7 +618,7 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(status=204)
                 if path == 'admin/bootstrap/defaults' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload == {'club':'Fixture','agentUser':'USER','releasePublicKey':None,'ssh':{'adminUser':'operator','publicKey':'ssh-ed25519 fixture-public','allowPreviewMsi':False,'useGitHubPackage':False},'autoRefreshSshLogin':state.get('ssh_refresh_opt_in',False)}, payload
+                    assert payload == {'club':'Fixture','agentUser':'USER','releasePublicKey':None,'ssh':{'adminUser':'operator','publicKey':'ssh-ed25519 fixture-public','allowPreviewMsi':False,'useGitHubPackage':False},'autoRefreshSshLogin':state.get('ssh_refresh_opt_in',True),'autoLegacyMigration':True}, payload
                     fixtures['admin/bootstrap'].update(defaults=payload,automaticSshReady=True,suggestions=None)
                     return route.fulfill(status=204)
                 if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
@@ -674,6 +675,11 @@ with tempfile.TemporaryDirectory() as temp:
                     return
                 if method == 'GET' and path in fixtures:
                     return route.fulfill(json=fixtures[path])
+                if method == 'GET' and re.fullmatch(r'admin/agents/[a-f0-9]{32}/legacy-transition',path):
+                    station_id=path.split('/')[2]
+                    assert any(a['id']==station_id for a in fixtures['admin/agents']),path
+                    return route.fulfill(json={'state':'not-required','target':'1.4.2','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False})
+
                 unexpected.append(method+' '+path)
                 return route.fulfill(status=404)
             def websocket(ws):
@@ -752,6 +758,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             station_buttons=page.locator('.fleet-tile-main')
             expect(station_buttons).to_have_count(12,timeout=9000)
+            pulse=page.locator('.fleet-pulse')
+            expect(pulse).to_have_attribute('data-fresh','true')
+            expect(pulse.get_by_role('img')).to_have_attribute('aria-label',re.compile('Полная связь: 12'))
+            assert pulse.locator('svg rect[data-segment=full]').get_attribute('width')=='1000'
+
             expect(page.locator('.fleet-list').get_by_text('Снять выбор',exact=True)).to_have_count(0)
             expect(page.locator('.fleet-list').get_by_text('Выбрать',exact=True)).to_have_count(0)
             sweep(station_buttons.first,station_buttons.nth(4))
@@ -932,7 +943,7 @@ with tempfile.TemporaryDirectory() as temp:
             stale=(checked-timedelta(minutes=11)).isoformat()
             fixtures[ssh_path]={**observation,'at':stale,'console':None}
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            expect(console).to_contain_text('Перепроверить конфигурацию')
+            expect(console).to_contain_text('Дождитесь свежего отчёта либо выполните ручную проверку')
             expect(command_line).to_have_count(0)
             fixtures[ssh_path]={**observation,'lastProbe':stale,'console':None}
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -1370,7 +1381,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.4.1'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.4.2'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -2362,11 +2373,41 @@ with tempfile.TemporaryDirectory() as temp:
             assert activity_hint_reads
             activity_hint_reads.clear()
             fixtures.pop('admin/hardware/seat-preferences',None)
+            # Synthetic measured series only in the browser fixture; no runtime demo data.
+            hardware_route='admin/agents/'+pcid+'/hardware'
+            original_hardware=fixtures[hardware_route]
+            measured_at=datetime.fromtimestamp(page.evaluate('Date.now()')/1000,timezone.utc)
+            observed_history=[]
+            for minute,cpu,ram,gpu in [(12,19,42,12),(10,32,49,21),(8,46,54,30),(6,None,None,None),(4,36,55,28),(2,51,58,43),(0,42,61,34)]:
+                observed_history.append({'at':(measured_at-timedelta(minutes=minute)).isoformat(),'cpuLoad':cpu,'ramLoad':ram,'gpuLoad':gpu,'cpuTemperature':None if cpu is None else 45+cpu/4,'gpuTemperature':None if gpu is None else 41+gpu/3,'healthScore':None})
+            fixtures[hardware_route]={'latest':{'at':measured_at.isoformat(),'sample':{'cpu':'Fixture CPU','cpuLoad':42,'cpuTemperature':55,'ramTotal':32000000000,'ramFree':12480000000,'gpus':[{'name':'Fixture GPU','load':34,'temperature':52,'usedMiB':4096,'totalMiB':8192}],'volumes':[]}},'history':observed_history}
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
+            measured_chart=page.get_by_role('slider',name=re.compile('Процессор'))
+            expect(measured_chart).to_be_visible()
+            measured_chart.focus()
+            measured_chart.press('End')
+            expect(measured_chart.locator('.chart-point-tooltip')).to_be_visible()
+            expect(measured_chart).to_have_attribute('aria-valuetext',re.compile('42'))
+            for width in (1440,390,320):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+                page.screenshot(path=str(root/f'react-ux-ink-telemetry-{width}.png'))
+            page.emulate_media(reduced_motion='reduce')
+            expect(measured_chart.locator('.chart-point-tooltip')).to_have_css('animation-name','none')
+            page.emulate_media(reduced_motion='no-preference')
+            page.set_viewport_size({'width':1440,'height':850})
+            fixtures[hardware_route]=original_hardware
+
             page.get_by_role('tab',name='Температуры',exact=True).click()
             page.get_by_role('heading',name='Температуры · °C').wait_for()
             tabs=page.get_by_role('tablist',name='Разделы компьютера')
+            for width in (320,390):
+                page.set_viewport_size({'width':width,'height':850})
+                assert tabs.evaluate('el=>el.scrollWidth<=el.clientWidth+2')
+                assert tabs.get_by_role('tab').evaluate_all('els=>els.every(el=>el.getBoundingClientRect().height>=43.5)')
+            page.set_viewport_size({'width':1440,'height':850})
+
             tabs.get_by_role('tab',name='Обзор и графики').focus()
             tabs.get_by_role('tab',name='Обзор и графики').press('ArrowRight')
             assert tabs.get_by_role('tab',name='Программы и игры').get_attribute('aria-selected')=='true'
@@ -3296,8 +3337,8 @@ with tempfile.TemporaryDirectory() as temp:
             leaders=page.locator('.leaders')
             leaders.get_by_role('button',name='Станции',exact=True).click()
             ranked=leaders.locator('.leader').first
-            expect(ranked.locator('.station-model .case')).to_be_visible()
-            expect(ranked.locator('.case-face i').first).to_be_visible()
+            expect(ranked.locator('.station-model-vector')).to_be_visible()
+            expect(ranked.locator('.station-model-vector')).to_have_attribute('viewBox','0 0 64 64')
             leaders.get_by_role('button',name='Приложения',exact=True).click()
             expect(leaders.locator('.leader')).to_have_count(6)
             expect(leaders.get_by_role('button',name='Карточки')).to_have_count(0)
@@ -3449,8 +3490,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(ssh_source).to_have_value('github')
             ssh_source.select_option('windows')
             refresh_opt=page.get_by_role('checkbox',name='Автоматически обновлять подтверждение SSH-входа')
-            expect(refresh_opt).not_to_be_checked()
-            refresh_opt.check()
+            expect(refresh_opt).to_be_checked()
             state['ssh_refresh_opt_in']=True
             page.get_by_role('button',name='Сохранить политику').click()
             page.get_by_text('Политика SSH сохранена. Уже зарегистрированные ПК не переустанавливаются.').wait_for()
@@ -3461,6 +3501,9 @@ with tempfile.TemporaryDirectory() as temp:
             state['ssh_refresh_opt_in']=False
             page.get_by_role('button',name='Сохранить политику').click()
             expect(page.get_by_text('Автообновление подтверждения входа · выключено',exact=True)).to_be_visible()
+            page.get_by_role('button',name='Изменить политику SSH').click()
+            expect(refresh_opt).not_to_be_checked()
+            page.get_by_role('button',name='Отмена',exact=True).click()
             state.pop('ssh_refresh_opt_in',None)
             assert page.get_by_label('Код с экрана Updater').count()==0
             host={'ip':'10.0.0.10','hostname':'LAB-10','reachable':True,'deviceType':'windows-workstation','ports':['SSH'],'nameSource':'dns','checkedAt':now}
@@ -3597,11 +3640,12 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('#react-nav').is_hidden()
             assert page.locator('#main-content').evaluate('el=>document.activeElement===el')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
-            tower=page.locator('.station-model .case').first
-            expect(tower).to_have_css('transform-style','preserve-3d')
+            tower=page.locator('.station-model-vector').first
+            expect(tower).to_be_visible()
+            expect(tower).to_have_attribute('viewBox','0 0 64 64')
             page.emulate_media(reduced_motion='reduce')
             expect(tower).to_have_css('transition-duration','0s')
-            expect(tower.locator('.case-face i').first).to_have_css('animation-name','none')
+            expect(tower).to_have_css('animation-name','none')
             menu.hover()
             assert menu.evaluate("el=>getComputedStyle(el).translate==='none' && getComputedStyle(el).transitionDuration==='0s'")
             assert page.locator('.page-content').evaluate("el=>getComputedStyle(el).animationName==='none'")
@@ -3618,13 +3662,16 @@ with tempfile.TemporaryDirectory() as temp:
             previous_agents,previous_releases=fixtures['admin/agents'],fixtures['admin/releases']
             stamp=datetime.now(timezone.utc);finished=(stamp-timedelta(seconds=10)).isoformat();fresh_stamp=stamp.isoformat()
             rollout_ids=[f'{n:032x}' for n in range(181,185)]
-            confirmed={**station,'id':rollout_ids[0],'name':'LAB-OK','online':True,'serviceOnline':True,'lastSeen':fresh_stamp,'serviceLastSeen':fresh_stamp,'snapshot':{**station['snapshot'],'agentVersion':'1.4.1'},'serviceVersion':'1.4.1','jobs':[]}
-            fixtures['admin/agents']=[confirmed,{**confirmed,'id':rollout_ids[1],'name':'LAB-WAIT','lastSeen':finished},{**confirmed,'id':rollout_ids[2],'name':'LAB-FAIL','serviceVersion':'1.4.0'},{**confirmed,'id':rollout_ids[3],'name':'LAB-OLD','serviceVersion':'1.4.0'}]
+            confirmed={**station,'id':rollout_ids[0],'name':'LAB-OK','online':True,'serviceOnline':True,'lastSeen':fresh_stamp,'serviceLastSeen':fresh_stamp,'snapshot':{**station['snapshot'],'agentVersion':'1.4.2'},'serviceVersion':'1.4.2','jobs':[]}
+            fixtures['admin/agents']=[confirmed,{**confirmed,'id':rollout_ids[1],'name':'LAB-WAIT','lastSeen':finished},{**confirmed,'id':rollout_ids[2],'name':'LAB-FAIL','serviceVersion':'1.4.1'},{**confirmed,'id':rollout_ids[3],'name':'LAB-OLD','serviceVersion':'1.4.1'}]
+            idle_id='f'*32
+            fixtures['admin/agents'].append({**confirmed,'id':idle_id,'name':'LAB-NO-TARGET'})
+            fixtures['admin/station-compatibility/'+idle_id+'/policy']={'persistence':{'decision':{'state':'service-history-unsupported','allowed':False,'reason':'Для этой станции требуется обновление Service.'}}}
             def rollout_target(i,status,attempt=True):
-                return dict(id=rollout_ids[i],version='1.4.1',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
-            fixtures['admin/releases']={'versions':['1.4.1'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
+                return dict(id=rollout_ids[i],version='1.4.2',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
+            fixtures['admin/releases']={'versions':['1.4.2'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
             safety_path='admin/station-compatibility/'+rollout_ids[2]+'/policy'
-            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.1','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
+            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.2','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
             state['rollout_fixture']=True
             before_rollout=len(commands)
             page.evaluate("location.hash='releases'")
@@ -3635,6 +3682,13 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.get_by_role('tab',name='Назначить',exact=True)).to_have_count(0)
             rollout=page.locator('.release-workspace')
             expect(rollout.get_by_role('tab',name='Назначения',exact=True)).to_have_attribute('aria-selected','true')
+            selector=rollout.get_by_role('combobox',name='Рабочая станция')
+            selector.click()
+            page.get_by_role('option',name='LAB-NO-TARGET',exact=False).click()
+            expect(rollout.get_by_text('Для этой станции требуется обновление Service.')).to_be_visible()
+            expect(rollout.get_by_text('Для этого ПК назначения нет.',exact=False)).to_be_visible()
+            selector.click()
+            page.get_by_role('option',name='Все ПК',exact=True).click()
             ok=rollout.locator('.account-list article').filter(has_text='LAB-OK')
             waiting=rollout.locator('.account-list article').filter(has_text='LAB-WAIT')
             failed=rollout.locator('.account-list article').filter(has_text='LAB-FAIL')
@@ -3714,6 +3768,30 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.vpn-by-ip-result')).to_contain_text('вероятно включён (IP вне РФ: DE)')
             expect(page.locator('.vpn-by-ip-result')).to_contain_text('Внешний IP изменился')
             assert len(vpn_requests)==1
+            # Preparation remains a compact report; routine jobs are not exposed as primary controls.
+            prep_at=datetime.now(timezone.utc).isoformat()
+            fixtures['admin/agents']=[station]
+            fixtures['admin/agents/'+pcid+'/hardware']={'latest':{'at':prep_at,'sample':{
+                'gpus':[],'disks':[],'volumes':[],'warnings':[],'preparationSupported':True,'preparationAutomatic':True,
+                'preparationRecheck':{'stationId':pcid,'at':prep_at,'sshService':'running','sshPolicy':'unknown',
+                    'board':'Fixture board','bios':'Fixture BIOS','wakeOnLan':'unknown','windowsWakeAdapters':[]}}},'history':[]}
+            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.2','failures':3,
+                'updatedAt':prep_at,'detail':'Три подтверждённые неудачи перехода','automatic':True,'canReset':True}
+            page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
+            prep=page.locator('.preparation-overview')
+            expect(prep.get_by_text('Автоматическое обновление',exact=False)).to_be_visible(timeout=15000)
+            expect(prep.get_by_text('Требуется ручной переход через ZIP',exact=True)).to_be_visible()
+            expect(prep.get_by_text('подтверждённых неудач 3/3',exact=False)).to_be_visible()
+            expect(prep.get_by_role('link',name='Ручной подписанный ZIP')).to_have_attribute('href','#deployment')
+            expect(prep.get_by_role('button',name='Перепроверить конфигурацию',exact=True)).to_be_hidden()
+            expect(prep.get_by_role('button',name='После проверки разрешить повтор',exact=True)).to_be_visible()
+            for width in (1440,390,320):
+                page.set_viewport_size({'width':width,'height':845})
+                assert prep.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+                page.screenshot(path=str(root/f'react-ux-preparation-auto-{width}.png'),full_page=True)
+            page.set_viewport_size({'width':1440,'height':850})
+            prep.get_by_text('Дополнительно · ручная перепроверка',exact=True).click()
+            expect(prep.get_by_role('button',name='Перепроверить конфигурацию',exact=True)).to_be_enabled()
             page.get_by_role('button',name='Меню профиля').click()
             page.get_by_role('button',name='Выйти',exact=True).click()
             page.get_by_role('heading',name='Вход в F5 DeviceOps').wait_for()

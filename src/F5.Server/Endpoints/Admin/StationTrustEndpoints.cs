@@ -12,7 +12,7 @@ internal sealed class AdminStationTrustEndpoints(
     Releases releases,
     string? updatePilot,
     SemaphoreSlim deploymentGate,
-    ReleasePersistenceGate persistence)
+    ReleasePersistenceGate persistence,AutomaticLegacyTransition legacyTransition)
 {
     /// <summary>Регистрирует операции модуля в существующей группе маршрутов.</summary>
     internal void Map(RouteGroupBuilder admin)
@@ -22,6 +22,17 @@ internal sealed class AdminStationTrustEndpoints(
         admin.MapPost("/agents/{id}/ssh-candidate/recover", PostAgentsSshCandidateRecover);
         admin.MapPost("/agents/{id}/ssh-candidate/diagnose", PostAgentsSshCandidateDiagnose);
         admin.MapPost("/agents/{id}/updater-transition", PostAgentsUpdaterTransition);
+        admin.MapGet("/agents/{id}/legacy-transition", GetLegacyTransition);
+        admin.MapPost("/agents/{id}/legacy-transition", PostLegacyTransition);
+    }
+
+    sealed record LegacyReset(bool Confirm);
+    IResult GetLegacyTransition(string id,HttpContext ctx)=>store.Exists(id)?Results.Ok(legacyTransition.View(id,access.StaffOwner(ctx))):Results.NotFound();
+    IResult PostLegacyTransition(string id,LegacyReset request,HttpContext ctx){
+        if(!AdminSessions.SameOrigin(ctx)||!access.StaffOwner(ctx))return Results.StatusCode(403);
+        if(!store.Exists(id))return Results.NotFound();
+        if(!request.Confirm)return Results.BadRequest();
+        return legacyTransition.Reset(id)?Results.NoContent():Results.Conflict();
     }
 
     /// <summary>Кандидат SSH-ключа станции.</summary>

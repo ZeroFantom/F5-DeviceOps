@@ -162,3 +162,10 @@
 @media(max-width:600px){
  .shell .page-header .header-actions{width:100%;min-width:0;max-width:none;flex-wrap:wrap;justify-content:flex-start;gap:7px}
 }
+
+/* Desktop operations should remain legible across both workspace modes. */
+@media (min-width: 900px) {
+  .shell { font-size: 16px; }
+  .shell .sidebar nav a, .shell .ui-tabs button, .shell .record-table tbody td { font-size: 15px; }
+  .shell .record-table thead th, .shell .pagination { font-size: 14px; }
+}

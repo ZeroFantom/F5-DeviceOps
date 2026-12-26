@@ -3,7 +3,7 @@ export interface RolloutTarget {
   id:string; version:string; state:string; detail:string; updated:string;
   repairId?:string|null; repairExpires?:string|null;
   attemptId?:string|null; attemptConfirmed?:boolean; requireAttempt?:boolean;
-  milestone?:string|null;
+  milestone?:string|null; rollbackVerified?:boolean;
 }
 export interface RolloutStation {
   id:string; online:boolean; serviceOnline:boolean; lastSeen?:string|null; serviceLastSeen?:string|null;

@@ -1,3 +1,4 @@
+import { LegacyTransitionStatus } from '../hardware/HardwarePanel';
 import { useResource, type PageProps } from '../../shared/hooks/useResource';
 import { type Station } from '../../shared/stations/types';
 import { timing } from '../../config/runtime';
@@ -22,6 +23,8 @@ interface Binding {
   state: string;
   probeState?: string;
   fingerprint?: string;
+  autoRefreshEnabled?: boolean;
+  autoPending?: boolean;
   lastProbe?: string;
   at?: string;
 }
@@ -110,7 +113,7 @@ export function UpdaterTransitionPanel({
   }, []);
   const owner = profile.data?.personal === true && profile.data.owner === true && !profile.error;
   const eligible = stations.filter(
-    (s) => s.serviceOnline && s.club === config?.club && !activeIds.includes(s.id),
+    (s) => s.serviceOnline && s.club.toLowerCase() === config?.club?.toLowerCase() && !activeIds.includes(s.id),
   );
   const chosen = eligible.filter((s) => selected.includes(s.id));
   const complete = chosen.length > 0 && chosen.length === selected.length;
@@ -204,14 +207,17 @@ export function UpdaterTransitionPanel({
         try {
           const path = '/agents/' + encodeURIComponent(row.id) + '/ssh-candidate';
           const b = await readAdmin<Binding>(path, props.session);
-          if (
-            b.state !== 'candidate' ||
-            b.probeState !== 'verified' ||
-            !b.fingerprint ||
-            !fresh(b.lastProbe) ||
-            !fresh(b.at)
-          )
-            throw new Error('Нет свежей проверенной SSH-привязки');
+          if (b.state !== 'candidate' || !b.fingerprint)
+            throw new Error('SSH-привязка не подтверждена. Проверьте адрес и ключ в карточке станции.');
+          if (!fresh(b.at))
+            throw new Error('Отчёт SSH службы старше 10 минут или отсутствует. Проверьте версию и связь Service.');
+          if (b.probeState !== 'verified' || !fresh(b.lastProbe)) {
+            if (b.probeState === 'checking' || b.autoPending)
+              throw new Error('Проверка SSH-входа в очереди или выполняется. Обновите статус после её завершения.');
+            if (b.probeState === 'verified' && b.autoRefreshEnabled)
+              throw new Error('Истёк срок проверки входа. Проверьте состояние очереди SSH в карточке станции.');
+            throw new Error('Откройте «Оборудование → Подготовка» и нажмите «Проверить SSH-подключение».');
+          }
           if (stop.current) {
             update(row.id, { state: 'skipped', detail: 'Остановлено оператором' });
             continue;
@@ -239,6 +245,14 @@ export function UpdaterTransitionPanel({
           }
           if (!older(e.updaterObservedVersion, config.version))
             throw new Error('Не поддерживается переход с ' + e.updaterObservedVersion);
+          const policy = await readAdmin<{ persistence?: { decision?: { state: string; allowed: boolean; reason: string } } }>(
+            '/station-compatibility/' + encodeURIComponent(row.id) + '/policy', props.session,
+          );
+          const permit = policy.persistence?.decision;
+          if (!permit?.allowed || permit.state !== 'ordinary-declared')
+            throw new Error(permit?.allowed || !permit?.reason
+              ? 'Для SSH-замены нужен подтверждённый обычный диск. Проверьте режим в карточке ПК.'
+              : permit.reason);
           if (e.interactiveLogons !== 'not-observed')
             throw new Error('Интерактивные сеансы присутствуют или не проверены');
           update(row.id, {
@@ -376,6 +390,7 @@ export function UpdaterTransitionPanel({
           setNotice('');
         }}
       />
+      {selected.length===1 && <LegacyTransitionStatus {...props} id={selected[0]} readOnly/>}
       {phase === 'idle' && <BlockReason reason={readinessReason} />}
       <div className="toolbar">
         <button type="button" disabled={!ready || phase !== 'idle' || !complete} onClick={() => void check()}>
