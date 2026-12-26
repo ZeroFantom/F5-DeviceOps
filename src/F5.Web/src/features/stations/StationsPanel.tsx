@@ -21,6 +21,7 @@ import { ActionTabs, TaskDirectory } from '../../app/navigation/Navigation';
 import { TargetScope } from '../../shared/stations/TargetScope';
 import { useWorkspace } from '../../app/workspace/Workspace';
 import { HallSurface, DutySurface, type SeatInfo } from './fleet/FleetSurfaces';
+import { FleetPulse } from './fleet/FleetPulse';
 import { FleetSelection, SelectionMark } from './fleet/FleetSelection';
 import { useFleetOrder } from './fleet/FleetOrder';
 import { askConfirm, askText } from '../../shared/ui/ActionDialog';
@@ -264,7 +265,7 @@ function ServerBadge() {
 function FailureMarker({ job }: { job: Job | null }) {
   const description = job ? 'Недавняя ошибка задания · ' + jobTitle(job) + ' · подробности в истории команд' : undefined;
   return <span className="seat-alert-slot" aria-hidden="true" title={description}>
-    {job && <span className="seat-failed" data-recent-failure="true"><CircleAlert size={16} aria-hidden="true" /></span>}
+    {job && <span className="seat-failed" data-recent-failure="true"><CircleAlert size={13} aria-hidden="true" /><span>Сбой</span></span>}
   </span>;
 }
 function versionDescription(p: Pc, fresh: boolean) {
@@ -464,7 +465,7 @@ function StationTile({
           </div>
           <div className="fleet-connection">
             <div className="fleet-connection-line">
-              <span className="fleet-state"><i />{fresh
+              <span className="fleet-state"><i aria-hidden="true" />{fresh
                 ? linux && p.online ? 'Агент Linux в сети' : connectionLabels[state]
                 : 'Нет свежих данных'}</span>
               <FailureMarker job={recent} />
@@ -1501,6 +1502,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
           <section className="panel fleet-list" aria-label="Компьютеры">
             <SeatPreferencesPanel {...props} openStation={(id) => { location.hash = 'stations?' + new URLSearchParams({ pc: id }).toString(); }} />
             <FleetGamesLookup {...props} openStation={(id) => { location.hash = 'stations?' + new URLSearchParams({ pc: id, tab: 'software' }).toString(); }} />
+            {overview && !simple && <FleetPulse counts={counts} fresh={fresh} total={rows.length} />}
             {overview && !simple && (
               <div className="fleet-summary" role="group" aria-label="Быстрые фильтры парка">
                 {summaries.map((s) => {
@@ -2539,7 +2541,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                       machine={pc.snapshot?.machine}
                       unavailable={!fresh ? 'Нет свежих данных' : !pc.serviceOnline ? 'Служба не в сети' : ''}
                     />
-                    <StationOverview key={pc.id} {...props} pc={pc} />
+                    <StationOverview key={pc.id} {...props} pc={pc} fresh={fresh} />
                   </>
                 )}
                 {detailTab === 'power' && (

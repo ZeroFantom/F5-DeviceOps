@@ -43,6 +43,13 @@ sealed partial class SetupForm {
             using var http=new HttpClient(LocalTls.Handler(origin,station.TlsPin)){BaseAddress=new Uri(origin.GetLeftPart(UriPartial.Authority)+"/api/v1/service/"+station.Id+"/"),Timeout=TimeSpan.FromSeconds(15)};
             http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",station.Token);
             LegacyTransitionCheck Evidence(string phase){
+                // Recheck the installed registration and exact old files under the
+                // migration/run/operation locks too, not only before staging.
+                var registered=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,AgentDefaults.Files.Settings),16384),Json);
+                if(registered!=station||ReadMigrationText(Path.Combine(UpdaterRoot,"release-public.xml"),16384)!=key||
+                   VersionAt(Agent)!=permit.Previous||VersionAt(Path.Combine(Root,"bin"))!=permit.Previous||
+                   ReadMigrationText(UpdaterVersion,256).Trim()!=permit.Previous||UpdaterBuild(Path.Combine(UpdaterRoot,"bin"))!=permit.PreviousUpdater)
+                    throw new IOException("Registered source changed before legacy migration");
                 var context=UpdatePersistenceContext.Read();
                 var history=UwfEventHistoryReader.Read(context);
                 var noUser=UpdateSessionGuard.SessionEvidenceExitCode()==0&&!WorkerBusy();
@@ -60,7 +67,7 @@ sealed partial class SetupForm {
             }
             // Independent local read before any migration lock/staging or stopping.
             await CheckServer("prepare");
-            if(!await Upgrade(null,()=>_=Evidence("local"),()=>CheckServer("commit")))return 1;
+            if(!await Upgrade(null,()=>_=Evidence("local"),()=>CheckServer("commit"),stage=>UpdaterTransitionKit.VerifyMigrationExtracted(archive,manifest,stage)))return 1;
             Console.WriteLine("F5:LEGACY-TRANSITION-COMMITTED|"+permit.Version);return 0;
         }catch(ManagedLegacyRollbackException){Console.WriteLine("F5:LEGACY-TRANSITION-ROLLED-BACK");return 4;}
         catch(Exception e){Console.Error.WriteLine("F5:LEGACY-TRANSITION-UNCONFIRMED|"+e.GetType().Name);return 1;}

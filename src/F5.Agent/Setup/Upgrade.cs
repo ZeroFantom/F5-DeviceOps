@@ -188,7 +188,7 @@ sealed partial class SetupForm {
     }
 
     // Both entry points use the same staged replacement, locks, health check and rollback.
-    static async Task<bool> Upgrade(SetupForm? ui,Action? managedGuard=null,Func<Task>? managedCommit=null){
+    static async Task<bool> Upgrade(SetupForm? ui,Action? managedGuard=null,Func<Task>? managedCommit=null,Action<string>? managedVerifyStage=null){
         void Report(string text){if(ui==null)InstallationLog.Write(text);else ui.Say(text);}
         void Step(int completed,string label){if(ui==null)InstallationLog.Write(label);else ui.Stage(completed,label);}
         RequireAdmin();RequireExternalKit();CheckNoMigration();if(File.Exists(UpdaterRepairMarker))throw new InstallationFailure("Сначала восстановите Updater.");
@@ -227,6 +227,8 @@ sealed partial class SetupForm {
         FileStream? gate=null;
         try{
             await Task.Run(()=>{foreach(var part in parts)CopyTree(Path.Combine(Kit,part.Name),Path.Combine(stage,part.Name));if(hasUpdater)File.Copy(UpdaterVersion,Path.Combine(backup,"version.old"));});
+            managedVerifyStage?.Invoke(stage);
+            managedGuard?.Invoke();
             CheckMigrationRestore(p);
             // Never interrupt the running client if the service is still executing a job.
             gate=await WaitForOperationLock();

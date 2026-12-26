@@ -72,7 +72,7 @@ const latestNumber = (values: (number | null | undefined)[]) => {
   const v = values.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
   return v.length ? Math.max(...v) : null;
 };
-export function StationOverview({ pc, ...props }: PageProps & { pc: StationDetails }) {
+export function StationOverview({ pc, fresh, ...props }: PageProps & { pc: StationDetails; fresh: boolean }) {
   const hardware = useResource<Hardware>(
       '/agents/' + encodeURIComponent(pc.id) + '/hardware',
       props,
@@ -101,7 +101,19 @@ export function StationOverview({ pc, ...props }: PageProps & { pc: StationDetai
   return (
     <div className="settings-stack pc-overview">
       {' '}
-      {!pc.online && pc.serviceOnline && (
+      <section className="pc-signal-path" aria-label="Связь компонентов">
+        <div className="pc-signal-origin"><span aria-hidden="true">F5</span><div><h3>Контур связи</h3><small>{fresh ? 'Текущий отчёт сервера' : 'Нет свежего отчёта'}</small></div></div>
+        <div className="pc-signal-branches">
+          {[
+            { name: 'Agent', online: pc.online, seen: pc.lastSeen, detail: 'Рабочий сеанс' },
+            ...(!linuxMode(pc) ? [{ name: 'Service', online: pc.serviceOnline, seen: pc.serviceLastSeen, detail: 'Системная служба' }] : []),
+          ].map(component => <div key={component.name} className="pc-signal-node" data-link={fresh ? component.online ? 'up' : 'down' : 'unknown'}>
+            <div className="pc-signal-node-title"><i aria-hidden="true"/><strong>{component.name}</strong><b>{fresh ? component.online ? 'На связи' : 'Нет связи' : 'Нет данных'}</b></div>
+            <small>{component.detail} · {component.seen ? date(component.seen) : 'Не наблюдался'}</small>
+          </div>)}
+        </div>
+      </section>
+      {fresh && !pc.online && pc.serviceOnline && (
         <div className="station-advice">
           <strong>ПК подключён частично</strong>
           <p>

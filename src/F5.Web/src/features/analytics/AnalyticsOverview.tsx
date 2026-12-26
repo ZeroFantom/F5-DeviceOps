@@ -76,10 +76,10 @@ function Share({ games, apps }: { games: number; apps: number }) {
             ring
           )}
           <text textAnchor="middle" x="125" y="98" className="ring-number">
-            {hours(total)}
+            {total > 0 ? hours(total) : '—'}
           </text>
           <text textAnchor="middle" x="125" y="118" className="ring-note">
-            активное время
+            {total > 0 ? 'активное время' : 'нет активности в отчёте'}
           </text>
         </svg>
         <div className="ring-key">

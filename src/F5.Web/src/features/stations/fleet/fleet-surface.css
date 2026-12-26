@@ -110,8 +110,8 @@
 .fleet-body .hall-zone rect{stroke:#444e60;fill:#22283266}
 .fleet-body .hall-zone text{fill:#b8c2d2}
 .fleet-body :is(.hall-desk,.hall-focus){filter:saturate(.89)}
-.fleet-body .hall-place[aria-pressed=true] circle{fill:var(--accent);stroke:var(--accent)}
-.fleet-body .hall-place[aria-pressed=true] path{stroke:var(--accent-ink)}
+.fleet-body .hall-place[aria-pressed=true] .hall-issue-mark circle{fill:var(--accent);stroke:var(--accent)}
+.fleet-body .hall-place[aria-pressed=true] .hall-issue-mark path{stroke:var(--accent-ink)}
 .fleet-body .hall-place[aria-pressed=true] .seat-base{fill:#273345;stroke:var(--accent)}
 .fleet-body .hall-place[aria-pressed=true] text{fill:white}
 .station-option .f5-checkbox{border-radius:50%}
