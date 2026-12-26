@@ -1,0 +1,61 @@
+/* One semantic row language. Cards and heatmaps remain distinct, explicit views. */
+.shell :is(.table-scroll:not(.record-grid,.heat-grid),.station-activity-table,.seat-results,.leader-window,.nas-list,.monitor-vs) {
+ --record-head:var(--inset);
+ --record-hover:color-mix(in srgb,var(--accent) 5%,var(--panel));
+ --record-row-line:var(--line);
+ border-color:var(--record-row-line);
+ scrollbar-width:thin;
+ scrollbar-gutter:stable;
+ overscroll-behavior:contain
+}
+.shell :is(.table-scroll:not(.record-grid,.heat-grid),.station-activity-table,.seat-results,.leader-window,.nas-list,.monitor-vs) table{font-variant-numeric:tabular-nums}
+.shell :is(.table-scroll:not(.record-grid,.heat-grid),.station-activity-table,.seat-results,.leader-window,.nas-list,.monitor-vs) thead th{
+ color:var(--muted);background:var(--record-head);border-color:var(--record-row-line);
+ font-size:12px;font-weight:650;letter-spacing:0;text-transform:none;text-align:left
+}
+.shell :is(.table-scroll:not(.record-grid,.heat-grid),.station-activity-table,.seat-results,.leader-window,.nas-list,.monitor-vs) tbody :is(td,th[scope=row]){
+ border-color:var(--record-row-line);font-size:13px;line-height:1.45
+}
+.shell :is(.table-scroll:not(.record-grid,.heat-grid),.station-activity-table,.seat-results,.leader-window,.nas-list,.monitor-vs) tbody tr:is(:hover,:focus-within){background-color:var(--record-hover)}
+.shell :is(.table-scroll:not(.record-grid,.heat-grid),.station-activity-table,.seat-results,.nas-list,.monitor-vs) thead{position:sticky;top:0;z-index:1}
+.shell .record-table:not(.record-grid) :is(td,th){padding:8px 10px}
+.shell .record-table:not(.record-grid) tbody td{border-radius:0}
+.shell .record-table:not(.record-grid) tbody td :is(button,input:not([type=checkbox])){min-height:30px}
+.shell :is(.record-table:not(.record-grid),.seat-results,.station-activity-table) tbody td small{line-height:1.35}
+.shell .records[data-windowed=true]>.record-table:not(.record-grid){scrollbar-width:thin;scrollbar-gutter:stable}
+.shell .pagination{font-size:12px;color:var(--muted);min-height:40px}
+.shell .pagination-buttons>button{width:32px;height:32px;min-height:32px}
+/* A native checkbox directly inside a settings label denotes a binary choice,
+   not a stacked field. Keep text and control together, including multiline text. */
+.shell :is(.settings-form,.settings-card,.nas-form) label:has(> input[type=checkbox]){
+ display:flex;align-items:flex-start;gap:8px;line-height:1.45;min-width:0;overflow-wrap:anywhere
+}
+.shell :is(.settings-form,.settings-card,.nas-form) label:has(> input[type=checkbox])>input[type=checkbox]{
+ width:18px;height:18px;min-width:18px;min-height:18px;flex:0 0 18px;margin:2px 0 0
+}
+.shell :is(.settings-form,.settings-card,.nas-form) label:has(> input[type=checkbox]:disabled){cursor:not-allowed}
+.shell .release-workspace .settings-form>button:last-of-type{width:auto;max-width:100%;justify-self:start}
+@media(max-width:600px){
+ .shell .record-table:not(.record-grid) :is(td,th){padding:7px 8px}
+ .shell :is(.table-scroll:not(.record-grid,.heat-grid),.station-activity-table,.seat-results,.leader-window,.nas-list,.monitor-vs) tbody :is(td,th[scope=row]){font-size:12px}
+}
+/* Desktop lists share one continuous grid, rather than a stack of row cards.
+   Mobile LAN/traffic/AI and comparison views keep their specialized reflow. */
+@media(min-width:851px){
+ .shell .record-table.table-scroll:not(.record-grid){border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+ .shell .record-table.table-scroll:not(.record-grid) table{border-collapse:collapse;border-spacing:0}
+ .shell .record-table.table-scroll:not(.record-grid) :is(td,th):is(:first-child,:last-child){border-radius:0}
+ .shell .record-table.table-scroll:not(.record-grid) tbody tr td{
+   border:0;border-bottom:1px solid var(--line);background:transparent;background-image:none;padding:8px 10px
+ }
+ .shell .record-table.table-scroll:not(.record-grid) tbody tr:is(:hover,:focus-within) td{background-color:var(--record-hover);border-bottom-color:var(--line)}
+ .shell .record-table.table-scroll:not(.record-grid) tbody tr[data-selected=true] td{background-color:var(--tint)}
+ .shell .record-table.table-scroll:not(.record-grid) tbody tr:last-child td{border-bottom:0}
+ .shell .leader-window .leader-grid{border-collapse:collapse;border-spacing:0}
+ .shell .leader-window .leader-grid .leader td{border:0;border-bottom:1px solid var(--line);background:transparent;background-image:none;border-radius:0}
+ .shell .leader-window .leader-grid .leader:is(:hover,:focus-within) td{background-color:var(--record-hover);border-bottom-color:var(--line)}
+}
+.shell .leader-window .leader-grid th:not(:first-child):not(.leader-main){text-align:right}
+.shell .leader-window .leader-grid th.leader-main{color:var(--accent)}
+.shell .traffic-apps .record-table th:not(:first-child){text-align:right}
+.shell .lan-overview .record-table th:last-child{text-align:right}

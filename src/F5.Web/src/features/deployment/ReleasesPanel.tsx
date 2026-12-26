@@ -462,13 +462,14 @@ export function ReleasesPanel(props: PageProps) {
           />
         )}
         {tab === 'repair' && (
-          <section className="panel settings-form">
+          <section className="panel settings-form recovery-panel">
             <h2>Восстановление установленной версии</h2>
-            <p>
-              Для зарегистрированной станции с известной версией Service и подписанным выпуском. Updater
-              проверит установленную версию, файлы и отсутствие пользовательских сеансов. Назначение
-              действительно 30 минут до начала применения.
-            </p>
+            <p className="recovery-intro">Восстановление подписанной установленной версии без регистрации заново.</p>
+            <details className="transition-help">
+              <summary>Условия восстановления</summary>
+              <p>Для зарегистрированной станции с известной версией Service и подписанным выпуском. Updater проверит установленную версию, файлы и отсутствие пользовательских сеансов. Назначение действительно 30 минут до начала применения.</p>
+              <p>Совместимость Updater заранее не подтверждена. Отсутствие результата не означает успешного восстановления; старые Updater не получают назначение.</p>
+            </details>
             <label>
               Станция
               <select
@@ -505,7 +506,7 @@ export function ReleasesPanel(props: PageProps) {
               </p>
             )}
             {offline && (
-              <label>
+              <label className="check-label">
                 <input
                   type="checkbox"
                   checked={allowOffline}
@@ -519,7 +520,7 @@ export function ReleasesPanel(props: PageProps) {
                 только существующим Updater после локальных проверок.
               </label>
             )}
-            <label>
+            <label className="check-label">
               <input
                 type="checkbox"
                 checked={acceptRollback}
@@ -537,10 +538,7 @@ export function ReleasesPanel(props: PageProps) {
             >
               Назначить восстановление
             </button>
-            <p>
-              Совместимость Updater заранее не подтверждена. Отсутствие результата не означает успешного
-              восстановления; старые Updater не получают назначение.
-            </p>
+
           </section>
         )}
         {tab === 'status' && (

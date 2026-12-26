@@ -2424,6 +2424,7 @@ with tempfile.TemporaryDirectory() as temp:
             for width in (360,768,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert inventory.locator('.record-table').evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+                inventory.locator('.record-table').screenshot(path=str(root/f'react-ux-table-inventory-{width}.png'),animations='disabled')
             page.get_by_text('Сверка версий',exact=True).click()
             expect(page.get_by_role('combobox',name='Лаунчер',exact=True)).to_be_visible()
             page.get_by_text('Сверка версий',exact=True).click()
@@ -3303,6 +3304,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':390,'height':845})
             assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth')
             page.set_viewport_size({'width':1440,'height':850})
+            hint_panel.locator('.station-activity-table').screenshot(path=str(root/'react-ux-table-activity-1440.png'),animations='disabled')
             hint_panel.locator('summary').click()
             assert activity_hint_reads and len(commands)==before_hints
             graph=page.get_by_role('slider',name=re.compile('Динамика по дням'))
@@ -3658,6 +3660,81 @@ with tempfile.TemporaryDirectory() as temp:
             assert menu.evaluate('el=>document.activeElement===el')
             page.set_viewport_size({'width':1440,'height':850})
             fixtures['admin/accounts/me']={'personal':True,'owner':True}
+            # Manual Updater-only and recovery keep the actual guards; screenshots
+            # exercise the compact empty state, selectable station and wrap-safe label.
+            old_remote,old_agents,old_releases=fixtures['admin/deployment/remote'],fixtures['admin/agents'],fixtures['admin/releases']
+            ssh_path='admin/agents/'+pcid+'/ssh-candidate'
+            policy_path='admin/station-compatibility/'+pcid+'/policy'
+            old_ssh,old_policy=fixtures.get(ssh_path),fixtures.get(policy_path)
+            fixtures['admin/deployment/remote']={**old_remote,'updaterTransition':{'version':'1.1.3','club':'Fixture','releaseFingerprint':'A'*64,'filesPresent':True,'sshReady':True}}
+            fixtures['admin/releases']={'versions':['1.4.2'],'targets':[]}
+            fixtures['admin/agents']=[{**station,'online':False,'serviceOnline':False}]
+            page.set_viewport_size({'width':1002,'height':778})
+            page.evaluate("location.hash='releases'")
+            page.get_by_role('tab',name='Переход Updater').click()
+            transition=page.locator('.updater-transition')
+            expect(transition.get_by_text('Нет станций для предварительной проверки',exact=True)).to_be_visible()
+            expect(transition.get_by_text('Service не в сети: 1',exact=False)).to_be_visible()
+            expect(transition.locator('.station-picker')).to_have_count(0)
+            expect(transition.get_by_role('button',name='Запустить последовательную замену')).to_have_count(0)
+            transition.get_by_text('Условия и сведения о комплекте').click()
+            expect(transition.get_by_text('отпечаток ключа выпуска',exact=False)).to_be_visible()
+            transition.get_by_text('Условия и сведения о комплекте').click()
+            page.screenshot(path=str(root/'react-ux-updater-empty-1002.png'),animations='disabled')
+            # Fresh synthetic binding, signed kit metadata and ordinary storage policy.
+            stamp=datetime.now(timezone.utc).isoformat()
+            fixtures[ssh_path]={'state':'candidate','fingerprint':'SHA256:fixture','at':stamp,'probeState':'verified','lastProbe':stamp}
+            fixtures[policy_path]={'persistence':{'decision':{'state':'ordinary-declared','allowed':True,'reason':'Подтверждён обычный диск'}}}
+            fixtures['admin/agents']=[{**station,'online':True,'serviceOnline':True}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(transition.locator('.station-picker')).to_be_visible(timeout=9000)
+            check=transition.get_by_role('button',name='Проверить выбранные ПК')
+            expect(check).to_be_disabled()
+            transition.locator('.station-option').get_by_role('checkbox').check()
+            expect(check).to_be_enabled()
+            check.click()
+            expect(transition.get_by_text('Готов к подтверждению',exact=True)).to_be_visible()
+            consent=transition.get_by_role('checkbox',name='Подтверждаю замену только Updater в свободное окно обслуживания.')
+            apply=transition.get_by_role('button',name='Запустить последовательную замену')
+            expect(apply).to_be_disabled()
+            for width,height in ((1002,778),(390,844)):
+                page.set_viewport_size({'width':width,'height':height})
+                consent.scroll_into_view_if_needed()
+                expect(consent).to_be_enabled()
+                label=consent.locator('xpath=..')
+                assert label.evaluate("""el=>{const box=el.querySelector('input').getBoundingClientRect(),text=el.querySelector('span').getBoundingClientRect();return box.right<=text.left&&Math.abs(box.top-text.top)<8}""")
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
+                page.screenshot(path=str(root/f'react-ux-updater-consent-{width}.png'),animations='disabled')
+            consent.focus()
+            consent.press('Space')
+            expect(consent).to_be_checked()
+            expect(apply).to_be_enabled()
+            before_manual=len(commands)
+            page.evaluate('window.reviewAction=true')
+            apply.click()
+            confirmation=page.get_by_role('dialog')
+            expect(confirmation).to_contain_text('Заменить Updater на 1 ПК последовательно')
+            confirmation.get_by_role('button',name='Отмена').click()
+            page.evaluate('window.reviewAction=false')
+            assert len(commands)==before_manual
+            page.get_by_role('tab',name='Восстановление',exact=True).click()
+            repair=page.locator('.release-workspace .settings-form')
+            accept=repair.get_by_role('checkbox',name='Принимаю, что при откате могут вернуться повреждённые исходные файлы.')
+            expect(accept).to_be_disabled()
+            for width,height in ((997,580),(390,844)):
+                page.set_viewport_size({'width':width,'height':height})
+                accept.scroll_into_view_if_needed()
+                label=accept.locator('xpath=..')
+                assert label.evaluate("""el=>{const box=el.querySelector('input').getBoundingClientRect();const r=document.createRange();r.selectNodeContents(el);const fragments=[...r.getClientRects()].filter(x=>x.width>20);return fragments.some(x=>x.left>=box.right&&Math.abs(x.top-box.top)<10)}""")
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
+                page.screenshot(path=str(root/f'react-ux-recovery-consent-{width}.png'),animations='disabled')
+            fixtures['admin/deployment/remote'],fixtures['admin/agents'],fixtures['admin/releases']=old_remote,old_agents,old_releases
+            if old_ssh is None: fixtures.pop(ssh_path,None)
+            else: fixtures[ssh_path]=old_ssh
+            if old_policy is None: fixtures.pop(policy_path,None)
+            else: fixtures[policy_path]=old_policy
+            page.set_viewport_size({'width':1440,'height':850})
+            page.evaluate("location.hash='stations'")
             # Actual admin deployment route, not a component left unreachable behind an alias.
             previous_agents,previous_releases=fixtures['admin/agents'],fixtures['admin/releases']
             stamp=datetime.now(timezone.utc);finished=(stamp-timedelta(seconds=10)).isoformat();fresh_stamp=stamp.isoformat()
