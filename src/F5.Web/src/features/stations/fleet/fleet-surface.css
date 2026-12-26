@@ -302,3 +302,5 @@
  .fleet-body .compact-fleet .fleet-tile .fleet-connection-line{min-height:22px}
  .fleet-body .compact-fleet article.fleet-tile > .fleet-tile-actions{padding:0 38px 11px 13px;justify-content:flex-end;border:0}
 }
+
+@container(max-width:639px){.fleet-body .compact-fleet .fleet-tile .fleet-health .score-label{margin-inline-end:4px}}

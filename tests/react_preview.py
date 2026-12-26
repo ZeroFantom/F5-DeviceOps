@@ -113,6 +113,9 @@ with tempfile.TemporaryDirectory() as temp:
                          cpuLoad=93 if n!=2 or i==0 else 20,ramLoad=45,gpuLoad=37) for i in [2,1,0]]) for n in [1,2,3]]},
                 'admin/hardware/configuration':{'evaluatedAt':now,'stations':1,'different':0,'matches':0,'insufficient':1,'total':1,'pageIndex':0,'pageSize':25,'rows':[{'id':pcid,'name':'LAB-01','status':'insufficient','measuredAt':now,'cohortPeers':0,'fields':[{'key':'power','label':'План электропитания','state':'no-consensus','current':'Balanced','reference':None,'knownPeers':0,'support':0,'eligiblePeers':0}]}]},
                 'admin/hardware/catalog':{'at':now,'stationCount':1,'freshHardwareStations':1,'freshPeripheralStations':0,'totalModels':1,'pageIndex':0,'pageSize':25,'rows':[{'category':'ram','model':'FIXTURE-RAM','manufacturer':'Fixture','capacityBytes':16000000000,'unit':'component','freshCount':2,'lastKnownCount':0,'stations':1,'distribution':[{'id':pcid,'name':'LAB-01','quantity':2,'fresh':True,'at':now}]}]},
+                'admin/software/games':{'total':2,'page':0,'size':25,'matchingStations':1,'freshStations':1,'staleStations':0,'missingStations':0,'rows':[
+                    {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','buildVersion':'123456','evidence':'manifest'}},
+                    {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','evidence':'partial'}}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
                 'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
                 'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'reason':'review','sessionState':'unknown','reviewPending':True},
@@ -178,6 +181,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/accounts/me':{'personal':False},
                 'admin/langame-vpn':{'configured':False,'canChange':False},
             }
+            activity_hint_reads=[]
             vpn_requests=[]
             held_fleet=[]
             def mock(route):
@@ -186,6 +190,26 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
                 path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
+                if path == 'admin/software/games' and state.get('seat_picker_test'):
+                    assert method=='GET'
+                    assert 'size=100' in route.request.url
+                    base=fixtures[path]['rows'][0]
+                    if 'page=1' in route.request.url:
+                        return route.fulfill(json=dict(total=101,page=1,size=100,rows=[{**base,'id':pcid}]))
+                    return route.fulfill(json=dict(total=101,page=0,size=100,rows=[{**base,'id':'f'*32} for _ in range(100)]))
+                if path == 'admin/analytics/station-activity':
+                    assert method == 'GET'
+                    activity_hint_reads.append(route.request.url)
+                    at = datetime.now(timezone.utc)
+                    def hint(n, state, reason, valid=True):
+                        return dict(id=f'{n:032x}', name=f'HINT-{n}', state=state, reason=reason,
+                            usageAt=at.isoformat(), hardwareAt=at.isoformat(), validUntil=(at+timedelta(seconds=24 if valid else -1)).isoformat(),
+                            samples=5, spanSeconds=240, cpuPeak=7, gpuPeak=5)
+                    if state.get('seat_picker_test'):
+                        return route.fulfill(json=dict(at=at.isoformat(),page=0,total=2,pageSize=25,rows=[{**hint(1,'likely-idle','low-stable-load'),'id':pcid},{**hint(2,'likely-occupied','foreground-game',False),'id':'e'*32}]))
+                    return route.fulfill(json=dict(at=at.isoformat(),page=0,total=4,pageSize=25,rows=[
+                        hint(1,'likely-occupied','foreground-game'),hint(2,'likely-idle','low-stable-load'),
+                        hint(3,'unknown','game-without-active-foreground'),hint(4,'likely-occupied','foreground-game',False)]))
                 if path=='admin/operations/history' and 'offset=50' in route.request.url:
                     report=fixtures[path]
                     return route.fulfill(json={**report,'offset':50,'rows':report['rows'][-1:]})
@@ -2241,6 +2265,48 @@ with tempfile.TemporaryDirectory() as temp:
             ])
             fixtures['admin/agents']=[station]
             nav.get_by_role('link',name='Рабочие станции',exact=True).click()
+            # Fleet search distinguishes a registered copy from a partial copy.
+            before_search=len(commands)
+            lookup=page.locator('details').filter(has=page.get_by_text('Найти игру на ПК',exact=True))
+            lookup.locator('summary').click()
+            expect(lookup.get_by_text('Неполная установка',exact=True)).to_be_visible()
+            expect(lookup.get_by_text('Манифест и папка',exact=True)).to_be_visible()
+            with page.expect_response(lambda r:'/software/games?' in r.url and 'query=CS2' in r.url):
+                lookup.get_by_role('textbox',name='Поиск игры по парку').fill('CS2')
+            expect(lookup.get_by_text('Совпадения · 2 записей на 1 ПК.',exact=False)).to_be_visible()
+            assert len(commands)==before_search
+            lookup.locator('summary').click()
+            # Combined picker must read all bounded pages, retain unknowns and never issue a command.
+            state['seat_picker_test']=True
+            second_id='e'*32
+            fixtures['admin/hardware/seat-preferences']=[dict(id=pcid,name='LAB-01',club='Fixture',online=True,modeAt=now,width=1920,height=1080,hertz=144,detailAt=now,model='Synthetic panel',code='TEST',widthCm=54,heightCm=30,approxClass='24',passport=None,ramBytes=16*1024**3,gpus=[],lookups=[]),dict(id=second_id,name='LAB-UNKNOWN',club='Fixture',online=True,modeAt=None,width=None,height=None,hertz=None,detailAt=None,model=None,code=None,widthCm=None,heightCm=None,approxClass=None,passport=None,ramBytes=None,gpus=None,lookups=None)]
+            picker=page.get_by_role('region',name='Подбор места')
+            picker.get_by_role('button',name='Подобрать ПК').click()
+            expect(picker.get_by_text('Кандидаты: 2 по заданным параметрам',exact=False)).to_be_visible()
+            expect(picker.get_by_text('Вероятно простаивает',exact=True)).to_be_visible()
+            expect(picker.get_by_text('Активность неизвестна',exact=True)).to_be_visible()
+            picker.get_by_label('Игра (необязательно)').fill('CS2')
+            with page.expect_response(lambda r:'/software/games?' in r.url and 'page=1' in r.url):
+                picker.get_by_role('button',name='Проверить опись').click()
+            expect(picker.get_by_text('101 наблюдений',exact=False)).to_be_visible()
+            expect(picker.get_by_text('Кандидаты: 1 по заданным параметрам',exact=False)).to_be_visible()
+            expect(picker.get_by_text('Нет записи в доступной описи',exact=True)).to_be_visible()
+            picker.get_by_label('Минимум Гц сейчас').select_option('240')
+            expect(picker.get_by_text('Не подходит',exact=True)).to_be_visible()
+            picker.get_by_label('Минимум Гц сейчас').select_option('')
+            picker.get_by_label('Количество мест').select_option('2')
+            picker.get_by_label('Рядом по схеме зала').check()
+            expect(picker.get_by_text('Нет подтверждённой связной группы такого размера на схеме.',exact=True)).to_be_visible()
+            for width in (390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
+                picker.screenshot(path=str(root/f'react-ux-seat-picker-{width}.png'))
+            assert len(commands)==before_search
+            picker.get_by_role('button',name='Свернуть').click()
+            state.pop('seat_picker_test',None)
+            assert activity_hint_reads
+            activity_hint_reads.clear()
+            fixtures.pop('admin/hardware/seat-preferences',None)
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
             page.get_by_role('tab',name='Температуры',exact=True).click()
@@ -3113,6 +3179,21 @@ with tempfile.TemporaryDirectory() as temp:
                 applications=[dict(name=f'App-{n}',runningSeconds=n*100,activeSeconds=n*40,observedStarts=n,stations=1) for n in range(1,21)],
                 activity=[dict(id=pcid,name='LAB-01',activeSeconds=12200,gameSeconds=3800)])
             nav.get_by_role('link',name='Аналитика',exact=True).click()
+            # Station activity is opt-in, advisory and independent of command selection.
+            assert not activity_hint_reads
+            before_hints=len(commands)
+            hint_panel=page.locator('.station-activity-hint')
+            hint_panel.locator('summary').click()
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-1'))).to_contain_text('Вероятно занят')
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-2'))).to_contain_text('Вероятно простаивает')
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-3'))).to_contain_text('Неизвестно')
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-4'))).to_contain_text('Оценка устарела')
+            expect(hint_panel).to_contain_text('не данные LANGAME')
+            page.set_viewport_size({'width':390,'height':845})
+            assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth')
+            page.set_viewport_size({'width':1440,'height':850})
+            hint_panel.locator('summary').click()
+            assert activity_hint_reads and len(commands)==before_hints
             graph=page.get_by_role('slider',name=re.compile('Динамика по дням'))
             expect(graph).to_have_attribute('data-mode','2d')
             assert graph.locator('.trend-line').count()==2, 'Missing days must break the curve'

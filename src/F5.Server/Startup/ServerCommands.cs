@@ -127,7 +127,7 @@ internal static class ServerCommands
         {
             NetworkPackages.SelfTest();
             await LangameVpnSwitch.SelfTest();
-            GameDiagnostics.SelfTest();
+            GameDiagnostics.SelfTest();GameInventoryCatalog.SelfTest();
             GameRepairCatalog.SelfTest();
             LauncherMaintenance.SelfTest();
             LauncherWorkflow.SelfTest();
@@ -150,6 +150,12 @@ internal static class ServerCommands
         if (args is ["--updater-release-self-test"])
         {
             UpdaterSelfRelease.SelfTest();
+            return true;
+        }
+
+        if(args is ["--seat-preferences-self-test"]){
+            SeatPreferences.SelfTest();
+            MonitorSources.SelfTest();
             return true;
         }
 
@@ -191,6 +197,8 @@ internal static class ServerCommands
             EquipmentHistory.PersistenceTest();
             AutomaticPassport.SelfTest();
             FleetInventory.SelfTest();
+            SeatPreferences.SelfTest();
+            MonitorSources.SelfTest();
             PeripheralConfirmation.SelfTest();
             EquipmentRuntime.SelfTest();
             MaintenanceTrends.SelfTest();

@@ -9,7 +9,7 @@ sealed class HardwareStore(Database database) {
         &&s.Gpus is {Length:<=16}&&s.Gpus.All(g=>g!=null&&Text(g.Name)&&Text(g.Driver)&&Text(g.Bus)&&Range(g.Temperature,-20,150)&&Range(g.Load,0,100)&&Range(g.UsedMiB,0,1048576)&&Range(g.TotalMiB,0,1048576))
         &&s.Disks is {Length:<=16}&&s.Disks.All(d=>d!=null&&Text(d.Name)&&Text(d.Health)&&Range(d.Temperature,-20,150)&&Range(d.Wear,0,100)&&(d.PowerOnHours==null||d.PowerOnHours is >=0 and <=10000000))
         &&s.Volumes is {Length:<=32}&&s.Volumes.All(v=>v!=null&&Text(v.Name)&&v.Total>0&&v.Free>=0&&v.Free<=v.Total)
-        &&(s.Monitors==null||s.Monitors.Length<=16&&s.Monitors.All(m=>m!=null&&Text(m.Model)&&Text(m.Code)&&!string.IsNullOrWhiteSpace(m.Model)&&!string.IsNullOrWhiteSpace(m.Code)))
+        &&(s.Monitors==null||s.Monitors.Length<=16&&s.Monitors.All(m=>m!=null&&Text(m.Model)&&Text(m.Code)&&!string.IsNullOrWhiteSpace(m.Model)&&!string.IsNullOrWhiteSpace(m.Code)&&SeatPreferences.ValidSize(m)))
         &&(s.UptimeSeconds==null||s.UptimeSeconds is >=0 and <=3155760000L)
         &&ConfigurationProfiles.Valid(s.Configuration)
         &&AutomaticPassport.Valid(s.Parts)
@@ -301,6 +301,68 @@ sealed class HardwareStore(Database database) {
         }
         t.Commit();
         return FleetInventory.Build(stations,readings,category,query,manufacturer,freshOnly,page,size,now,stationId);
+    }
+    internal SeatPreferences.Row[] ReadSeats(AgentView[] stations,DateTimeOffset now){
+        using var c=database.Open();using var t=c.BeginTransaction(deferred:true);
+        var readings=new Dictionary<string,HardwareReading>(StringComparer.Ordinal);
+        foreach(var chunk in stations.Chunk(100)){
+            var ids=chunk.Select((a,i)=>(Name:"$id"+i,Value:(object?)a.Id)).ToArray();
+            using var cmd=Database.Command(c,t,"SELECT id,payload FROM hardware_latest WHERE id IN ("+string.Join(",",ids.Select(x=>x.Name))+")",ids);
+            using var r=cmd.ExecuteReader();while(r.Read())readings[r.GetString(0)]=Database.Decode<HardwareReading>(r.GetString(1));
+        }
+        var passports=new Dictionary<string,SeatPreferences.Passport?>(StringComparer.Ordinal);
+        var sources=new Dictionary<string,MonitorSources.Lookup[]>(StringComparer.Ordinal);
+        var rows=stations.Select(a=>{
+            var row=SeatPreferences.Observe(a,readings.GetValueOrDefault(a.Id),Inventory(a),now);
+            if(row.Model!=null&&row.Code!=null){
+                var key=SeatPreferences.Key(row.Model,row.Code);
+                if(!passports.TryGetValue(key,out var passport))passports[key]=passport=EquipmentHistory.Read<SeatPreferences.Passport>(c,t,key);
+                if(passport!=null&&SeatPreferences.Key(passport.Model,passport.Code)==key)row=row with{Passport=passport};
+                if(!sources.TryGetValue(key,out var lookups))sources[key]=lookups=EquipmentHistory.Read<MonitorSources.Lookup[]>(c,t,key+":sources")??[];
+                row=row with{Lookups=lookups};
+            }
+            return row;
+        }).ToArray();
+        t.Commit();return rows;
+    }
+    static readonly SemaphoreSlim MonitorLookupGate=new(1);
+    internal async Task<MonitorSources.Lookup?> LookupSeat(AgentView a,MonitorSources.Request req,CancellationToken cancel){
+        var now=DateTimeOffset.UtcNow;var row=ObserveSeat(a,now);
+        if(row.Model==null||row.Code==null||!MonitorSources.ModelValid(row.Model)||req.Model!=row.Model||req.Code!=row.Code)return null;
+        var url=MonitorSources.OfficialUri(req.SourceUrl);if(req.SourceUrl!=null&&url==null)return null;
+        var source=url?.AbsoluteUri??MonitorSources.EnergySource;
+        var key=SeatPreferences.Key(row.Model,row.Code)+":sources";
+        if(!await MonitorLookupGate.WaitAsync(TimeSpan.FromSeconds(2),cancel))throw new HttpRequestException("Monitor lookup busy");
+        try{
+        using(var c=database.Open()){
+            var existing=EquipmentHistory.Read<MonitorSources.Lookup[]>(c,null,key)??[];
+            if(!req.Refresh&&existing.FirstOrDefault(x=>x.Source==source) is {} previous)return previous;
+            if(existing.Length>=8&&!existing.Any(x=>x.Source==source))throw new InvalidDataException("Max 8 sources per model");
+        }
+        var result=await MonitorSources.Find(row.Model,url,cancel);
+        using(var c=database.Open()){
+            using var t=c.BeginTransaction();
+            var existing=EquipmentHistory.Read<MonitorSources.Lookup[]>(c,t,key)??[];
+            if(!req.Refresh&&existing.FirstOrDefault(x=>x.Source==source) is {} previous)return previous;
+            if(existing.Length>=8&&!existing.Any(x=>x.Source==source))throw new InvalidDataException("Max 8 sources per model");
+            Database.Put(c,t,"settings",key,Database.Json(existing.Where(x=>x.Source!=source).Append(result).ToArray()));
+            t.Commit();
+        }
+        return result;
+        }finally{MonitorLookupGate.Release();}
+    }
+    SeatPreferences.Row ObserveSeat(AgentView a,DateTimeOffset now)=>SeatPreferences.Observe(a,ReadLatest(a.Id),Inventory(a),now);
+    internal bool SaveSeatPassport(AgentView a,SeatPreferences.Update req,DateTimeOffset now){
+        using var c=database.Open();using var t=c.BeginTransaction();
+        HardwareReading? reading=null;
+        using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",a.Id)))if(cmd.ExecuteScalar() is string json)reading=Database.Decode<HardwareReading>(json);
+        var row=SeatPreferences.Observe(a,reading,Inventory(a),now);
+        if(row.Model==null||row.Code==null||!SeatPreferences.Valid(req)||SeatPreferences.Key(row.Model,row.Code)!=SeatPreferences.Key(req.Model,req.Code))return false;
+        var key=SeatPreferences.Key(row.Model,row.Code);
+        var old=EquipmentHistory.Read<SeatPreferences.Passport>(c,t,key);
+        if(req.Revision!=(old?.Revision??0))return false;
+        Database.Put(c,t,"settings",key,Database.Json(new SeatPreferences.Passport(row.Model,row.Code,req.Diagonal,req.Curvature,req.NativeWidth,req.NativeHeight,req.MaxHz,req.SourceUrl,now,req.Revision+1)));
+        t.Commit();return true;
     }
     public HardwareView Read(string id){CheckId(id);using var c=database.Open();using var t=c.BeginTransaction(deferred:true);HardwareReading? latest=null;
         using(var cmd=Database.Command(c,t,"SELECT payload FROM hardware_latest WHERE id=$id",("$id",id)))if(cmd.ExecuteScalar() is string text)latest=Database.Decode<HardwareReading>(text);

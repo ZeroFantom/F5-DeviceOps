@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppWindow, Check, Gamepad2, Search, X } from 'lucide-react';
 import { Pagination } from '../../shared/ui/Pagination';
 import { softwareNames } from '../stations/software/StationSoftware';
+import { maySuggestSteamShortcut } from '../stations/software/GameInventoryLabels';
 import type { Grid } from './DesktopEditor';
 
 export type Program = { name: string; target: string };
@@ -12,7 +13,7 @@ export type Inventory = {
     components?: Entry[];
     launchers?: Entry[] | null;
     additionalLaunchers?: Entry[] | null;
-    games?: { name: string; launcher: string; productId?: string | null }[];
+    games?: { name: string; launcher: string; productId?: string | null; evidence?: string | null; drive?: string | null }[];
   } | null;
 };
 
@@ -39,7 +40,7 @@ export function desktopTargets(grid: Grid, sample?: Inventory['sample']) {
       if (entry.state === 'installed') add(softwareNames[entry.key] || entry.key, entry.installPath);
     }
     for (const game of sample.games || []) {
-      if (game.launcher.toLowerCase() === 'steam' && /^[1-9]\d{0,18}$/.test(game.productId || ''))
+      if (maySuggestSteamShortcut(game))
         add(game.name, 'steam://rungameid/' + game.productId);
     }
   }

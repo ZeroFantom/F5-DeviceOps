@@ -32,6 +32,11 @@ internal sealed class GuestGameAvailability {
     internal static int Rank(GuestGameLibrary.Game game,InstalledGame[]? inventory){
         int rank=2;
         foreach(var item in inventory??[]){
+            if(item.Evidence is "partial" or "unknown" or "folder" or "files"){
+                if(item.Launcher=="Steam"&&item.ProductId!=null?item.ProductId==SteamId(game.Title):
+                   item.Name.Replace("®","").Replace("™","").Trim().Equals(game.Title,StringComparison.OrdinalIgnoreCase))rank=1;
+                continue;
+            }
             if(item.Launcher=="Steam"&&item.ProductId!=null){
                 if(item.ProductId==SteamId(game.Title))return 0;
                 continue;

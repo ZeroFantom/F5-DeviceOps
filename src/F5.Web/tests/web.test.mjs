@@ -385,3 +385,50 @@ test('fleet failure indicator expires without changing job history', async () =>
   assert.equal(seenAge(at(1), now), null);
   assert.equal(seenAge(null, now), null);
 });
+
+import { gameEvidenceLabel, maySuggestSteamShortcut } from '../src/features/stations/software/GameInventoryLabels.ts';
+test('game evidence distinguishes incomplete or candidate installations from registered shortcuts', () => {
+  const game = { launcher: 'Steam', productId: '730' };
+  assert.equal(maySuggestSteamShortcut(game), true);
+  assert.equal(maySuggestSteamShortcut({ ...game, evidence: 'manifest' }), true);
+  assert.equal(maySuggestSteamShortcut({ ...game, evidence: 'manifest', drive: 'E:' }), false);
+  assert.equal(maySuggestSteamShortcut({ ...game, evidence: 'manifest', drive: 'D:' }), true);
+  for (const evidence of ['partial', 'files', 'folder', 'unknown', 'invalid']) {
+    assert.equal(maySuggestSteamShortcut({ ...game, evidence }), false);
+  }
+  assert.equal(maySuggestSteamShortcut({ ...game, productId: null, evidence: 'manifest' }), false);
+  assert.equal(gameEvidenceLabel('partial'), 'Неполная установка');
+  assert.equal(gameEvidenceLabel(null), 'Старый отчёт · не уточнено');
+});
+
+test('seat preferences keep unknown candidates and use current mode, not rated maximum', async () => {
+  const { seatMatch, emptyPreferences } = await import('../src/features/hardware/seatMatch.ts');
+  const seat = {online:true, approxClass:'24', width:1920,height:1080,hertz:144,ramBytes:32*1024**3,passport:{diagonal:24.5,curvature:'flat',maxHz:240,nativeWidth:2560,nativeHeight:1440}};
+  assert.equal(seatMatch(seat,emptyPreferences).rank,0);
+  assert.equal(seatMatch(seat,{...emptyPreferences,diagonal:'24',curvature:'flat',hertz:'144'}).rank,0);
+  assert.equal(seatMatch(seat,{...emptyPreferences,hertz:'240',resolution:'2560×1440'}).rank,2);
+  assert.equal(seatMatch({...seat,passport:null},{...emptyPreferences,curvature:'curved'}).rank,1);
+  assert.equal(seatMatch({...seat,online:false},emptyPreferences).rank,1);
+});
+
+test('seat selection joins observations by station, retains unknowns and never claims free places', async()=>{
+  const {combinedMatch,activityState,adjacentGroup,clubGroup,collectPages}=await import('../src/features/hardware/seatSelection.ts');
+  const {emptyPreferences}=await import('../src/features/hardware/seatMatch.ts');
+  const seat={id:'a',club:'lab',online:true,approxClass:'24',width:1920,height:1080,hertz:144};
+  const game={id:'a',fresh:true,serviceOnline:true,game:{evidence:'manifest'}};
+  assert.equal(combinedMatch(seat,emptyPreferences,'',[],false).rank,0);
+  assert.equal(combinedMatch(seat,emptyPreferences,'CS2',[game],true).rank,0);
+  for(const observations of [[],[{...game,fresh:false}],[{...game,serviceOnline:false}],[{...game,game:{evidence:'partial'}}]])assert.equal(combinedMatch(seat,emptyPreferences,'CS2',observations,true).rank,1);
+  assert.equal(combinedMatch(seat,emptyPreferences,'CS2',[game],false).rank,1);
+  assert.equal(combinedMatch(seat,{...emptyPreferences,hertz:'240'},'CS2',[game],true).rank,2);
+  const hint={observation:{state:'likely-idle',validUntil:'2026-03-01T00:00:10Z'},serverAt:'2026-03-01T00:00:00Z',receipt:100};
+  assert.equal(activityState(hint,100),'likely-idle');assert.equal(activityState(hint,8101),'unknown');assert.equal(activityState(hint,99),'unknown');
+  const rows=['a','b','c'].map(id=>({id,club:'lab'}));const points=[{stationId:'a',x:1,y:1},{stationId:'b',x:2,y:1},{stationId:'c',x:4,y:1}];
+  assert.deepEqual(adjacentGroup(rows,points,2).map(x=>x.id),['a','b']);assert.deepEqual(adjacentGroup(rows,points,3),[]);assert.deepEqual(adjacentGroup(rows,[],2),[]);
+  assert.deepEqual(adjacentGroup([rows[0],{...rows[1],club:'different'}],points,2),[]);
+  assert.deepEqual(clubGroup([rows[0],{...rows[1],club:'different'}],2),[]);
+  assert.deepEqual(clubGroup(rows,2).map(x=>x.id),['a','b']);
+  assert.deepEqual(await collectPages(async page=>({page,total:3,size:2,rows:page?[3]:[1,2]})),{rows:[1,2,3],complete:true});
+  assert.deepEqual(await collectPages(async page=>({page,total:3,size:2,rows:[1,2]}),1),{rows:[1,2],complete:false});
+  assert.equal((await collectPages(async page=>({page:0,total:3,size:2,rows:[1,2]}))).complete,false);
+});

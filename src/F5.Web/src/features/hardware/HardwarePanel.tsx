@@ -2,6 +2,7 @@ import { useResource, type PageProps, useFleet } from '../../shared/hooks/useRes
 import { type Station } from '../../shared/stations/types';
 import { timing } from '../../config/runtime';
 import { LiveLoad } from '../analytics/LiveLoad';
+import { SeatPreferencesPanel } from './SeatPreferencesPanel';
 import { askConfirm } from '../../shared/ui/ActionDialog';
 import {
   MaintenanceState,
@@ -2101,6 +2102,7 @@ function Monitoring(props: PageProps) {
   return (
     <div className="monitor-stack">
       {!parts && <LiveLoad {...props} />}
+      {!parts && <SeatPreferencesPanel {...props} />}
       <div className="section-heading">
         <h2>{parts ? 'Комплектующие' : 'ПК на обслуживание'}</h2>
         <button className="secondary" disabled={!canCompare} onClick={() => setCompare(true)}>

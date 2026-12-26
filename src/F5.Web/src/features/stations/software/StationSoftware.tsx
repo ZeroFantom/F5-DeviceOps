@@ -42,6 +42,7 @@ import { date } from '../../../shared/stations/TelemetryUi';
 import { Feedback, Pagination } from '../../../shared/ui/AdminUi';
 import { writeAdmin } from '../../../shared/api/api';
 import { SelectField } from '../../../shared/ui/WorkspaceUi';
+import { gameEvidenceLabel } from './GameInventoryLabels';
 import './StationSoftware.css';
 import '../../games/GtaLaunchModes.css';
 
@@ -69,6 +70,7 @@ interface Game {
   drive?: string | null;
   productId?: string | null;
   buildVersion?: string | null;
+  evidence?: string | null;
 }
 const [vodka, gta] = localLaunchers;
 const matchesLocal = (g: Game, entry: (typeof localLaunchers)[number]) =>
@@ -510,7 +512,7 @@ function GameChecks({
         const canCheck = state === 'manifest' && info?.evidence.some((e) => e.split(' · ')[1] === 'Steam');
         const hasVersion =
           steam &&
-          games.filter((x) => x.launcher === 'Steam' && x.productId === steam.app && !!x.buildVersion)
+          games.filter((x) => x.launcher === 'Steam' && x.productId === steam.app && (!x.evidence || x.evidence === 'manifest') && !!x.buildVersion)
             .length === 1;
         const outdated = !fresh || age > 180000;
         return (
@@ -787,6 +789,7 @@ export function StationSoftware({
         g.drive || '',
         g.productId || '',
         g.buildVersion || '',
+        gameEvidenceLabel(g.evidence),
         matchesLocal(g, gta) ? 'GTA 6 GTA6 GTA VI Grand Theft Auto 6' : '',
       ].some((x) => x.toLocaleLowerCase('ru').includes(search)),
   );
@@ -981,9 +984,12 @@ export function StationSoftware({
   function launcherControls(c: Component) {
     const enabled = appReady(pc, 'app-open-' + c.key) && pc.online && pc.serviceOnline && !m.busy;
     const located = clientLocated(c);
+    const observationOnly = /^[A-Z]:$/.test(c.installDrive || '') && !['C:', 'D:'].includes(c.installDrive || '');
     const native = c.key === 'steam' || c.key === 'riot' || c.key === 'tlauncher';
     const client = names[c.key] || c.key;
-    const updateIssue = !pc.desktopAppsReady
+    const updateIssue = observationOnly
+      ? 'Этот диск доступен только для описи, запуск и обслуживание F5 не подтверждены.'
+      : !pc.desktopAppsReady
       ? launcherStatus(pc)
       : !located
         ? 'Для обновления нужна свежая опись с единственным путём клиента.'
@@ -995,7 +1001,7 @@ export function StationSoftware({
         <button
           type="button"
           aria-label={'Открыть ' + client}
-          disabled={!enabled || c.installDrive === 'ambiguous'}
+          disabled={!enabled || c.installDrive === 'ambiguous' || observationOnly}
           onClick={() => void desktopApp('app-open-' + c.key)}
         >
           <Play size={15} />
@@ -1062,7 +1068,7 @@ export function StationSoftware({
                   <h4>{client}</h4>
                   {launcher && !clientLocated(c) && (
                     <small className="client-note">
-                      {c.installDrive === 'ambiguous' ? 'Несколько копий' : 'Путь проверит агент'}
+                      {c.installDrive === 'ambiguous' ? 'Несколько копий' : /^[A-Z]:$/.test(c.installDrive || '') && !['C:', 'D:'].includes(c.installDrive || '') ? 'Только опись · запуск и обслуживание не подтверждены' : 'Путь проверит агент'}
                     </small>
                   )}
                 </td>
@@ -1086,7 +1092,7 @@ export function StationSoftware({
                 {launcher && <td>{launcherControls(c)}</td>}
                 {launcher && (
                   <td>
-                    <span className="client-path">{c.installPath || 'Путь не определён'}</span>
+                    <span className="client-path">{c.installPath || (/^[A-Z]:$/.test(c.installDrive || '') && !['C:', 'D:'].includes(c.installDrive || '') ? 'Путь не передаётся' : 'Путь не определён')}</span>
                   </td>
                 )}
                 <td>{c.evidence || '—'}</td>
@@ -1284,6 +1290,7 @@ export function StationSoftware({
           {section === 'Игры' && (
             <>
               <h3>Каталог обнаруженных игр</h3>
+              <p className="muted">Локальные признаки не доказывают целостность игры, наличие лицензии или готовность к запуску.</p>
               <div className="toolbar">
                 <input
                   aria-label="Поиск игры"
@@ -1315,12 +1322,13 @@ export function StationSoftware({
                   paged
                   pageKey={[current, query, filter].join('|')}
                   emptyLabel="Нет подходящих записей."
-                  columns={['Игра', 'Источник обнаружения', 'Диск', 'ID лаунчера', 'Локальная сборка']}
+                  columns={['Игра', 'Источник обнаружения', 'Признаки', 'Диск', 'ID лаунчера', 'Локальная сборка']}
                 >
                   {filtered.slice(current * size, (current + 1) * size).map((g, i) => (
                     <tr key={current * size + i}>
                       <td>{g.name}</td>
                       <td>{g.launcher}</td>
+                      <td>{gameEvidenceLabel(g.evidence)}</td>
                       <td>{g.drive || '—'}</td>
                       <td>{g.productId || '—'}</td>
                       <td>{g.buildVersion || 'Не определена'}</td>

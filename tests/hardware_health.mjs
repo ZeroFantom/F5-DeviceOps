@@ -134,6 +134,15 @@ try{
  assert.equal(sw.sample.launchers.find(x=>x.key==='epic').installPath,epicPath);
  assert.equal(sw.sample.launchers.find(x=>x.key==='riot').installDrive,'ambiguous');
  await call(s+'/software','POST',pc.serviceToken,{...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,installDrive:'E:'}:x)},400);
+ const readOnlyE={...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,installDrive:'E:',installPath:null,evidence:'Read-only fixture'}:x)};
+ await call(s+'/software','POST',pc.serviceToken,readOnlyE,204);
+ sw=await call(softwarePath);
+ assert.equal(sw.sample.launchers.find(x=>x.key==='steam').installDrive,'E:');
+ assert.equal(sw.sample.launchers.find(x=>x.key==='steam').installPath??null,null);
+ checkResponse('get','/api/v1/admin/agents/{id}/software',sw);
+ await call(s+'/software','POST',pc.serviceToken,{...readOnlyE,launchers:readOnlyE.launchers.map(x=>x.key==='steam'?{...x,installPath:String.raw`E:\Games\Steam\steam.exe`}:x)},400);
+ await call(s+'/software','POST',pc.serviceToken,{...readOnlyE,launchers:readOnlyE.launchers.map(x=>x.key==='steam'?{...x,state:'not-detected'}:x)},400);
+
  await call(s+'/software','POST',pc.serviceToken,{...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,state:'not-detected'}:x)},400);
  await call(s+'/software','POST',pc.serviceToken,{...legacySoftware,components:legacySoftware.components.map(x=>({...x,installDrive:'C:'}))},400);
 

@@ -4,6 +4,7 @@ import { timing } from '../../config/runtime';
 import { PanelMenu } from '../../shared/ui/PanelMenu';
 import { GameLinks } from '../games/GameLinks';
 import { AnalyticsOverview, hours } from './AnalyticsOverview';
+import { StationActivityHint } from './StationActivityHint';
 import { ChartModeSwitch, GroupedCharts, useDepth } from '../../shared/charts/ChartMode';
 import { X } from 'lucide-react';
 import { FpsComparison, type PerformanceComparison } from './FpsComparison';
@@ -494,6 +495,7 @@ export function AnalyticsPanel(props: PageProps) {
           </PanelMenu>
           <a href="#compare">Сравнить ПК ↗</a>
         </div>
+        {section === 'Обзор' && <StationActivityHint stationId={id} {...props} />}
         {d && (
           <>
             {section === 'Связи' && <GameLinks key={id + ':' + days} rows={d.gameStations || []} />}

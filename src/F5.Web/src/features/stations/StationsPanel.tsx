@@ -85,6 +85,8 @@ import {
   WorkspaceTabPanel,
 } from '../../shared/ui/WorkspaceUi';
 import { StationSoftware } from './software/StationSoftware';
+import { SeatPreferencesPanel } from '../hardware/SeatPreferencesPanel';
+import { FleetGamesLookup } from './software/FleetGamesLookup';
 import { GameLaunchStatus } from '../games/GameLaunchStatus';
 import { DesktopPanel } from '../desktop/DesktopPanel';
 import { PolicyPanel } from '../policies/PolicyPanel';
@@ -1497,6 +1499,8 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       <WorkspaceTabPanel id="fleet" value={view} label={panelLabel || undefined}>
         {view === 'fleet' && (
           <section className="panel fleet-list" aria-label="Компьютеры">
+            <SeatPreferencesPanel {...props} openStation={(id) => { location.hash = 'stations?' + new URLSearchParams({ pc: id }).toString(); }} />
+            <FleetGamesLookup {...props} openStation={(id) => { location.hash = 'stations?' + new URLSearchParams({ pc: id, tab: 'software' }).toString(); }} />
             {overview && !simple && (
               <div className="fleet-summary" role="group" aria-label="Быстрые фильтры парка">
                 {summaries.map((s) => {

@@ -132,7 +132,7 @@ internal static class GuestGameLibrary {
     internal static bool WantsInventory(string question)=>Has(Normalize(question),"какие игры установлены|какие игры есть|что установлено из игр|покажи установленные игры|список установленных игр");
     internal static string ListInstalled(InstalledGame[]? inventory){
         if(inventory==null)return "Список игр на этом ПК временно недоступен.";
-        var names=inventory.Where(i=>i.Launcher is "Steam" or "Epic Games" or "Файлы клиента").Select(i=>i.Name)
+        var names=inventory.Where(i=>GameEvidence.Manifest(i)||i.Launcher=="Файлы клиента"&&i.Evidence is null).Select(i=>i.Name)
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Take(40).ToArray();
         var text=names.Length==0?"":"Обнаружено на этом ПК:\n"+string.Join("\n",names);
         if(HasVodka(inventory))return text.Length==0?VodkaNotice:text+"\n\n"+VodkaNotice;
