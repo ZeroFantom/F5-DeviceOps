@@ -45,11 +45,11 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.2.5','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.3.0','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['policyRgbReady']=True
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.2.5','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.3.0','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -663,11 +663,17 @@ with tempfile.TemporaryDirectory() as temp:
                 activate()
                 for phrase in phrases:expect(approval).to_contain_text(phrase)
                 expect(approval.get_by_role('button',name='Отмена')).to_be_focused()
+                approval.screenshot(path=str(root/'react-ux-confirm.png'))
                 approval.get_by_role('button',name='Подтвердить').click()
                 expect(approval).to_have_count(0)
                 page.evaluate('window.reviewAction=false')
             page.goto(f'http://127.0.0.1:{server.server_port}/react/')
             page.get_by_role('heading', name='Вход в F5 DeviceOps').wait_for()
+            for width in [1440,390,320]:
+                page.set_viewport_size({'width':width,'height':845})
+                page.wait_for_function('document.documentElement.scrollWidth <= innerWidth',timeout=2000)
+                page.screenshot(path=str(root/f'react-ux-login-{width}.png'))
+            page.set_viewport_size({'width':1440,'height':850})
             page.locator('input[name=login]').fill('fixture')
             page.locator('input[name=secret]').fill('test-only')
             page.get_by_role('button', name='Войти').click()
@@ -1255,7 +1261,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.2.5'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.3.0'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -2949,8 +2955,12 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.chart-readout')).to_contain_text('Последний замер')
             for width in [1440,390,320]:
                 page.set_viewport_size({'width':width,'height':845})
-                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
                 page.locator('.trend-panel').screenshot(path=str(root/f'react-trend-{width}.png'))
+                try:
+                    page.wait_for_function('document.documentElement.scrollWidth <= innerWidth', timeout=2000)
+                except Exception:
+                    overflow=page.evaluate('''() => Array.from(document.querySelectorAll('body *')).map(e=>({tag:e.tagName,cls:typeof e.className==='string'?e.className:'svg',right:Math.round(e.getBoundingClientRect().right),width:Math.round(e.getBoundingClientRect().width),scroll:e.scrollWidth})).filter(e=>e.right>innerWidth+2&&e.width>1).slice(0,30)''')
+                    raise AssertionError((width, overflow))
             page.set_viewport_size({'width':1440,'height':850})
             graph.click()
             assert graph.evaluate("n=>getComputedStyle(n).outlineStyle==='none'")

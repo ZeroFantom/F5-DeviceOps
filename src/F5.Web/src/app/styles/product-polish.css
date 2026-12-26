@@ -84,3 +84,36 @@
 .form-validation-feedback span{font-size:13px;color:var(--muted)}
 .form-validation-feedback button{width:32px;height:32px;min-height:32px;padding:0;display:grid;place-items:center;background:transparent;border-color:transparent}
 @media(prefers-reduced-motion:no-preference){.form-validation-feedback{animation:work-feedback-in var(--motion-normal) ease-out}}
+/* A narrow viewport can wrap long labels but must never scroll the whole app. */
+.trend-panel .section-heading > *, .trend-panel .zoom-actions, .trend-panel .chart-peaks { min-inline-size:0; max-inline-size:100%; }
+.trend-panel .chart-peaks button.secondary { min-inline-size:0; max-inline-size:100%; white-space:normal; overflow-wrap:anywhere; text-align:left; }
+.trend-panel .chart-readout>strong,.trend-panel .chart-readout>span,.trend-panel .chart-readout time { overflow-wrap:anywhere; }
+.analytics .overview-stats article > * { min-inline-size:0; overflow-wrap:anywhere; }
+.analytics .leader-window { min-inline-size:0; max-inline-size:100%; }
+.analytics .leader-grid .leader-name, .analytics .leader-grid .leader-link { min-inline-size:0; overflow-wrap:anywhere; }
+@media(max-width:500px){
+ .analytics .analytics-controls > *, .analytics .leaders .section-heading > * { max-inline-size:100%; min-inline-size:0; }
+ .analytics .leader-grid.as-list .leader-main { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+ .analytics .leader-grid .leader td { overflow-wrap:anywhere; }
+}
+/* The login is a product entrance, not a row of generic dashboard cards.
+   The original signal motif is decorative, local and never a live health claim. */
+.auth-identity{display:none}
+.auth-shell{isolation:isolate;position:relative;background:var(--bg)}
+.auth-shell .login{border-radius:14px;box-shadow:none;background:var(--panel)}
+.auth-shell .login h2{font-weight:650;letter-spacing:-.03em}
+.auth-shell .login-icon{border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line));border-radius:11px;background:color-mix(in srgb,var(--accent) 11%,var(--panel))}
+@media(min-width:950px){
+ .auth-shell{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);padding:clamp(28px,6vw,104px);gap:clamp(40px,7vw,128px);align-items:center}
+ .auth-brand{justify-items:start;text-align:left;gap:14px;margin:0;min-width:0;align-content:center}
+ .auth-brand>span{text-align:left}
+ .auth-main{justify-self:center;width:100%;margin:0;max-width:460px}
+ .auth-identity{display:grid;min-width:0;gap:14px;padding-block-start:36px}
+ .auth-identity>strong{font-size:clamp(36px,5vw,76px);line-height:1.04;font-weight:650;letter-spacing:-.055em;color:var(--fg)}
+ .auth-identity>small{font-size:11px;letter-spacing:.14em;color:var(--muted)}
+ .auth-signal{display:flex;align-items:end;gap:6px;height:58px;isolation:isolate;width:max-content}
+ .auth-signal i{width:11px;display:block;height:35%;border-radius:2px;background:var(--accent);opacity:.35;transform:skewX(-11deg)}
+ .auth-signal i:nth-child(2){height:55%;opacity:.48}.auth-signal i:nth-child(3){height:75%;opacity:.65}.auth-signal i:nth-child(4){height:100%;opacity:.95}.auth-signal i:nth-child(5){height:47%;opacity:.35}
+ .auth-shell::before{content:"";position:absolute;inset:0 auto 0 0;width:58%;z-index:-1;pointer-events:none;background:radial-gradient(ellipse at 20% 35%,color-mix(in srgb,var(--accent) 14%,transparent),transparent 62%),repeating-linear-gradient(130deg,transparent 0 70px,color-mix(in srgb,var(--line) 32%,transparent) 71px,transparent 72px 144px)}
+}
+@media(prefers-reduced-motion:no-preference){.auth-identity{animation:work-page-in var(--motion-normal) ease-out}}

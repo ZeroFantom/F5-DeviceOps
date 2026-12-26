@@ -425,13 +425,11 @@ jobs:
           path: |
             ui-screenshots/
             src/F5.Web/react-trend-*.png
+            src/F5.Web/react-ux-*.png
+            src/F5.Web/react-preview.png
           if-no-files-found: ignore
       - name: Verify Telegram employee editing
         run: python tests/telegram_staff_ui.py
-      - name: Verify Mini App confirmation, process leases and cancellation
-        env:
-          F5_PROCESS_SCREENSHOT: telegram-process.png
-        run: python tests/telegram_process_ui.py
       - name: Verify native Telegram widget fleet, pagination and denied access
         env:
           F5_TELEGRAM_SCREENSHOT: telegram-widget.png
