@@ -1,3 +1,4 @@
+import { vpnToggle } from './catalog';
 import { commandId } from '../../../config/commands.ts';
 import { minimum } from '../../../config/compatibility';
 import { appHelp, managedApp, mediaCommand } from './DesktopApps';
@@ -107,6 +108,7 @@ export function commandDescription(key: string) {
       minimum.discordGateway +
       ' проверяем ответ шлюза Discord по WebSocket.'
     );
+  if (key === vpnToggle) return 'Переключить VPN через LANChat: текущее состояние меняется на противоположное. F5 подтверждает отправку, а не состояние VPN.';
   if (key === commandId.FixApexWarp) return 'Сначала Zapret, затем глобальный WARP (UDP DNS) с проверкой подключения.';
   if (key === commandId.BrowserOverrides) return 'Индивидуальный режим браузеров';
   if (key.startsWith('update-launcher-')) return 'Обслуживание клиента';

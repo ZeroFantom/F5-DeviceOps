@@ -89,6 +89,24 @@ sealed partial class NetworkTrafficStore {
                 traffic.Read(station,false) is not {CountryCode:"DE",Region:"Berlin",Vpn:true}||
                 traffic.Read(station,true) is not {CountryCode:"DE",Region:"Berlin",Vpn:true})
                 throw new Exception("Inconsistent network badges");
+            // The club uses the country of the exit IP as a heuristic, distinct from adapter evidence.
+            bool? Estimate(NetworkBadges? badges){
+                if(badges==null)return null;
+                var json=JsonSerializer.SerializeToElement(badges,new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                if(!json.TryGetProperty("langameVpnByIp",out var value))throw new Exception("Missing LANGame VPN by-IP estimate");
+                return value.ValueKind==JsonValueKind.Null?null:value.GetBoolean();
+            }
+            traffic.latest[id]=report with{Sample=report.Sample with{Tools=new(true,false,false)}};
+            if(Estimate(traffic.Badges(id))!=true)throw new Exception("Foreign IP estimate");
+            traffic.geo[address]=Geo();
+            if(Estimate(traffic.Badges(id))!=false)throw new Exception("Domestic IP estimate");
+            traffic.geo[address]=Geo("DE");
+            foreach(var tools in new NetworkTools?[]{new(true,true,false),new(true,false,true),null}){
+                traffic.latest[id]=report with{Sample=report.Sample with{Tools=tools}};
+                if(Estimate(traffic.Badges(id))!=null)throw new Exception("Competing or missing route evidence guessed LANGame");
+            }
+            traffic.latest[id]=report with{At=now.AddSeconds(-46)};
+            if(Estimate(traffic.Badges(id))!=null)throw new Exception("Stale VPN estimate");
             traffic.latest[id]=report;
             foreach(var bad in new[]{Geo(null),Geo("ru"),Geo("RU "),Geo(ip:other),Geo(error:true),
                 Geo() with{At=now.AddHours(-13)},Geo() with{At=now.AddMinutes(2)}}){
@@ -141,7 +159,7 @@ sealed partial class NetworkTrafficStore {
             if(Status("fix-apex-network")!="queued"||store.Poll(id,null,true,playing) is not {Kind:"fix-apex-network"} active||
                 !store.Complete(id,active.Id,new("completed","Fixture"),true))throw new Exception("Game blocked standalone Zapret");
             Poll();
-            foreach(string goal in new[]{"discord","youtube","warp"}){
+            foreach(string goal in new[]{"zapret","discord","youtube","warp","zapret-warp"}){
                 var access=new GuestNetworkAccess();
                 if((access.Request(store,id,"login",new(goal)) as IValueHttpResult)?.Value is not GuestConnectionStatus queued||
                     access.Permit(id,"login",true)!=queued.JobId)throw new Exception("Guest connection request");

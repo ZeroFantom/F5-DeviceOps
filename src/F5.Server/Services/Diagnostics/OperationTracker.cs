@@ -6,7 +6,7 @@ sealed class OperationTracker {
     readonly Database database;readonly EventStore events;readonly object gate=new();
     internal const int Retained=10000,Days=30,MaxRunning=500;
     static readonly Dictionary<string,string> Kinds=new(StringComparer.Ordinal){
-        ["remote-deployment"]="Удалённое развёртывание",["storage-init"]="Настройка NAS",
+        ["remote-deployment"]="Удалённое развёртывание",["langame-vpn-toggle"]="Отправка переключения VPN",["storage-init"]="Настройка NAS",
         ["storage-browse"]="Чтение каталога",["storage-mkdir"]="Создание папки",
         ["storage-upload"]="Загрузка файла",["storage-download"]="Скачивание файла",
         ["storage-file-action"]="Изменение файла",["storage-trash-action"]="Изменение корзины"

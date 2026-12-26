@@ -10,7 +10,11 @@ public sealed record AdapterFlow(string Adapter,string LocalIp,int Prefix,string
 /// <summary>Признаки работы сетевых инструментов на станции.</summary>
 public sealed record NetworkTools(bool Zapret,bool Warp,bool Fixnet);
 /// <summary>Краткие сведения о внешнем подключении для карточки станции.</summary>
-public sealed record NetworkBadges(string? PublicIp,string? CountryCode,string? Country,string? Region,bool? Zapret,bool? Warp,bool? Fixnet,bool? Vpn);
+public sealed record NetworkBadges(string? PublicIp,string? CountryCode,string? Country,string? Region,bool? Zapret,bool? Warp,bool? Fixnet,bool? Vpn){
+    // Club-specific heuristic, not evidence of a particular VPN adapter or provider.
+    // The server emits badges only for fresh measurements with country tied to the same IP.
+    public bool? LangameVpnByIp=>!string.IsNullOrEmpty(PublicIp)&&CountryCode is {Length:2} code&&code.All(char.IsAsciiLetterUpper)&&Warp==false&&Fixnet==false?code!="RU":null;
+}
 
 /// <summary>Классифицирует сетевые адаптеры и служебные процессы.</summary>
 public static class NetworkRouting {

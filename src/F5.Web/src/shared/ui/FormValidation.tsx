@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CircleAlert, X } from 'lucide-react';
 type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const isField = (el: unknown): el is Field =>
   el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement;
@@ -118,10 +119,10 @@ export function FormValidationFeedback() {
   }, []);
   return error ? (
     <aside className="form-validation-feedback" role="alert">
-      <strong>Проверьте форму</strong>
-      <span>{error}</span>
-      <button type="button" className="secondary" onClick={() => setError('')}>
-        Закрыть
+      <CircleAlert className="validation-icon" size={20} aria-hidden="true" />
+      <div><strong>Проверьте форму</strong><span>{error}</span></div>
+      <button type="button" className="secondary" aria-label="Закрыть уведомление" onClick={() => setError('')}>
+        <X size={16} aria-hidden="true" />
       </button>
     </aside>
   ) : null;

@@ -47,3 +47,5 @@
   .pagination { min-block-size: 46px; }
 }
 .incident-coverage-slot { min-block-size: 38px; }
+.parts-page-window { block-size: clamp(240px, 56dvh, 640px); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; }
+.parts-page-window > small { position: sticky; inset-block-start: 0; z-index: 1; display: block; padding-block: 6px; background: var(--panel); }

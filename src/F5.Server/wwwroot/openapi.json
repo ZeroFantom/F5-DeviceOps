@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.2.4",
+    "version": "1.2.5",
     "description": "Контракты REST для панели администратора, агента и службы Windows. Способы авторизации приведены для каждого метода. Идентификатор непредвиденной ошибки доступен в поле errorId и заголовке X-F5-Error-Id, если ответ ещё не начат. Старые операции со статусом 410 оставлены для совместимости."
   },
   "paths": {
@@ -139,7 +139,7 @@
                 },
                 "example": {
                   "status": "ok",
-                  "version": "1.2.4"
+                  "version": "1.2.5"
                 }
               }
             }
@@ -28926,7 +28926,7 @@
     "/api/v1/agent/{id}/guest-network": {
       "post": {
         "summary": "Запросить подключение в гостевом профиле или узнать результат",
-        "description": "Только текущая станция, активная учётная запись и разрешённые сетевые инструменты. Передайте либо цель запуска, либо идентификатор своего задания для проверки статуса.",
+        "description": "Только собственная станция и активный профиль F5 при разрешении сетевых инструментов. Для Zapret и WARP передайте цель или ID своего задания. Для VPN LANGAME передайте подтверждение и уникальный ID однократного переключения; оно не является заданием службы и не подтверждает состояние VPN.",
         "security": [
           {
             "bearerAuth": []
@@ -28971,11 +28971,20 @@
                         "enum": [
                           "discord",
                           "youtube",
-                          "warp"
+                          "warp",
+                          "zapret",
+                          "zapret-warp"
                         ]
                       },
                       "jobId": {
                         "type": "null"
+                      },
+                      "requestId": {
+                        "type": "null"
+                      },
+                      "confirm": {
+                        "type": "boolean",
+                        "const": false
                       }
                     }
                   },
@@ -28990,6 +28999,39 @@
                       },
                       "target": {
                         "type": "null"
+                      },
+                      "requestId": {
+                        "type": "null"
+                      },
+                      "confirm": {
+                        "type": "boolean",
+                        "const": false
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "target",
+                      "requestId",
+                      "confirm"
+                    ],
+                    "properties": {
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "langame-vpn"
+                        ]
+                      },
+                      "requestId": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
+                      },
+                      "confirm": {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      "jobId": {
+                        "type": "null"
                       }
                     }
                   }
@@ -29000,7 +29042,7 @@
         },
         "responses": {
           "200": {
-            "description": "Состояние задания",
+            "description": "Статус гостевого задания или однократной отправки VPN LANGAME (sent не означает, что VPN включён).",
             "content": {
               "application/json": {
                 "schema": {
@@ -29039,7 +29081,7 @@
             "description": "Нет такого запроса в текущей сессии"
           },
           "409": {
-            "description": "ПК или профиль недоступен"
+            "description": "ПК или профиль недоступен, VPN не настроен либо идентификатор уже использован."
           },
           "429": {
             "description": "Повторный запуск"
@@ -31204,6 +31246,483 @@
         ],
         "operationId": "delete_v1_admin_recordings_key",
         "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
+      }
+    },
+    "/api/v1/admin/langame-vpn": {
+      "get": {
+        "summary": "Состояние локальной настройки переключателя VPN",
+        "description": "Список разрешённых имён, признаки импорта и настройки. Ключ не возвращается; сетевой запрос не отправляется.",
+        "responses": {
+          "200": {
+            "description": "Настройка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "configured",
+                    "canChange",
+                    "targets",
+                    "guestTargets",
+                    "imported",
+                    "mediaField"
+                  ],
+                  "properties": {
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "canChange": {
+                      "type": "boolean"
+                    },
+                    "targets": {
+                      "type": "array",
+                      "maxItems": 100,
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "guestTargets": {
+                      "type": "array",
+                      "maxItems": 100,
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "imported": {
+                      "type": "boolean"
+                    },
+                    "mediaField": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "mediaIds",
+                        "SEMiaIds",
+                        null
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        },
+        "operationId": "get_v1_admin_langame_vpn",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "Сеть и SSH"
+        ],
+        "x-access": "Авторизация администратора клуба. Токен VPN локален серверу."
+      }
+    },
+    "/api/v1/admin/langame-vpn/toggle": {
+      "post": {
+        "summary": "Переключить VPN на выбранных ПК через LANChat",
+        "description": "Отправляет одну команду для каждого зарегистрированного уникального имени из конфигурации. Учитывает HTTP-код и ограниченный ответ API; sent не является доказательством фактического состояния VPN. Повторный идентификатор отклоняется, автоматических повторов нет.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requestId",
+                  "agentIds",
+                  "confirm"
+                ],
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "agentIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    }
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Отдельный результат каждого ПК; состояние VPN неизвестно.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "status",
+                      "jobId",
+                      "detail"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "sent",
+                          "uncertain",
+                          "declined",
+                          "not-ready",
+                          "busy",
+                          "not-found",
+                          "skipped"
+                        ]
+                      },
+                      "jobId": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "detail": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный или неподтверждённый запрос"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "409": {
+            "description": "Ключ не настроен, операция занята или повторный запрос"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          }
+        },
+        "operationId": "post_v1_admin_langame_vpn_toggle",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "Сеть и SSH"
+        ],
+        "x-access": "Авторизация администратора клуба. Токен VPN локален серверу."
+      }
+    },
+    "/api/v1/admin/langame-vpn/config": {
+      "post": {
+        "summary": "Сохранить токен переключателя VPN",
+        "description": "Только старший администратор. Заменяет локальный защищённый ключ, сохраняя проверенный список ПК и формат команды. При первичной ручной настройке применяется совместимый список по умолчанию. Не обращается к внешнему API.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token",
+                  "confirm"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 512,
+                    "writeOnly": true
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ключ сохранён",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "configured",
+                    "canChange",
+                    "targets",
+                    "guestTargets",
+                    "imported",
+                    "mediaField"
+                  ],
+                  "properties": {
+                    "configured": {
+                      "type": "boolean"
+                    },
+                    "canChange": {
+                      "type": "boolean"
+                    },
+                    "targets": {
+                      "type": "array",
+                      "maxItems": 100,
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "guestTargets": {
+                      "type": "array",
+                      "maxItems": 100,
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "imported": {
+                      "type": "boolean"
+                    },
+                    "mediaField": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "mediaIds",
+                        "SEMiaIds",
+                        null
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный ключ или отсутствует подтверждение"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нужен старший администратор и запрос с того же источника"
+          },
+          "409": {
+            "description": "Выполняется переключение"
+          },
+          "500": {
+            "description": "Не удалось сохранить локальную настройку"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "Сеть и SSH"
+        ],
+        "operationId": "post_v1_admin_langame_vpn_config",
+        "x-access": "Только старший администратор клуба."
+      }
+    },
+    "/api/v1/admin/langame-vpn/import": {
+      "post": {
+        "summary": "Проверить или заменить переключатель VPN из EXE",
+        "description": "Только старший администратор. Передаются байты выбранного файла известного формата до 256 КБ, не путь на Server. confirm=false возвращает список имён, формат и SHA-256 без токена и без изменения настройки; confirm=true требует SHA-256 предпросмотра, проверяет совпадение имён с зарегистрированными ПК и сохраняет зашифрованные параметры. EXE не запускается и не сохраняется. Внешний API не вызывается.",
+        "parameters": [
+          {
+            "name": "confirm",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "false — только предпросмотр; true — подтверждённое сохранение."
+          },
+          {
+            "name": "sha256",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            },
+            "description": "Обязателен при confirm=true; точный SHA-256 из предпросмотра."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 262144
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Предпросмотр или сохранённая конфигурация без токена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "sha256",
+                        "targets",
+                        "guestTargets",
+                        "mediaField",
+                        "matched",
+                        "registered"
+                      ],
+                      "properties": {
+                        "sha256": {
+                          "type": "string",
+                          "pattern": "^[a-fA-F0-9]{64}$"
+                        },
+                        "targets": {
+                          "type": "array",
+                          "maxItems": 100,
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "guestTargets": {
+                          "type": "array",
+                          "maxItems": 100,
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "mediaField": {
+                          "type": "string",
+                          "enum": [
+                            "mediaIds",
+                            "SEMiaIds"
+                          ]
+                        },
+                        "matched": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "registered": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "configured",
+                        "canChange",
+                        "targets",
+                        "guestTargets",
+                        "imported",
+                        "mediaField"
+                      ],
+                      "properties": {
+                        "configured": {
+                          "type": "boolean"
+                        },
+                        "canChange": {
+                          "type": "boolean"
+                        },
+                        "targets": {
+                          "type": "array",
+                          "maxItems": 100,
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "guestTargets": {
+                          "type": "array",
+                          "maxItems": 100,
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "imported": {
+                          "type": "boolean"
+                        },
+                        "mediaField": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "mediaIds",
+                            "SEMiaIds",
+                            null
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неподдерживаемый EXE или ошибочные параметры"
+          },
+          "401": {
+            "description": "Нет авторизации"
+          },
+          "403": {
+            "description": "Нужен старший администратор и исходный сайт"
+          },
+          "409": {
+            "description": "Файл изменился, нет совпадений с ПК или занято переключение"
+          },
+          "413": {
+            "description": "Файл больше 256 КБ"
+          },
+          "415": {
+            "description": "Нужен application/octet-stream"
+          },
+          "500": {
+            "description": "Не удалось сохранить конфигурацию"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "Сеть и SSH"
+        ],
+        "operationId": "post_v1_admin_langame_vpn_import",
+        "x-access": "Только старший администратор клуба."
       }
     }
   },
@@ -33747,6 +34266,17 @@
               }
             ],
             "description": "Состояние распознанных VPN-адаптеров. true при активном подключении, false при отключённых адаптерах, null при отсутствии сведений. Страна, WARP и виртуальные коммутаторы Hyper-V не считаются признаком VPN."
+          },
+          "langameVpnByIp": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Предположение по свежему внешнему IP клуба: true — вне РФ, false — РФ. null при неизвестной стране, WARP/Fixnet или недостающих данных. Не подтверждает конкретный VPN."
           }
         },
         "required": [
@@ -33757,7 +34287,8 @@
           "zapret",
           "warp",
           "fixnet",
-          "vpn"
+          "vpn",
+          "langameVpnByIp"
         ]
       },
       "NetworkStation": {
