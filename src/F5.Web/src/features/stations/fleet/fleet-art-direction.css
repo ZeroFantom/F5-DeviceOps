@@ -128,3 +128,12 @@
 .pc-overview .period-active,.pc-overview .view-switch button[aria-pressed=true],.analytics .view-switch button[aria-pressed=true]{
  color:var(--ink-ice);background:#243d4b;border-color:#567a88;
 }
+
+/* Compact overview measurements; preserve full labels, values and details. */
+@media(max-width:600px){
+ .shell .pc-overview>.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .shell .pc-overview>.metrics article{min-height:65px;padding:10px;display:flex;flex-wrap:wrap;align-content:center;align-items:baseline;gap:4px 8px;min-width:0}
+ .shell .pc-overview>.metrics article strong{font-size:clamp(16px,5vw,20px);overflow-wrap:anywhere;line-height:1.2}
+ .shell .pc-overview>.metrics article small{flex-basis:100%;margin:0;line-height:1.3}
+ .trend-panel .chart-readout:has(>span:only-of-type)>span{grid-column:1/-1}
+}

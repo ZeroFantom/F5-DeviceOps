@@ -8,18 +8,14 @@ export const WorkstationArt = memo(function WorkstationArt() {
       <defs>
         <g id="desk-illustration">
           <rect x="-35" y="-25" width="70" height="53" rx="8" fill="#172632" stroke="#4a687d" strokeWidth="1.2"/>
-          <path d="M-31 18h62" stroke="#49536d"/>
-          <rect x="-30" y="-18" width="48" height="28" rx="2" fill="#101b28" stroke="#a2c2d1" strokeWidth="1.2"/>
-          <path d="M-28 -16h44v24h-44z" fill="#263750"/>
-          <path d="M-27 7 0-16h10L-14 7z" fill="#8195c6" opacity=".24"/>
-          <path d="M-21 -10h11" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
-          <path d="M-6 10v6m-10 0H4" stroke="#8a94b0" strokeWidth="1.3" strokeLinecap="round"/>
-          <rect x="22" y="-15" width="8" height="27" rx="2" fill="#141c2b" stroke="#7b88a3"/>
-          <path d="M24 -10h4m-4 4h4" stroke="#62708e" strokeLinecap="round"/>
-          <circle cx="26" cy="5" r="2" fill="currentColor" stroke="none"/>
-          <rect x="-19" y="19" width="24" height="5" rx="2" fill="#111724" stroke="#7886a0" strokeWidth=".7"/>
-          <path d="M-16 21.5H2" stroke="#8492b0" strokeDasharray="1 1"/>
-          <rect x="11" y="19" width="6" height="6" rx="3" fill="#111724" stroke="#7886a0" strokeWidth=".7"/>
+          <rect x="-30" y="-17" width="49" height="29" rx="1.6" fill="#0c1420" stroke="#8cabbc" strokeWidth=".9"/>
+          <rect x="-28.5" y="-15.5" width="46" height="25" rx=".5" fill="#234054"/>
+          <path d="M-28 9 2-15.5h15.5V9z" fill="#78a6bb" opacity=".1"/>
+          <circle cx="15" cy="10.8" r=".65" fill="currentColor"/>
+          <path d="M-5.5 12v5m-8 0h16" stroke="#8199a9" strokeWidth="1.05" strokeLinecap="round"/>
+          <rect x="23" y="-14" width="8" height="30" rx="1.6" fill="#111c27" stroke="#7291a5" strokeWidth=".9"/>
+          <path d="M25 -9v19" stroke="#405c70" strokeWidth=".8" strokeLinecap="round"/>
+          <circle cx="28" cy="-10" r=".9" fill="currentColor"/>
         </g>
       </defs>
     </svg>
