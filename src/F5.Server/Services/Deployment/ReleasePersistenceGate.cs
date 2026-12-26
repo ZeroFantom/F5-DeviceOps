@@ -6,7 +6,6 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
     readonly TimeProvider time=clock??TimeProvider.System;
     readonly object gate=new();
     readonly Dictionary<string,Observation> observed=new(StringComparer.Ordinal);
-    readonly HashSet<(string Id,string Boot)> blockedBoots=[];
     internal sealed record RequestContext(UpdatePersistenceContext Context,bool NoUser,string? Attempt,bool HistoryAware=false,UwfHistoryEvidence? History=null);
     internal sealed record Observation(string Version,string Attempt,UpdatePersistenceContext Context,DateTimeOffset At,bool HistoryAware=false,UwfHistoryEvidence? History=null);
     internal sealed record Approval(string Version,string Attempt,UpdatePersistenceContext Context,long Revision,DateTimeOffset Until,string Actor);
@@ -43,11 +42,8 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
         var now=time.GetUtcNow();
         return (policies.Read(id).Policy,store.PcServiceOnline(id)?monitor.Latest(id,now):null,now);
     }
-    bool BootBlocked(string id,UpdatePersistenceContext? context)=>
-        context is {} c&&c.Valid()?blockedBoots.Contains((id,c.BootId)):blockedBoots.Any(x=>x.Id==id);
-    void BlockBoot(string id,UpdatePersistenceContext? context){
-        if(context is { } c&&c.Valid()&&blockedBoots.Count<10000)blockedBoots.Add((id,c.BootId));
-    }
+    bool BootBlocked(string id,UpdatePersistenceContext? context)=>monitor.BootBlocked(id,context);
+    void BlockBoot(string id,UpdatePersistenceContext? context)=>monitor.BlockBoot(id,context);
     internal bool OrdinaryAllowed(string id){
         var (p,r,n)=Inputs(id);
         lock(gate){return !BootBlocked(id,r?.UpdateContext)&&Ordinary(p.Mode,r,n);}
@@ -90,7 +86,6 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
             return Wait("event-history-unconfirmed","Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.");
         }
         var active=target!;
-        if(blockedBoots.Count>=10000)return Unknown();
         // Initial metadata may expose the assignment ID; it cannot grant access to bytes.
         if(!requireAttempt&&request.Attempt==null)return new(true,"event-advisory-metadata","Вероятное отключение по журналу; требуется сверка точной попытки.");
         if(record){
@@ -190,6 +185,10 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
             var protective=History(boot,"transition-pending");
             Require(!service.Check(id,next,nextRequest with{History=protective},true,true).Allowed,"pending protection revokes");
             Require(!service.Check(id,next,nextRequest,true,true).Allowed,"same-boot stale positive cannot regrant");
+            monitor=new ClubCompatibilityMonitor(new Database(root));
+            service=new ReleasePersistenceGate(store,monitor,policies,releases,fake);
+            Report(langame with{UpdateContext=boot,UwfHistorySupported=true,UwfHistory=History(boot)});
+            Require(!service.Check(id,next,nextRequest,true,true).Allowed,"negative request latch survives monitor and gate restart");
             var differentBoot=boot with{BootId=Guid.NewGuid().ToString("N")};
             Report(langame with{UpdateContext=differentBoot,UwfHistorySupported=true,UwfHistory=History(differentBoot,"unknown")});
             Require(!service.Check(id,next,nextRequest,true,true).Allowed,"reboot invalidates old request");
