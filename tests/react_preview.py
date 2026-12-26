@@ -3630,6 +3630,23 @@ with tempfile.TemporaryDirectory() as temp:
             expect(rollout.get_by_text('Тома: C:',exact=False)).to_be_visible()
             assert not release_retry_requests and len(commands)==before_rollout
             page.screenshot(path=str(root/'react-ux-rollout-safety-1440.png'),full_page=True)
+            automatic=fixtures[safety_path]['persistence']
+            automatic['decision']={'allowed':True,'state':'event-corroborated-window','reason':'Вероятное отключение UWF по двум свежим наблюдениям. Сохранность каждого тома не измерена.','eventCorroborated':True,'until':(stamp+timedelta(minutes=5)).isoformat()}
+            automatic['ssh']={'state':'likely-unprotected','observedAt':fresh_stamp}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(rollout.get_by_text('Автоматическая краткая сверка до',exact=False)).to_be_visible(timeout=15000)
+            expect(rollout.get_by_text('Дополнительное SSH-наблюдение',exact=False)).to_be_visible()
+            expect(rollout.get_by_text('Ручной допуск до',exact=False)).to_have_count(0)
+            assert not release_retry_requests and len(commands)==before_rollout
+            page.screenshot(path=str(root/'react-ux-rollout-safety-auto-1440.png'),full_page=True)
+            automatic['decision']={'allowed':False,'state':'event-protection-warning','reason':'Свежая дополнительная SSH-проверка противоречит локальному отчёту. Допуск отозван.'}
+            automatic['ssh']={'state':'conflict','observedAt':fresh_stamp}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(rollout.get_by_text('Свежая дополнительная SSH-проверка противоречит локальному отчёту. Допуск отозван.',exact=True)).to_be_visible(timeout=15000)
+            expect(rollout.get_by_text('Автоматическая краткая сверка до',exact=False)).to_have_count(0)
+            assert not release_retry_requests and len(commands)==before_rollout
+            page.screenshot(path=str(root/'react-ux-rollout-safety-conflict-1440.png'),full_page=True)
+
             review_action(lambda:failed.get_by_role('button',name='Повторить только этот ПК').click(),'Повторить только 1 неудачных назначений','ПК не перезагружаются')
             expect(rollout.get_by_text('Повтор поставлен в очередь.',exact=False)).to_be_visible()
             assert len(release_retry_requests)==1 and len(commands)==before_rollout

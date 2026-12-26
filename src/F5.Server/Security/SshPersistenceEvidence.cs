@@ -29,7 +29,7 @@ internal static class SshPersistenceEvidence {
             var result=UwfHistoryRules.Evaluate(new("00000000000000000000000000000001",["C:"]),h.ObservedAt,h.BootEstimate,h.System,h.Op,h.Admin,true);
             var view=new Observation(result.State,result.ObservedAt,result.BootAt??boots[^1].At,result.TransitionAt);
             return Fresh(view,now)?view:null;
-        }catch(Exception e)when(e is JsonException or InvalidOperationException or ArgumentException or FormatException or IOException or OverflowException){return null;}
+        }catch(Exception e)when(e is JsonException or InvalidOperationException or ArgumentException or FormatException or InvalidDataException or IOException or OverflowException){return null;}
     }
     static void Prune(DateTimeOffset now){foreach(var id in rows.Where(x=>!Fresh(x.Value,now)).Select(x=>x.Key).ToArray())rows.Remove(id);}
     internal static void Record(string id,Observation value,DateTimeOffset now){
@@ -52,6 +52,20 @@ internal static class SshPersistenceEvidence {
         if(Conflicts(positive,boot,now,now)||!Conflicts(negative,boot,now,now)||Conflicts(null,boot,now,now)||
            !Conflicts(positive,boot.AddSeconds(4),now,now)||Conflicts(negative,now.AddSeconds(-2),now,now)||
            Normalize("invalid",now)!=null)throw new Exception("Optional SSH evidence conflict");
+        string Encode(History h){
+            using var mem=new MemoryStream();
+            using(var zip=new GZipStream(mem,CompressionLevel.SmallestSize,true))zip.Write(JsonSerializer.SerializeToUtf8Bytes(h,new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            return Convert.ToBase64String(mem.ToArray());
+        }
+        var entries=new UwfHistoryRules.Entry[]{new(1,boot.AddHours(-1),12,4),new(2,boot,12,4)};
+        var transition=new UwfHistoryRules.Entry(1,boot.AddSeconds(-47),1002,4);
+        var history=new History(now,boot,entries,[transition],[],true);
+        if(Normalize(Encode(history),now) is not {State:"likely-unprotected"}||
+           Normalize(Encode(history with{Admin=[new(1,transition.At,99,2)]}),now) is not {State:"conflict",BootAt:{} } conflict||conflict.BootAt!=boot||
+           Normalize(Encode(history with{Complete=false}),now)!=null||
+           Normalize(Encode(history with{BootEstimate=boot.AddMinutes(5)}),now)!=null||
+           Normalize(Convert.ToBase64String(new byte[]{1,2,3}),now)!=null)
+            throw new Exception("Bounded SSH history classification");
         var id=Guid.NewGuid().ToString("N");Record(id,negative,now);Record(id,positive with{ObservedAt=now},now);
         if(!Protective(Read(id,now))||Read(id,now.AddMinutes(4))!=null)throw new Exception("Optional SSH negative retention");
         Console.WriteLine("PASS: optional SSH UWF evidence blocks contradictions, never grants, expires; no network");
