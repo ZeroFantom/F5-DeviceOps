@@ -1,7 +1,11 @@
 import { useResource, type PageProps, useFleet } from '../../shared/hooks/useResource';
 import { type Station } from '../../shared/stations/types';
 import { timing } from '../../config/runtime';
-import { Keyboard } from 'lucide-react';
+import { CheckCircle2, CircleHelp, TriangleAlert, Mouse, Keyboard, Activity } from 'lucide-react';
+import { askConfirm } from '../../shared/ui/ActionDialog';
+import { ActionLink } from '../../shared/ui/PanelCard';
+import { PeripheralInstrument } from './peripherals/PeripheralInstrument';
+import './peripherals/device-care.css';
 import { DataTable } from '../../shared/ui/DataTable';
 import { useState } from 'react';
 import { writeAdmin, ApiError, messageOf } from '../../shared/api/api';
@@ -17,6 +21,9 @@ type Metric = {
   episodes?: number;
   longestMinutes?: number;
 };
+type TransitionMetric={control:string;presses:number;releases:number;rapid:number;holdDrops:number;rapidMinutes:number;holdDropMinutes:number};
+type TransitionCoverage={samples:number;coveredMilliseconds:number;minutes:number;latest:number};
+type Review={control:string;evidence:number;reviewedAt:number;outcome:string};
 interface StationUse {
   id: string;
   name: string;
@@ -24,6 +31,10 @@ interface StationUse {
   samples: number;
   controls: Metric[];
   alerts: Alert[];
+  transitionEnabled?:boolean;
+  transitionCoverage?:TransitionCoverage|null;
+  transitions?:TransitionMetric[];
+  reviews?:Review[];
 }
 const labels: Record<string, string> = {
   ...peripheralLabels,
@@ -40,9 +51,10 @@ const labels: Record<string, string> = {
   mic: 'Микрофон',
   microphone: 'Микрофон',
   peripheral: 'Периферия',
+  'keyboard-group': 'Группа служебных клавиш',
 };
 function label(control: string) {
-  const key = control.replace(/^test-/, '');
+  const key = control.replace(/^(test-|transition-)/, '');
   return labels[key] ?? (key.startsWith('pnp-') ? 'Устройство Windows' : key);
 }
 export function DeviceCarePanel(props: PageProps & { stationId?: string }) {
@@ -80,56 +92,56 @@ export function DeviceCarePanel(props: PageProps & { stationId?: string }) {
       setBusy(false);
     }
   }
+  const scope=props.stationId?stations.filter(s=>s.id===props.stationId):stations;
+  const reviews=scope.flatMap(s=>(s.reviews??[]).map(r=>({...r,station:s}))).sort((a,b)=>b.reviewedAt-a.reviewedAt).slice(0,10);
+  const visibleData=!!report.data&&!report.error;
+  const selectedCoverage=visibleData&&pc?.transitionEnabled?pc.transitionCoverage:null;
+  const metrics=pc?.transitionEnabled&&selectedCoverage?pc.transitions??[]:[];
+  const selectedAlerts=pc?.alerts??[];
+  const groupMetric=metrics.find(m=>m.control==='keyboard-group');
+  async function checked(a:Alert&{station:StationUse}){
+    if(busy||report.error)return;
+    if(await askConfirm('Вы лично проверили '+label(a.control)+' на '+a.station.name+' и не обнаружили неисправности? Сохранится дата вашего осмотра, а новые признаки останутся видимыми.'))
+      await change('/agents/'+a.station.id+'/device-care/dismiss',{control:a.control,evidence:a.evidence,checkedOk:true});
+  }
   return (
-    <section className="panel">
+    <section className="panel device-care">
       <div className="section-heading">
         <div>
+          <span className="care-eyebrow">F5 · диагностика оборудования</span>
           <h2>Проверка устройств за 24 часа</h2>
+          <p className="care-muted">Наблюдения по ПК, признаки для осмотра и подтверждённые проверки оператора. Не привязаны к гостю или паспорту конкретного физического устройства.</p>
         </div>
       </div>
       {report.error || error ? <p role="alert">{error || report.error}</p> : null}
-      {report.data &&
-        (!alerts.length ? (
-          <p>Предупреждений за сутки нет.</p>
-        ) : (
-          <DataTable listOnly columns={['Приоритет', 'Станция', 'Что проверить', 'Последний признак', '']}>
-            {alerts.map((a) => (
-              <tr key={a.station.id + a.control}>
-                <td>
-                  <strong>{a.priority === 'urgent' ? 'Срочно' : 'Планово'}</strong>
-                </td>
-                <td>{a.station.name}</td>
-                <td>
-                  {a.control.startsWith('key-') ? (
-                    <span className="care-key">
-                      <Keyboard size={16} />
-                      Клавиша <kbd>{label(a.control)}</kbd>
-                    </span>
-                  ) : (
-                    <strong>{label(a.control)}</strong>
-                  )}
-                  <p>{a.reason}</p>
-                </td>
-                <td>{new Date(a.evidence).toLocaleString('ru-RU')}</td>
-                <td>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() =>
-                      void change('/agents/' + a.station.id + '/device-care/dismiss', {
-                        control: a.control,
-                        evidence: a.evidence,
-                      })
-                    }
-                  >
-                    Снять предупреждение
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </DataTable>
-        ))}
+      <div className="care-overview" aria-label="Сводка периферии">
+        <div><small>ПК с наблюдениями</small><strong>{visibleData?scope.filter(s=>s.samples>0||s.transitionCoverage).length:'—'}</strong></div>
+        <div className="care-warn"><small>Нужно проверить</small><strong>{visibleData?alerts.length:'—'}</strong></div>
+        <div className="care-reviewed"><small>Сохранённые осмотры</small><strong>{visibleData?scope.reduce((n,s)=>n+(s.reviews??[]).length,0):'—'}</strong></div>
+      </div>
+      {!report.data&&!report.error&&<p role="status">Загрузка наблюдений…</p>}
+      {visibleData&&(!alerts.length?<p>Предупреждений за сутки нет. Отсутствие признаков не подтверждает исправность.</p>:
+      <div className="care-alert-list">
+        {alerts.map(a=><article className="care-alert" data-priority={a.priority} key={a.station.id+a.control}>
+          <header><strong>{a.station.name} · {label(a.control)}</strong><span className="care-badge attention"><TriangleAlert size={14} aria-hidden="true"/>{a.priority==='urgent'?'Срочно':'Планово'}</span></header>
+          <p>{a.reason}</p>
+          <time dateTime={new Date(a.evidence).toISOString()}>Последний признак · {new Date(a.evidence).toLocaleString('ru-RU')}</time>
+          <div className="care-actions">
+            <ActionLink href={'#stations?pc='+encodeURIComponent(a.station.id)+'&view=commands'}>Открыть команды ПК</ActionLink>
+            <button type="button" className="secondary" disabled={busy||!!report.error} onClick={()=>void checked(a)}>Проверено, исправно</button>
+            <button type="button" className="secondary" disabled={busy||!!report.error} onClick={()=>void change('/agents/'+a.station.id+'/device-care/dismiss',{control:a.control,evidence:a.evidence})}>Снять предупреждение</button>
+          </div>
+          <small className="care-muted">В командах выберите «Локальная диагностика периферии». Снятие без проверки не означает исправность.</small>
+        </article>)}
+      </div>)}
+      {visibleData&&reviews.length>0&&<div className="care-review" aria-label="История подтверждённых осмотров">
+        <h3>Последние осмотры</h3>
+        {reviews.map(r=><article key={r.station.id+r.control+r.evidence}>
+          <span><CheckCircle2 size={16} aria-hidden="true"/> {r.station.name} · {label(r.control)}</span>
+          <span className="care-badge checked">Оператор проверил, замечаний не выявил</span>
+          <time dateTime={new Date(r.reviewedAt).toISOString()}>{new Date(r.reviewedAt).toLocaleString('ru-RU')}</time>
+        </article>)}
+      </div>}
       <details>
         <summary>Как оцениваем залипание клавиш</summary>
         <p>
@@ -146,7 +158,7 @@ export function DeviceCarePanel(props: PageProps & { stationId?: string }) {
           клавишу в локальном тесте.
         </p>
       </details>
-      <details>
+      <details className="care-settings">
         <summary>Наблюдения и настройки по ПК</summary>
         {!props.stationId && (
           <StationSelect
@@ -178,6 +190,37 @@ export function DeviceCarePanel(props: PageProps & { stationId?: string }) {
               играх. Для микрофона проверяется доступность входа. На сервер поступают только минутные суммы.
               Отключение удаляет собранные показатели станции.
             </p>
+            <label>
+              <input type="checkbox" checked={pc.transitionEnabled===true} disabled={busy||report.loading||!pc.enabled||!available(pc.id)||!!report.error}
+                onChange={async e=>{const enabled=e.target.checked;if(enabled&&!(await askConfirm('Включить частые выборочные замеры только в поддерживаемых играх на этом ПК? Убедитесь, что гости уведомлены; текста и истории ввода нет.')))return;void change('/agents/'+pc.id+'/device-use',{enabled:true,transitions:enabled});}}/>
+              Частые наблюдения переходов кнопок (отдельное разрешение)
+            </label>
+            <div className="care-coverage">
+              <strong><Activity size={16} aria-hidden="true"/> Выборочные наблюдения переходов</strong>
+              <p className="care-muted">Замер примерно раз в 25 мс. Это наблюдаемые переходы, а не аппаратные клики: короткие события могут быть пропущены. Суммы по станции за 24 часа, без привязки к конкретному гостю или физическому свитчу.</p>
+              {selectedCoverage?<>
+                <div className="care-badge">{selectedCoverage.samples.toLocaleString('ru-RU')} замеров · {number(selectedCoverage.coveredMilliseconds/60000)} мин. непрерывного покрытия</div>
+                <small className="care-muted">Последняя завершённая минута · {new Date(selectedCoverage.latest).toLocaleString('ru-RU')} · {Date.now()-selectedCoverage.latest>180000?'исторические данные':'недавняя выборка'}</small>
+              </>:<span className="care-badge"><CircleHelp size={14} aria-hidden="true"/>{report.error?'Не удалось обновить наблюдения':pc.transitionEnabled?'Пока нет данных (возможен старый Agent)':'Частые наблюдения отключены'}</span>}
+              <div className="care-devices">
+                <article className="care-device">
+                  <PeripheralInstrument kind="mouse"/><h3><Mouse size={18} aria-hidden="true"/> Кнопки мыши</h3>
+                  <span className={'care-badge '+(selectedAlerts.some(a=>a.control.startsWith('transition-mouse-'))?'attention':'')}>{selectedAlerts.some(a=>a.control.startsWith('transition-mouse-'))?'Нужна проверка':selectedCoverage?'Идут наблюдения':'Нет данных'}</span>
+                  <dl>{['mouse-left','mouse-right','mouse-middle','mouse-side1','mouse-side2'].map(key=>{
+                    const metric=metrics.find(m=>m.control===key);
+                    return <div key={key}><dt>{label(key)}</dt><dd>{metric?metric.presses+' ↓ / '+metric.releases+' ↑ · '+metric.rapid+' повт. / '+metric.holdDrops+' срыв.':'—'}</dd></div>;
+                  })}</dl>
+                  <p className="care-muted">↓ наблюдаемое нажатие, ↑ отпускание; повт. / срыв. — кандидаты, не подтверждённые дефекты.</p>
+                </article>
+                <article className="care-device">
+                  <PeripheralInstrument kind="keyboard"/><h3><Keyboard size={18} aria-hidden="true"/> Клавиатура</h3>
+                  <span className={'care-badge '+(selectedAlerts.some(a=>a.control==='transition-keyboard-group')?'attention':'')}>{selectedAlerts.some(a=>a.control==='transition-keyboard-group')?'Нужна проверка':selectedCoverage?'Идут наблюдения':'Нет данных'}</span>
+                  <p>Только общая группа: пробел, Shift, Ctrl, Esc, Tab; без распределения частых переходов по отдельным клавишам.</p>
+                  <dl><div><dt>Нажато / отпущено</dt><dd>{groupMetric?groupMetric.presses+' / '+groupMetric.releases:'—'}</dd></div><div><dt>Кандидаты повторов</dt><dd>{groupMetric?.rapid??'—'}</dd></div><div><dt>Кандидаты срыва</dt><dd>{groupMetric?.holdDrops??'—'}</dd></div></dl>
+                </article>
+                <article className="care-device"><PeripheralInstrument kind="wheel"/><h3>Колесо</h3><span className="care-badge"><CircleHelp size={14} aria-hidden="true"/> Только локально</span><p>Фоновая прокрутка не отслеживается. В Agent есть намеренный тест движения вверх/вниз, обратных событий и удержания кнопки.</p><ActionLink href={'#stations?pc='+encodeURIComponent(pc.id)+'&view=commands'}>Открыть команды диагностики</ActionLink></article>
+              </div>
+            </div>
             {pc.controls.length > 0 && (
               <DataTable listOnly columns={['Устройство или клавиша', 'Что наблюдалось']}>
                 {pc.controls.map((m) => (

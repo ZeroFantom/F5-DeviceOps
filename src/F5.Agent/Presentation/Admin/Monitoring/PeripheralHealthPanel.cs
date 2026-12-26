@@ -32,7 +32,7 @@ internal sealed class PeripheralTestCounters {
     internal void Reset(){ResetHeld();counts.Clear();}
     internal bool IsHeld(string control)=>down.Contains(control);
     internal static void SelfTest(){
-        KeyboardLegend.SelfTest();KeyboardLayoutDetector.SelfTest();StartMenuPause.SelfTest();
+        KeyboardLegend.SelfTest();KeyboardLayoutDetector.SelfTest();StartMenuPause.SelfTest();KeyboardHoldCheck.SelfTest();
         var x=new PeripheralTestCounters();x.Press("A",0);x.Press("A",1);x.Release("A",20);x.Press("A",25);x.Release("A",26);
         if(x.Counts["A"]!=new Count(2,2,1))throw new Exception("Peripheral counters autorepeat");
         x.ResetHeld();x.Release("A",30);x.Press("A",31);
@@ -44,6 +44,8 @@ internal sealed class PeripheralTestCounters {
 internal sealed class PeripheralHealthPanel:UserControl {
     readonly Func<bool> allowed;
     readonly PeripheralTestCounters counters=new();
+    readonly KeyboardHoldCheck keyboardHold=new();
+    readonly TextBlock keyboardHoldText=Label("Удержание клавиши · не проверено");
     readonly Stopwatch clock=Stopwatch.StartNew();
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(250)};
     readonly TextBlock stats=Label(""),audio=Label(""),headset=Label("Проверяем подключение наушников…"),hint=Label("Нажмите «Начать проверку», затем проверяйте клавиши и кнопки в тестовой области.");
@@ -125,7 +127,9 @@ internal sealed class PeripheralHealthPanel:UserControl {
             if(KeyboardLegend.Id(e.PhysicalKey,e.Key) is not {} id)return;
             StartMenu.Key(id,pressed,e.KeyModifiers,Environment.TickCount64);
             var name=KeyboardLegend.Prefix+id;
-            if(pressed)counters.Press(name,clock.ElapsedMilliseconds);else counters.Release(name,clock.ElapsedMilliseconds);
+            if(pressed){if(!counters.IsHeld(name))keyboardHold.Press(id,clock.ElapsedMilliseconds);counters.Press(name,clock.ElapsedMilliseconds);}
+            else{if(counters.IsHeld(name))keyboardHold.Release(id,clock.ElapsedMilliseconds);counters.Release(name,clock.ElapsedMilliseconds);}
+            UpdateKeyboardHold();
             visual.Event(name,counters,clock.ElapsedMilliseconds);e.Handled=true;
         }
         AddHandler(KeyDownEvent,(_,e)=>InputKey(e,true),RoutingStrategies.Tunnel,handledEventsToo:true);
@@ -199,6 +203,10 @@ internal sealed class PeripheralHealthPanel:UserControl {
         toggle.BorderBrush=NeonUi.Violet;
         testActions.Children.Add(toggle);
         testActions.Children.Add(Btn("Завершить ввод",()=>{FinishWheel();Stop();}));
+        testActions.Children.Add(Btn("Проверить удержание клавиши",()=>{
+            if(!allowed()||playing)return;
+            Stop();Start();keyboardHold.Begin();UpdateKeyboardHold();
+        }));
         root.Children.Add(testActions);
         selector.Children.Add(new TextBlock{Text="Схема",MinWidth=56,MinHeight=20,FontSize=14,LineHeight=20,VerticalAlignment=VerticalAlignment.Center,Foreground=NeonUi.Ink});
         Avalonia.Automation.AutomationProperties.SetName(keyboardSize,"Размер клавиатуры");
@@ -211,6 +219,7 @@ internal sealed class PeripheralHealthPanel:UserControl {
         root.Children.Add(surface);
         root.Children.Add(fnNote);
         root.Children.Add(hold);
+        root.Children.Add(keyboardHoldText);
         void WheelStart(int sign){
             if(!allowed()||playing)return;
             Stop();Start();guided.Start(sign);movement!.UpdateWheel(sign,0,0,0);
@@ -220,7 +229,7 @@ internal sealed class PeripheralHealthPanel:UserControl {
             if(!allowed()||playing)return;
             Stop();corners=0;motionActive=true;movement!.Update(0);
             surface.Padding=new Thickness(0);surface.Child=movement.Board;
-            selector.IsVisible=fnNote.IsVisible=hold.IsVisible=false;
+            selector.IsVisible=fnNote.IsVisible=hold.IsVisible=keyboardHoldText.IsVisible=false;
             hint.Text="Движение курсора · четыре угла";
             Start();
         }
@@ -240,11 +249,11 @@ internal sealed class PeripheralHealthPanel:UserControl {
         var noteLength=NeonUi.Text("0 / 500",12,NeonUi.Muted);
         note.TextChanged+=(_,_)=>noteLength.Text=(note.Text?.Length??0)+" / 500";
         var conclusion=new StackPanel{Spacing=9};
-        conclusion.Children.Add(NeonUi.Text("Предпросмотр восьми категорий. Наблюдение части функций не подтверждает исправность всего устройства.",12,NeonUi.Muted));
+        conclusion.Children.Add(NeonUi.Text("Предпросмотр восьми категорий. Удержание клавиши относится к категории клавиатуры. Наблюдение части функций не подтверждает исправность всего устройства.",12,NeonUi.Muted));
         conclusion.Children.Add(reportPreview);
         conclusion.Children.Add(Btn("Сбросить результаты и повторить тест",()=>{
             if(playing||!allowed())return;
-            Stop();counters.Reset();guided.Stop();up=down=left=right=moves=corners=0;
+            Stop();counters.Reset();guided.Stop();keyboardHold.Begin();keyboardHold.Cancel();UpdateKeyboardHold();up=down=left=right=moves=corners=0;
             slippedButton=null;motionTest=false;wheelUpTest=wheelDownTest=holdTest=leftHeard=rightHeard=lastChannel=null;
             movement.UpdateWheel(0,0,0,0);movement.Update(0);hold.Text="Удержание кнопки мыши · не проверено";channels.Text="Аудиоканалы: не проверены.";
             assessment.SelectedIndex=0;confirmed.IsChecked=false;reportFeedback.Text="Результаты сброшены. Текст заключения оставлен для редактирования.";
@@ -265,9 +274,19 @@ internal sealed class PeripheralHealthPanel:UserControl {
         root.Children.Add(NeonUi.Section("Заключение администратора",conclusion,"Журнал"));
         RefreshReportPreview();
         Content=root;
-        timer.Tick+=(_,_)=>{if(paused?.Invoke()==true)return;toggle.IsEnabled=!testing;if(!allowed()){Cancel();return;}visual.Update(counters,clock.ElapsedMilliseconds);RefreshReportPreview();coverage.Text="Выполнено локально: колесо вверх "+Done(wheelUpTest)+", вниз "+Done(wheelDownTest)+", движение "+Done(motionTest)+", удержание одной кнопки "+Done(holdTest)+", левый канал "+Heard(leftHeard)+", правый "+Heard(rightHeard)+". В заключении указывается переключатель, на котором повторился сбой.";if(holdArmed&&holdStarted>=0&&counters.IsHeld(holdControl)&&clock.ElapsedMilliseconds-holdStarted>=5000){hold.Text="5 секунд без зарегистрированного отпускания. Отпустите кнопку.";}stats.Text="Движение: "+moves+" событий · колесо ↑ "+up+" ↓ "+down+" ← "+left+" → "+right+"\n"+string.Join("\n",counters.Counts.OrderBy(x=>x.Key).Select(x=>KeyboardLegend.Caption(x.Key)+" · "+x.Value.Presses+" нажатий / "+x.Value.Releases+" отпусканий · быстрых повторов "+x.Value.RapidRepeats));};
+        timer.Tick+=(_,_)=>{if(paused?.Invoke()==true)return;toggle.IsEnabled=!testing;if(!allowed()){Cancel();return;}visual.Update(counters,clock.ElapsedMilliseconds);UpdateKeyboardHold();RefreshReportPreview();coverage.Text="Выполнено локально: колесо вверх "+Done(wheelUpTest)+", вниз "+Done(wheelDownTest)+", движение "+Done(motionTest)+", удержание одной кнопки "+Done(holdTest)+", левый канал "+Heard(leftHeard)+", правый "+Heard(rightHeard)+". В заключении указывается переключатель, на котором повторился сбой.";if(holdArmed&&holdStarted>=0&&counters.IsHeld(holdControl)&&clock.ElapsedMilliseconds-holdStarted>=5000){hold.Text="5 секунд без зарегистрированного отпускания. Отпустите кнопку.";}stats.Text="Движение: "+moves+" событий · колесо ↑ "+up+" ↓ "+down+" ← "+left+" → "+right+"\n"+string.Join("\n",counters.Counts.OrderBy(x=>x.Key).Select(x=>KeyboardLegend.Caption(x.Key)+" · "+x.Value.Presses+" нажатий / "+x.Value.Releases+" отпусканий · быстрых повторов "+x.Value.RapidRepeats));};
         AttachedToVisualTree+=(_,_)=>{if(!closed){timer.Start();_ = DetectKeyboard();_ = ReadHeadset();}};
         DetachedFromVisualTree+=(_,_)=>Cancel();
+    }
+    void UpdateKeyboardHold(){
+        var text=keyboardHold.Result switch{
+            true=>"Удержание клавиши · оператор удерживал 5 секунд без зарегистрированного отпускания.",
+            false=>"Возможный срыв удержания клавиши "+keyboardHold.Control+": отпускание и повторное нажатие до 30 мс. Повторите тест.",
+            _ when keyboardHold.Ready(clock.ElapsedMilliseconds)=>"5 секунд без зарегистрированного отпускания. Теперь отпустите клавишу.",
+            _ when keyboardHold.Armed=>"Удерживайте одну выбранную клавишу 5 секунд. Раннее отпускание само по себе не доказывает неисправность.",
+            _=>"Удержание клавиши · не проверено"
+        };
+        if(keyboardHoldText.Text!=text)keyboardHoldText.Text=text;
     }
     void CancelHold(){if(holdArmed){hold.Text="Тест удержания прерван; повторите в тестовой области.";holdArmed=false;holdStarted=-1;}}
     static string Done(bool? v)=>v==true?"подтверждено":v==false?"замечание":"не подтверждено";
@@ -278,8 +297,9 @@ internal sealed class PeripheralHealthPanel:UserControl {
             "Мышь: левая"=>"mouse-left","Мышь: правая"=>"mouse-right","Мышь: средняя"=>"mouse-middle","Мышь: боковая 1"=>"mouse-side1","Мышь: боковая 2"=>"mouse-side2",_=>null};
         string? Repeat(string prefix)=>counters.Counts.Where(x=>x.Key.StartsWith(prefix,StringComparison.Ordinal)&&x.Value.RapidRepeats>0)
             .OrderByDescending(x=>x.Value.RapidRepeats).ThenBy(x=>x.Key,StringComparer.Ordinal).Select(x=>x.Key).FirstOrDefault();
-        var key=Repeat("Клавиша ")?["Клавиша ".Length..];
-        return [new("keyboard-input",Input("Клавиша "),key!=null&&DiagnosticFindings.ValidControl("keyboard-input",key)?key:null),
+        var key=keyboardHold.Result==false?keyboardHold.Control:Repeat("Клавиша ")?["Клавиша ".Length..];
+        var keyboardState=keyboardHold.Result==false?"attention":Input("Клавиша ");
+        return [new("keyboard-input",keyboardState,key!=null&&DiagnosticFindings.ValidControl("keyboard-input",key)?key:null),
             new("mouse-buttons",Input("Мышь: "),MouseCode(Repeat("Мышь: "))),new("button-hold",Status(holdTest),MouseCode(slippedButton)),new("wheel-up",Status(wheelUpTest)),new("wheel-down",Status(wheelDownTest)),new("pointer-movement",Status(motionTest?true:null)),new("audio-left",Status(leftHeard)),new("audio-right",Status(rightHeard))];
     }
     void RefreshReportPreview(){
@@ -306,12 +326,12 @@ internal sealed class PeripheralHealthPanel:UserControl {
         FinishWheel();
         motionActive=false;
         if(surface.Child!=visual.View){
-            selector.IsVisible=fnNote.IsVisible=hold.IsVisible=true;
+            selector.IsVisible=fnNote.IsVisible=hold.IsVisible=keyboardHoldText.IsVisible=true;
             surface.Padding=new Thickness(10);surface.Child=visual.View;
         }
     }
     internal void Stop(){
-        testing=false;CancelGuided();CancelHold();counters.ResetHeld();visual.Update(counters,clock.ElapsedMilliseconds);
+        testing=false;CancelGuided();CancelHold();keyboardHold.Cancel();UpdateKeyboardHold();counters.ResetHeld();visual.Update(counters,clock.ElapsedMilliseconds);
         hint.Text="Ввод остановлен. Нажмите «Начать проверку», чтобы продолжить.";
     }
     async Task PlayChannel(bool left){

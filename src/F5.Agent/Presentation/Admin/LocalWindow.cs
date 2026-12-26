@@ -83,6 +83,7 @@ internal sealed partial class LocalWindow : Window {
     public LocalWindow(IClassicDesktopStyleApplicationLifetime desktop){
         shutdown=new(WriteLog);
         useTimer.Tick+=async(_,_)=>await SampleDeviceUse();
+        transitionTimer.Tick+=(_,_)=>SampleTransitions();
         this.desktop=desktop;Title="F5 DeviceOps / "+Environment.MachineName;Width=1210;Height=796;MinWidth=640;MinHeight=400;WindowStartupLocation=WindowStartupLocation.CenterScreen;SystemDecorations=SystemDecorations.None;Background=Brushes.Transparent;TransparencyLevelHint=[WindowTransparencyLevel.Transparent];
         Directory.CreateDirectory(folder);journal=new EventJournal(Path.Combine(folder,AgentDefaults.Files.Journal),code=>WriteLog("Local event journal: "+code));guest=new GuestExperience(SendGuest,folder,()=>!exiting&&connected&&!PinValid&&!checkingPin&&!remoteJobPending&&!desktopJobPending&&active==null&&serviceJob==null&&!localBusy,ReceiveModelPart);
         guest.PlayGta=PlayGuestGta;
@@ -235,7 +236,7 @@ internal sealed partial class LocalWindow : Window {
         };
         adminBody.PropertyChanged+=(_,e)=>{if(e.Property==IsVisibleProperty&&!adminBody.IsVisible)sectionSearch.Text="";};
         Navigate(Pages.Overview);LockAdmin();TryLoadRegistration();
-        sessionBoundary=new WindowsSessionBoundary(available=>Dispatcher.UIThread.Post(()=>{if(exiting)return;desktopAvailable=available;LockAdmin();guest.SetDesktopSessionAvailable(available);if(!available)MinimizeToTray();}));
+        sessionBoundary=new WindowsSessionBoundary(available=>Dispatcher.UIThread.Post(()=>{if(exiting)return;desktopAvailable=available;ResetTransitionScope();LockAdmin();guest.SetDesktopSessionAvailable(available);if(!available)MinimizeToTray();}));
         if(!sessionBoundary.Start())WriteLog("Windows session notifications unavailable; club session state remains unverified.");
         timer.Tick+=async(_,_)=>{if(!PinValid&&adminSession!=null)LockAdmin();if(!Unlocked&&testing&&testResumeUntil!=default&&DateTimeOffset.UtcNow>=testResumeUntil){testing=false;testResumeUntil=default;foreach(var check in checks)check.SelectedIndex=0;if(active?.Kind==CommandId.DeviceTest)pending=new("declined","Не возобновлена проверка в административном сеансе за 5 минут");}await Tick();};timer.Start();Opened+=async(_,_)=>await Tick();
         desktop.Exit+=(_,_)=>shutdown.Commit(StopForShutdown);

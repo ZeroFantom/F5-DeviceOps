@@ -6,8 +6,12 @@ using F5.Shared;
 namespace F5.AgentInternal;
 
 internal sealed partial class LocalWindow {
-    readonly Avalonia.Controls.TextBlock useNotice=Label("В играх F5 считает активность кнопок мыши и служебных клавиш и проверяет доступность микрофона. Показатели суммируются за 24 часа.",12,Muted);
+    readonly Avalonia.Controls.TextBlock useNotice=Label("В поддерживаемых играх F5 проверяет только 5 кнопок мыши и 5 служебных клавиш; сохраняет минутные суммы за 24 часа. Без текста и истории ввода.",12,Muted);
     readonly DispatcherTimer useTimer=new(){Interval=TimeSpan.FromSeconds(5)};
+    readonly DispatcherTimer transitionTimer=new(){Interval=TimeSpan.FromMilliseconds(25)};
+    readonly DeviceTransitionSampler transitions=new();
+    static readonly int[] DeviceKeys=[0x01,0x02,0x04,0x05,0x06,0x20,0x10,0x11,0x1B,0x09];
+    IntPtr gameWindow;uint gamePid;long gameChecked;bool gameAllowed;
     readonly Queue<DeviceUseMinute> usePending=new();
     readonly int[] useDown=new int[DeviceUse.Controls.Length];
     long useMinute=-1;
@@ -17,19 +21,48 @@ internal sealed partial class LocalWindow {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
-    static bool InGame(){
+    void ResetTransitionScope(){gameWindow=IntPtr.Zero;gamePid=0;gameChecked=0;gameAllowed=false;transitions.Break();}
+    bool GameScope(out IntPtr window,out uint pid){
+        window=IntPtr.Zero;pid=0;
+        if(!connected||DateTimeOffset.UtcNow>=useLease||exiting||!desktopAvailable||Unlocked||checkingPin){ResetTransitionScope();return false;}
         try{
-            if(GetWindowThreadProcessId(GetForegroundWindow(),out var pid)==0||pid>int.MaxValue)return false;
-            using var process=Process.GetProcessById((int)pid);
-            // javaw is shared by many desktop programs and is not sufficient evidence of a game.
-            return GuestResources.KnownForegroundGame(process.ProcessName);
-        }catch(Exception e) when(e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception){return false;}
+            window=GetForegroundWindow();if(window==IntPtr.Zero||GetWindowThreadProcessId(window,out pid)==0||pid==0||pid>int.MaxValue){ResetTransitionScope();return false;}
+            var now=Environment.TickCount64;
+            if(window!=gameWindow||pid!=gamePid){ResetTransitionScope();gameWindow=window;gamePid=pid;}
+            if(gameChecked==0||now-gameChecked>=500){
+                gameChecked=now;
+                using var process=Process.GetProcessById((int)pid);
+                gameAllowed=GuestResources.KnownForegroundGame(process.ProcessName);
+                if(!gameAllowed)transitions.Break();
+            }
+            // Never interpret access failure or a different desktop as released keys.
+            if(!gameAllowed||!Automation.Program.DesktopReady()){ResetTransitionScope();return false;}
+            return true;
+        }catch(Exception e) when(e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){ResetTransitionScope();return false;}
     }
-    void SetDeviceUse(bool enabled){
+    bool SameGameScope(IntPtr window,uint pid)=>desktopAvailable&&!Unlocked&&!checkingPin&&!exiting&&connected&&DateTimeOffset.UtcNow<useLease&&
+        GetForegroundWindow()==window&&GetWindowThreadProcessId(window,out var after)!=0&&after==pid&&Automation.Program.DesktopReady();
+    void SampleTransitions(){
+        if(!transitionTimer.IsEnabled)return;
+        if(!connected||DateTimeOffset.UtcNow>=useLease||exiting){SetDeviceUse(false);return;}
+        if(!GameScope(out var hwnd,out var pid)){transitions.Break();return;}
+        ushort mask=0;for(int i=0;i<DeviceKeys.Length;i++)if(GetAsyncKeyState(DeviceKeys[i])<0)mask|=(ushort)(1<<i);
+        if(!SameGameScope(hwnd,pid)){ResetTransitionScope();return;}
+        transitions.Observe(DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60,Environment.TickCount64,mask);
+    }
+    void SetDeviceUse(bool enabled,bool transitionEnabled=false){
         useNotice.IsVisible=enabled&&!exiting;
-        if(enabled&&!exiting){useLease=DateTimeOffset.UtcNow.AddSeconds(35);if(!useTimer.IsEnabled)useTimer.Start();return;}
-        if(!useTimer.IsEnabled)return;
-        useEpoch++;useTimer.Stop();useMinute=-1;useSamples=0;useMic=-1;Array.Clear(useDown);usePending.Clear();
+        useNotice.Text=transitionEnabled?"В поддерживаемых играх F5 наблюдает переходы 5 кнопок мыши и группы 5 служебных клавиш. Только минутные суммы по ПК за 24 часа; без текста, событий ввода и истории гостя.":"В поддерживаемых играх F5 проверяет только 5 кнопок мыши и 5 служебных клавиш и доступность микрофона; минутные суммы за 24 часа.";
+        if(enabled&&!exiting){
+            useLease=DateTimeOffset.UtcNow.AddSeconds(35);
+            if(!useTimer.IsEnabled)useTimer.Start();
+            if(transitionEnabled){if(!transitionTimer.IsEnabled)transitionTimer.Start();}
+            else if(transitionTimer.IsEnabled){transitionTimer.Stop();ResetTransitionScope();transitions.Reset();useEpoch++;usePending.Clear();}
+            return;
+        }
+        if(!useTimer.IsEnabled&&!transitionTimer.IsEnabled)return;
+        useEpoch++;useTimer.Stop();transitionTimer.Stop();ResetTransitionScope();transitions.Reset();
+        useMinute=-1;useSamples=0;useMic=-1;Array.Clear(useDown);usePending.Clear();
     }
     async Task SampleDeviceUse(){
         if(useBusy)return;
@@ -38,13 +71,14 @@ internal sealed partial class LocalWindow {
         try{
             long minute=DateTimeOffset.UtcNow.ToUnixTimeSeconds()/60;
             if(minute!=useMinute){
-                if(useSamples>0&&minute>useMinute&&minute<=useMinute+3)usePending.Enqueue(new(useMinute,useSamples,(int[])useDown.Clone(),useMic));
+                if(useSamples>0&&minute>useMinute&&minute<=useMinute+3)usePending.Enqueue(new(useMinute,useSamples,(int[])useDown.Clone(),useMic,transitionTimer.IsEnabled?transitions.Take(useMinute,minute):null));
                 while(usePending.Count>3)usePending.Dequeue();
                 useMinute=minute;useSamples=0;useMic=-1;Array.Clear(useDown);
             }
-            if(desktopAvailable&&!Unlocked&&!checkingPin&&useSamples<12&&InGame()){
-                int[] keys=[0x01,0x02,0x04,0x05,0x06,0x20,0x10,0x11,0x1B,0x09];
-                for(int i=0;i<keys.Length;i++)if(GetAsyncKeyState(keys[i])<0)useDown[i]++;
+            if(useSamples<12&&GameScope(out var hwnd,out var pid)){
+                ushort mask=0;for(int i=0;i<DeviceKeys.Length;i++)if(GetAsyncKeyState(DeviceKeys[i])<0)mask|=(ushort)(1<<i);
+                if(!SameGameScope(hwnd,pid)){ResetTransitionScope();return;}
+                for(int i=0;i<DeviceKeys.Length;i++)if((mask&(1<<i))!=0)useDown[i]++;
                 useSamples++;
                 if(useSamples==1){
                     var mic=await Task.Run(()=>GuestAudio.Meter(true,readPeak:false)!=null?1:GuestAudio.Meter(false,readPeak:false)!=null?0:-1);

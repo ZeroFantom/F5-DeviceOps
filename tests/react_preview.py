@@ -355,12 +355,22 @@ with tempfile.TemporaryDirectory() as temp:
                     fixtures['admin/download-alerts']=[]
                     return route.fulfill(status=204)
                 if path == 'admin/agents/'+pcid+'/device-care/dismiss' and method == 'POST':
-                    assert route.request.post_data_json=={'control':'test-F2','evidence':1741700000000}
-                    fixtures['admin/device-care'][0]['alerts']=[]
+                    body=route.request.post_data_json
+                    assert body in ({'control':'test-F2','evidence':1741700000000},{'control':'transition-mouse-left','evidence':1741700060000,'checkedOk':True})
+                    row=fixtures['admin/device-care'][0]
+                    row['alerts']=[a for a in row['alerts'] if a['control']!=body['control']]
+                    if body.get('checkedOk'):row['reviews']=[{'control':body['control'],'evidence':body['evidence'],'reviewedAt':1741700120000,'outcome':'checked-ok'}]
                     return route.fulfill(status=204)
                 if path == 'admin/agents/'+pcid+'/device-use' and method == 'POST':
-                    assert route.request.post_data_json=={'enabled':True}
-                    fixtures['admin/device-care'][0]['enabled']=True
+                    body=route.request.post_data_json
+                    assert body in ({'enabled':True},{'enabled':True,'transitions':True})
+                    row=fixtures['admin/device-care'][0]
+                    row['enabled']=True
+                    if body.get('transitions'):
+                        row['transitionEnabled']=True
+                        row['transitionCoverage']={'samples':3000,'coveredMilliseconds':75000,'minutes':3,'latest':int(datetime.now(timezone.utc).timestamp()*1000)}
+                        row['transitions']=[{'control':'mouse-left','presses':60,'releases':59,'rapid':9,'holdDrops':3,'rapidMinutes':3,'holdDropMinutes':3},{'control':'keyboard-group','presses':45,'releases':44,'rapid':1,'holdDrops':0,'rapidMinutes':1,'holdDropMinutes':0}]
+                        row['alerts']=[{'priority':'planned','control':'transition-mouse-left','reason':'Проверьте повторяющиеся переходы','evidence':1741700060000}]
                     return route.fulfill(status=204)
                 if path == 'admin/guest-support/notice' and method=='POST':
                     body=route.request.post_data_json
@@ -3086,9 +3096,24 @@ with tempfile.TemporaryDirectory() as temp:
             queue.get_by_text('Наблюдения и настройки по ПК').click()
             expect(queue.get_by_label('Станция наблюдения')).to_have_count(0)
             with page.expect_response(lambda r:r.url.endswith('/device-use') and r.request.method=='POST'):
-                queue.get_by_role('checkbox').click()
-            expect(queue.get_by_role('checkbox')).to_be_checked()
+                queue.get_by_label('Считать использование в играх на этой станции',exact=True).click()
+            expect(queue.get_by_label('Считать использование в играх на этой станции',exact=True)).to_be_checked()
             assert fixtures['admin/device-care'][0]['enabled']
+            transition_box=queue.get_by_label('Частые наблюдения переходов кнопок (отдельное разрешение)')
+            review_action(transition_box.click,'Включить частые выборочные замеры','гости уведомлены')
+            expect(transition_box).to_be_checked()
+            expect(queue.get_by_text('Проверьте повторяющиеся переходы')).to_be_visible()
+            expect(queue.get_by_text('60 ↓ / 59 ↑ · 9 повт. / 3 срыв.',exact=True)).to_be_visible()
+            expect(queue.get_by_text('Только локально',exact=True)).to_be_visible()
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
+                assert queue.evaluate('el=>el.scrollWidth <= el.clientWidth+2'), width
+                queue.screenshot(path=str(root/f'react-ux-peripheral-{width}.png'))
+            page.set_viewport_size({'width':1440,'height':850})
+            review_action(lambda:queue.get_by_role('button',name='Проверено, исправно').click(),'Вы лично проверили','не обнаружили неисправности')
+            expect(queue.get_by_text('Оператор проверил, замечаний не выявил')).to_be_visible()
+            expect(queue.get_by_text('Предупреждений за сутки нет.',exact=False)).to_be_visible()
             # Visit all authenticated routes without requiring real hardware.
             page.keyboard.press('Control+k')
             switcher.get_by_role('searchbox').fill('правила сайтов')

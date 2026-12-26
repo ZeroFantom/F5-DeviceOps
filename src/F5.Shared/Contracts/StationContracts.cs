@@ -127,7 +127,8 @@ public record PollResponse(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         AltHints? AltHints = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        string? ClubGameDigest = null);
+        string? ClubGameDigest = null,
+    bool DeviceTransitionEnabled = false);
 
 /// <summary>Итог выполнения команды с кратким описанием, диагностикой и отдельной заметкой для оператора.</summary>
 public record JobResult(

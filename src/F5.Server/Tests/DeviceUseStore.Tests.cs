@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 
 internal static class DeviceUseTests {
     internal static void Run(){
+        DeviceTransitionSampler.SelfTest();
         var folder=Directory.CreateTempSubdirectory("f5-device-use-");
         try{
             var db=new Database(folder.FullName);var store=new DeviceUseStore(db);var now=DateTimeOffset.UtcNow;
@@ -72,7 +73,30 @@ internal static class DeviceUseTests {
             if(store.View([manual],now).Single().Alerts.Count!=0)throw new Exception("Confirmed issue still open");
             if(DiagnosticFindings.Valid("device-test-local",[new("keyboard-input","attention","arbitrary")])||
                 DiagnosticFindings.Valid("device-test-local",[new("keyboard-input","ok","W")]))throw new Exception("Invalid control metadata");
-            Console.WriteLine("PASS: rolling 24-hour use, admission, deduplication, coverage, priority, durable dismissal and recurrence");
+            // Transition policy is a separate opt-in; a legacy policy never grants it.
+            store.Configure(id,true,now.AddDays(-1));
+            var transition=new DeviceTransitionMinute(1000,25000,[20,0,0,0,0,15],[20,0,0,0,0,15],[3,0,0,0,0,1],[1,0,0,0,0,0]);
+            DeviceUseMinute Transition(int ago)=>Sample(ago,1) with{Transitions=transition};
+            Expect(store.Record(id,Transition(1),now),403);
+            store.Configure(id,true,now.AddDays(-1),true);
+            Expect(store.Record(id,Transition(1) with{Transitions=transition with{Rapid=new int[10]}},now),400);
+            foreach(var minute in new[]{3,2,1}){Expect(store.Record(id,Transition(minute),now),204);Expect(store.Record(id,Transition(minute),now),204);}
+            var trans=store.View([pc],now).Single();
+            var candidate=trans.Alerts.Single(a=>a.Control=="transition-mouse-left");
+            if(trans.TransitionCoverage is not {Minutes:3,CoveredMilliseconds:75000}||trans.Transitions.Single(t=>t.Control=="mouse-left") is not {Presses:60,Rapid:9,HoldDrops:3}||
+               trans.Alerts.Any(a=>a.Control=="transition-keyboard-group")==false)
+                throw new Exception("Transition cumulative evidence or deduplication");
+            Expect(store.Dismiss(pc,new(candidate.Control,candidate.Evidence-1,true),now),409);
+            Expect(store.Dismiss(pc,new(candidate.Control,candidate.Evidence,true),now),204);
+            var reviewed=new DeviceUseStore(db).View([pc],now).Single();
+            if(reviewed.Alerts.Any(a=>a.Control==candidate.Control)||reviewed.Reviews.Single(r=>r.Control==candidate.Control) is not {Outcome:"checked-ok"})throw new Exception("Confirmed review or acknowledgement");
+            foreach(var minute in new[]{-1,-2,-3})Expect(store.Record(id,Transition(minute),now.AddMinutes(1-minute)),204);
+            if(!store.View([pc],now.AddMinutes(5)).Single().Alerts.Any(a=>a.Control==candidate.Control))throw new Exception("New independent transition evidence suppressed");
+            store.Configure(id,true,now,false);
+            var revoked=store.View([pc],now).Single();
+            if(revoked.TransitionEnabled||revoked.Transitions.Count!=0||revoked.TransitionCoverage!=null||revoked.Reviews.Count==0)throw new Exception("Transition opt-out or operator review persistence");
+            Expect(store.Record(id,Transition(1),now),403);
+            Console.WriteLine("PASS: transition opt-in, grouped totals, candidate threshold, exact review, recurrence and revocation");            Console.WriteLine("PASS: rolling 24-hour use, admission, deduplication, coverage, priority, durable dismissal and recurrence");
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();folder.Delete(true);}
     }
 }
