@@ -21,7 +21,7 @@ sealed partial class Updater {
     // A real local rollback remains a terminal outcome in the explicitly permitted
     // loopback HTTP lab, but it must never be submitted as countable HTTPS evidence.
     static void RollbackTransportSelfTest(){
-        var marked=new Report("1.4.1","rolled-back","Previous bytes restored",AttemptId:Guid.NewGuid().ToString("N"),Milestone:"verified",RollbackVerified:true);
+        var marked=new Report(ReleaseVersion.Current,"rolled-back","Previous bytes restored",AttemptId:Guid.NewGuid().ToString("N"),Milestone:"verified",RollbackVerified:true);
         var labOrigin=new Uri("http://127.0.0.1:5275");
         var httpsOrigin=new Uri("https://127.0.0.1:5275");
         if(VerifiedRollbackChannel(labOrigin,true)||VerifiedRollbackChannel(httpsOrigin,true)||
