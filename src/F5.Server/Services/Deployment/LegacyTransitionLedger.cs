@@ -5,14 +5,16 @@ internal sealed class LegacyTransitionLedger(Database database){
     const string Prefix="legacy-transition:v1:";
     readonly object gate=new();
     readonly HashSet<string> running=new(StringComparer.Ordinal);
-    internal sealed record Row(string State,string Target,int Failures,DateTimeOffset? UpdatedAt,string Detail,string? Attempt=null);
+    internal sealed record Row(string State,string Target,int Failures,DateTimeOffset? UpdatedAt,string Detail,string? Attempt=null,string[]? CountedAttempts=null);
     static string Key(string id)=>Prefix+id;
     static Row Empty()=>new("waiting",ReleaseVersion.Current,0,null,"Ожидание свежей проверки станции.");
     static Row Read(Microsoft.Data.Sqlite.SqliteConnection c,Microsoft.Data.Sqlite.SqliteTransaction? t,string id){
         var row=EquipmentHistory.Read<Row>(c,t,Key(id))??Empty();
         if(row.State is not ("waiting" or "failed" or "running" or "review" or "quarantined" or "completed")||
            !ReleaseVersion.UpdateCompatible(row.Target)||row.Failures is <0 or >3||
-           row.Attempt!=null&&!Guid.TryParseExact(row.Attempt,"N",out _))throw new InvalidDataException("Invalid legacy transition ledger");
+           row.Attempt!=null&&!Guid.TryParseExact(row.Attempt,"N",out _)||
+           (row.CountedAttempts??[]).Length!=row.Failures||(row.CountedAttempts??[]).Distinct(StringComparer.Ordinal).Count()!=row.Failures||
+           (row.CountedAttempts??[]).Any(x=>!Guid.TryParseExact(x,"N",out _)))throw new InvalidDataException("Invalid legacy transition ledger");
         return row;
     }
     static Row Current(Row r)=>r.Target==ReleaseVersion.Current||r.State is "quarantined" or "review" or "running"?r:Empty();
@@ -35,6 +37,21 @@ internal sealed class LegacyTransitionLedger(Database database){
             Database.Put(c,t,"settings",Key(id),Database.Json(next));t.Commit();running.Add(id);return true;
         }
     }
+    // A verified, previously applying ordinary HTTPS assignment may share the
+    // target-scoped ledger. No legacy/unmarked report or uncertain terminal state counts.
+    internal bool RecordHttpsRollback(ReleaseTarget target,DateTimeOffset now){
+        if(target.Version!=ReleaseVersion.Current||target.State!="rolled-back"||!target.RollbackVerified||!target.AttemptConfirmed||
+           target.RepairId!=null||!Guid.TryParseExact(target.AttemptId,"N",out var attempt)||attempt==Guid.Empty)return false;
+        lock(gate){
+            using var c=database.Open();using var t=c.BeginTransaction();var old=Current(Read(c,t,target.Id));
+            if((old.CountedAttempts??[]).Contains(target.AttemptId,StringComparer.Ordinal))return old.Attempt==target.AttemptId&&(old.State is "failed" or "quarantined");
+            if(old.State is not ("waiting" or "failed")||old.Failures>=3||running.Contains(target.Id))return false;
+            var count=old.Failures+1;
+            var next=old with{Target=target.Version,Attempt=target.AttemptId,State=count>=3?"quarantined":"failed",Failures=count,CountedAttempts=[..(old.CountedAttempts??[]),target.AttemptId!],UpdatedAt=now,
+                Detail=count>=3?"Три подтверждённых отката. Автоматические обновления приостановлены; требуется подписанный ZIP.":"Подтверждён откат после реальной замены компонентов; повтор после паузы."};
+            Database.Put(c,t,"settings",Key(target.Id),Database.Json(next));t.Commit();return true;
+        }
+    }
     internal void Waiting(string id,DateTimeOffset now,string detail){
         lock(gate){
             using var c=database.Open();using var t=c.BeginTransaction();var old=Current(Read(c,t,id));
@@ -50,8 +67,8 @@ internal sealed class LegacyTransitionLedger(Database database){
             using var c=database.Open();using var t=c.BeginTransaction();var old=Read(c,t,id);
             if(old.State!="running"||old.Attempt!=attempt||!running.Contains(id))return;
             var next=result switch{
-                "completed"=>old with{State="completed",Failures=0,Detail="Подписанная установка подтверждена; ожидаются свежие версии компонентов."},
-                "rolled-back"=>old with{State=old.Failures+1>=3?"quarantined":"failed",Failures=old.Failures+1,Detail=old.Failures+1>=3?"Три подтверждённых неудачных перехода. Автоматические обновления приостановлены; установите подписанный ZIP вручную.":"Прежняя версия восстановлена; возможен следующий контролируемый переход."},
+                "completed"=>old with{State="completed",Failures=0,CountedAttempts=[],Detail="Подписанная установка подтверждена; ожидаются свежие версии компонентов."},
+                "rolled-back"=>old with{State=old.Failures+1>=3?"quarantined":"failed",Failures=old.Failures+1,CountedAttempts=[..(old.CountedAttempts??[]),attempt],Detail=old.Failures+1>=3?"Три подтверждённых неудачных перехода. Автоматические обновления приостановлены; установите подписанный ZIP вручную.":"Прежняя версия восстановлена; возможен следующий контролируемый переход."},
                 "waiting"=>old with{State="waiting",Detail="Допуск изменился до применения; ожидается повторная проверка."},
                 _=>old with{State="review",Detail="Итог перехода не подтверждён. Требуется проверка станции перед повтором."}
             };
@@ -79,7 +96,7 @@ internal sealed class LegacyTransitionLedger(Database database){
             if(running.Contains(station.Id))return;
             using var c=database.Open();using var t=c.BeginTransaction();var row=Read(c,t,station.Id);
             if(row.UpdatedAt is not {} at||station.LastSeen is not {} a||a<=at||station.ServiceLastSeen is not {} b||b<=at||row.State=="completed"&&row.Detail=="Все компоненты подтверждены.")return;
-            Database.Put(c,t,"settings",Key(station.Id),Database.Json(row with{State="completed",Target=ReleaseVersion.Current,Failures=0,UpdatedAt=now,Detail="Все компоненты подтверждены."}));t.Commit();
+            Database.Put(c,t,"settings",Key(station.Id),Database.Json(row with{State="completed",Target=ReleaseVersion.Current,Failures=0,CountedAttempts=[],UpdatedAt=now,Detail="Все компоненты подтверждены."}));t.Commit();
         }
     }
     internal static void SelfTest(){
@@ -102,6 +119,13 @@ internal sealed class LegacyTransitionLedger(Database database){
             a.ConfirmHealthy(current,now.AddMinutes(21));
             if(a.Blocked(id)||a.View(id).Failures!=0||a.View(id).State!="completed")throw new Exception("Current verified station cannot remain quarantined");
             if(!a.Reset(other,now)||a.Blocked(other)||a.View(other).Failures!=0)throw new Exception("Legacy ledger reset");
+            var https=Guid.NewGuid().ToString("N");
+            var report=new ReleaseTarget(https,ReleaseVersion.Current,"rolled-back","synthetic",now,AttemptId:Attempt(),AttemptConfirmed:true,RollbackVerified:true);
+            if(a.RecordHttpsRollback(report with{RollbackVerified=false},now)||a.RecordHttpsRollback(report with{AttemptConfirmed=false},now)||
+               a.RecordHttpsRollback(report with{RepairId=Attempt()},now)||!a.RecordHttpsRollback(report,now)||!a.RecordHttpsRollback(report,now)||a.View(https).Failures!=1)
+                throw new Exception("Verified HTTPS rollback counter and replay");
+            if(!a.RecordHttpsRollback(report with{AttemptId=Attempt()},now.AddMinutes(3))||a.RecordHttpsRollback(report,now.AddMinutes(4))||a.View(https).Failures!=2||!a.RecordHttpsRollback(report with{AttemptId=Attempt()},now.AddMinutes(6))||
+               a.View(https).State!="quarantined"||a.View(https).Failures!=3)throw new Exception("Verified HTTPS quarantine after three attempts");
             Console.WriteLine("PASS: three distinct confirmed rollbacks quarantine exact station; waits/unknown not counted; durable review and reversible recovery");
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();Directory.Delete(dir,true);}
     }

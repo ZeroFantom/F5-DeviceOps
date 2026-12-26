@@ -119,6 +119,7 @@ sealed partial class Updater {
         }
     }
     static void ValidateTransaction(Transaction t){
+        if(t.AppliedWrites&&(t.Originals==null||t.Replacements==null))throw new InvalidDataException("Applied transaction lacks signed replacement evidence");
         if(t.AttemptId!=null&&!Guid.TryParseExact(t.AttemptId,"N",out _))throw new InvalidDataException("Invalid recovery attempt identifier");
         if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||(t.RepairId==null?Version.Parse(t.Version)<=Version.Parse(t.Previous):!Guid.TryParseExact(t.RepairId,"N",out _)||t.Version!=t.Previous||t.Originals==null))throw new IOException("Invalid recovery transaction");
         if(t.Originals!=null&&(t.Originals.Length!=Parts.Length||t.Originals.Any(x=>x==null||
@@ -168,6 +169,9 @@ sealed partial class Updater {
         // must not stop or swap the already restored service merely because the server is offline.
         VerifyRestored(t);Save(Tx,t with{Restored=true});
     }
+    static bool VerifiedRollback(Transaction t,bool healthConfirmed)=>healthConfirmed&&t.AppliedWrites&&t.RepairId==null&&
+        t.OriginalServiceRunning!=false&&Guid.TryParseExact(t.AttemptId,"N",out var attempt)&&attempt!=Guid.Empty&&
+        ReleaseVersion.UpdateCompatible(t.Previous)&&ReleaseVersion.UpdateCompatible(t.Version)&&Version.Parse(t.Previous)<Version.Parse(t.Version);
     static async Task ConfirmRollback(Transaction t,string detail){
         ValidateTransaction(t);
         if(!t.Restored)await RestoreLocal(t);
@@ -181,6 +185,7 @@ sealed partial class Updater {
         var boundary=DateTimeOffset.UtcNow;
         Service(true);
         if(!await Health(t.Previous,boundary))throw new IOException("Previous binaries restored; waiting for server heartbeat, recovery journal retained");
-        Save(Result,new Report(t.Version,"rolled-back",t.RepairId==null?detail:"Original bytes restored; integrity not confirmed",t.RepairId,t.AttemptId));File.Delete(Tx);
+        var verified=VerifiedRollback(t,healthConfirmed:true);
+        Save(Result,new Report(t.Version,"rolled-back",t.RepairId==null?detail:"Original bytes restored; integrity not confirmed",t.RepairId,t.AttemptId,verified?"verified":null,verified));File.Delete(Tx);
     }
 }

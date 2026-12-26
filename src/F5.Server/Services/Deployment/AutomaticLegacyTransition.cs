@@ -5,7 +5,7 @@ internal sealed class DeploymentOperationGate { internal readonly SemaphoreSlim 
 /// <summary>Один контролируемый переход за раз, только уже доверенная старая станция в настроенном клубе.</summary>
 internal sealed class AutomaticLegacyTransition(Database db,Store store,BootstrapEnrollment bootstrap,Releases releases,
     ReleasePersistenceGate persistence,LegacyTransitionAuthorizations permits,LegacyTransitionLedger ledger,DeploymentOperationGate deployment,
-    InitializationGate initialization,string dataDir,string? pilot,ILogger<AutomaticLegacyTransition> log):BackgroundService {
+    InitializationGate initialization,BundledStationRelease stationRelease,string dataDir,string? pilot,ILogger<AutomaticLegacyTransition> log):BackgroundService {
     internal record Status(string State,string Target,int Failures,DateTimeOffset? UpdatedAt,string Detail,bool Automatic,bool CanReset);
     static bool Old(string? version)=>ReleaseVersion.UpdateCompatible(version)&&Version.Parse(version!)<Version.Parse(ReleaseVersion.Current);
     static bool Current(AgentView? station)=>station is {ServiceOnline:true,Online:true}&&station.ServiceVersion==ReleaseVersion.Current&&
@@ -19,23 +19,26 @@ internal sealed class AutomaticLegacyTransition(Database db,Store store,Bootstra
     internal Status View(string id,bool owner){
         var row=ledger.View(id);var pc=store.Views().FirstOrDefault(x=>x.Id==id);var policy=bootstrap.RemoteDefaults();
         if(Current(pc)){ledger.ConfirmHealthy(pc!,DateTimeOffset.UtcNow);row=ledger.View(id);}
-        var automatic=policy?.AutoLegacyMigration==true;
+        var automatic=bootstrap.ReleaseDefaults()?.AutoLegacyMigration==true;
         var state=row.State;var detail=row.Detail;
         if(state=="waiting"&&Current(pc)){state="not-required";detail="Компоненты уже обновлены.";}
-        else if(state=="waiting"&&!automatic){state="disabled";detail="Автоматический переход не разрешён политикой или SSH ещё не готов.";}
+        else if(state=="waiting"&&!automatic){state="disabled";detail="Автоматический переход и подтверждённые повторы отключены политикой.";}
+        else if(state=="waiting"&&row.Failures==0&&!persistence.LegacyCandidate(id)){state="not-required";detail="Отдельный совместимый переход не требуется.";}
         else if(state=="waiting"&&pc!=null&&policy!=null&&Candidate(pc,policy)&&Trusted(id,policy.Ssh)!=null){state="eligible";}
         return new(state,row.Target,row.Failures,row.UpdatedAt,detail,automatic,owner&&(state is "review" or "quarantined"));
     }
     internal bool Reset(string id)=>ledger.Reset(id,DateTimeOffset.UtcNow);
     protected override async Task ExecuteAsync(CancellationToken stoppingToken){
-        if(!OperatingSystem.IsWindows())return;
         await initialization.WaitReady(stoppingToken);
-        var lastHealthyCheck=DateTimeOffset.MinValue;
+        var lastHealthyCheck=DateTimeOffset.MinValue;var lastRetryCheck=DateTimeOffset.MinValue;
         while(!stoppingToken.IsCancellationRequested){
             try{
                 var now=DateTimeOffset.UtcNow;var stations=store.Views();
                 if(now-lastHealthyCheck>=TimeSpan.FromSeconds(30)){foreach(var pc in stations.Where(Current))ledger.ConfirmHealthy(pc,now);lastHealthyCheck=now;}
-                if(bootstrap.RemoteDefaults() is {AutoLegacyMigration:true,ReleasePublicKey:{} key} policy){
+                if(now-lastRetryCheck>=TimeSpan.FromSeconds(20)){
+                    if(await deployment.Value.WaitAsync(0,stoppingToken)){try{RetryConfirmedHttps(stations,now);}finally{deployment.Value.Release();}lastRetryCheck=now;}
+                }
+                if(OperatingSystem.IsWindows()&&bootstrap.RemoteDefaults() is {AutoLegacyMigration:true,ReleasePublicKey:{} key} policy){
                     var next=stations.Where(pc=>Candidate(pc,policy)&&ledger.Eligible(pc.Id,now))
                         .OrderBy(pc=>ledger.View(pc.Id).UpdatedAt??DateTimeOffset.MinValue).ThenBy(pc=>pc.Id,StringComparer.Ordinal).FirstOrDefault();
                     if(next!=null&&await deployment.Value.WaitAsync(0,stoppingToken)){
@@ -46,6 +49,19 @@ internal sealed class AutomaticLegacyTransition(Database db,Store store,Bootstra
             }catch(OperationCanceledException)when(stoppingToken.IsCancellationRequested){break;}
             catch(Exception e){log.LogWarning("Legacy migration unavailable: {Kind}",e.GetType().Name);}
             try{await Task.Delay(TimeSpan.FromSeconds(5),stoppingToken);}catch(OperationCanceledException)when(stoppingToken.IsCancellationRequested){break;}
+        }
+    }
+    void RetryConfirmedHttps(AgentView[] stations,DateTimeOffset now){
+        if(bootstrap.ReleaseDefaults() is not {AutoLegacyMigration:true,ReleasePublicKey:{} key} policy)return;
+        var byId=stations.ToDictionary(s=>s.Id,StringComparer.Ordinal);
+        foreach(var target in releases.Views().Where(t=>t.Version==ReleaseVersion.Current&&t.RollbackVerified&&t.State=="rolled-back"&&t.RepairId==null)
+                     .OrderBy(t=>t.Updated)){
+            if(!byId.TryGetValue(target.Id,out var pc)||!pc.Club.Equals(policy.Club,StringComparison.OrdinalIgnoreCase)||
+               !Releases.Allowed(pilot,pc.Id)||!pc.ServiceOnline||!Old(pc.ServiceVersion)||
+               pc.ServiceLastSeen is not {} seen||seen<=target.Updated||store.PcBusy(pc.Id)||
+               pc.Snapshot?.AgentVersion is {} agent&&agent!=pc.ServiceVersion)continue;
+            if(!ledger.RecordHttpsRollback(target,now)||!ledger.Eligible(pc.Id,now)||target.AttemptId==null||stationRelease.VerifiedKey!=key)continue;
+            if(releases.Retry([new(target.Id,target.Version,target.State,target.Updated,target.AttemptId)]))break;
         }
     }
     async Task Attempt(AgentView station,BootstrapDefaults policy,string key,CancellationToken ct){

@@ -5,9 +5,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 record ReleaseAssignment(string Version,string[] AgentIds);
-record ReleaseReport(string Version,string State,string Detail,string? RepairId=null,RolloutIdleCheck? IdleCheck=null,string? AttemptId=null,string? Milestone=null);
+record ReleaseReport(string Version,string State,string Detail,string? RepairId=null,RolloutIdleCheck? IdleCheck=null,string? AttemptId=null,string? Milestone=null,bool RollbackVerified=false);
 record ReleaseRepairRequest(string Version,bool Confirm,bool AcceptOriginalRollback,bool AllowOffline=false);
-record ReleaseTarget(string Id,string Version,string State,string Detail,DateTimeOffset Updated,string? RepairId=null,DateTimeOffset? RepairExpires=null,string? AttemptId=null,bool AttemptConfirmed=false,bool RequireAttempt=false,string? Milestone=null);
+record ReleaseTarget(string Id,string Version,string State,string Detail,DateTimeOffset Updated,string? RepairId=null,DateTimeOffset? RepairExpires=null,string? AttemptId=null,bool AttemptConfirmed=false,bool RequireAttempt=false,string? Milestone=null,bool RollbackVerified=false);
 record ReleaseRetryItem(string Id,string Version,string State,DateTimeOffset Updated,string AttemptId);
 record ReleaseRetryRequest(bool Confirm,ReleaseRetryItem[] Targets);
 sealed partial class Releases {
@@ -166,13 +166,15 @@ sealed partial class Releases {
             if(old.State=="cancelled"||old.RepairId!=report.RepairId||
                report.AttemptId!=null&&(!Guid.TryParseExact(report.AttemptId,"N",out _)||old.AttemptId!=report.AttemptId)||
                (old.RequireAttempt||old.AttemptConfirmed)&&report.AttemptId==null)return false;
-            if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State;
+            if(old.State is "completed" or "failed" or "rolled-back")return old.State==report.State&&(!report.RollbackVerified||old.RollbackVerified);
+            if(report.RollbackVerified&&(report.State!="rolled-back"||report.Milestone!="verified"||old.State!="applying"||
+               old.RepairId!=null||!old.AttemptConfirmed||report.AttemptId==null||old.AttemptId!=report.AttemptId))return false;
             if(report.AttemptId!=null&&report.State=="completed"&&old.State is not ("downloading" or "applying"))return false;
             if(old.RepairId!=null&&report.State is ("completed" or "rolled-back")&&old.State!="applying")return false;
             if(old.State=="applying"&&report.State is ("waiting" or "downloading"))return false;
             var next=targets.ToList();
             next[i]=old with{ State=report.State,Detail=report.Detail,Updated=DateTimeOffset.UtcNow,
-                AttemptConfirmed=old.AttemptConfirmed||report.AttemptId!=null,
+                AttemptConfirmed=old.AttemptConfirmed||report.AttemptId!=null,RollbackVerified=report.RollbackVerified,
                 Milestone=MilestoneRank(report.Milestone)>MilestoneRank(old.Milestone)?report.Milestone:old.Milestone };
             Commit(next);return true;
         }
@@ -281,6 +283,26 @@ sealed partial class Releases {
                !rollout.Report(other,new(version,"downloading","fixture",AttemptId:fresh.AttemptId,Milestone:"received"))||
                !rollout.Report(other,new(version,"completed","fixture",AttemptId:fresh.AttemptId,Milestone:"started"))||
                new Releases(data).Target(other)!=rollout.Target(other))throw new Exception("Attempt replay or persisted stage mismatch");
+            // New capability: only a correlated report after applying, never a
+            // pre-write failure, old report, repair or replay can become verified.
+            var https=Guid.NewGuid().ToString("N");rollout.Assign(version,[https]);
+            var exact=rollout.Target(https)!;
+            var marked=new ReleaseReport(version,"rolled-back","fixture",AttemptId:exact.AttemptId,Milestone:"verified",RollbackVerified:true);
+            if(rollout.Report(https,marked)||rollout.Report(https,marked with{AttemptId=null})||
+               !rollout.Report(https,new(version,"applying","fixture",AttemptId:exact.AttemptId,Milestone:"verified"))||
+               rollout.Report(https,marked with{AttemptId=Guid.NewGuid().ToString("N")})||
+               !rollout.Report(https,marked)||!rollout.Report(https,marked)||rollout.Target(https)?.RollbackVerified!=true||
+               new Releases(data).Target(https)?.RollbackVerified!=true)
+                throw new Exception("Verified rollback correlation");
+            var rolled=rollout.Target(https)!;
+            if(!rollout.Retry([new(https,version,"rolled-back",rolled.Updated,rolled.AttemptId!)])||
+               rollout.Target(https)?.RollbackVerified!=false||rollout.Report(https,marked))
+                throw new Exception("Verified rollback retry replay");
+            var newer=rollout.Target(https)!;
+            if(!rollout.Report(https,new(version,"applying","fixture",AttemptId:newer.AttemptId,Milestone:"verified"))||
+               !rollout.Report(https,new(version,"rolled-back","old unverified report",AttemptId:newer.AttemptId))||
+               rollout.Report(https,marked with{AttemptId=newer.AttemptId})||rollout.Target(https)?.RollbackVerified!=false)
+                throw new Exception("Unmarked rollback promoted by replay");
             // A signed synthetic archive: no real program is executed.
             var bundle=Path.Combine(folder,"bundle.zip");File.Delete(bundle);
             var agentBytes=new byte[]{1,2,3};var serviceBytes=new byte[]{4,5,6};

@@ -158,7 +158,7 @@ internal static class DeviceOpsRegistration
         services.AddSingleton(new DeploymentOperationGate());
         services.AddSingleton<AutomaticLegacyTransition>(sp=>new AutomaticLegacyTransition(database,store,sp.GetRequiredService<BootstrapEnrollment>(),releases,
             sp.GetRequiredService<ReleasePersistenceGate>(),sp.GetRequiredService<LegacyTransitionAuthorizations>(),legacyLedger,
-            sp.GetRequiredService<DeploymentOperationGate>(),initializationGate,dataDir,Releases.ReadPilot(),sp.GetRequiredService<ILogger<AutomaticLegacyTransition>>()));
+            sp.GetRequiredService<DeploymentOperationGate>(),initializationGate,sp.GetRequiredService<BundledStationRelease>(),dataDir,Releases.ReadPilot(),sp.GetRequiredService<ILogger<AutomaticLegacyTransition>>()));
         services.AddHostedService<AutomaticLegacyTransition>(sp=>sp.GetRequiredService<AutomaticLegacyTransition>());
         services.AddSingleton(assets);
         services.AddSingleton(updaterSelfRelease);

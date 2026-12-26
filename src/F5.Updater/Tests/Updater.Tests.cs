@@ -159,6 +159,11 @@ sealed partial class Updater {
             foreach(var p in upgradeParts){Directory.Move(p.Item2,Path.Combine(upgradeBackup,p.Item1));Fixture(p.Item2,target);}
             var upgradeReplacements=upgradeParts.Select(p=>Fingerprint(p.Item2,p.Item1)).ToArray();
             var upgradeTx=new Transaction(target,previous,Originals:upgradeOriginals,Replacements:upgradeReplacements);
+            var realAttempt=upgradeTx with{AttemptId=Guid.NewGuid().ToString("N"),AppliedWrites=true};
+            if(!VerifiedRollback(realAttempt,true)||VerifiedRollback(realAttempt,false)||
+               VerifiedRollback(realAttempt with{AppliedWrites=false},true)||VerifiedRollback(realAttempt with{AttemptId=null},true)||
+               VerifiedRollback(realAttempt with{OriginalServiceRunning=false},true)||VerifiedRollback(realAttempt with{RepairId=Guid.NewGuid().ToString("N")},true))
+                throw new Exception("Verified rollback must require real component write, restored Service and exact non-repair attempt");
             ValidateTransaction(upgradeTx);
             Save(tx,upgradeTx);ValidateTransaction(Package.Read<Transaction>(tx));
             if(!Package.Read<Transaction>(tx).Replacements!.SequenceEqual(upgradeReplacements))

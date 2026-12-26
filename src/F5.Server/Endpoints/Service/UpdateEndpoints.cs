@@ -172,6 +172,7 @@ internal sealed class ServiceUpdateEndpoints(
                     DateTimeOffset.UtcNow) ? Results.NoContent() : Results.Conflict());
         if (!store.Auth(id, Bearer(ctx), true))
             return Results.Unauthorized();
+        if(report.RollbackVerified&&(!ctx.Request.IsHttps||ctx.Request.Headers["X-F5-Rollback-Verified"].ToString()!="1"))return Results.Conflict();
         if (report.RepairId != null && report.State is ("waiting" or "downloading" or "applying") &&
             ctx.Request.Headers["X-F5-Repair-Protocol"].ToString() != "2")
             return Results.Conflict();

@@ -2394,6 +2394,13 @@
         },
         "parameters": [
           {
+            "name": "X-F5-Rollback-Verified",
+            "in": "header",
+            "required": false,
+            "schema": {"type": "string", "const": "1"},
+            "description": "Поддержка нового протокола подтверждённого отката."
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -40243,6 +40250,10 @@
           "requireAttempt": {
             "type": "boolean",
             "description": "Назначение повтора требует поддержку X-F5-Update-Attempt и соответствующий идентификатор в отчётах."
+          },
+          "rollbackVerified": {
+            "type": "boolean",
+            "description": "Новая коррелированная попытка действительно переместила компоненты и восстановила прежнюю службу; только такой откат учитывается при автоматическом повторе."
           }
         },
         "required": [
