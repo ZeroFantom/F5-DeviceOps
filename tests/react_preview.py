@@ -2297,9 +2297,34 @@ with tempfile.TemporaryDirectory() as temp:
             picker.get_by_label('Количество мест').select_option('2')
             picker.get_by_label('Рядом по схеме зала').check()
             expect(picker.get_by_text('Нет подтверждённой связной группы такого размера на схеме.',exact=True)).to_be_visible()
-            for width in (390,1440):
+            # Evidence may wrap, but every rendered text fragment must stay in its own
+            # cell; merely checking total document width missed real overlapping text.
+            for width in (320,390,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
+                geometry=picker.locator('.seat-results').evaluate('''el=>{
+                    const errors=[];
+                    for (const row of el.querySelectorAll('tbody tr')) {
+                        const cells=[...row.querySelectorAll('td')];
+                        const boxes=cells.map(c=>c.getBoundingClientRect());
+                        for(let i=0;i<cells.length;i++) {
+                            const cell=cells[i],box=boxes[i];
+                            if(cell.scrollWidth>cell.clientWidth+2) errors.push({kind:'cell overflow',text:cell.textContent,scroll:cell.scrollWidth,width:cell.clientWidth});
+                            const text=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT);
+                            while(text.nextNode()) {
+                                if(!text.currentNode.textContent.trim())continue;
+                                const range=document.createRange();range.selectNodeContents(text.currentNode);
+                                for(const r of range.getClientRects())if(r.width>0&&(r.left<box.left-1||r.right>box.right+1||r.top<box.top-1||r.bottom>box.bottom+1))errors.push({kind:'text outside cell',text:text.currentNode.textContent,rect:[r.left,r.right,r.top,r.bottom],cell:[box.left,box.right,box.top,box.bottom]});
+                            }
+                            for(let j=i+1;j<boxes.length;j++) {
+                                const b=boxes[j];
+                                if(Math.min(box.right,b.right)-Math.max(box.left,b.left)>1&&Math.min(box.bottom,b.bottom)-Math.max(box.top,b.top)>1)errors.push({kind:'overlapping cells',i,j});
+                            }
+                        }
+                    }
+                    return {rows:el.querySelectorAll('tbody tr').length,errors};
+                }''')
+                assert geometry['rows']==2 and not geometry['errors'], (width,geometry)
                 picker.screenshot(path=str(root/f'react-ux-seat-picker-{width}.png'))
             assert len(commands)==before_search
             picker.get_by_role('button',name='Свернуть').click()
