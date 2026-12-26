@@ -567,7 +567,7 @@ function PreparationOverview({
             {reports.map((r) => (
               <div key={r === sample?.preparation ? 'initial' : 'recheck'} className="prep-report">
                 <strong>
-                  {r === sample?.preparation ? 'При установке' : 'Ручная перепроверка'} · {date(r.at)}
+                  {r === sample?.preparation ? 'При установке' : 'Перепроверка'} · {date(r.at)}
                 </strong>
                 <span>
                   {r.board || 'Плата не определена'} · BIOS {r.bios || '—'}

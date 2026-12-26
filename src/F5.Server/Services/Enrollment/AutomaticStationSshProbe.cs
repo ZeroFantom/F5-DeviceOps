@@ -19,7 +19,7 @@ internal sealed class AutomaticStationSshProbe(Database db,Store store,Bootstrap
                         onlineIds.Contains(row.Id)&&
                         SshManagement.OnLink(row.Ip));
                     if(next!=null){
-                        var refresh=next.LastProbe.HasValue;
+                        var refresh=next.LastProbe.HasValue&&!next.AutoPending;
                         // No Store/database lock held during the fixed read-only pinned probe.
                         SshProfile? CurrentPolicy(){
                             var active=bootstrap.RemoteDefaults();

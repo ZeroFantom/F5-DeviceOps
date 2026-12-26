@@ -54,7 +54,7 @@ internal sealed class ServiceTelemetryEndpoints(
             var provisioned=autoConfirm&&automatic&&DateTimeOffset.TryParseExact(ctx.Request.Query["provisionedAt"],"O",
                 System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var orderAt)&&
                 SshMaintenance.AcceptProvisionReceipt(c,tx,id,ip,report,policy!,orderAt,now);
-            StationSshTrust.Observe(c, tx, id, ip, report, policy, now, initial: false,managedProvisioned:provisioned);
+            StationSshTrust.Observe(c, tx, id, ip, report, policy, now, initial: false,managedProvisioned:provisioned,autoReconfirm:autoConfirm);
             var order = automatic ? SshMaintenance.Plan(c, tx, id, ip, report, policy!, now, free) : null;
             tx.Commit();
             signals.Fleet();
@@ -69,7 +69,7 @@ internal sealed class ServiceTelemetryEndpoints(
     {
         // Resolve policy outside the Store lock to preserve the bootstrap lock order.
         (string? sshSource,
-            SshProfile? sshPolicy, bool _) = (sample.PreparationRecheck ?? sample.Preparation) != null ? TrustedSshSource(ctx,
+            SshProfile? sshPolicy, bool sshAutoConfirm) = (sample.PreparationRecheck ?? sample.Preparation) != null ? TrustedSshSource(ctx,
             id) : (null, null, false);
         return store.ServiceWrite(id, Bearer(ctx), () =>
         {
@@ -79,7 +79,7 @@ internal sealed class ServiceTelemetryEndpoints(
                 check.At > DateTimeOffset.UtcNow.AddMinutes(2) || check.WindowsWakeAction != null))
                 return Results.BadRequest();
             var health = store.HealthContext(id);
-            if (!hardware.Append(id, sample, health.Inventory, health.Jobs, sshSource, sshPolicy))
+            if (!hardware.Append(id, sample, health.Inventory, health.Jobs, sshSource, sshPolicy, sshAutoConfirm))
                 return Results.StatusCode(429);
             signals.Fleet();
             return Results.NoContent();

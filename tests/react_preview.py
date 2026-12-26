@@ -117,6 +117,7 @@ with tempfile.TemporaryDirectory() as temp:
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','buildVersion':'123456','evidence':'manifest'}},
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','evidence':'partial'}}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
+                'admin/agents/'+pcid+'/legacy-transition':{'state':'not-required','target':'1.4.2','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False},
                 'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
                 'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'reason':'review','sessionState':'unknown','reviewPending':True},
                 'admin/agents/'+pcid+'/game-recovery-jobs':[{'id':'a'*32,'kind':'game-recovery-pubg','created':now,'state':'completed','result':'FlaUI: наблюдение индикатора проверки Steam — 42%. Это снимок, не подтверждение завершения.','gameDeliveredAt':now}],
@@ -3726,6 +3727,30 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.vpn-by-ip-result')).to_contain_text('вероятно включён (IP вне РФ: DE)')
             expect(page.locator('.vpn-by-ip-result')).to_contain_text('Внешний IP изменился')
             assert len(vpn_requests)==1
+            # Preparation remains a compact report; routine jobs are not exposed as primary controls.
+            prep_at=datetime.now(timezone.utc).isoformat()
+            fixtures['admin/agents']=[station]
+            fixtures['admin/agents/'+pcid+'/hardware']={'latest':{'at':prep_at,'sample':{
+                'gpus':[],'disks':[],'volumes':[],'warnings':[],'preparationSupported':True,'preparationAutomatic':True,
+                'preparationRecheck':{'stationId':pcid,'at':prep_at,'sshService':'running','sshPolicy':'unknown',
+                    'board':'Fixture board','bios':'Fixture BIOS','wakeOnLan':'unknown','windowsWakeAdapters':[]}}},'history':[]}
+            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.2','failures':3,
+                'updatedAt':prep_at,'detail':'Три подтверждённые неудачи перехода','automatic':True,'canReset':True}
+            page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
+            prep=page.locator('.preparation-overview')
+            expect(prep.get_by_text('Автоматическое обновление',exact=False)).to_be_visible(timeout=15000)
+            expect(prep.get_by_text('Требуется ручной переход через ZIP',exact=True)).to_be_visible()
+            expect(prep.get_by_text('подтверждённых неудач 3/3',exact=False)).to_be_visible()
+            expect(prep.get_by_role('link',name='Ручной подписанный ZIP')).to_have_attribute('href','#bootstrap')
+            expect(prep.get_by_role('button',name='Перепроверить конфигурацию',exact=True)).to_be_hidden()
+            expect(prep.get_by_role('button',name='После проверки разрешить повтор',exact=True)).to_be_visible()
+            for width in (1440,390,320):
+                page.set_viewport_size({'width':width,'height':845})
+                assert prep.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+                page.screenshot(path=str(root/f'react-ux-preparation-auto-{width}.png'),full_page=True)
+            page.set_viewport_size({'width':1440,'height':850})
+            prep.get_by_text('Дополнительно · ручная перепроверка',exact=True).click()
+            expect(prep.get_by_role('button',name='Перепроверить конфигурацию',exact=True)).to_be_enabled()
             page.get_by_role('button',name='Меню профиля').click()
             page.get_by_role('button',name='Выйти',exact=True).click()
             page.get_by_role('heading',name='Вход в F5 DeviceOps').wait_for()
