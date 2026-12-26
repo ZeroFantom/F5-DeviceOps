@@ -3,7 +3,7 @@ import { type Station } from '../../shared/stations/types';
 import { timing } from '../../config/runtime';
 import { downloadJson } from '../../shared/files/download';
 import { useEffect, useState } from 'react';
-import { Clock3, Download, Info, Monitor, Search, SlidersHorizontal, TriangleAlert } from 'lucide-react';
+import { Download, Info, Monitor, Search, SlidersHorizontal, TriangleAlert } from 'lucide-react';
 import { DataTable } from '../../shared/ui/DataTable';
 import { Pagination } from '../../shared/ui/AdminUi';
 import { SelectField } from '../../shared/ui/WorkspaceUi';
@@ -218,6 +218,10 @@ export function IncidentsPanel(props: PageProps) {
     if (pr && peripheralPage > 0 && peripheralPage * 50 >= pr.total)
       setPeripheralPage(Math.max(0, Math.ceil(pr.total / 50) - 1));
   }, [pr, peripheralPage]);
+  const [lastTotal, setLastTotal] = useState(0);
+  const [lastPeripheralTotal, setLastPeripheralTotal] = useState(0);
+  useEffect(() => { if (r) setLastTotal(r.total); }, [r]);
+  useEffect(() => { if (pr) setLastPeripheralTotal(pr.total); }, [pr]);
   const wmi = filter.process === 'wmiprvse.exe';
   const active = !!(kind || origin || filter.process || filter.reason);
   return (
@@ -329,29 +333,27 @@ export function IncidentsPanel(props: PageProps) {
             {r && ' Показана последняя полученная выборка.'}
           </p>
         )}
-        {r && (
           <>
             <dl className="incident-totals">
               <div>
                 <dt>Всего записей</dt>
-                <dd>{r.total}</dd>
+                <dd>{r?.total ?? '—'}</dd>
               </div>
               <div>
                 <dt>ПК с событиями</dt>
-                <dd>{r.affectedStations ?? '—'}</dd>
+                <dd>{r?.affectedStations ?? '—'}</dd>
               </div>
               <div>
                 <dt>Запросов WMI</dt>
-                <dd>{r.wmiRequests ?? '—'}</dd>
+                <dd>{r?.wmiRequests ?? '—'}</dd>
               </div>
               <div>
                 <dt>Связано с заданиями F5</dt>
-                <dd>{r.linkedJobs ?? '—'}</dd>
+                <dd>{r?.linkedJobs ?? '—'}</dd>
               </div>
             </dl>
-            <CoverageLine report={r} />
+            <div className="incident-coverage-slot">{r ? <CoverageLine report={r} /> : <p className="incident-hint">{data.loading ? 'Загрузка данных об охвате…' : 'Нет данных об охвате.'}</p>}</div>
           </>
-        )}
       </section>
       <section className="panel incident-results" aria-busy={data.loading}>
         <div className="section-heading">
@@ -365,13 +367,8 @@ export function IncidentsPanel(props: PageProps) {
             Сводка страницы
           </button>
         </div>
-        {data.loading && !r ? (
-          <p role="status">Загрузка событий…</p>
-        ) : !r ? (
-          <p>Отчёт недоступен.</p>
-        ) : (
-          <>
-            {(wmi || r.rows.some((x) => x.detail.evidence.process === 'wmiprvse.exe')) && (
+        <>
+            {(wmi || r?.rows.some((x) => x.detail.evidence.process === 'wmiprvse.exe')) && (
               <p className="incident-wmi">
                 <Info size={16} />
                 <span>
@@ -380,13 +377,15 @@ export function IncidentsPanel(props: PageProps) {
                 </span>
               </p>
             )}
-            {r.rows.length ? (
-              <DataTable
+            <DataTable
                 listOnly
                 paged
+                pageKey={query.toString()}
+                loading={data.loading && !r}
+                emptyLabel={data.error ? 'Отчёт недоступен.' : 'По выбранным условиям записей нет. Проверьте период и доступность журнала.'}
                 columns={['Время записи', 'Станция', 'Событие', 'Процесс', 'Задание F5']}
               >
-                {r.rows.map((x) => {
+                {r?.rows.map((x) => {
                   const e = x.detail.evidence;
                   return (
                     <tr key={x.stationId + ':' + e.provider + ':' + e.recordId + ':' + e.at}>
@@ -412,12 +411,7 @@ export function IncidentsPanel(props: PageProps) {
                   );
                 })}
               </DataTable>
-            ) : (
-              <p className="incident-empty" role="status">
-                <Clock3 size={18} />
-                По выбранным условиям записей нет. Проверьте период и доступность журнала.
-              </p>
-            )}
+
             <div className="incident-paging">
               <SelectField
                 label="На странице"
@@ -432,7 +426,8 @@ export function IncidentsPanel(props: PageProps) {
                 label="Страницы событий Windows"
                 page={page}
                 size={limit}
-                total={r.total}
+                total={r?.total ?? lastTotal}
+                disabled={!r}
                 onPage={setPage}
               />
             </div>
@@ -450,7 +445,6 @@ export function IncidentsPanel(props: PageProps) {
               </p>
             </details>
           </>
-        )}
       </section>
       <section className="panel incident-results peripheral-history">
         <h3>Инциденты периферии</h3>
@@ -459,11 +453,11 @@ export function IncidentsPanel(props: PageProps) {
           оператора.
         </p>
         {peripheral.error && <p role="alert">{peripheral.error}</p>}
-        {pr && (
           <>
-            {pr.rows.length ? (
-              <DataTable listOnly paged columns={['Время', 'ПК', 'Свидетельство', 'Детали']}>
-                {pr.rows.map((x, i) => (
+              <DataTable listOnly paged pageKey={peripheralQuery.toString()} loading={peripheral.loading && !pr}
+                emptyLabel={peripheral.error ? 'Отчёт недоступен.' : 'За выбранный период замечаний нет.'}
+                columns={['Время', 'ПК', 'Свидетельство', 'Детали']}>
+                {pr?.rows.map((x, i) => (
                   <tr key={x.stationId + ':' + x.evidence.at + ':' + i}>
                     <td>{date(x.evidence.at)}</td>
                     <td>{x.stationName}</td>
@@ -480,20 +474,17 @@ export function IncidentsPanel(props: PageProps) {
                   </tr>
                 ))}
               </DataTable>
-            ) : (
-              <p>За выбранный период замечаний нет.</p>
-            )}
-            {pr.total > 50 && (
+            {((pr?.total ?? lastPeripheralTotal) > 50) && (
               <Pagination
                 label="Страницы инцидентов периферии"
                 page={peripheralPage}
                 size={50}
-                total={pr.total}
+                total={pr?.total ?? lastPeripheralTotal}
+                disabled={!pr}
                 onPage={setPeripheralPage}
               />
             )}
           </>
-        )}
       </section>
     </div>
   );

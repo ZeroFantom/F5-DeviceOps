@@ -6,8 +6,8 @@ using F5.Shared;
 
 namespace F5.AgentInternal;
 
-// This window receives input through ordinary Windows focus only. Never hook
-// keyboard/mouse input, disable the desktop or fight a change of foreground app.
+// Both notices use ordinary window focus/Z order. Only an explicit important
+// notice may request the short Windows input guard, never a global hook or a focus fight.
 internal sealed class GuestNoticeDisplay {
     readonly Window window;
     readonly GuestNotice message;
@@ -20,6 +20,9 @@ internal sealed class GuestNoticeDisplay {
     bool probeAvailable=OperatingSystem.IsWindows();
     long nextProbe;
     int sessionEpoch;
+    GuestNoticeInputGuard? inputGuard;
+    bool inputAttempted;
+    long inputTryUntil;
 
     internal GuestNoticeDisplay(Window window,GuestNotice message){
         this.window=window;this.message=message;center=message.Kind=="center";
@@ -28,6 +31,7 @@ internal sealed class GuestNoticeDisplay {
         window.ShowActivated=center;
         window.Focusable=center;
         window.Closed+=(_,_)=>Stop();
+        window.Deactivated+=(_,_)=>StopInput();
         frame.Tick+=(_,_)=>Refresh();
     }
 
@@ -63,6 +67,7 @@ internal sealed class GuestNoticeDisplay {
         if(closed)return;
         long now=Environment.TickCount64;
         clock=new GuestNoticeClock(message,now,DateTimeOffset.UtcNow);
+        inputTryUntil=now+1000;
         // Keep the deadline independent from the animation cadence. If the UI was
         // busy or asleep we re-check the monotonic deadline before painting again.
         deadline=new System.Threading.Timer(_=>Dispatcher.UIThread.Post(CheckDeadline,DispatcherPriority.Send));
@@ -101,10 +106,32 @@ internal sealed class GuestNoticeDisplay {
         if(clock.TimeoutMs(now)==0){Close();return;}
         if(!interactive)return;
         if(!clock.Paused)card!.Update(clock,now);
+        UpdateInput(now);
         if(center&&probeAvailable&&!probing&&window.IsVisible&&now>=nextProbe){
             nextProbe=now+300;
             _=CheckDesktop(sessionEpoch);
         }
+    }
+
+    void UpdateInput(long now){
+        if(!center||card==null||clock==null)return;
+        // Never block a notice whose complete text cannot be seen without scrolling.
+        if(!inputAttempted){
+            if(now>=inputTryUntil||clock.Paused){inputAttempted=true;}
+            else if(window.IsActive&&window.IsVisible&&card.CanBlockInput){
+                inputAttempted=true;
+                var hwnd=window.TryGetPlatformHandle()?.Handle??IntPtr.Zero;
+                inputGuard=GuestNoticeInputGuard.Start(hwnd,clock.TimeoutMs(now));
+            }
+        }
+        if(inputGuard!=null&&(!window.IsActive||!window.IsVisible||clock.Paused||!card.CanBlockInput))StopInput();
+        card.InputStatus(inputGuard?.Current??(inputAttempted?GuestNoticeInputGuard.State.Unavailable:GuestNoticeInputGuard.State.Pending));
+    }
+    void StopInput(){
+        if(!center)return;
+        inputAttempted=true;
+        inputGuard?.Stop();
+        inputGuard=null;
     }
 
     async Task CheckDesktop(int epoch){
@@ -121,6 +148,7 @@ internal sealed class GuestNoticeDisplay {
             bool away=current==false;
             if(otherDesktop==away)return;
             otherDesktop=away;
+            if(away)StopInput();
             SyncClock();
         }finally{probing=false;}
     }
@@ -136,6 +164,7 @@ internal sealed class GuestNoticeDisplay {
         if(closed||interactive==available)return;
         if(!center){Close();return;}
         sessionEpoch++;interactive=available;
+        if(!available)StopInput();
         if(!SyncClock())return;
         if(!interactive){
             frame.Stop();
@@ -150,6 +179,7 @@ internal sealed class GuestNoticeDisplay {
     }
     void Stop(){
         closed=true;
+        StopInput();
         frame.Stop();
         deadline?.Dispose();deadline=null;
     }

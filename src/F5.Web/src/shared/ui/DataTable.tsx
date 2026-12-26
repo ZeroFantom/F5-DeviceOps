@@ -1,5 +1,6 @@
 import { Pagination } from './Pagination';
-import { Children, cloneElement, isValidElement, useState, type ReactNode } from 'react';
+import { Children, cloneElement, isValidElement, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import './record-layout.css';
 import { LayoutGrid, List } from 'lucide-react';
 import { StationModel } from '../stations/StationModel';
 
@@ -54,6 +55,9 @@ export function DataTable({
   initialSize = 12,
   listColumns = columns.length,
   summary,
+  pageKey,
+  loading = false,
+  emptyLabel,
 }: {
   columns: string[];
   children: ReactNode;
@@ -62,6 +66,9 @@ export function DataTable({
   initialSize?: number;
   listColumns?: number;
   summary?: ReactNode;
+  pageKey?: string | number;
+  loading?: boolean;
+  emptyLabel?: string;
 }) {
   const [preference, change] = useListView('f5.table.' + columns.join('|'));
   const cards = !listOnly && preference;
@@ -69,7 +76,15 @@ export function DataTable({
     [size, setSize] = useState(initialSize);
   const items = Children.toArray(children),
     count = items.length;
+  const [paginationSeen, setPaginationSeen] = useState(false);
+  const paginationNeeded = count > Math.min(initialSize, 12);
+  useEffect(() => { if (paginationNeeded) setPaginationSeen(true); }, [paginationNeeded]);
+  const showPagination = !paged && (paginationNeeded || paginationSeen);
+  const windowed = paged || showPagination;
+  const viewport = useRef<HTMLDivElement>(null);
   const index = Math.min(page, Math.max(0, Math.ceil(count / size) - 1));
+  // Reset the viewport on an intentional page/view change, not on live data updates.
+  useLayoutEffect(() => { if (viewport.current) viewport.current.scrollTop = 0; }, [index, size, cards, pageKey]);
   const visible = paged ? items : items.slice(index * size, (index + 1) * size);
   const shown = cards ? columns : columns.slice(0, listColumns);
   const rows =
@@ -81,8 +96,8 @@ export function DataTable({
       : visible;
   const station = ['ПК', 'Станция', 'ПК / снимок'].includes(columns[0]);
   return (
-    <div className="records">
-      {count > 0 && (!listOnly || summary != null) && (
+    <div className="records" data-windowed={windowed}>
+      {(count > 0 || windowed) && (!listOnly || summary != null) && (
         <div className="records-head">
           <span>{summary ?? 'Записей · ' + count}</span>
           {!listOnly && (
@@ -94,7 +109,7 @@ export function DataTable({
           )}
         </div>
       )}
-      <div className={'table-scroll record-table' + (cards ? ' record-grid' : '')}>
+      <div ref={viewport} className={'table-scroll record-table' + (cards ? ' record-grid' : '')} aria-busy={loading}>
         <table>
           <thead>
             <tr>
@@ -106,6 +121,9 @@ export function DataTable({
             </tr>
           </thead>
           <tbody>
+            {!visible.length && (loading || emptyLabel) && (
+              <tr className="record-empty"><td colSpan={shown.length}><span role="status">{loading ? 'Загрузка…' : emptyLabel}</span></td></tr>
+            )}
             {!cards
               ? rows
               : Children.map(visible, (row) => {
@@ -137,7 +155,7 @@ export function DataTable({
           </tbody>
         </table>
       </div>
-      {!paged && count > Math.min(initialSize, 12) && (
+      {showPagination && (
         <Pagination
           total={count}
           page={index}

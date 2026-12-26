@@ -2051,7 +2051,10 @@ function Monitoring(props: PageProps) {
     timing.poll.background,
   );
   const byStation = new Map(care.data?.map((s) => [s.id, s.alerts]));
-  const total = (parts ? catalog.data?.totalModels : service.data?.total) ?? 0;
+  const actualTotal = parts ? catalog.data?.totalModels : service.data?.total;
+  const [lastTotal, setLastTotal] = useState(0);
+  useEffect(() => { if (actualTotal != null) setLastTotal(actualTotal); }, [actualTotal]);
+  const total = actualTotal ?? lastTotal;
   const labels = parts ? categoryLabels : maintenanceLabels;
   const resource = parts ? catalog : service;
   useEffect(() => {
@@ -2148,12 +2151,19 @@ function Monitoring(props: PageProps) {
         {fleet.error && <p role="alert">{fleet.error}</p>}
         {!parts && care.error && <p role="alert">Проверки за сутки недоступны. {care.error}</p>}
         {parts ? (
-          <PartsCatalog rows={catalog.data?.rows || []} total={total} open={setModel} />
+          <div className="parts-page-window" aria-busy={catalog.loading && !catalog.data}>
+            <PartsCatalog rows={catalog.data?.rows || []} total={actualTotal ?? 0} open={setModel} />
+            {!catalog.data && <p role="status">{catalog.error ? 'Каталог недоступен.' : 'Загрузка…'}</p>}
+            {catalog.data && !catalog.data.rows.length && <p role="status">Нет совпадений</p>}
+          </div>
         ) : (
           <DataTable
             listOnly
             paged
-            summary={'Станций · ' + total}
+            pageKey={params.toString()}
+            loading={service.loading && !service.data}
+            emptyLabel={service.error ? 'Отчёт недоступен.' : 'Нет совпадений'}
+            summary={'Станций · ' + (actualTotal ?? '—')}
             columns={['Станция', 'Приоритет', 'Агент', 'Служба', 'Оценка', 'Покрытие', 'Устройства за сутки']}
           >
             {service.data?.rows.map((pc) => {
@@ -2193,9 +2203,9 @@ function Monitoring(props: PageProps) {
             })}
           </DataTable>
         )}
-        {!total && !resource.error && <small>{resource.loading ? 'Загрузка…' : 'Нет совпадений'}</small>}
         <Pagination
           total={total}
+          disabled={!resource.data}
           page={page}
           size={size}
           sizes={[25, 50, 100]}

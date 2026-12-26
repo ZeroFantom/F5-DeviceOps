@@ -2,6 +2,7 @@
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -84,6 +85,14 @@ def exercise(browser, url):
     page.get_by_label("Поиск API").fill("no-such-route-404")
     expect(page.locator(".ref-detail")).to_contain_text("Совпадений нет")
     page.get_by_role("button", name="Сбросить фильтры").click()
+    deprecated = next((path, op["operationId"]) for path, methods in json.loads(spec)["paths"].items() for op in methods.values() if isinstance(op, dict) and op.get("deprecated") and all(not isinstance(other, dict) or other.get("deprecated") for other in methods.values()))
+    search = page.get_by_label("Поиск API")
+    search.fill(deprecated[0])
+    expect(page.locator(".ref-list button").filter(has_text=deprecated[0])).to_have_count(0)
+    page.get_by_label("Архивные методы").check()
+    search.fill(deprecated[0])
+    expect(page.locator(".ref-list button").filter(has_text=deprecated[0]).first).to_be_visible()
+    page.get_by_label("Архивные методы").uncheck()
     page.get_by_label("Раздел API").select_option(label="Состояние сервера")
     expect(page.locator(".ref-list button")).to_have_count(2)
     for width in [1400, 980, 600, 375]:

@@ -1311,11 +1311,10 @@ export function StationSoftware({
                 </label>
               </div>
               {showGta && <LocalLaunchControls {...localProps} gameOnly />}
-              {!filtered.length ? (
-                <p>Нет подходящих записей.</p>
-              ) : (
                 <DataTable
                   paged
+                  pageKey={[current, query, filter].join('|')}
+                  emptyLabel="Нет подходящих записей."
                   columns={['Игра', 'Источник обнаружения', 'Диск', 'ID лаунчера', 'Локальная сборка']}
                 >
                   {filtered.slice(current * size, (current + 1) * size).map((g, i) => (
@@ -1328,7 +1327,6 @@ export function StationSoftware({
                     </tr>
                   ))}
                 </DataTable>
-              )}
               <Pagination
                 total={filtered.length}
                 page={current}

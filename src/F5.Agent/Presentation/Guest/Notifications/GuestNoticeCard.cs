@@ -10,6 +10,10 @@ namespace F5.AgentInternal;
 internal sealed class GuestNoticeCard : Border {
     static readonly IBrush Ink=Brush.Parse("#F4F4F7"), Lavender=Brush.Parse("#BDAAFF");
     readonly TextBlock time;
+    readonly ScrollViewer text;
+    readonly TextBlock? inputStatus;
+    string? lastInputStatus;
+    internal bool CanBlockInput=>text.Viewport.Height>0&&text.Extent.Height<=text.Viewport.Height+1;
     readonly ScaleTransform remaining=new(1,1);
     internal Control Grip {get;}
     int displayedSeconds=-1;
@@ -51,7 +55,7 @@ internal sealed class GuestNoticeCard : Border {
         }
         var message=new TextBlock{Text=body,TextWrapping=TextWrapping.Wrap,FontSize=compact?15:center?22:17,
             LineHeight=compact?21:center?31:24,Foreground=Ink};
-        var text=new ScrollViewer{HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
+        text=new ScrollViewer{HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=message,AllowAutoHide=false};
         text.ScrollChanged+=(_,_)=>{
             // Fluent scrollbars can overlay the content instead of taking up a column.
@@ -61,8 +65,25 @@ internal sealed class GuestNoticeCard : Border {
         var fill=new Border{Background=Lavender,CornerRadius=new CornerRadius(3),
             RenderTransform=remaining,RenderTransformOrigin=new RelativePoint(0,.5,RelativeUnit.Relative)};
         var bar=new Border{Background=Brush.Parse("#353647"),Height=center?5:4,CornerRadius=new CornerRadius(3),Child=fill};
-        Grid.SetRow(text,1);Grid.SetRow(bar,2);
-        grid.Children.Add(header);grid.Children.Add(text);grid.Children.Add(bar);Child=grid;
+        Grid.SetRow(text,1);
+        var footer=new StackPanel{Spacing=8};
+        if(center){
+            inputStatus=new TextBlock{Text="Проверка блокировки ввода…",TextWrapping=TextWrapping.Wrap,
+                Foreground=Lavender,FontSize=compact?11:13,MinHeight=compact?30:36};
+            footer.Children.Add(inputStatus);
+        }
+        footer.Children.Add(bar);Grid.SetRow(footer,2);
+        grid.Children.Add(header);grid.Children.Add(text);grid.Children.Add(footer);Child=grid;
+    }
+    internal void InputStatus(GuestNoticeInputGuard.State state){
+        if(inputStatus==null)return;
+        string label=state switch{
+            GuestNoticeInputGuard.State.Blocked=>"Ввод заблокирован · Ctrl+Alt+Del — безопасный выход",
+            GuestNoticeInputGuard.State.Pending=>"Проверка блокировки ввода…",
+            _=>"Блокировка ввода не подтверждена · обычное окно"
+        };
+        if(label==lastInputStatus)return;
+        lastInputStatus=label;inputStatus.Text=label;
     }
     internal void Update(GuestNoticeClock clock,long now){
         var seconds=clock.Seconds(now);

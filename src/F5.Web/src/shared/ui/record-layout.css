@@ -1,0 +1,51 @@
+/* A page is a viewport, not a row-dependent height. Keep the pager in place
+   even when the last page contains only one record. Live reports stay safe:
+   loading does not preserve old actionable rows from a different query. */
+.records[data-windowed=true] > .record-table.table-scroll,
+.fleet-card-grid[data-windowed=true],
+.leader-window[data-windowed=true] {
+  block-size: clamp(240px, 56dvh, 640px);
+  max-block-size: none;
+  max-height: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--line) transparent;
+}
+.fleet-card-grid[data-windowed=true] {
+  align-content: start;
+  grid-auto-rows: max-content;
+}
+.record-table.table-scroll:not(.record-grid) thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+.records .record-empty td {
+  text-align: center;
+  font-weight: 400;
+  color: var(--muted);
+  padding-block: 36px;
+}
+.pagination {
+  min-block-size: 46px;
+  font-variant-numeric: tabular-nums;
+}
+.pagination-buttons strong {
+  min-inline-size: 56px;
+  text-align: center;
+}
+.leader-window[data-windowed=true] {
+  block-size: clamp(225px, 46dvh, 450px);
+}
+@media (max-width: 600px) {
+  .records[data-windowed=true] > .record-table.table-scroll,
+  .leader-window[data-windowed=true], .fleet-card-grid[data-windowed=true] {
+    block-size: clamp(240px, 50dvh, 440px);
+  }
+  .pagination { min-block-size: 46px; }
+}
+.incident-coverage-slot { min-block-size: 38px; }
+.parts-page-window { block-size: clamp(240px, 56dvh, 640px); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; }
+.parts-page-window > small { position: sticky; inset-block-start: 0; z-index: 1; display: block; padding-block: 6px; background: var(--panel); }
