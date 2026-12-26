@@ -2373,8 +2373,32 @@ with tempfile.TemporaryDirectory() as temp:
             assert activity_hint_reads
             activity_hint_reads.clear()
             fixtures.pop('admin/hardware/seat-preferences',None)
+            # Synthetic measured series only in the browser fixture; no runtime demo data.
+            hardware_route='admin/agents/'+pcid+'/hardware'
+            original_hardware=fixtures[hardware_route]
+            measured_at=datetime.fromtimestamp(page.evaluate('Date.now()')/1000,timezone.utc)
+            observed_history=[]
+            for minute,cpu,ram,gpu in [(12,19,42,12),(10,32,49,21),(8,46,54,30),(6,None,None,None),(4,36,55,28),(2,51,58,43),(0,42,61,34)]:
+                observed_history.append({'at':(measured_at-timedelta(minutes=minute)).isoformat(),'cpuLoad':cpu,'ramLoad':ram,'gpuLoad':gpu,'cpuTemperature':None if cpu is None else 45+cpu/4,'gpuTemperature':None if gpu is None else 41+gpu/3,'healthScore':None})
+            fixtures[hardware_route]={'latest':{'at':measured_at.isoformat(),'sample':{'cpu':'Fixture CPU','cpuLoad':42,'cpuTemperature':55,'ramTotal':32000000000,'ramFree':12480000000,'gpus':[{'name':'Fixture GPU','load':34,'temperature':52,'usedMiB':4096,'totalMiB':8192}],'volumes':[]}},'history':observed_history}
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
+            measured_chart=page.get_by_role('slider',name=re.compile('Процессор'))
+            expect(measured_chart).to_be_visible()
+            measured_chart.focus()
+            measured_chart.press('End')
+            expect(measured_chart.locator('.chart-point-tooltip')).to_be_visible()
+            expect(measured_chart).to_have_attribute('aria-valuetext',re.compile('42'))
+            for width in (1440,390,320):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+                page.screenshot(path=str(root/f'react-ux-ink-telemetry-{width}.png'))
+            page.emulate_media(reduced_motion='reduce')
+            expect(measured_chart.locator('.chart-point-tooltip')).to_have_css('animation-name','none')
+            page.emulate_media(reduced_motion='no-preference')
+            page.set_viewport_size({'width':1440,'height':850})
+            fixtures[hardware_route]=original_hardware
+
             page.get_by_role('tab',name='Температуры',exact=True).click()
             page.get_by_role('heading',name='Температуры · °C').wait_for()
             tabs=page.get_by_role('tablist',name='Разделы компьютера')

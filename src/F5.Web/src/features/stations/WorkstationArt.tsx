@@ -7,19 +7,15 @@ export const WorkstationArt = memo(function WorkstationArt() {
     <svg className="workstation-art" width="0" height="0" aria-hidden="true">
       <defs>
         <g id="desk-illustration">
-          <rect x="-35" y="-25" width="70" height="53" rx="9" fill="#202738" stroke="#52617b" strokeWidth="1.2"/>
-          <path d="M-31 16h62" stroke="#49536d"/>
-          <rect x="-28" y="-18" width="43" height="29" rx="3" fill="#101725" stroke="#8491ac" strokeWidth="1.2"/>
-          <path d="M-25 -14h37v21h-37z" fill="#263750"/>
-          <path d="M-24 6 0-14h8L-11 6z" fill="#8195c6" opacity=".24"/>
-          <path d="M-21 -10h11" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
-          <path d="M-7 11v5m-9 0H2" stroke="#8a94b0" strokeWidth="1.3" strokeLinecap="round"/>
-          <rect x="19" y="-18" width="10" height="30" rx="2" fill="#141c2b" stroke="#7b88a3"/>
-          <path d="M22 -13h4m-4 4h4m-4 4h4" stroke="#62708e" strokeLinecap="round"/>
-          <circle cx="24" cy="5" r="2" fill="currentColor" stroke="none"/>
-          <rect x="-19" y="19" width="24" height="5" rx="2" fill="#111724" stroke="#7886a0" strokeWidth=".7"/>
-          <path d="M-16 21.5H2" stroke="#8492b0" strokeDasharray="1 1"/>
-          <rect x="11" y="19" width="6" height="6" rx="3" fill="#111724" stroke="#7886a0" strokeWidth=".7"/>
+          <rect x="-35" y="-25" width="70" height="53" rx="8" fill="#172632" stroke="#4a687d" strokeWidth="1.2"/>
+          <rect x="-30" y="-17" width="49" height="29" rx="1.6" fill="#0c1420" stroke="#8cabbc" strokeWidth=".9"/>
+          <rect x="-28.5" y="-15.5" width="46" height="25" rx=".5" fill="#234054"/>
+          <path d="M-28 9 2-15.5h15.5V9z" fill="#78a6bb" opacity=".1"/>
+          <circle cx="15" cy="10.8" r=".65" fill="currentColor"/>
+          <path d="M-5.5 12v5m-8 0h16" stroke="#8199a9" strokeWidth="1.05" strokeLinecap="round"/>
+          <rect x="23" y="-14" width="8" height="30" rx="1.6" fill="#111c27" stroke="#7291a5" strokeWidth=".9"/>
+          <path d="M25 -9v19" stroke="#405c70" strokeWidth=".8" strokeLinecap="round"/>
+          <circle cx="28" cy="-10" r=".9" fill="currentColor"/>
         </g>
       </defs>
     </svg>

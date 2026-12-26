@@ -2421,7 +2421,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
         )}
         {view === 'detail' && pc && (
           <section className="station-workspace">
-            <div className="station-heading" data-connection={connection(pc)}>
+            <div className="station-heading" data-connection={fresh ? connection(pc) : 'unknown'}>
               <div className="station-identity">
                 <StationModel />
                 <div>
@@ -2445,19 +2445,19 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
               </div>
               <div className="station-states">
                 <span
-                  className={pc.online ? 'online' : 'muted'}
+                  className={fresh && pc.online ? 'online' : 'muted'}
                   title={'Последняя связь ' + date(pc.lastSeen)}
                 >
-                  ● Agent {pc.snapshot?.agentVersion}
+                  ● Agent {pc.snapshot?.agentVersion}{!fresh && ' · последнее'}
                 </span>
                 {linux ? (
                   <span>{linux === 'headless' ? 'Терминал' : 'Графический режим'}</span>
                 ) : (
                   <span
-                    className={pc.serviceOnline ? 'online' : 'muted'}
+                    className={fresh && pc.serviceOnline ? 'online' : 'muted'}
                     title={'Последняя связь ' + date(pc.serviceLastSeen)}
                   >
-                    ● Service {pc.serviceVersion}
+                    ● Service {pc.serviceVersion}{!fresh && ' · последнее'}
                   </span>
                 )}
                 {observedUpdater(pc, fresh) && (
