@@ -671,7 +671,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('heading', name='Вход в F5 DeviceOps').wait_for()
             for width in [1440,390,320]:
                 page.set_viewport_size({'width':width,'height':845})
-                page.wait_for_function('document.documentElement.scrollWidth <= innerWidth',timeout=2000)
+                assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth'), width
                 page.screenshot(path=str(root/f'react-ux-login-{width}.png'))
             page.set_viewport_size({'width':1440,'height':850})
             page.locator('input[name=login]').fill('fixture')
@@ -2956,11 +2956,14 @@ with tempfile.TemporaryDirectory() as temp:
             for width in [1440,390,320]:
                 page.set_viewport_size({'width':width,'height':845})
                 page.locator('.trend-panel').screenshot(path=str(root/f'react-trend-{width}.png'))
-                try:
-                    page.wait_for_function('document.documentElement.scrollWidth <= innerWidth', timeout=2000)
-                except Exception:
-                    overflow=page.evaluate('''() => Array.from(document.querySelectorAll('body *')).map(e=>({tag:e.tagName,cls:typeof e.className==='string'?e.className:'svg',right:Math.round(e.getBoundingClientRect().right),width:Math.round(e.getBoundingClientRect().width),scroll:e.scrollWidth})).filter(e=>e.right>innerWidth+2&&e.width>1).slice(0,30)''')
-                    raise AssertionError((width, overflow))
+                # Allow ResizeObserver to settle without evaluating a dynamic script under CSP.
+                for _ in range(20):
+                    if page.evaluate('() => document.documentElement.scrollWidth <= innerWidth'):
+                        break
+                    page.wait_for_timeout(50)
+                overflow=page.evaluate('''() => ({width:document.documentElement.scrollWidth, viewport:innerWidth, rows:Array.from(document.querySelectorAll('body *')).map(e=>({tag:e.tagName,cls:typeof e.className==='string'?e.className:'svg',right:Math.round(e.getBoundingClientRect().right),width:Math.round(e.getBoundingClientRect().width),scroll:e.scrollWidth})).filter(e=>e.right>innerWidth+2&&e.width>1).slice(0,30)})''')
+                assert overflow['width'] <= overflow['viewport'], (width, overflow)
+                page.screenshot(path=str(root/f'react-ux-analytics-{width}.png'))
             page.set_viewport_size({'width':1440,'height':850})
             graph.click()
             assert graph.evaluate("n=>getComputedStyle(n).outlineStyle==='none'")
