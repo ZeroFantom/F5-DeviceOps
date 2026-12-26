@@ -37,12 +37,12 @@ static partial class SoftwareInventory {
     static readonly HashSet<string> PrivateSegments=new(StringComparer.OrdinalIgnoreCase){
         "Users","Documents and Settings","AppData","Windows","WindowsApps","System Volume Information","$Recycle.Bin","Recovery"
     };
-    static bool InventoryPath(string? path,bool directory){
+    internal static bool InventoryPath(string? path,bool directory){
         if(string.IsNullOrWhiteSpace(path))return false;
         try{return !Path.GetFullPath(path).Split('\\').Any(PrivateSegments.Contains)&&LocalPath(path,directory);}
         catch{return false;}
     }
-    static string[] FixedRoots(){
+    internal static string[] FixedRoots(){
         try{return DriveInfo.GetDrives().Where(d=>d.DriveType==DriveType.Fixed).Select(d=>d.RootDirectory.FullName)
             .Order(StringComparer.OrdinalIgnoreCase).Take(12).ToArray();}
         catch{return [];}
@@ -87,7 +87,9 @@ static partial class SoftwareInventory {
             }catch(Exception e)when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){}
         }
         Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Steam"));
-        foreach(var root in LauncherInventory.Roots.Where(LocalDirectory)){
+        foreach(var root in (publicInventory?LauncherInventory.ObservationRoots(FixedRoots()):LauncherInventory.Roots)
+            .Where(root=>publicInventory?InventoryPath(root,true):LocalDirectory(root))){
+            if(publicInventory)Add(root);
             Add(Path.Combine(root,"Steam"));
             Add(Path.Combine(root,"SteamLibrary"));
         }

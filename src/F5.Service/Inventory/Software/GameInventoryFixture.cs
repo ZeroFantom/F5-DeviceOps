@@ -32,10 +32,10 @@ static partial class SoftwareInventory {
             bool linked=false;
             try{Directory.CreateSymbolicLink(link,Path.Combine(games,"Fixture Standalone"));linked=true;}
             catch(Exception e)when(e is IOException or UnauthorizedAccessException or PlatformNotSupportedException){}
-            var rows=ScanGames([steam],epic,[(games,"Локальная папка (кандидат)"),(Path.Combine(root,"Epic Games"),"Epic Games")],[direct],false,OrdinaryChain,_=>"D:");
+            var rows=ScanGames([steam],epic,[(games,"Локальная папка (кандидат)"),(Path.Combine(root,"Epic Games"),"Epic Games")],[direct],false,OrdinaryChain,_=>"E:");
             void Expect(string name,string evidence,string? id=null,string? build=null){
                 var row=rows.SingleOrDefault(r=>r.Name==name);
-                if(row==null||row.Evidence!=evidence||row.ProductId!=id||row.BuildVersion!=build||!GameEvidence.Valid(row))
+                if(row==null||row.Evidence!=evidence||row.Drive!="E:"||row.ProductId!=id||row.BuildVersion!=build||!GameEvidence.Valid(row))
                     throw new Exception("Inventory fixture wrong evidence: "+name);
             }
             Expect("Fixture Registered","manifest","101","500");
@@ -52,9 +52,9 @@ static partial class SoftwareInventory {
             if(linked)Directory.Delete(link);
             var second=Dir("SteamLibrary2");var secondApps=Dir("SteamLibrary2","steamapps");Dir("SteamLibrary2","steamapps","common","Fixture Registered");
             File.Copy(Path.Combine(steamApps,"appmanifest_101.acf"),Path.Combine(secondApps,"appmanifest_101.acf"));
-            var duplicates=ScanGames([steam,second],null,[],[],false,OrdinaryChain,_=>"D:");
+            var duplicates=ScanGames([steam,second],null,[],[],false,OrdinaryChain,_=>"E:");
             if(duplicates.Count(r=>r.ProductId=="101")!=2)throw new Exception("Distinct copies on one drive were merged");
-            var complete=ScanGames([steam],epic,[(games,"Локальная папка (кандидат)")],[direct],true,OrdinaryChain,_=>"D:");
+            var complete=ScanGames([steam],epic,[(games,"Локальная папка (кандидат)")],[direct],true,OrdinaryChain,_=>"E:");
             if(!complete.Any(r=>r.Name=="Fixture Registered")||complete.Any(r=>r.Evidence is "partial" or "unknown" or "folder"))
                 throw new Exception("Guest/complete scan accepted ambiguous evidence");
             if(GameEvidence.Manifest(rows.Single(r=>r.Name=="Fixture Partial"))||!GameEvidence.Manifest(rows.Single(r=>r.Name=="Fixture Registered"))||

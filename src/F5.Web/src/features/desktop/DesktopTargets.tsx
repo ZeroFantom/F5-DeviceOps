@@ -13,7 +13,7 @@ export type Inventory = {
     components?: Entry[];
     launchers?: Entry[] | null;
     additionalLaunchers?: Entry[] | null;
-    games?: { name: string; launcher: string; productId?: string | null; evidence?: string | null }[];
+    games?: { name: string; launcher: string; productId?: string | null; evidence?: string | null; drive?: string | null }[];
   } | null;
 };
 

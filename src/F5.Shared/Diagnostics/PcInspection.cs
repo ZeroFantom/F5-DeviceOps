@@ -7,7 +7,9 @@ public static class LauncherLocation {
     public static bool Supported(string? drive)=>drive is "C:" or "D:";
     // Null is a legacy report; unknown/ambiguous never authorizes client maintenance.
     /// <summary>Принимает допустимые обозначения диска, включая неопределённые значения и старые отчёты без диска.</summary>
-    public static bool Valid(string? value)=>value is null or "C:" or "D:" or "ambiguous" or "unknown";
+    public static bool Valid(string? value)=>(value is null or "ambiguous" or "unknown")||ObservedDrive(value);
+    /// <summary>Буква наблюдаемого локального диска; не разрешение на запуск или обслуживание.</summary>
+    public static bool ObservedDrive(string? value)=>value is {Length:2}&&value[0] is >= 'A' and <= 'Z'&&value[1]==':';
     // Display only. Never publish per-user directories or use this report as a command path.
     static readonly HashSet<string> SharedFolders=new(StringComparer.OrdinalIgnoreCase){
         "Program Files","Program Files (x86)","Programs","Программы","Games","Game","Игры","Launchers","Лаунчеры","SteamLibrary","Steam","Riot Games","Epic Games","Battle.net",
@@ -16,8 +18,10 @@ public static class LauncherLocation {
     // Syntax only, including when evaluated on a Linux server. The workstation
     // must independently check the live volume, every path component and publisher.
     /// <summary>Проверяет синтаксис локального пути к исполняемому файлу без обращения к файловой системе станции.</summary>
-    public static bool ClientPath(string? path)=>
-        path is {Length:>=8 and <=260}&&Supported(path[..2].ToUpperInvariant())&&path[2]=='\\'&&
+    public static bool ClientPath(string? path)=>ObservationClientPath(path)&&Supported(path![..2].ToUpperInvariant());
+    /// <summary>Синтаксис наблюдаемого EXE на любом буквенном диске; требует отдельной проверки фиксированного тома и цепочки пути на станции.</summary>
+    public static bool ObservationClientPath(string? path)=>
+        path is {Length:>=8 and <=260}&&ObservedDrive(path[..2].ToUpperInvariant())&&path[2]=='\\'&&
         path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)&&
         path[3..].Split('\\').All(part=>DesktopContentRules.Segment(part)&&part.Trim()==part&&
             !part.Any(ch=>char.GetUnicodeCategory(ch)==System.Globalization.UnicodeCategory.Format));
@@ -47,6 +51,8 @@ public static class GameEvidence {
     });
     /// <summary>Отбирает манифесты с прежней семантикой для существующих контуров обслуживания.</summary>
     public static bool Manifest(InstalledGame game)=>(game.Launcher is "Steam" or "Epic Games")&&(game.Evidence is null or "manifest");
+    /// <summary>Не расширяет действующую область обслуживания C/D; сохраняет прежний формат старых снимков без диска.</summary>
+    public static bool MaintenanceLocation(InstalledGame game)=>LauncherLocation.Supported(game.Drive)||game.Evidence==null&&game.Drive==null;
 }
 /// <summary>Проверяет формат идентификаторов Steam и Epic Games, полученных из игровых манифестов.</summary>
 public static class GameManifestIdentity {

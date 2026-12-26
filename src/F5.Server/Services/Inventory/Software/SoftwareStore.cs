@@ -3,7 +3,7 @@ using F5.Shared;
 sealed class SoftwareStore(Database database){
     static readonly string[] Keys=["nvidia","ghub","msi","zapret","warp","fixnet","nvidia-app","signalrgb","fury-ctrl","openrgb"];
     static readonly string[] LauncherKeys=["steam","epic","riot","battlenet","tlauncher"];
-    static bool ValidLauncherFields(InstalledComponent x)=>x!=null&&x.State is ("installed" or "not-detected" or "unknown")&&Text(x.Version)&&x.Available==null&&Text(x.Activity)&&Text(x.Evidence)&&LauncherLocation.Valid(x.InstallDrive)&&(x.InstallPath==null||LauncherLocation.PublicPath(x.InstallDrive,x.InstallPath))&&(x.InstallDrive is not ("C:" or "D:")||x.State=="installed");
+    static bool ValidLauncherFields(InstalledComponent x)=>x!=null&&x.State is ("installed" or "not-detected" or "unknown")&&Text(x.Version)&&x.Available==null&&Text(x.Activity)&&Text(x.Evidence)&&LauncherLocation.Valid(x.InstallDrive)&&(x.InstallPath==null||LauncherLocation.PublicPath(x.InstallDrive,x.InstallPath))&&(!LauncherLocation.ObservedDrive(x.InstallDrive)||x.State=="installed");
     static bool ValidLauncher(InstalledComponent x)=>ValidLauncherFields(x)&&LauncherKeys.Contains(x.Key);
     static bool ValidAdditionalLaunchers(InstalledComponent[]? rows)=>rows==null||rows.Length==3&&rows.All(x=>ValidLauncherFields(x)&&SoftwareStatus.IsAdditionalLauncher(x.Key))&&rows.Select(x=>x.Key).Distinct().Count()==3;
     static bool ValidAntiCheats(AntiCheatObservation[]? rows)=>rows==null||rows.Length==AntiCheatCatalog.Count&&rows.All(x=>x!=null&&AntiCheatCatalog.IsKnownKey(x.Key)&&AntiCheatCatalog.IsKnownState(x.State))&&rows.Select(x=>x.Key).Distinct().Count()==AntiCheatCatalog.Count;

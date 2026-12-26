@@ -984,9 +984,12 @@ export function StationSoftware({
   function launcherControls(c: Component) {
     const enabled = appReady(pc, 'app-open-' + c.key) && pc.online && pc.serviceOnline && !m.busy;
     const located = clientLocated(c);
+    const observationOnly = /^[A-Z]:$/.test(c.installDrive || '') && !['C:', 'D:'].includes(c.installDrive || '');
     const native = c.key === 'steam' || c.key === 'riot' || c.key === 'tlauncher';
     const client = names[c.key] || c.key;
-    const updateIssue = !pc.desktopAppsReady
+    const updateIssue = observationOnly
+      ? 'Этот диск доступен только для описи, запуск и обслуживание F5 не подтверждены.'
+      : !pc.desktopAppsReady
       ? launcherStatus(pc)
       : !located
         ? 'Для обновления нужна свежая опись с единственным путём клиента.'
@@ -998,7 +1001,7 @@ export function StationSoftware({
         <button
           type="button"
           aria-label={'Открыть ' + client}
-          disabled={!enabled || c.installDrive === 'ambiguous'}
+          disabled={!enabled || c.installDrive === 'ambiguous' || observationOnly}
           onClick={() => void desktopApp('app-open-' + c.key)}
         >
           <Play size={15} />
@@ -1065,7 +1068,7 @@ export function StationSoftware({
                   <h4>{client}</h4>
                   {launcher && !clientLocated(c) && (
                     <small className="client-note">
-                      {c.installDrive === 'ambiguous' ? 'Несколько копий' : 'Путь проверит агент'}
+                      {c.installDrive === 'ambiguous' ? 'Несколько копий' : /^[A-Z]:$/.test(c.installDrive || '') && !['C:', 'D:'].includes(c.installDrive || '') ? 'Только опись · запуск и обслуживание не подтверждены' : 'Путь проверит агент'}
                     </small>
                   )}
                 </td>
@@ -1089,7 +1092,7 @@ export function StationSoftware({
                 {launcher && <td>{launcherControls(c)}</td>}
                 {launcher && (
                   <td>
-                    <span className="client-path">{c.installPath || 'Путь не определён'}</span>
+                    <span className="client-path">{c.installPath || (/^[A-Z]:$/.test(c.installDrive || '') && !['C:', 'D:'].includes(c.installDrive || '') ? 'Путь не передаётся' : 'Путь не определён')}</span>
                   </td>
                 )}
                 <td>{c.evidence || '—'}</td>

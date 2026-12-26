@@ -326,6 +326,8 @@ test('game evidence distinguishes incomplete or candidate installations from reg
   const game = { launcher: 'Steam', productId: '730' };
   assert.equal(maySuggestSteamShortcut(game), true);
   assert.equal(maySuggestSteamShortcut({ ...game, evidence: 'manifest' }), true);
+  assert.equal(maySuggestSteamShortcut({ ...game, evidence: 'manifest', drive: 'E:' }), false);
+  assert.equal(maySuggestSteamShortcut({ ...game, evidence: 'manifest', drive: 'D:' }), true);
   for (const evidence of ['partial', 'files', 'folder', 'unknown', 'invalid']) {
     assert.equal(maySuggestSteamShortcut({ ...game, evidence }), false);
   }
