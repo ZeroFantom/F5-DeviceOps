@@ -181,6 +181,11 @@ export function HallSurface(view: SurfaceProps) {
     <div className="hall-view">
       <WorkstationArt />
       <div className="hall-stage">
+        <div className="hall-map-meta">
+          <div><small>ПЛАН ЗАЛА</small><h3>Контур рабочих мест</h3></div>
+          <div className="hall-map-count"><b>{seats.length}</b><span>видимых ПК</span></div>
+          <div className="hall-map-count"><b>{seats.every(s => s.connection === 'unknown') ? '—' : seats.filter(s => s.connection === 'full').length}</b><span>полная связь</span></div>
+        </div>
         <div className="hall-legend">
           <strong>
             {mapped.length
@@ -214,7 +219,7 @@ export function HallSurface(view: SurfaceProps) {
                   transform={'translate(' + (z.x * cellW + 12) + ' ' + (z.y * cellH + 27) + ')'}
                 >
                   <rect width={z.width * cellW} height={z.height * cellH} rx="13" />
-                  <text x="12" y="10">
+                  <text x="12" y="4">
                     {z.name.slice(0, Math.max(7, z.width * 11))}
                   </text>
                   <title>{z.name}</title>
@@ -232,6 +237,7 @@ export function HallSurface(view: SurfaceProps) {
               <svg
                 role="group"
                 aria-label="Условное расположение"
+                className="hall-unmapped"
                 viewBox={
                   '0 0 ' +
                   (columns * cellW + (columns > 4 ? 54 : 24)) +
@@ -254,7 +260,7 @@ export function HallSurface(view: SurfaceProps) {
         </div>
       </div>
       <div className="hall-details">
-        <div className="hall-focus" data-signal={signal(active)}>
+        <div key={active.id} className="hall-focus" data-signal={signal(active)}><small>ВЫБРАННАЯ СТАНЦИЯ</small>
           <svg viewBox="-56 -36 112 72" aria-hidden="true">
             <use href="#desk-illustration" />
           </svg>
@@ -373,7 +379,7 @@ export function DutySurface(view: SurfaceProps) {
           </a>
         )}
       </div>
-      <section className="watch-stream" aria-label="По приоритету">
+      <section className="watch-stream" aria-label="По приоритету"><div className="watch-stream-heading"><small>ДЕЖУРНЫЙ КОНТУР</small><h3>Текущие приоритеты</h3><span>{total} ПК · {attention} требуют проверки{buckets[6].length ? ' · нет данных ' + buckets[6].length : ''}</span></div>
         {buckets.map((bucket, i) => {
           const Icon = priorities[i].icon;
           return (

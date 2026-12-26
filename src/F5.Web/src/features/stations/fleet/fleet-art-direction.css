@@ -1,0 +1,130 @@
+/* Ink & Ice. Scope the new visual language to operator surfaces, not the
+   existing preparation workflow or login page. */
+:root{--ink-canvas:#0b1018;--ink-surface:#111923;--ink-raised:#182534;--ink-line:#2b3c4b;--ink-text:#eaf3fa;--ink-muted:#a7bbcb;--ink-ice:#9fe8f3;--ink-green:#62ddb7;--ink-amber:#f3c77f;--ink-rose:#fa9ba7;--ink-violet:#b7a7ff;--ink-unknown:#8c9eae}
+.shell:has(.fleet-list,.analytics,.pc-overview){background:var(--ink-canvas)}
+.shell:has(.fleet-list,.analytics,.pc-overview) .sidebar{background:#101720;border-color:#263746}
+.shell:has(.fleet-list,.analytics,.pc-overview) .sidebar nav a[aria-current=page]{background:#20323f;color:var(--ink-ice);border-inline-start-color:var(--ink-ice)}
+.shell:has(.fleet-list,.analytics,.pc-overview) .sidebar nav a[aria-current=page] svg{color:var(--ink-ice)}
+.shell:has(.fleet-list,.analytics,.pc-overview) :is(.brand>b,.simple-logo){background:#b3eaf0;color:#101c25}
+.fleet-list,.analytics,.pc-overview{
+ --panel:var(--ink-surface);--inset:#0e1721;--raised:var(--ink-raised);--line:var(--ink-line);
+ --fg:var(--ink-text);--muted:var(--ink-muted);--accent:var(--ink-ice);--focus:var(--ink-ice);--tint:#203745;--accent-ink:#10212c;
+ --ok:var(--ink-green);--partial:var(--ink-amber);--absent:var(--ink-rose);--check:var(--ink-amber);--agent:var(--ink-violet);--f5-quiet:var(--ink-unknown)
+}
+.shell[data-layout] .fleet-workspace .fleet-list.panel{border-radius:11px;background:var(--ink-surface);border-color:#304353}
+.fleet-list .fleet-controls,.fleet-list .fleet-summary,.fleet-list .fleet-columns,.fleet-list .fleet-column-labels{background:#111b26}
+.fleet-list .fleet-summary button[aria-pressed=true],.fleet-list .fleet-views button[aria-pressed=true]{color:var(--ink-ice);background:#223846}
+.fleet-pulse{background:radial-gradient(ellipse at 18% 0%,#28435294,transparent 58%),linear-gradient(112deg,#172835,#111923);border-bottom-color:#344b5c}
+.fleet-pulse-symbol{border-color:#6dbcc780;color:var(--ink-ice);background:#a2e8f213}
+.fleet-pulse-heading h3{color:var(--ink-text);font-size:16px;letter-spacing:-.03em}
+.fleet-pulse-heading>strong{font-variant-numeric:tabular-nums;font-size:32px;color:var(--ink-text)}
+.fleet-pulse-heading>strong small,.fleet-pulse-heading p,.fleet-pulse-key{color:var(--ink-muted)}
+.fleet-pulse-key i{border-radius:2px}
+.fleet-list .fleet-tile{background:#111a24}
+.fleet-body .fleet-card-grid article.fleet-tile:is(:hover,:focus-within){background:#192a37;box-shadow:inset 2px 0 var(--signal,var(--ink-ice))}
+.fleet-body .fleet-tile .fleet-monitor{background:#15232f;border-color:#344a5f;border-radius:8px}
+.fleet-body .fleet-tile .fleet-monitor .station-model{--light:var(--ink-ice)}
+.fleet-body .fleet-card-grid article[data-connection=offline] .station-model{opacity:.72}
+.fleet-body .fleet-tile .fleet-health progress::-webkit-progress-value{background:var(--ink-ice)}
+.fleet-body .fleet-tile .fleet-health b,.fleet-body .fleet-tile .fleet-seen strong,.fleet-body .fleet-tile .fleet-version-cells b{font-variant-numeric:tabular-nums}
+.fleet-body .fleet-tile .fleet-state{font-weight:600}
+.fleet-body .seat-failed{color:var(--ink-rose);background:#f36c8520;border-color:#f28b9790}
+.hall-view,.duty-view{gap:12px;padding:4px 0}
+.fleet-body .hall-stage,.fleet-body .watch-stream,.fleet-body .seat-inspector,.fleet-body .watch-meter,.fleet-body .hall-details{border-radius:10px;border-color:#314658;background:#101b25}
+.hall-map-meta{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:16px 18px;background:linear-gradient(110deg,#1d3442,#111923);border-bottom:1px solid #304658}
+.hall-map-meta>div:first-child{margin-inline-end:auto;min-width:0}
+.hall-map-meta small,.watch-stream-heading small,.hall-focus>small{font-size:10px;letter-spacing:.14em;color:var(--ink-ice);font-weight:650}
+.hall-map-meta h3,.watch-stream-heading h3{font-size:17px;font-weight:650;color:var(--ink-text);margin:3px 0 0}
+.hall-map-count{display:grid;gap:2px;min-width:70px;text-align:right}
+.hall-map-count b{font-size:25px;line-height:1;font-variant-numeric:tabular-nums;color:var(--ink-text)}
+.hall-map-count span{font-size:11px;color:var(--ink-muted)}
+.fleet-body .hall-legend{background:#101923;border-color:#2d4150}
+.fleet-body .hall-scroll{background:radial-gradient(circle at 50% 30%,#23415670,transparent 70%),radial-gradient(#365269 .7px,transparent 1px) 0 0/19px 19px,#0b131e;padding-block:22px}
+.fleet-body .hall-place .seat-base{fill:#152633;stroke:#375064}
+.fleet-body .hall-place[data-signal=down] .seat-base{fill:#30252d;stroke:#8d5363}
+.fleet-body .hall-place[data-signal=attention] .seat-base{fill:#332b20;stroke:#8b6a48}
+.fleet-body .hall-place[data-signal=partial] .seat-base{fill:#26303f;stroke:#657188}
+.fleet-body .hall-place:is([data-focused=true],:focus-visible) .seat-base{stroke:var(--ink-ice);stroke-width:2;fill:#21404c}
+.fleet-body .hall-place[aria-pressed=true] .seat-base{stroke:var(--ink-ice);fill:#20414c}
+.fleet-body .hall-place text{fill:var(--ink-text)}
+.fleet-body .hall-focus{background:radial-gradient(ellipse at 50% 55%,#39717b50,transparent 66%),linear-gradient(125deg,#18313e,#101b25);padding-top:20px;border-color:#334d60;min-height:150px}
+.hall-focus>small{position:absolute;top:10px;left:15px;z-index:2}
+.fleet-body .seat-inspector dl{border-color:#314658}
+.fleet-body .seat-inspector .seat-cause{color:var(--ink-amber);background:#f3c77f12}
+.fleet-body .inspector-actions button{background:var(--ink-ice);color:#11202c;border-color:#a1e5ef}
+.watch-stream-heading{padding:15px 0;border-bottom:1px solid #314658;background:#101b25}
+.watch-stream-heading>span{display:block;color:var(--ink-muted);font-size:12px;margin-top:3px}
+.fleet-body .watch-group h3{background:#101b25}
+.fleet-body .watch-line[data-active=true]{background:#203746;border-left-color:var(--ink-ice)}
+.fleet-body .watch-line :is(button:focus-visible,button:hover){background:#203746}
+.fleet-body .watch-meter text{fill:var(--ink-text)}
+.fleet-body .watch-meter .meter-caption{fill:var(--ink-muted)}
+.fleet-body [data-priority="0"]{color:var(--ink-rose)}
+.fleet-body [data-priority="1"]{color:var(--ink-amber)}
+.fleet-body [data-priority="2"]{color:var(--ink-unknown)}
+.fleet-body [data-priority="3"]{color:var(--ink-violet)}
+.fleet-body [data-priority="5"]{color:var(--ink-green)}
+.pc-signal-path{background:radial-gradient(ellipse at 8% 30%,#21495b85,transparent 58%),#121d29;border-color:#385164}
+.pc-signal-origin>span{color:var(--ink-ice);border-color:#7fc8d6;background:#9fe8f315}
+.pc-signal-node{background:#172633;border-color:#3a5368}
+.pc-signal-branches{border-color:#4b6a80}
+.analytics .panel,.pc-overview .panel{border-radius:10px;background:#111b26;border-color:#304555;box-shadow:none}
+.analytics .trend-panel,.pc-overview .trend-panel{background:linear-gradient(180deg,#172534,#111923 45%)}
+.trend-panel .chart-grid{stroke:#354959;stroke-dasharray:3 5}
+.trend-panel .chart-text{fill:#afc3d1;font-variant-numeric:tabular-nums;font-size:11px}
+.trend-panel .chart-readout{border-color:#3a5062;background:#3a5062;border-radius:7px}
+.trend-panel .chart-readout>strong,.trend-panel .chart-readout>span{background:#172431;color:var(--ink-text)}
+.trend-panel .chart-readout time,.trend-panel .chart-series-name{color:#b4cad8}
+.trend-panel .chart-readout>span b{color:#edf7fc;font-variant-numeric:tabular-nums;font-weight:650}
+.trend-panel .trend-line.series-0{stroke:#9fe8f3}
+.trend-panel .trend-line.series-1{stroke:#62ddb7}
+.trend-panel .trend-line.series-2{stroke:#b7a7ff}
+.trend-panel .trend-line.series-3{stroke:#7ea7ef}
+.trend-panel .series-dot.series-0{background:#9fe8f3}
+.trend-panel .series-dot.series-1{background:#62ddb7}
+.trend-panel .series-dot.series-2{background:#b7a7ff}
+.trend-panel .series-dot.series-3{background:#7ea7ef}
+.trend-panel .chart-point-tooltip rect{fill:#142633;stroke:#6fbbc8;stroke-width:1}
+.trend-panel .chart-tip-time{fill:#a7bbc9;font-size:10px;font-weight:550}
+.trend-panel .chart-tip-label{fill:#b8cbd8;font-size:10px}
+.trend-panel .chart-tip-value{fill:#f1f8fd;font-size:11px;font-weight:650;font-variant-numeric:tabular-nums}
+.trend-panel .trend-chart:focus-visible{outline-color:var(--ink-ice)}
+.analytics .segment-list button[aria-pressed=true],.pc-overview .segment-list button[data-state=active]{background:#203a46;color:var(--ink-ice);border-color:#486a7a}
+@media(min-width:1050px){
+ .fleet-body .hall-scroll{min-height:310px}
+ .fleet-body .hall-scroll .hall-unmapped{width:100%;max-width:920px;height:auto}
+}
+@media(max-width:600px){
+ .hall-map-meta{padding:12px;gap:10px}
+ .hall-map-meta>div:first-child{flex-basis:100%}
+ .hall-map-count{text-align:left;min-width:94px}
+ .hall-map-count b{font-size:22px}
+ .fleet-pulse-heading>strong{font-size:25px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .fleet-body article.fleet-tile,.fleet-body .watch-line{transition:background-color .14s ease,box-shadow .14s ease}
+ .fleet-body .hall-place .seat-base{transition:fill .16s ease,stroke .16s ease}
+ .fleet-body .hall-focus{animation:ink-focus .18s ease-out}
+ .fleet-body .inspector-actions button{transition:background-color .14s ease,box-shadow .14s ease}
+ .fleet-body .inspector-actions button:hover{box-shadow:0 0 18px #9fe8f325}
+ .trend-panel .chart-point-tooltip{animation:ink-tooltip .18s ease-out}
+}
+@keyframes ink-focus{from{opacity:.72;transform:translateY(3px)}to{opacity:1;transform:none}}
+@keyframes ink-tooltip{from{opacity:.72}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){
+ .fleet-body .hall-focus,.trend-panel .chart-point-tooltip{animation:none}
+ .fleet-body .watch-line,.fleet-body .hall-place .seat-base,.fleet-body .inspector-actions button{transition:none}
+}
+/* Only the overview header follows this palette; the preparation tab
+   retains its existing styling and operation semantics. */
+.shell:has(.pc-overview) .station-workspace>.station-heading{
+ background:radial-gradient(ellipse at 2% 0%,#3b788847,transparent 58%),linear-gradient(112deg,#18313e,#111c27 75%);
+ border-color:#3a5668;
+}
+.shell:has(.pc-overview) .station-heading .station-model{--light:var(--ink-ice)}
+.shell:has(.pc-overview) .station-heading .toolbar>button:not(.secondary){background:var(--ink-ice);color:#11202c;border-color:#a1e5ef}
+.shell:has(.pc-overview) .station-workspace>.ui-tabs[aria-label="Разделы компьютера"]{background:#121d29;border-color:#304657}
+.shell:has(.pc-overview) .station-workspace>.ui-tabs[aria-label="Разделы компьютера"] button[aria-selected=true],
+.pc-overview .period-active,.pc-overview .view-switch button[aria-pressed=true],.analytics .view-switch button[aria-pressed=true]{
+ color:var(--ink-ice);background:#243d4b;border-color:#567a88;
+}

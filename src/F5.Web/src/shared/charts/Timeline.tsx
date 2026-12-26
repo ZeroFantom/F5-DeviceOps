@@ -69,7 +69,7 @@ const stamp = (t: number, span: number) =>
       ? { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }
       : { hour: '2-digit', minute: '2-digit', second: '2-digit' },
   );
-const colors = ['#c0abff', '#58d9b4', '#78b9fa', '#f7be77'];
+const colors = ['#9FE8F3', '#62DDB7', '#B7A7FF', '#7EA7EF'];
 export function Trend<T extends Timed>({
   title,
   points,
@@ -208,6 +208,10 @@ export function Trend<T extends Timed>({
       ? new Date(t).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'UTC' })
       : stamp(t, span);
   const index = rows.indexOf(current);
+  const tipWidth = Math.min(196, Math.max(108, right - left));
+  const tipX = Math.max(left, Math.min(right - tipWidth, x(current.t) + 10));
+  const tooltip = cursor !== undefined && right - left >= 108;
+
   function time(e: PointerEvent<SVGSVGElement>) {
     const offset = e.clientX - e.currentTarget.getBoundingClientRect().left;
     return nearest(start + (span * (offset - left)) / (right - left)).t;
@@ -437,13 +441,24 @@ export function Trend<T extends Timed>({
               </g>
             ),
         )}
+        {tooltip && (
+          <g className="chart-point-tooltip" aria-hidden="true" pointerEvents="none">
+            <rect x={tipX} y={top + 3} width={tipWidth} height={23 + series.length * 17} rx="6" />
+            <text x={tipX + 9} y={top + 18} className="chart-tip-time">{tickLabel(current.t)}</text>
+            {series.map((item, i) => <g key={item.label}>
+              <circle cx={tipX + 12} cy={top + 30 + i * 17} r="3" fill={colors[i]}/>
+              <text x={tipX + 20} y={top + 34 + i * 17} className="chart-tip-label">{item.label.length > (tipWidth < 150 ? 8 : 13) ? item.label.slice(0,tipWidth < 150 ? 7 : 12)+'…' : item.label}</text>
+              <text x={tipX + tipWidth - 8} y={top + 34 + i * 17} textAnchor="end" className="chart-tip-value">{format(current.values[i])}</text>
+            </g>)}
+          </g>
+        )}
         {anchor !== undefined && (
           <rect
             x={Math.min(x(current.t), x(anchor))}
             y={top}
             width={Math.abs(x(current.t) - x(anchor))}
             height={bottom - top}
-            fill="#b9a2ff"
+            fill="#9FE8F3"
             opacity=".18"
           />
         )}
