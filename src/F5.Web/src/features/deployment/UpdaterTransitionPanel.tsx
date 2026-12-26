@@ -147,7 +147,7 @@ export function UpdaterTransitionPanel({
           : !config.releaseFingerprint
             ? 'Не настроен ключ выпуска.'
             : !config.filesPresent
-              ? 'На сервере нет полного комплекта перехода.'
+              ? 'Нет подходящего подписанного комплекта перехода. Проверьте подготовку Server или явно размещённый SSH-комплект.'
               : !config.sshReady
                 ? 'SSH сервера не готов.'
                 : !chosen.length
@@ -341,7 +341,7 @@ export function UpdaterTransitionPanel({
       <Metrics
         items={[
           { label: 'Целевая версия', value: config?.version || '—' },
-          { label: 'Комплект перехода', value: config?.filesPresent ? 'Файлы найдены' : 'Не найден' },
+          { label: 'Комплект перехода', value: config?.filesPresent ? 'Манифест проверен' : 'Не подтверждён' },
           { label: 'SSH сервера', value: config?.sshReady ? 'Настроен' : 'Не готов' },
           {
             label: 'Проверено / заменено',
@@ -360,7 +360,7 @@ export function UpdaterTransitionPanel({
       {status.error && <p role="alert">{status.error}</p>}
       <p>
         Доступны станции с работающим Service и без активного назначения. Свежий SSH и отсутствие
-        интерактивного входа проверяются отдельно. Не закрывайте страницу до завершения; при переходе из
+        интерактивного входа проверяются отдельно. Полный архив проверяется перед каждой передачей; наличие подписанного манифеста не подтверждает доставку. Не закрывайте страницу до завершения; при переходе из
         раздела дальнейшие операции не начнутся.
       </p>
       <StationPicker

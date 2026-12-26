@@ -124,10 +124,15 @@ sealed partial class SetupForm {
         var plan=await ApplyUpdaterReplacement(source,original,target,enabled,targetEnabled,UpdaterHash(source),false);
         Say("Updater заменён; самотест пройден. Прежние файлы и журнал обслуживания: "+RepairFolder(plan));
     }
+    // SSH's explicit administrative transition promises a strictly empty WTS session.
+    // Do not use the HTTPS self-update rule, which permits one eligible active console.
+    static void RequireManagedUpdaterWindow(Func<bool> workerBusy,Func<int> sessionEvidence){
+        if(workerBusy()||sessionEvidence()!=0)throw new IOException("Station is no longer idle");
+    }
     // Shared local and managed maintenance transaction. Neither path writes registration,
     // component version marker, service binaries, release key or task definition.
     static async Task<UpdaterRepairPlan> ApplyUpdaterReplacement(string source,(string Version,string Hash,bool Incomplete,bool Absent) original,
-        string target,bool enabled,bool targetEnabled,string expectedHash,bool rollbackOnFailure,Action? beginHandoff=null){
+        string target,bool enabled,bool targetEnabled,string expectedHash,bool rollbackOnFailure,Action? beginHandoff=null,bool managedSsh=false){
         using var migration=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));
         using var gate=OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock"));CheckUpdaterIdle();
         if(beginHandoff==null&&ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new IOException("Automatic updater handoff pending");
@@ -140,13 +145,14 @@ sealed partial class SetupForm {
         await Task.Run(()=>CopyTree(source,stage));CheckUpdaterHash(stage,target,plan.TargetHash);await TestUpdater(stage);
         // The slow work is done. Recheck under the service operation lock immediately
         // before writing the attempt marker. A busy station can retry on the next trigger.
-        using var operation=beginHandoff!=null?AcquireWindow():null;
+        using var operation=beginHandoff!=null||managedSsh?AcquireWindow():null;
         FileStream AcquireWindow(){
             FileStream? handle=null;
             try{
                 handle=OpenMaintenanceLock(Path.Combine(Root,StationFiles.OperationLock));
                 CheckUpdaterIdle();
-                if(WorkerBusy()||!UpdateSessionGuard.SelfUpdateAllowed())throw new IOException("Station is no longer idle");
+                if(managedSsh)RequireManagedUpdaterWindow(WorkerBusy,UpdateSessionGuard.SessionEvidenceExitCode);
+                else if(WorkerBusy()||!UpdateSessionGuard.SelfUpdateAllowed())throw new IOException("Station is no longer idle");
                 return handle;
             }catch{
                 handle?.Dispose();
@@ -198,7 +204,7 @@ sealed partial class SetupForm {
             var installed=ReadMigrationText(UpdaterVersion,256).Trim();
             if(!ReleaseVersion.UpdateCompatible(installed)||VersionAt(Path.Combine(Root,"bin"))!=installed||VersionAt(Agent)!=installed)
                 throw new IOException("Installed component versions disagree");
-            await ApplyUpdaterReplacement(source,original,target,enabled,enabled,kitHash.ToUpperInvariant(),true);
+            await ApplyUpdaterReplacement(source,original,target,enabled,enabled,kitHash.ToUpperInvariant(),true,managedSsh:true);
             Console.WriteLine("F5:UPDATER-REPLACED|"+target);return 0;
         }catch(Exception e){
             Console.Error.WriteLine("F5:UPDATER-NOT-CONFIRMED|"+e.GetType().Name);return 1;
@@ -293,6 +299,18 @@ sealed partial class SetupForm {
         }
     }
     static void UpdaterRepairMetadataSelfTest(string root){
+        // A pre-transfer idle report is not admission to replace files later.
+        int finalWts=0;bool finalWorker=false;
+        RequireManagedUpdaterWindow(()=>finalWorker,()=>finalWts);
+        void BlockedAtFinalApply(){
+            bool refused=false;
+            try{RequireManagedUpdaterWindow(()=>finalWorker,()=>finalWts);}catch(IOException){refused=true;}
+            if(!refused)throw new Exception("Managed SSH updater did not recheck final station evidence");
+        }
+        finalWts=4;BlockedAtFinalApply(); // a guest logged in (including eligible physical console)
+        finalWts=5;BlockedAtFinalApply(); // unknown WTS
+        finalWts=0;finalWorker=true;BlockedAtFinalApply();
+        finalWorker=false;RequireManagedUpdaterWindow(()=>finalWorker,()=>finalWts);
         var requestId=Guid.NewGuid().ToString("N");var hash=new string('A',64);
         if(!ManagedUpdaterRequestValid(requestId,"1.1.2",hash,hash)||
             ManagedUpdaterRequestValid("other","1.1.2",hash,hash)||
