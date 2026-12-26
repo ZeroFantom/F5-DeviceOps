@@ -13,6 +13,20 @@ internal static class ServiceBackgroundTasks
     /// <summary>Собирает оборудование независимо от цикла heartbeat, сохраняя исходные интервалы и обработку отмены.</summary>
     internal static async Task MonitorHardware(HardwareMonitor hardwareCollector,Func<bool> connected,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,ILogger log,CancellationToken stoppingToken){try{await Task.Delay(TimeSpan.FromSeconds(Random.Shared.Next(5,31)),stoppingToken);}catch(OperationCanceledException){return;}while(!stoppingToken.IsCancellationRequested){try{if(connected()){var sample=await hardwareCollector.Collect(stoppingToken,false);using var result=await Post("hardware",sample);if(result.StatusCode!=HttpStatusCode.TooManyRequests)result.EnsureSuccessStatusCode();}}catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}catch(Exception e){journal.Add("hardware-failed");log.LogWarning("Hardware monitoring: {ExceptionType}",e.GetType().Name);}try{await Task.Delay(TimeSpan.FromSeconds(60),stoppingToken);}catch(OperationCanceledException){break;}}}
 
+    // Bounded, read-only recheck. The existing hardware stream publishes its result.
+    internal static async Task MonitorPreparation(string station,Func<bool> connected,Func<bool> idle,ILogger log,CancellationToken ct){
+        try{
+            await Task.Delay(TimeSpan.FromSeconds(Random.Shared.Next(30,91)),ct);
+            while(!ct.IsCancellationRequested){
+                if(connected()&&idle()){
+                    try{await StationPreparation.CaptureRecheckIfDue(Operations.Root,station,ct);}
+                    catch(Exception e) when(!ct.IsCancellationRequested){log.LogWarning("Preparation inventory: {Type}",e.GetType().Name);}
+                    await Task.Delay(TimeSpan.FromSeconds(Random.Shared.Next(300,421)),ct);
+                }else await Task.Delay(TimeSpan.FromSeconds(30),ct);
+            }
+        }catch(OperationCanceledException) when(ct.IsCancellationRequested){}
+    }
+
     /// <summary>Собирает сетевые измерения и отправляет их при действующем соединении.</summary>
     internal static async Task MonitorNetwork(NetworkMonitor network,HttpClient publicHttp,Action<string[]> reportAddress,Func<bool> idle,Func<bool> connected,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,ILogger log,CancellationToken stoppingToken){
         StationNetworkControl? control=null;

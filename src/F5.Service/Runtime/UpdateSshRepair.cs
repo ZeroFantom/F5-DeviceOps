@@ -109,25 +109,26 @@ internal sealed class UpdateSshRepair(string root,string station,string version)
             if(response.StatusCode!=System.Net.HttpStatusCode.OK)return;
             var order=await response.Content.ReadFromJsonAsync<SshMaintenanceOrder>(cancellationToken:ct);
             if(order==null||!order.Matches(report,DateTimeOffset.UtcNow))return;
-            await Run(origin,cfg,journal,log,ct,order.Action);
+            var result=await Run(origin,cfg,journal,log,ct,order.Action);
             var fresh=await StationPreparation.ObserveSsh(station,ct);
-            using var confirmed=await post("ssh-observation?maintenance=1",fresh);
+            var receipt=result=="ssh-repair-completed"&&order.Action=="provision"? "&provisionedAt="+Uri.EscapeDataString(order.ObservedAt.ToString("O",System.Globalization.CultureInfo.InvariantCulture)):"";
+            using var confirmed=await post("ssh-observation?maintenance=1"+receipt,fresh);
             confirmed.EnsureSuccessStatusCode();
         }catch(OperationCanceledException) when(ct.IsCancellationRequested){}
         catch(Exception e){log.LogWarning("Scheduled SSH recheck: {Type}",e.GetType().Name);journal.Add("ssh-repair-evidence");}
     }
 
-    internal async Task Run(Uri origin,ServiceSettings cfg,EventJournal journal,ILogger log,CancellationToken ct,string? action=null){
+    internal async Task<string?> Run(Uri origin,ServiceSettings cfg,EventJournal journal,ILogger log,CancellationToken ct,string? action=null){
         string result;
         try{result=await Install(origin,cfg,ct,action);}
-        catch(OperationCanceledException) when(ct.IsCancellationRequested){return;}
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){return null;}
         catch(OperationCanceledException){result="ssh-repair-timeout";}
         catch(SshSetupException e){
             result=RepairEvent(e.Issue);
             log.LogWarning("SSH setup after update: {Issue}",e.Issue);
         }
         catch(Exception e){log.LogWarning("SSH setup after update: {Type}",e.GetType().Name);result="ssh-repair-failed";}
-        journal.Add(result);
+        journal.Add(result);return result;
     }
 
     static string RepairEvent(string issue){

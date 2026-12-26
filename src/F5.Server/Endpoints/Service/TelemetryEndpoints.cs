@@ -20,7 +20,7 @@ internal sealed class ServiceTelemetryEndpoints(
     }
 
     /// <summary>Принимает только адрес прямого HTTPS-соединения авторизованной станции клуба.</summary>
-    (string? Source, SshProfile? Policy) TrustedSshSource(HttpContext ctx, string id)
+    (string? Source, SshProfile? Policy, bool AutoConfirm) TrustedSshSource(HttpContext ctx, string id)
     {
         // Use the source of the authenticated direct HTTPS request, never a self-reported LAN or public IP.
         if (ctx.Request.IsHttps && ctx.Connection.RemoteIpAddress is { } source &&
@@ -28,8 +28,8 @@ internal sealed class ServiceTelemetryEndpoints(
             source.IsIPv4MappedToIPv6) && SshManagement.OnLink(source.MapToIPv4().ToString()) &&
             store.Auth(id, Bearer(ctx), true) && bootstrap.RemoteDefaults() is { } policy && store.ClubOf(id) is { } club &&
             club.Equals(policy.Club, StringComparison.OrdinalIgnoreCase))
-            return (source.MapToIPv4().ToString(), policy.Ssh);
-        return (null, null);
+            return (source.MapToIPv4().ToString(), policy.Ssh, policy.AutoRefreshSshLogin);
+        return (null, null, false);
     }
 
     /// <summary>Наблюдение SSH после смены адреса, по расписанию или по запросу.</summary>
@@ -40,7 +40,7 @@ internal sealed class ServiceTelemetryEndpoints(
         if (report.StationId != id || report.WindowsWakeAction != null || report.SshPolicy != "unknown" ||
             !StationPreparation.Valid(report))
             return Results.BadRequest();
-        var(ip, policy) = TrustedSshSource(ctx, id);
+        var(ip, policy, autoConfirm) = TrustedSshSource(ctx, id);
         if (ip == null)
             return Results.StatusCode(403);
         var automatic = ctx.Request.Query["maintenance"] == "1" && initializationGate.Ready && policy != null &&
@@ -51,7 +51,10 @@ internal sealed class ServiceTelemetryEndpoints(
             using var c = database.Open();
             using var tx = c.BeginTransaction();
             var now = DateTimeOffset.UtcNow;
-            StationSshTrust.Observe(c, tx, id, ip, report, policy, now, initial: false);
+            var provisioned=autoConfirm&&automatic&&DateTimeOffset.TryParseExact(ctx.Request.Query["provisionedAt"],"O",
+                System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var orderAt)&&
+                SshMaintenance.AcceptProvisionReceipt(c,tx,id,ip,report,policy!,orderAt,now);
+            StationSshTrust.Observe(c, tx, id, ip, report, policy, now, initial: false,managedProvisioned:provisioned);
             var order = automatic ? SshMaintenance.Plan(c, tx, id, ip, report, policy!, now, free) : null;
             tx.Commit();
             signals.Fleet();
@@ -66,8 +69,8 @@ internal sealed class ServiceTelemetryEndpoints(
     {
         // Resolve policy outside the Store lock to preserve the bootstrap lock order.
         (string? sshSource,
-            SshProfile? sshPolicy) = (sample.PreparationRecheck ?? sample.Preparation) != null ? TrustedSshSource(ctx,
-            id) : (null, null);
+            SshProfile? sshPolicy, bool _) = (sample.PreparationRecheck ?? sample.Preparation) != null ? TrustedSshSource(ctx,
+            id) : (null, null, false);
         return store.ServiceWrite(id, Bearer(ctx), () =>
         {
             if (!HardwareStore.Valid(sample) || sample.Preparation is { } initial && (initial.StationId != id ||

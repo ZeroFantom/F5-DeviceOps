@@ -6254,6 +6254,13 @@
             "description": "Фильтр по состоянию обслуживания."
           },
           {
+            "name": "provisionedAt",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "format": "date-time" },
+            "description": "Успешное завершение ранее разрешённого управляемого SSH: точное время исходного отчёта. Одноразовое подтверждение; вход всё равно проверяется с закреплённым ключом."
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -33765,6 +33772,10 @@
               "null"
             ],
             "description": "Service supports explicit read-only preparation recheck."
+          },
+          "preparationAutomatic": {
+            "type": ["boolean", "null"],
+            "description": "Service periodically refreshes the read-only preparation report; older services omit this."
           }
         },
         "required": [
