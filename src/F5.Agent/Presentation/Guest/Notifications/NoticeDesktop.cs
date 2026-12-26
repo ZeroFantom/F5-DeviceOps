@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Avalonia;
 
 namespace F5.AgentInternal;
 
@@ -11,9 +12,42 @@ internal static class NoticeDesktop {
         [PreserveSig] int MoveWindowToDesktop(nint window,in Guid desktop);
     }
 
+    [StructLayout(LayoutKind.Sequential)] struct NativeRect {public int Left,Top,Right,Bottom;}
+    [StructLayout(LayoutKind.Sequential)] struct MonitorInfo {public uint Size;public NativeRect Monitor,Work;public uint Flags;}
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint window,out uint process);
+    [DllImport("user32.dll")][return:MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")][return:MarshalAs(UnmanagedType.Bool)] static extern bool IsIconic(nint window);
+    [DllImport("user32.dll")] static extern nint MonitorFromWindow(nint window,uint flags);
+    [DllImport("user32.dll", EntryPoint="GetMonitorInfoW")]
+    [return:MarshalAs(UnmanagedType.Bool)] static extern bool GetMonitorInfo(nint monitor,ref MonitorInfo info);
+    [DllImport("user32.dll")]
+    [return:MarshalAs(UnmanagedType.Bool)] static extern bool SetWindowPos(nint window,nint after,int x,int y,int width,int height,uint flags);
     static bool OwnWindow(nint window)=>window!=0&&GetWindowThreadProcessId(window,out var process)!=0&&process==Environment.ProcessId;
+
+    /// <summary>Pick the monitor containing the largest part of the foreground window, including negative screen coordinates.</summary>
+    internal static PixelPoint? CenterOfMonitor(int left,int top,int right,int bottom)=>
+        right>left&&bottom>top?new PixelPoint(left+(right-left)/2,top+(bottom-top)/2):null;
+    internal static PixelPoint? ForegroundMonitorPoint(){
+        if(!OperatingSystem.IsWindows())return null;
+        var foreground=GetForegroundWindow();
+        if(foreground==0)return null;
+        var monitor=MonitorFromWindow(foreground,2); // MONITOR_DEFAULTTONEAREST
+        if(monitor==0)return null;
+        var info=new MonitorInfo{Size=(uint)Marshal.SizeOf<MonitorInfo>()};
+        return GetMonitorInfo(monitor,ref info)?
+            CenterOfMonitor(info.Monitor.Left,info.Monitor.Top,info.Monitor.Right,info.Monitor.Bottom):null;
+    }
+
+    internal static bool IsOwnForegroundVisible(nint window)=>OperatingSystem.IsWindows()&&OwnWindow(window)&&
+        GetForegroundWindow()==window&&IsWindowVisible(window)&&!IsIconic(window);
+
+    /// <summary>Raise only our own temporary window, without any foreground or desktop-wide input bypass.</summary>
+    internal static bool RaiseOwnNotice(nint window){
+        if(!OperatingSystem.IsWindows()||!OwnWindow(window))return false;
+        const uint noSize=0x0001,noMove=0x0002,noActivate=0x0010,noOwnerZOrder=0x0200;
+        return SetWindowPos(window,new nint(-1),0,0,0,0,noSize|noMove|noActivate|noOwnerZOrder);
+    }
 
     // Run the shell calls outside Avalonia's dispatcher. The caller bounds each probe and
     // tracks the overall lifetime separately, including when Explorer cannot answer.
