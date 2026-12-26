@@ -33,7 +33,7 @@ internal static class LegacyPreparationRefresh {
             void Save(StationSshTrust.Candidate row){using var c=db.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",StationSshTrust.Key(id),Database.Json(row));t.Commit();}
             void Check(bool good,string label){if(!good)throw new InvalidOperationException("Legacy preparation: "+label);}
             bool Queue(BootstrapDefaults? p=null,bool supported=true,bool eligible=true,AgentView? pc=null)=>TryQueue(db,store,pc??Pc(),p??policy,now,supported,eligible);
-            Check(!Queue(),"unknown pin");Save(stale with{State="conflict"});Check(!Queue(),"conflicted pin");
+            Check(!Queue(),"unknown pin");Save(stale with{Id="wrong-station"});Check(!Queue(),"mismatched stored station identity");Save(stale with{State="conflict"});Check(!Queue(),"conflicted pin");
             Save(stale with{ProbeState="unconfirmed"});Check(!Queue(),"unconfirmed identity");Save(stale with{ProbeState="denied"});Check(!Queue(),"failed login requires review");
             Save(stale with{ObservedAt=now.AddMinutes(-1)});Check(!Queue(),"fresh report");Save(stale);
             using(var c=db.Open())Check(StationSshTrust.MaintenanceTarget(c,null,id,profile,now)==null&&

@@ -385,9 +385,9 @@ export function LegacyTransitionStatus({id,readOnly,...props}: PageProps & {id:s
     {status.error&&<p role="alert">{status.error}</p>}</div>
   </div>;
   const labels: Record<LegacyTransition['state'],string> = {
-    waiting:'Ожидание безопасного окна', eligible:'Готов к переходу', preflight:'Проверка условий', running:'Переход выполняется',
+    waiting:'Ожидание безопасного окна', eligible:'Ожидается предварительная проверка', preflight:'Проверка условий', running:'Переход выполняется',
     failed:'Неудачная попытка перехода', review:'Нужно проверить результат', quarantined:'Требуется ручной переход через ZIP',
-    completed:'Переход подтверждён', 'not-required':'Не требуется', disabled:'Отключено'
+    completed:'Переход подтверждён', 'not-required':'Отдельный совместимый переход не требуется', disabled:'Автоматический совместимый переход отключён'
   };
   async function reset() {
     if(resetting || !(await askConfirm('Разрешить повторное рассмотрение перехода после проверки станции? Обновление не запускается немедленно.'))) return;

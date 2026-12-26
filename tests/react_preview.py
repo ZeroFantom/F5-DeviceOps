@@ -3687,7 +3687,9 @@ with tempfile.TemporaryDirectory() as temp:
             selector.click()
             page.get_by_role('option',name='LAB-NO-TARGET',exact=False).click()
             expect(rollout.get_by_text('Для этой станции требуется обновление Service.')).to_be_visible()
+            expect(rollout.get_by_text('Автоматический совместимый переход отключён',exact=True)).to_be_visible()
             expect(rollout.get_by_text('Автоматический переход отключён политикой.',exact=True)).to_be_visible()
+            page.screenshot(path=str(root/'react-ux-rollout-legacy-disabled-1440.png'),full_page=True)
             expect(rollout.get_by_text('Для этого ПК назначения нет.',exact=False)).to_be_visible()
             selector.click()
             page.get_by_role('option',name='Все ПК',exact=True).click()
@@ -3780,7 +3782,8 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'not-required','target':'1.4.2','failures':0,'updatedAt':None,'detail':'Отдельный переход не требуется.','automatic':True,'canReset':False}
             page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
             prep=page.locator('.preparation-overview')
-            expect(prep.get_by_text('Отдельный переход не требуется.',exact=True)).to_be_visible(timeout=15000)
+            expect(prep.get_by_text('Отдельный совместимый переход не требуется',exact=True)).to_be_visible(timeout=15000)
+            expect(prep.get_by_text('Отдельный переход не требуется.',exact=True)).to_be_visible()
             page.evaluate("location.hash='releases'")
             expect(page.get_by_role('tab',name='Обновления F5',exact=True)).to_be_visible()
             fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.2','failures':3,

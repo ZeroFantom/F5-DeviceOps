@@ -124,7 +124,7 @@ internal static class StationSshTrust {
         using var c=db.Open();using var t=c.BeginTransaction(deferred:true);
         var row=EquipmentHistory.Read<Candidate>(c,t,Key(id));
         return row is {State:"candidate",Conflict:null,EvidenceIssue:null,ProbeState:"verified",LastProbe:{} login}&&
-            policy!=null&&row.ServerPublicKey==policy.PublicKey&&row.AdminUser==policy.AdminUser&&
+            row.Id==id&&policy!=null&&row.ServerPublicKey==policy.PublicKey&&row.AdminUser==policy.AdminUser&&
             login<=now&&row.ObservedAt<=now&&now-row.ObservedAt>=interval&&SshManagement.PrivateIp(row.Ip)&&
             !Collision(c,t,id,row.Ip,row.HostPublicKey);
     }

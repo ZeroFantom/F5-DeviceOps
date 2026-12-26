@@ -78,6 +78,8 @@ internal sealed class AutomaticLegacyTransition(Database db,Store store,Bootstra
                             if(policy.AutoRefreshSshLogin){
                                 foreach(var pc in stations.Where(pc=>Candidate(pc,policy)&&ledger.View(pc.Id).State is "waiting" or "failed")
                                     .OrderBy(pc=>LegacyPreparationRefresh.LastJob(pc.Jobs)?.Updated??LegacyPreparationRefresh.LastJob(pc.Jobs)?.Created??DateTimeOffset.MinValue).ThenBy(pc=>pc.Id,StringComparer.Ordinal)){
+                                    if(!LegacyPreparationRefresh.Cooldown(pc.Jobs,pc.Id,now)||
+                                       !StationSshTrust.LegacyPreparationDue(db,pc.Id,policy.Ssh,now,LegacyPreparationRefresh.Interval(pc.Id)))continue;
                                     var latest=hardware.ReadRecommendationInput(pc,now).Latest;
                                     var supported=latest?.Sample.PreparationSupported==true&&latest.At<=now.AddMinutes(1)&&now-latest.At<=TimeSpan.FromMinutes(3);
                                     var current=bootstrap.RemoteDefaults();

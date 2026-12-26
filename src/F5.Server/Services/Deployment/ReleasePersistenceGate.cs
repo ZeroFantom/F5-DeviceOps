@@ -130,7 +130,7 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
         if(report!.UwfCurrent==true){observed.Remove(id);return Frozen();}
         if(report.Products is [{Product:"langame"}] && !report.UwfHistorySupported){
             observed.Remove(id);
-            return Wait("service-history-unsupported","Служба этой станции не передаёт историю UWF. В подтверждённом техническом режиме LANGAME обновите Service и Updater локальным подписанным комплектом клуба.");
+            return Wait("service-history-unsupported","Служба этой станции не передаёт историю UWF. Обычная HTTPS-выдача запрещена. Проверьте состояние отдельного совместимого перехода через доверенный SSH. При отсутствии допуска остаётся локальный подписанный комплект клуба в подтверждённом техническом режиме.");
         }
         if(report.Products.Length==0 && policy.Mode=="unknown"){
             observed.Remove(id);
