@@ -617,7 +617,7 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(status=204)
                 if path == 'admin/bootstrap/defaults' and method == 'POST':
                     payload = route.request.post_data_json
-                    assert payload == {'club':'Fixture','agentUser':'USER','releasePublicKey':None,'ssh':{'adminUser':'operator','publicKey':'ssh-ed25519 fixture-public','allowPreviewMsi':False,'useGitHubPackage':False},'autoRefreshSshLogin':state.get('ssh_refresh_opt_in',False)}, payload
+                    assert payload == {'club':'Fixture','agentUser':'USER','releasePublicKey':None,'ssh':{'adminUser':'operator','publicKey':'ssh-ed25519 fixture-public','allowPreviewMsi':False,'useGitHubPackage':False},'autoRefreshSshLogin':state.get('ssh_refresh_opt_in',True)}, payload
                     fixtures['admin/bootstrap'].update(defaults=payload,automaticSshReady=True,suggestions=None)
                     return route.fulfill(status=204)
                 if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
@@ -3449,8 +3449,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(ssh_source).to_have_value('github')
             ssh_source.select_option('windows')
             refresh_opt=page.get_by_role('checkbox',name='Автоматически обновлять подтверждение SSH-входа')
-            expect(refresh_opt).not_to_be_checked()
-            refresh_opt.check()
+            expect(refresh_opt).to_be_checked()
             state['ssh_refresh_opt_in']=True
             page.get_by_role('button',name='Сохранить политику').click()
             page.get_by_text('Политика SSH сохранена. Уже зарегистрированные ПК не переустанавливаются.').wait_for()
@@ -3461,6 +3460,9 @@ with tempfile.TemporaryDirectory() as temp:
             state['ssh_refresh_opt_in']=False
             page.get_by_role('button',name='Сохранить политику').click()
             expect(page.get_by_text('Автообновление подтверждения входа · выключено',exact=True)).to_be_visible()
+            page.get_by_role('button',name='Изменить политику SSH').click()
+            expect(refresh_opt).not_to_be_checked()
+            page.get_by_role('button',name='Отмена',exact=True).click()
             state.pop('ssh_refresh_opt_in',None)
             assert page.get_by_label('Код с экрана Updater').count()==0
             host={'ip':'10.0.0.10','hostname':'LAB-10','reachable':True,'deviceType':'windows-workstation','ports':['SSH'],'nameSource':'dns','checkedAt':now}

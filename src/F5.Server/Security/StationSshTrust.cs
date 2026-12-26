@@ -317,6 +317,18 @@ internal static class StationSshTrust {
         return new{state,console,conflict,maintenance,evidenceIssue=row?.EvidenceIssue,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,autoRefreshEnabled=refreshEnabled&&policy!=null,nextAutoProbeAt,lastEvidenceAt=row?.LastEvidenceAt,recoveryAttempt=row?.RecoveryAttempt,recoveryOutcome=row?.RecoveryOutcome,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
     }
     internal static void SelfTest(){
+        // Persisted pre-option profiles use the new default; explicit false survives
+        // reload and older clients saving unrelated policy fields without the option.
+        const string oldProfile="""{"Club":"LAB","AgentUser":"USER","ReleasePublicKey":null,"Ssh":{"AdminUser":"operator","PublicKey":"fixture","AllowPreviewMsi":false}}""";
+        var legacy=Database.Decode<BootstrapDefaults>(oldProfile);
+        var optedOut=Database.Decode<BootstrapDefaults>(oldProfile[..^1]+",\"AutoRefreshSshLogin\":false}");
+        var omitted=new BootstrapDefaultsChange(legacy.Club,legacy.AgentUser,legacy.ReleasePublicKey,legacy.Ssh);
+        if(!legacy.AutoRefreshSshLogin||optedOut.AutoRefreshSshLogin||!omitted.Resolve(null).AutoRefreshSshLogin||
+           omitted.Resolve(optedOut).AutoRefreshSshLogin||!(omitted with{AutoRefreshSshLogin=true}).Resolve(optedOut).AutoRefreshSshLogin||
+           (omitted with{AutoRefreshSshLogin=false}).Resolve(legacy).AutoRefreshSshLogin||
+           Database.Decode<BootstrapDefaults>(Database.Json(optedOut)).AutoRefreshSshLogin)
+            throw new Exception("SSH refresh default/persisted opt-out migration");
+        Console.WriteLine("PASS: missing SSH refresh defaults on; explicit false preserved after reload and omitted update");
         var root=Path.Combine(Path.GetTempPath(),"f5-ssh-candidate-"+Guid.NewGuid().ToString("N"));
         try{
             var db=new Database(root);var now=DateTimeOffset.UtcNow;var id=new string('a',32);var other=new string('b',32);

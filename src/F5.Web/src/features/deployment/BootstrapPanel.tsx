@@ -39,7 +39,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
     [sshAdmin, setSshAdmin] = useState(''),
     [releaseKey, setReleaseKey] = useState('');
   const [useGitHubPackage, setUseGitHubPackage] = useState(true);
-  const [autoRefreshSshLogin,setAutoRefreshSshLogin]=useState(false);
+  const [autoRefreshSshLogin,setAutoRefreshSshLogin]=useState(true);
   const publicKey = b?.sshPublicKey || b?.suggestions?.sshPublicKey || '';
   const clientReady = setup?.client === 'ready',
     keyReady = setup?.identity === 'available' && !!publicKey;
@@ -98,7 +98,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
     setSshAdmin(policy?.ssh.adminUser || b?.suggestions?.adminUser || '');
     setReleaseKey(policy?.releasePublicKey || b?.suggestions?.releasePublicKey || '');
     setUseGitHubPackage(policy?.ssh.useGitHubPackage !== false);
-    setAutoRefreshSshLogin(policy?.autoRefreshSshLogin===true);
+    setAutoRefreshSshLogin(policy?.autoRefreshSshLogin!==false);
     setEditing(true);
   }
   async function savePolicy() {
@@ -226,7 +226,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
                 : 'GitHub · Microsoft 10.4 Preview'}
             </small>
           )}
-          {policy&&<small>Автообновление подтверждения входа · {policy.autoRefreshSshLogin?'разрешено':'выключено'}</small>}
+          {policy&&<small>Автообновление подтверждения входа · {policy.autoRefreshSshLogin!==false?'разрешено':'выключено'}</small>}
           {sshProblem && (
             <p className="feedback" role="status">
               {sshProblem}
@@ -312,7 +312,7 @@ export function BootstrapPanel(props: PageProps & { club: string }) {
                 <input type="checkbox" checked={autoRefreshSshLogin} onChange={e=>setAutoRefreshSshLogin(e.target.checked)} />
                 Автоматически обновлять подтверждение SSH-входа
               </label>
-              <small>Только ранее успешно проверенные станции с действующей привязкой и ключом; не чаще пяти минут на ПК. После ошибки, смены ключа или адреса — ручная проверка. Не запускает установку или ремонт.</small>
+              <small>По умолчанию разрешено; можно явно отключить. Только ранее успешно проверенные станции с действующей привязкой и ключом; не чаще пяти минут на ПК. После ошибки, смены ключа или адреса — ручная проверка. Не запускает установку или ремонт.</small>
               {keyChanged && (
                 <label>
                   Сохранённый публичный ключ

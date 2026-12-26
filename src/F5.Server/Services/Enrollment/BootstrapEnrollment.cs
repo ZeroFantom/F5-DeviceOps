@@ -7,6 +7,10 @@ using System.Text.RegularExpressions;
 using F5.Shared;
 sealed record BootstrapApproval(string Id,string Code);
 sealed record SshIdentityPreparation(bool Confirm);
+// Missing on older clients preserves an existing explicit choice, otherwise defaults on.
+sealed record BootstrapDefaultsChange(string Club,string AgentUser,string? ReleasePublicKey,SshProfile Ssh,bool? AutoRefreshSshLogin=null){
+    internal BootstrapDefaults Resolve(BootstrapDefaults? existing)=>new(Club,AgentUser,ReleasePublicKey,Ssh,AutoRefreshSshLogin??existing?.AutoRefreshSshLogin??true);
+}
 sealed class BootstrapEnrollment(Store store,Database database,string? configuredOrigin,string? tlsPin=null,InitializationGate? initializationGate=null):BackgroundService {
     const string Settings="bootstrap-defaults";
     readonly object gate=new();
@@ -21,7 +25,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
         return d with{Club=d.Club.Trim(),ReleasePublicKey=d.ReleasePublicKey==null?null:ReleaseTrust.PublicKey(d.ReleasePublicKey),Ssh=SshManagement.Validate(d.Ssh)};
     }
     static BootstrapDefaults? Load(Database db){using var c=db.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",Settings));return cmd.ExecuteScalar() is string json?Validate(Database.Decode<BootstrapDefaults>(json)):null;}
-    IResult Configure(BootstrapDefaults d){try{lock(gate){d=Validate(d with{Club=store.RequireClub(d.Club),ReleasePublicKey=d.ReleasePublicKey??defaults?.ReleasePublicKey});using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",Settings,Database.Json(d));t.Commit();defaults=d;pending.Clear();}return Results.NoContent();}catch{return Results.BadRequest(new{error="Проверьте клуб, разные имена пользователей, публичный Ed25519 SSH и RSA ключ выпуска, если он указан."});}}
+    IResult Configure(BootstrapDefaultsChange change){try{lock(gate){var d=change.Resolve(defaults);d=Validate(d with{Club=store.RequireClub(d.Club),ReleasePublicKey=d.ReleasePublicKey??defaults?.ReleasePublicKey});using var c=database.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",Settings,Database.Json(d));t.Commit();defaults=d;pending.Clear();}return Results.NoContent();}catch{return Results.BadRequest(new{error="Проверьте клуб, разные имена пользователей, публичный Ed25519 SSH и RSA ключ выпуска, если он указан."});}}
     internal string? NetworkOrigin=>origin?.GetLeftPart(UriPartial.Authority);
     internal string? TlsPin=>tlsPin;
     internal Func<string?> LocalReleaseKey { get; set; } = () => null;
@@ -79,7 +83,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
             bundles.EnablePersistence(ServerDataSafety.DataDirectory(),app.Services.GetRequiredService<IDataProtectionProvider>());
         admin.MapGet("/bootstrap",()=>{lock(gate){Prune();return Results.Ok(new{ready=Ready,automaticReady=bundles.Ready,automaticSshReady=RemoteDefaults()!=null,sshPublicKey=SshDeployment.SuggestedPublicKey(),tlsPin,origin=origin?.AbsoluteUri,defaults,suggestions=defaults==null?Suggestions():null,sshSetup=DeploymentTrust.Status(),pending=pending.Values.Select(e=>e.View).ToArray()});}});
         admin.MapPost("/bootstrap/ssh-identity",(SshIdentityPreparation r,HttpContext ctx)=>DeploymentTrust.Prepare(r.Confirm,ctx.RequestAborted));
-        admin.MapPost("/bootstrap/defaults",(BootstrapDefaults d,HttpContext ctx)=>AdminSessions.SameOrigin(ctx)?Configure(d):Results.Unauthorized());
+        admin.MapPost("/bootstrap/defaults",(BootstrapDefaultsChange d,HttpContext ctx)=>AdminSessions.SameOrigin(ctx)?Configure(d):Results.Unauthorized());
         admin.MapPost("/bootstrap/approve",(BootstrapApproval r)=>Approve(r));
         admin.MapPost("/bootstrap/reject",(BootstrapApproval r)=>{lock(gate){if(r.Id!=null&&pending.TryGetValue(r.Id,out var e)&&e.View.State=="pending"){pending.Remove(r.Id);return Results.NoContent();}return Results.NotFound();}});
         // Bind as a typed route handler: RequestDelegate would discard Task<IResult>.
