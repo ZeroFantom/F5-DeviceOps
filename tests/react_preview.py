@@ -113,6 +113,9 @@ with tempfile.TemporaryDirectory() as temp:
                          cpuLoad=93 if n!=2 or i==0 else 20,ramLoad=45,gpuLoad=37) for i in [2,1,0]]) for n in [1,2,3]]},
                 'admin/hardware/configuration':{'evaluatedAt':now,'stations':1,'different':0,'matches':0,'insufficient':1,'total':1,'pageIndex':0,'pageSize':25,'rows':[{'id':pcid,'name':'LAB-01','status':'insufficient','measuredAt':now,'cohortPeers':0,'fields':[{'key':'power','label':'План электропитания','state':'no-consensus','current':'Balanced','reference':None,'knownPeers':0,'support':0,'eligiblePeers':0}]}]},
                 'admin/hardware/catalog':{'at':now,'stationCount':1,'freshHardwareStations':1,'freshPeripheralStations':0,'totalModels':1,'pageIndex':0,'pageSize':25,'rows':[{'category':'ram','model':'FIXTURE-RAM','manufacturer':'Fixture','capacityBytes':16000000000,'unit':'component','freshCount':2,'lastKnownCount':0,'stations':1,'distribution':[{'id':pcid,'name':'LAB-01','quantity':2,'fresh':True,'at':now}]}]},
+                'admin/software/games':{'total':2,'page':0,'size':25,'matchingStations':1,'freshStations':1,'staleStations':0,'missingStations':0,'rows':[
+                    {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','buildVersion':'123456','evidence':'manifest'}},
+                    {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','evidence':'partial'}}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
                 'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
                 'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'reason':'review','sessionState':'unknown','reviewPending':True},
@@ -2183,6 +2186,17 @@ with tempfile.TemporaryDirectory() as temp:
             ])
             fixtures['admin/agents']=[station]
             nav.get_by_role('link',name='Рабочие станции',exact=True).click()
+            # Fleet search distinguishes a registered copy from a partial copy.
+            before_search=len(commands)
+            lookup=page.locator('details').filter(has=page.get_by_text('Найти игру на ПК',exact=True))
+            lookup.locator('summary').click()
+            expect(lookup.get_by_text('Неполная установка',exact=True)).to_be_visible()
+            expect(lookup.get_by_text('Манифест и папка',exact=True)).to_be_visible()
+            with page.expect_response(lambda r:'/software/games?' in r.url and 'query=CS2' in r.url):
+                lookup.get_by_role('textbox',name='Поиск игры по парку').fill('CS2')
+            expect(lookup.get_by_text('Совпадения · 2 записей на 1 ПК.',exact=False)).to_be_visible()
+            assert len(commands)==before_search
+            lookup.locator('summary').click()
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
             page.get_by_role('tab',name='Температуры',exact=True).click()

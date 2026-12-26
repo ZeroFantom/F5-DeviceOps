@@ -32,7 +32,22 @@ public static class LauncherLocation {
         !string.IsNullOrWhiteSpace(item.Version)&&(item.InstallPath==null||PublicPath(item.InstallDrive,item.InstallPath));
 }
 /// <summary>Обнаруженная игра с привязкой к лаунчеру и доступным идентификаторам продукта и сборки.</summary>
-public record InstalledGame(string Name,string Launcher,string? Drive=null,string? ProductId=null,string? BuildVersion=null);
+public record InstalledGame(string Name,string Launcher,string? Drive=null,string? ProductId=null,string? BuildVersion=null,string? Evidence=null);
+/// <summary>Состояние локальных признаков игры; не подтверждает лицензию, целостность или готовность к запуску.</summary>
+public static class GameEvidence {
+    /// <summary>Разрешённые состояния нового отчёта; null сохраняет совместимость старых агентов.</summary>
+    public static bool Valid(InstalledGame game)=>(game.Evidence==null||game.Drive==null||
+        game.Drive is {Length:2}&&char.IsAsciiLetter(game.Drive[0])&&game.Drive[1]==':')&&(game.Evidence switch{
+        null=>true,
+        "manifest"=>game.Launcher is "Steam" or "Epic Games",
+        "partial"=>(game.Launcher is "Steam" or "Epic Games")&&game.BuildVersion==null,
+        "unknown"=>game.BuildVersion==null&&(game.ProductId==null||game.Launcher is "Steam" or "Epic Games"),
+        "files" or "folder"=>game.ProductId==null&&game.BuildVersion==null,
+        _=>false
+    });
+    /// <summary>Отбирает манифесты с прежней семантикой для существующих контуров обслуживания.</summary>
+    public static bool Manifest(InstalledGame game)=>(game.Launcher is "Steam" or "Epic Games")&&(game.Evidence is null or "manifest");
+}
 /// <summary>Проверяет формат идентификаторов Steam и Epic Games, полученных из игровых манифестов.</summary>
 public static class GameManifestIdentity {
     /// <summary>Проверяет длину и набор допустимых символов в части идентификатора продукта.</summary>

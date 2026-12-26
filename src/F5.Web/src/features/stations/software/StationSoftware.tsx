@@ -42,6 +42,7 @@ import { date } from '../../../shared/stations/TelemetryUi';
 import { Feedback, Pagination } from '../../../shared/ui/AdminUi';
 import { writeAdmin } from '../../../shared/api/api';
 import { SelectField } from '../../../shared/ui/WorkspaceUi';
+import { gameEvidenceLabel } from './GameInventoryLabels';
 import './StationSoftware.css';
 import '../../games/GtaLaunchModes.css';
 
@@ -69,6 +70,7 @@ interface Game {
   drive?: string | null;
   productId?: string | null;
   buildVersion?: string | null;
+  evidence?: string | null;
 }
 const [vodka, gta] = localLaunchers;
 const matchesLocal = (g: Game, entry: (typeof localLaunchers)[number]) =>
@@ -510,7 +512,7 @@ function GameChecks({
         const canCheck = state === 'manifest' && info?.evidence.some((e) => e.split(' · ')[1] === 'Steam');
         const hasVersion =
           steam &&
-          games.filter((x) => x.launcher === 'Steam' && x.productId === steam.app && !!x.buildVersion)
+          games.filter((x) => x.launcher === 'Steam' && x.productId === steam.app && (!x.evidence || x.evidence === 'manifest') && !!x.buildVersion)
             .length === 1;
         const outdated = !fresh || age > 180000;
         return (
@@ -787,6 +789,7 @@ export function StationSoftware({
         g.drive || '',
         g.productId || '',
         g.buildVersion || '',
+        gameEvidenceLabel(g.evidence),
         matchesLocal(g, gta) ? 'GTA 6 GTA6 GTA VI Grand Theft Auto 6' : '',
       ].some((x) => x.toLocaleLowerCase('ru').includes(search)),
   );
@@ -1284,6 +1287,7 @@ export function StationSoftware({
           {section === 'Игры' && (
             <>
               <h3>Каталог обнаруженных игр</h3>
+              <p className="muted">Локальные признаки не доказывают целостность игры, наличие лицензии или готовность к запуску.</p>
               <div className="toolbar">
                 <input
                   aria-label="Поиск игры"
@@ -1315,12 +1319,13 @@ export function StationSoftware({
                   paged
                   pageKey={[current, query, filter].join('|')}
                   emptyLabel="Нет подходящих записей."
-                  columns={['Игра', 'Источник обнаружения', 'Диск', 'ID лаунчера', 'Локальная сборка']}
+                  columns={['Игра', 'Источник обнаружения', 'Признаки', 'Диск', 'ID лаунчера', 'Локальная сборка']}
                 >
                   {filtered.slice(current * size, (current + 1) * size).map((g, i) => (
                     <tr key={current * size + i}>
                       <td>{g.name}</td>
                       <td>{g.launcher}</td>
+                      <td>{gameEvidenceLabel(g.evidence)}</td>
                       <td>{g.drive || '—'}</td>
                       <td>{g.productId || '—'}</td>
                       <td>{g.buildVersion || 'Не определена'}</td>

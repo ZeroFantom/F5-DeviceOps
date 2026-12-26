@@ -320,3 +320,16 @@ test('batch skips offline recipients, preserves order and counts individual resu
   assert.deepEqual(result.skipped.map(x=>x.status),['skipped','not-found']);
   assert.deepEqual(batchProgress(['completed','skipped','not-found','failed','delivered']),{total:5,done:1,pending:1,skipped:2,errors:1});
 });
+
+import { gameEvidenceLabel, maySuggestSteamShortcut } from '../src/features/stations/software/GameInventoryLabels.ts';
+test('game evidence distinguishes incomplete or candidate installations from registered shortcuts', () => {
+  const game = { launcher: 'Steam', productId: '730' };
+  assert.equal(maySuggestSteamShortcut(game), true);
+  assert.equal(maySuggestSteamShortcut({ ...game, evidence: 'manifest' }), true);
+  for (const evidence of ['partial', 'files', 'folder', 'unknown', 'invalid']) {
+    assert.equal(maySuggestSteamShortcut({ ...game, evidence }), false);
+  }
+  assert.equal(maySuggestSteamShortcut({ ...game, productId: null, evidence: 'manifest' }), false);
+  assert.equal(gameEvidenceLabel('partial'), 'Неполная установка');
+  assert.equal(gameEvidenceLabel(null), 'Старый отчёт · не уточнено');
+});

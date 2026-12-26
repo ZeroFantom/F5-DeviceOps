@@ -55,6 +55,9 @@ internal static class TelemetryEndpoints
         VendorCatalog vendorCatalog,HardwareStore hardware)
     {
         admin.MapGet("/agents/{id}/software", (string id)=>store.Exists(id)?Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))):Results.NotFound());
+        admin.MapGet("/software/games",(string? query,int? page,int? size)=>
+            !GameInventoryCatalog.Valid(query,page,size)?Results.BadRequest():Results.Ok(
+                software.ReadGameCatalog(store.Views(),query,page??0,size??25,DateTimeOffset.UtcNow)));
         admin.MapGet("/software/baselines", ()=>software.Baselines());
         admin.MapPost("/software/baselines", (Dictionary<string,string> req)=>{try{software.Set(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
         admin.MapGet("/hardware/load",()=>Results.Ok(hardware.LiveLoad(store.Views())));

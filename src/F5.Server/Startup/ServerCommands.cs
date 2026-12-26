@@ -127,7 +127,7 @@ internal static class ServerCommands
         {
             NetworkPackages.SelfTest();
             await LangameVpnSwitch.SelfTest();
-            GameDiagnostics.SelfTest();
+            GameDiagnostics.SelfTest();GameInventoryCatalog.SelfTest();
             GameRepairCatalog.SelfTest();
             LauncherMaintenance.SelfTest();
             LauncherWorkflow.SelfTest();
