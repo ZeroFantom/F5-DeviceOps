@@ -1552,6 +1552,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   className="secondary toggle-filters"
                   aria-expanded={filtersOpen}
                   aria-controls={simple ? 'simple-filters' : 'fleet-filters'}
+                  title={groupId ? 'Группа: ' + (groups.data?.groups.find(g=>g.id===groupId)?.name || 'Без группы') : 'Фильтры станций'}
                   popoverTarget={simple ? 'simple-filters' : 'fleet-filters'}
                 >
                   <SlidersHorizontal size={15} aria-hidden />
@@ -1584,6 +1585,14 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                 </div>
               )}
             </div>
+            <div
+              className={simple ? 'simple-filter-panel' : 'fleet-filter-fields'}
+              id={simple ? 'simple-filters' : 'fleet-filters'}
+              ref={filtersPanel}
+              popover="auto"
+              onToggle={event=>setFiltersOpen(event.currentTarget.matches(':popover-open'))}
+            >
+              <div className="fleet-filter-heading"><strong>Фильтры станций</strong><button type="button" className="secondary" onClick={()=>filtersPanel.current?.hidePopover()}>Готово</button></div>
             {groupId && (
               <button
                 className="secondary active-group"
@@ -1594,14 +1603,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                 {groups.data?.groups.find((g) => g.id === groupId)?.name || 'Без группы'} ×
               </button>
             )}
-            <div
-              className={simple ? 'simple-filter-panel' : 'fleet-filter-fields'}
-              id={simple ? 'simple-filters' : 'fleet-filters'}
-              ref={filtersPanel}
-              popover="auto"
-              onToggle={event=>setFiltersOpen(event.currentTarget.matches(':popover-open'))}
-            >
-              <div className="fleet-filter-heading"><strong>Фильтры станций</strong><button type="button" className="secondary" onClick={()=>filtersPanel.current?.hidePopover()}>Готово</button></div>
               <div className="toolbar fleet-filters">
                 <StationSelect
                   stations={rows}

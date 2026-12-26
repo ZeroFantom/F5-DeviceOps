@@ -133,3 +133,62 @@
   .shell:not(.simple-shell) .fleet-list .fleet-actions-label{padding:6px 28px 6px 0;text-align:center}
  }
 }
+/* The active group lives inside the filter popover, never as a new fleet row. */
+.fleet-list [popover]>.active-group{margin:0 0 6px;max-width:100%;overflow-wrap:anywhere}
+@media(min-width:851px) and (max-height:700px){
+ .shell:has(.fleet-workspace[data-view=fleet]) main>.download-notice{margin:0 0 6px;padding:5px 8px;gap:6px}
+ .shell:has(.fleet-workspace[data-view=fleet]) .download-notice button{min-height:28px;padding:3px 8px;font-size:12px}
+ .shell .fleet-list>.pagination label{white-space:nowrap;display:flex;align-items:center}
+ .shell .fleet-list>.pagination label .ui-field-label{font-size:10px}
+}
+@media(max-width:850px){
+ .shell:has(.fleet-workspace[data-view=fleet]){height:100dvh;min-height:0;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+ .shell.simple-shell:has(.fleet-workspace[data-view=fleet]){grid-template-rows:minmax(0,1fr)}
+ .shell:has(.fleet-workspace[data-view=fleet]) main{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:7px 10px 8px}
+ .shell:has(.fleet-workspace[data-view=fleet]) main>.page-header{margin-bottom:5px;padding-bottom:4px;gap:4px}
+ .shell:has(.fleet-workspace[data-view=fleet]) main>.page-header .page-title p{display:none}
+ .shell:has(.fleet-workspace[data-view=fleet]) main>.download-notice{margin:0 0 6px;padding:5px 8px;gap:5px;font-size:12px}
+ .shell:has(.fleet-workspace[data-view=fleet]) .download-notice button{min-height:28px;padding:4px 7px;font-size:12px}
+ .shell:has(.fleet-workspace[data-view=fleet]) main>.page-content,
+ .shell .fleet-workspace[data-view=fleet],
+ .shell .fleet-workspace[data-view=fleet]>.ui-tab-panel{display:flex;flex:1;flex-direction:column;gap:6px;min-height:0;min-width:0}
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list.panel{display:flex;flex:1;flex-direction:column;min-height:0;overflow:auto}
+ .fleet-list>.fleet-body{flex:1 1 0;min-height:80px;overflow:auto;overscroll-behavior:contain}
+ .fleet-list>.fleet-body>.fleet-card-grid{block-size:auto;max-height:none;overflow:visible;grid-auto-rows:max-content;align-content:start}
+ .fleet-list> :not(.fleet-body){flex-shrink:0}
+ .shell .fleet-list .fleet-controls{position:static;min-height:36px;padding:3px 6px}
+ .shell .fleet-list .fleet-controls button{min-height:30px;padding:4px 7px}
+ .shell[data-layout] .fleet-list .fleet-pulse{padding:7px;gap:5px}
+ .shell .fleet-list .fleet-pulse-heading{gap:6px}
+ .shell .fleet-list .fleet-pulse-heading h3{font-size:13px}
+ .shell .fleet-list .fleet-pulse-heading p{font-size:10px}
+ .shell .fleet-list .fleet-pulse-heading>strong{font-size:22px}
+ .shell .fleet-list .fleet-pulse-symbol{display:none}
+ .shell .fleet-list .fleet-pulse-key{font-size:10px;gap:3px 7px}
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list :is(.fleet-summary,.simple-stats){
+   display:flex;flex-wrap:nowrap;overflow-x:auto;gap:3px;padding:3px;scrollbar-width:thin
+ }
+ .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list :is(.fleet-summary,.simple-stats) button{
+   min-height:34px;flex:0 0 auto;padding:4px 6px;gap:4px
+ }
+ .shell .fleet-list :is(.fleet-summary,.simple-stats) button span{font-size:11px}
+ .shell .fleet-list :is(.fleet-summary,.simple-stats) button strong{font-size:16px}
+ .shell .fleet-list>.pagination{padding:4px 7px;gap:4px;min-height:34px}
+ .shell .fleet-list>.pagination .pagination-buttons{gap:4px}
+ .shell .fleet-list>.pagination label{display:flex;align-items:center;gap:4px}
+ .shell .fleet-list>.pagination label .ui-field-label{font-size:10px;max-width:65px;white-space:normal}
+ .fleet-lookup-tools{padding:4px 6px}
+}
+@media(max-height:700px) and (min-width:851px), (max-width:850px){
+ .shell .fleet-list>.pagination>.ui-select-field{display:flex;align-items:center;gap:6px;max-width:none;min-width:0;flex:0 0 auto}
+ .shell .fleet-list>.pagination>.ui-select-field .ui-field-label{font-size:10px;white-space:nowrap;max-width:none}
+ .shell .fleet-list>.pagination>.ui-select-field .ui-select-trigger{min-width:64px;width:auto;min-height:28px;padding:3px 6px}
+}
+/* Reserve the count badge width whether filters are active or not. */
+.shell .fleet-list .fleet-controls .fleet-tools>.toggle-filters{min-inline-size:100px;white-space:nowrap}
+@media(max-width:850px){
+ .shell .fleet-list .fleet-controls{gap:3px}
+ .shell .fleet-list .fleet-controls .fleet-tools{gap:3px}
+ .shell .fleet-list .fleet-controls .fleet-tools button{font-size:11px;padding-inline:5px}
+ .shell .fleet-list .fleet-controls .fleet-tools>.toggle-filters{inline-size:96px;min-inline-size:96px;justify-content:center}
+}
