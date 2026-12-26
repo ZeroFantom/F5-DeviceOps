@@ -28,3 +28,8 @@
  .prep-summary>div{padding:9px 12px}
  .preparation-overview :is(button,.action,.prep-links){width:100%}
 }
+
+/* Shared selected-station status also appears in release assignments, outside the preparation overview. */
+.legacy-transition-status{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;min-width:0;overflow-wrap:anywhere}
+.legacy-transition-status>div:first-child{display:grid;gap:4px;min-width:0}
+.legacy-transition-status :is(p,small){margin:0;line-height:1.4;white-space:normal}

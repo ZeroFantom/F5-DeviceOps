@@ -43,6 +43,12 @@ const legacyPc=await req('/api/v1/admin/agents','POST',{name:'LEGACY-FIXTURE'});
 try {
   const view=await req('/api/v1/admin/agents/'+legacyPc.id+'/legacy-transition');
   assert.equal(view.failures,0);assert.equal(view.canReset,false);assert.equal(view.state,'disabled');
+  await req('/api/v1/admin/bootstrap/defaults','POST',{...d,autoLegacyMigration:true},key,204);
+  // Old online Service can lack a fresh compatibility observation; that is waiting, not "not required".
+  await req('/api/v1/service/'+legacyPc.id+'/heartbeat','POST',{version:'1.2.2'},legacyPc.serviceToken);
+  const missing=await req('/api/v1/admin/agents/'+legacyPc.id+'/legacy-transition');
+  assert.equal(missing.state,'waiting');assert.match(missing.detail,/свежий полный отчёт Service/);assert.equal(missing.failures,0);
+  await req('/api/v1/admin/bootstrap/defaults','POST',{...d,autoLegacyMigration:false},key,204);
   await req('/api/v1/admin/agents/'+legacyPc.id+'/legacy-transition','GET',undefined,'bad',401);
   await req('/api/v1/admin/agents/'+legacyPc.id+'/legacy-transition','POST',{confirm:true},key,403);
   const c={bootId:'b'.repeat(32),volumes:['C:']};

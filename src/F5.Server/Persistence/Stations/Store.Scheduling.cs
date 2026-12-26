@@ -355,7 +355,7 @@ sealed partial class Store
             var audit = waitForDesktop || confirmNvidiaBundle || confirmNvidiaAppTerms || BrowserAutomation.Command(kind) ||
                 OpenRgbMachine.ColorJob(kind) ||
                 kind is CommandId.UpdateGhub or CommandId.RgbPc or CommandId.RgbMouse or RgbSdkProvisioning.Command or
-                MaintenanceJobs.Faceit || MaintenanceJobs.UsbReconnect(kind) || MaintenanceJobs.KeyboardSupport(kind) ||
+                MaintenanceJobs.Faceit or MaintenanceJobs.PreparationRecheck || MaintenanceJobs.UsbReconnect(kind) || MaintenanceJobs.KeyboardSupport(kind) ||
                 MaintenanceJobs.KeyboardLight(kind) || MaintenanceJobs.MsiColor(kind) ||
                 MaintenanceJobs.LightingSetup(kind) || MaintenanceJobs.NetworkFix(kind) ||
                 MaintenanceJobs.NetworkStop(kind) || MaintenanceJobs.Restart(kind) ||

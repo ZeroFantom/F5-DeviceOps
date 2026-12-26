@@ -21,6 +21,7 @@ import './app/styles/product-polish.css';
 import './shared/ui/record-layout.css';
 import './features/stations/fleet/fleet-instrument.css';
 import './features/stations/fleet/fleet-art-direction.css';
+import './app/styles/table-grammar.css';
 
 // Setup is isolated from ordinary session restoration until initialization is complete.
 const mount = document.getElementById('root');

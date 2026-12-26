@@ -1,0 +1,89 @@
+.updater-transition.panel{display:grid;gap:12px;padding:14px;min-width:0}
+.updater-transition .section-heading{align-items:center;margin:0;gap:8px}
+.updater-transition .section-heading h2{font-size:18px}
+.updater-transition .section-heading p{margin:3px 0 0;font-size:13px}
+.updater-transition .section-heading>button{min-height:34px;padding:6px 10px;font-size:12px}
+.transition-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border:1px solid var(--line);border-radius:8px;margin:0;background:var(--inset)}
+.transition-summary>div{padding:9px 12px;min-width:0;border-inline-end:1px solid var(--line)}
+.transition-summary>div:last-child{border-inline-end:0}
+.transition-summary dt{font-size:11px;color:var(--muted)}
+.transition-summary dd{margin:3px 0 0;font-size:14px;font-weight:650;overflow-wrap:anywhere;line-height:1.35}
+.transition-summary dd[data-state=ready]{color:var(--good)}
+.transition-summary dd[data-state=unknown]{color:var(--warn)}
+.transition-help{border:0;border-bottom:1px solid var(--line);padding:4px 0 9px;margin:0}
+.transition-help summary{font-size:13px;color:var(--muted);font-weight:550;cursor:pointer}
+.transition-help p{font-size:12px;line-height:1.5;margin:6px 0 0}
+.transition-empty{padding:13px 15px;border:1px solid var(--line);border-left:3px solid var(--muted);border-radius:8px;background:var(--inset)}
+.transition-empty strong{font-size:14px}
+.transition-empty p{font-size:13px;line-height:1.45;margin:4px 0 0}
+.transition-apply{display:flex;flex-direction:column;align-items:flex-start;gap:8px;border-top:1px solid var(--line);padding-top:10px}
+.transition-consent{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.45}
+.transition-consent input{flex:none;margin-top:2px}
+.transition-apply>button{width:auto;max-width:100%;min-height:36px}
+.updater-transition .station-options{max-height:min(280px,38dvh);overflow:auto}
+.updater-transition .table-scroll{max-height:min(340px,50dvh)}
+.updater-transition .action-block-reason{margin:0}
+@media(max-width:600px){
+ .transition-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .transition-summary>div:nth-child(2){border-inline-end:0}
+ .transition-summary>div:nth-child(-n+2){border-bottom:1px solid var(--line)}
+ .updater-transition.panel{padding:11px}
+}
+.recovery-panel.panel{padding:14px;gap:10px;align-content:start}
+.recovery-panel h2{margin:0;font-size:18px}
+.recovery-panel .recovery-intro{font-size:13px;margin:0}
+.recovery-panel .action-block-reason{margin:0}
+.recovery-panel>button{width:auto;max-width:100%;justify-self:start;min-height:36px}
+.recovery-panel>label:has(>select){max-width:520px}
+.recovery-panel .check-label{font-size:13px}
+@media(max-width:600px){.recovery-panel.panel{padding:11px}}
+/* Keep long proof text readable by horizontal scroll, not one-letter wrapping. */
+.updater-transition .record-table:not(.record-grid) table{min-width:540px}
+.recovery-body,.recovery-actions{display:grid;gap:8px;align-content:start;min-width:0}
+.recovery-actions{padding-top:8px;border-top:1px solid var(--line)}
+.recovery-actions>button{width:auto;max-width:100%;justify-self:start;min-height:34px}
+.recovery-body p,.recovery-actions p{margin:0}
+@media(min-width:851px) and (max-height:850px){
+ .shell:has(.recovery-panel,.updater-transition){height:100dvh;min-height:0;overflow:hidden}
+ .shell:has(.recovery-panel,.updater-transition) main{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding-block:8px 10px}
+ .shell:has(.recovery-panel,.updater-transition) main>.page-header{margin-bottom:4px;padding-bottom:4px}
+ .shell:has(.recovery-panel,.updater-transition) main>.download-notice{margin:0 0 6px;padding:5px 8px;gap:6px}
+ .shell:has(.recovery-panel,.updater-transition) .download-notice button{min-height:28px;padding:3px 8px;font-size:12px}
+ .shell:has(.recovery-panel,.updater-transition) main>.page-content,
+ .shell:has(.recovery-panel,.updater-transition) .section-workspace,
+ .shell:has(.recovery-panel,.updater-transition) .section-workspace>.ui-tab-panel,
+ .shell:has(.recovery-panel,.updater-transition) .release-workspace,
+ .shell:has(.recovery-panel,.updater-transition) .release-workspace>.ui-tab-panel{
+  display:flex;flex:1;flex-direction:column;gap:6px;min-height:0;min-width:0
+ }
+ .shell:has(.recovery-panel,.updater-transition) .section-workspace>.task-back{margin:0;padding:2px 0}
+ .shell:has(.recovery-panel,.updater-transition) .section-workspace>.ui-tabs{padding:3px;gap:3px}
+ .shell:has(.recovery-panel,.updater-transition) .section-workspace>.ui-tabs button,
+ .shell:has(.recovery-panel,.updater-transition) .release-workspace>.ui-tabs button{min-height:34px;padding:6px 10px;font-size:12px}
+ .shell:has(.recovery-panel,.updater-transition) .release-workspace>.ui-tab-panel{overflow:hidden}
+ .shell .recovery-panel.panel,.shell .updater-transition.panel{margin:0;min-height:0;max-height:100%;overflow:auto;overscroll-behavior:contain}
+ .shell .recovery-panel.panel{display:flex;flex-direction:column}
+ .shell .recovery-panel.panel .recovery-body{overflow:auto;min-height:0;flex:1}
+ .shell .recovery-panel.panel :is(h2,.recovery-actions){flex:none}
+ .shell .updater-transition.panel .transition-apply{position:sticky;bottom:0;background:var(--panel);padding:8px 0;z-index:2}
+}
+.transition-body{display:grid;align-content:start;gap:10px;min-width:0}
+.transition-body>p{margin:0;font-size:13px}
+.updater-transition .station-picker{padding:7px;gap:5px}
+.updater-transition .station-picker>.toolbar{margin:0;padding:0}
+.updater-transition .station-picker .station-options{gap:6px;padding:3px 0}
+.updater-transition .station-picker .station-option{min-height:44px;padding:6px 9px}
+@media(min-width:851px) and (max-height:850px){
+ .shell .updater-transition.panel{display:flex;flex-direction:column;overflow:hidden}
+ .shell .updater-transition.panel>.transition-body{min-height:0;flex:0 1 auto;overflow:auto;overscroll-behavior:contain}
+ .shell .updater-transition.panel>:is(.section-heading,.transition-summary,.transition-apply){flex:none}
+ .shell .updater-transition.panel .transition-apply{position:static;background:transparent;padding:8px 0 0}
+}
+@media(min-width:992px) and (max-height:850px){
+ .shell:has(.recovery-panel,.updater-transition) main>.page-header .page-title{max-width:none;flex:none}
+ .shell:has(.recovery-panel,.updater-transition) main>.page-header h1{font-size:22px;white-space:nowrap}
+}
+.transition-stations{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--inset)}
+.transition-stations summary{color:var(--fg);font-size:13px;font-weight:600;cursor:pointer}
+.transition-stations .station-picker{border:0;background:transparent;padding:4px 0 0;margin:0}
+.shell .release-workspace .updater-transition>.section-heading{margin-bottom:0}
