@@ -14,6 +14,7 @@ internal sealed class AdminReleaseEndpoints(
     {
         admin.MapGet("/releases", GetReleases);
         admin.MapPost("/releases/assign", PostReleasesAssign);
+        admin.MapPost("/releases/retry", PostReleasesRetry);
         admin.MapPost("/releases/repair/{id}", PostReleasesRepair);
         admin.MapDelete("/releases/targets/{id}", (
             string id) => releases.Cancel(id) ? Results.NoContent() : Results.Conflict());
@@ -59,6 +60,20 @@ internal sealed class AdminReleaseEndpoints(
         {
             return Results.Conflict(new { error = e.Message });
         }
+    }
+
+    /// <summary>Повтор только выбранных, коррелированных неудачных обычных назначений. Не выполняет установку немедленно.</summary>
+    IResult PostReleasesRetry(ReleaseRetryRequest req,HttpContext ctx){
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(!req.Confirm||req.Targets is not {Length:>=1 and <=DeviceOpsDefaults.Server.MaxStationsPerBatch}||
+            req.Targets.Any(x=>x==null||!Guid.TryParseExact(x.Id,"N",out _)||!Guid.TryParseExact(x.AttemptId,"N",out _)||
+                !Releases.ValidVersion(x.Version)||x.State is not ("failed" or "rolled-back")))return Results.BadRequest();
+        var stations=store.Views().ToDictionary(a=>a.Id,StringComparer.Ordinal);
+        if(req.Targets.Any(x=>!Releases.Allowed(updatePilot,x.Id)||!stations.TryGetValue(x.Id,out var s)||
+            !s.ServiceOnline||!Version.TryParse(s.ServiceVersion,out var current)||current>Version.Parse(x.Version)||
+            (current>=new Version(0,9,5))!=(Version.Parse(x.Version)>=new Version(0,9,5))||store.PcBusy(x.Id)))
+            return Results.Conflict(new{error="Проверьте связь службы, активные задания, версию и ограничения пилота."});
+        return releases.Retry(req.Targets)?Results.NoContent():Results.Conflict(new{error="Состояние назначения изменилось, выпуск недоступен или Updater не подтвердил идентификатор попытки. Обновите список."});
     }
 
     /// <summary>Явное назначение восстановления текущей версии.</summary>

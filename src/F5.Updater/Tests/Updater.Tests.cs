@@ -62,7 +62,8 @@ sealed partial class Updater {
         var current=requested with{State="downloading"};
         if(!StillAssigned(requested,current)||StillAssigned(requested,requested)||
            StillAssigned(requested,current with{Version="1.1.2"})||
-           StillAssigned(requested,current with{RepairId=Guid.NewGuid().ToString("N")}))
+           StillAssigned(requested,current with{RepairId=Guid.NewGuid().ToString("N")})||
+           StillAssigned(requested,current with{AttemptId=Guid.NewGuid().ToString("N")}))
             throw new Exception("Stale deployment assignment");
         var dir=Directory.CreateTempSubdirectory("f5-fetch-");
         try{
@@ -238,6 +239,12 @@ sealed partial class Updater {
             var metadata=Path.Combine(root,"target.json");
             Atomic(metadata,"{\"version\":\""+target+"\",\"state\":\"queued\",\"busy\":false}");
             if(Package.ReadTarget(metadata)!=new Target(target,"queued",false))throw new Exception("Valid target rejected");
+            var correlated=new Target(target,"queued",false,AttemptId:Guid.NewGuid().ToString("N"));
+            Save(metadata,correlated);
+            if(Package.ReadTarget(metadata)!=correlated)throw new Exception("Correlated target not retained");
+            Save(metadata,correlated with{AttemptId="invalid"});bool badAttempt=false;
+            try{Package.ReadTarget(metadata);}catch(InvalidDataException){badAttempt=true;}
+            if(!badAttempt)throw new Exception("Invalid update attempt accepted");
             var interrupted=new Target(target,"applying",true,ApplyingSince:now.AddHours(-2));
             Save(metadata,interrupted);
             if(Package.ReadTarget(metadata)!=interrupted||!CanCheckInterrupted(interrupted,previous)||
@@ -273,6 +280,12 @@ sealed partial class Updater {
             }
             Save(metadata,new Report(target,"completed","fixture"));
             if(Package.ReadTerminalReport(metadata).State!="completed")throw new Exception("Valid pending report rejected");
+            var terminal=new Report(target,"completed","fixture",AttemptId:correlated.AttemptId,Milestone:"started");
+            Save(metadata,terminal);
+            if(Package.ReadTerminalReport(metadata)!=terminal)throw new Exception("Terminal attempt evidence not retained");
+            Save(metadata,terminal with{State="failed"});rejected=false;
+            try{Package.ReadTerminalReport(metadata);}catch(InvalidDataException){rejected=true;}
+            if(!rejected)throw new Exception("Contradictory terminal milestone accepted");
             Save(metadata,new Report(target,"applying","fixture"));
             rejected=false;try{Package.ReadTerminalReport(metadata);}catch(InvalidDataException){rejected=true;}
             if(!rejected)throw new Exception("Nonterminal pending report accepted");

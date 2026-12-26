@@ -3,7 +3,7 @@ import { useResource, type PageProps } from '../../shared/hooks/useResource';
 import { timing } from '../../config/runtime';
 import { askConfirm } from '../../shared/ui/ActionDialog';
 import { History } from 'lucide-react';
-import { writeAdmin } from '../../shared/api/api';
+import { writeAdmin, deleteAdmin } from '../../shared/api/api';
 import { Feedback } from '../../shared/ui/AdminUi';
 import { date } from '../../shared/stations/TelemetryUi';
 interface Observation {
@@ -33,6 +33,12 @@ export function ClubCompatibilityPanel(props: PageProps & { pcId: string }) {
     policy: { revision: number; mode: string };
     maintenance: { id: string; until: string } | null;
     sessionState: string;
+    persistence?: {
+      decision: { allowed: boolean; state: string; reason: string; until?: string | null; manual: boolean };
+      observation?: { version: string; attempt: string; context: { bootId: string; volumes: string[] }; at: string } | null;
+      approval?: { until: string } | null;
+      revision: number;
+    };
     releaseEvidence?: {
       state: string;
       expected: string | null;
@@ -72,6 +78,40 @@ export function ClubCompatibilityPanel(props: PageProps & { pcId: string }) {
     });
   }
 
+  const persistence = settings.error ? null : settings.data?.persistence;
+  const policy = settings.data?.policy;
+  const observation = persistence?.observation;
+  async function confirmTechnical() {
+    if (!observation || !persistence || !(await askConfirm(
+      'Проверьте лично в панели LANGAME: именно этот ПК, включён технический режим, окончены гостевые сеансы, ' +
+      'запись сохраняется на томах ' + observation.context.volumes.join(', ') +
+      '. Не выходите из технического режима до завершения обслуживания. Допуск действует 5 минут; F5 не измеряет заморозку.'
+    ))) return;
+    await m.run(async () => {
+      try {
+        await writeAdmin(path + '/release-safety', props.session, {
+          version: observation.version, attempt: observation.attempt, context: observation.context,
+          revision: persistence.revision, confirm: true,
+        });
+        m.setNotice('Технический режим подтверждён администратором; F5 не переключал режим.');
+      } finally { settings.refresh(); }
+    });
+  }
+  async function revokeTechnical() {
+    await m.run(async () => {
+      try { await deleteAdmin(path + '/release-safety', props.session); m.setNotice('Допуск отозван.'); }
+      finally { settings.refresh(); }
+    });
+  }
+  async function confirmOrdinary() {
+    if (!policy || !(await askConfirm('Я проверил конфигурацию этого ПК: нет заморозки, защиты записи или бездисковой загрузки. Установить режим обычных дисков?'))) return;
+    await m.run(async () => {
+      try {
+        await writeAdmin(path + '/policy', props.session, { revision: policy.revision, mode: 'ordinary', confirm: true });
+        m.setNotice('Конфигурация обычных дисков подтверждена.');
+      } finally { settings.refresh(); }
+    });
+  }
   const release = settings.error ? null : settings.data?.releaseEvidence;
   const marker = row?.stationState || 'unknown';
   const anomaly = marker === 'foreign-marker' || marker === 'changed-marker';
@@ -170,6 +210,27 @@ export function ClubCompatibilityPanel(props: PageProps & { pcId: string }) {
         </p>
       )}
       {settings.error && <p role="alert">{settings.error}</p>}
+      {persistence && (
+        <div className="compat-details">
+          <h4>Сохранность загрузки и обновления F5</h4>
+          <p role="status">{persistence.decision.reason}</p>
+          {observation && <p>Релиз {observation.version} · тома {observation.context.volumes.join(', ')} · наблюдение {date(observation.at)}</p>}
+          {persistence.approval ? (
+            <><p>Ручной допуск до {date(persistence.approval.until)}</p>
+              <button className="secondary" disabled={m.busy} onClick={() => void revokeTechnical()}>Отозвать допуск</button></>
+          ) : observation && persistence.decision.state === 'waiting-tech-mode' ? (
+            <button className="secondary" disabled={m.busy} onClick={() => void confirmTechnical()}>Подтвердить технический режим</button>
+          ) : null}
+          {row?.serviceOnline && obs?.serviceScanComplete && !obs.products.length && obs.uwfCurrent !== true &&
+            obs.uwfNext !== true && policy?.mode !== 'ordinary' && (
+              <button className="secondary" disabled={m.busy} onClick={() => void confirmOrdinary()}>Подтвердить обычные диски</button>
+            )}
+          <p>Обычная разблокировка LANGAME не снимает заморозку; отсутствие службы само по себе не доказывает сохранность данных.</p>
+          {persistence.decision.state !== 'ordinary-declared' && (
+            <p>Автоматический переход Updater по HTTPS и SSH отложен. Для старого Updater нужен проверенный подписанный комплект вручную в подтверждённом техническом режиме.</p>
+          )}
+        </div>
+      )}
       <Feedback error={m.error} notice={m.notice} />
       <details className="compat-details">
         <summary>Состояние образа и версии компонентов</summary>

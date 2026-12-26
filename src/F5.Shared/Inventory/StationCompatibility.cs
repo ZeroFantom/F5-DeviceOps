@@ -5,7 +5,7 @@ public sealed record ClubSoftwareEvidence(string Product,bool Running);
 /// <summary>Состояние локальной метки станции с идентификатором при подтверждённом наличии.</summary>
 public sealed record StationStateObservation(string State,string? Marker=null);
 /// <summary>Результат проверки клубного ПО, текущего и следующего состояния UWF и локальной метки.</summary>
-public sealed record StationCompatibilityObservation(DateTimeOffset ObservedAt,bool ServiceScanComplete,ClubSoftwareEvidence[] Products,bool? UwfCurrent,bool? UwfNext,StationStateObservation? StationState=null);
+public sealed record StationCompatibilityObservation(DateTimeOffset ObservedAt,bool ServiceScanComplete,ClubSoftwareEvidence[] Products,bool? UwfCurrent,bool? UwfNext,StationStateObservation? StationState=null,UpdatePersistenceContext? UpdateContext=null);
 /// <summary>Оценивает пригодность наблюдений станции для диагностики совместимости с инфраструктурой клуба.</summary>
 public static class StationCompatibility {
     /// <summary>Распознаёт возможный клубный продукт по системному или отображаемому имени службы Windows.</summary>
@@ -25,7 +25,8 @@ public static class StationCompatibility {
         value!=null&&value.ObservedAt>=now.AddMinutes(-10)&&value.ObservedAt<=now.AddMinutes(1)&&
         value.Products is {Length:<=3}&&value.Products.All(p=>p!=null&&p.Product is ("langame" or "gizmo" or "ccboot"))&&
         value.Products.Select(p=>p.Product).Distinct(StringComparer.Ordinal).Count()==value.Products.Length&&
-        value.UwfCurrent.HasValue==value.UwfNext.HasValue&&ValidState(value.StationState);
+        value.UwfCurrent.HasValue==value.UwfNext.HasValue&&ValidState(value.StationState)&&
+        (value.UpdateContext==null||value.UpdateContext.Valid());
     /// <summary>Проверяет соответствие значения метки заявленному состоянию станции.</summary>
     public static bool ValidState(StationStateObservation? value)=>value==null||
         (value.State=="marker-present"&&Guid.TryParseExact(value.Marker,"N",out var marker)&&value.Marker==marker.ToString("N"))||

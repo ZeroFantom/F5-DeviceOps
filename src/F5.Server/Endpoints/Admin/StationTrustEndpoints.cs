@@ -11,7 +11,8 @@ internal sealed class AdminStationTrustEndpoints(
     string dataDir,
     Releases releases,
     string? updatePilot,
-    SemaphoreSlim deploymentGate)
+    SemaphoreSlim deploymentGate,
+    ReleasePersistenceGate persistence)
 {
     /// <summary>Регистрирует операции модуля в существующей группе маршрутов.</summary>
     internal void Map(RouteGroupBuilder admin)
@@ -33,7 +34,7 @@ internal sealed class AdminStationTrustEndpoints(
         var policy = initializationGate.Ready && station.ServiceOnline ? bootstrap.RemoteDefaults() : null;
         var profile = policy != null && station.Club.Equals(policy.Club, StringComparison.OrdinalIgnoreCase) &&
             SshDeployment.Ready() ? policy.Ssh : null;
-        return Results.Ok(StationSshTrust.View(database, id, profile));
+        return Results.Ok(StationSshTrust.View(database, id, profile, policy?.AutoRefreshSshLogin==true));
     }
 
     /// <summary>Проверить вход по кандидату SSH.</summary>
@@ -128,6 +129,8 @@ internal sealed class AdminStationTrustEndpoints(
             return Results.Conflict(new { error = "Включён пилот обновления одной станции." });
         if (!store.Exists(id))
             return Results.NotFound();
+        if (!persistence.OrdinaryAllowed(id))
+            return Results.Conflict(new {error="SSH-замена Updater разрешена только подтверждённой обычной конфигурации. Для LANGAME/неизвестной защиты используйте подписанный комплект вручную в проверенном техническом режиме."});
         if (!await deploymentGate.WaitAsync(0, ctx.RequestAborted))
             return Results.Conflict(new { error = "Другое развёртывание выполняется." });
         try
@@ -136,7 +139,7 @@ internal sealed class AdminStationTrustEndpoints(
             {
                 var station = store.Views().FirstOrDefault(a => a.Id == id);
                 var policy = bootstrap.RemoteDefaults();
-                return station != null && station.ServiceOnline && policy != null &&
+                return station != null && station.ServiceOnline && policy != null && persistence.OrdinaryAllowed(id) &&
                     station.Club.Equals(policy.Club, StringComparison.OrdinalIgnoreCase) && !store.PcBusy(id) &&
                     releases.Target(id)?.State is not ("queued" or "waiting" or "downloading" or
                     "applying") ? policy.Ssh : null;

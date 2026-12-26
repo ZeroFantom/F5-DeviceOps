@@ -247,20 +247,9 @@ sealed class SshDeployment {
         if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(F5.Shared.DeviceOpsDefaults.Variables.SshKnownHostsFile)))return false;
         var cfg=Settings();
         if(SuggestedPublicKey()!=row.ServerPublicKey||!CandidateCompatible(row.Ip,row.HostPublicKey,File.ReadLines(cfg.KnownHosts)))return false;
-        var dir=Path.Combine(dataDir,"updater-transitions",ReleaseVersion.Current);
-        byte[] Metadata(string name,int max){
-            var path=Path.Combine(dir,name);
-            for(string? p=Path.GetFullPath(path);p!=null;p=Path.GetDirectoryName(p))
-                if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked transition file");
-            using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-            if(f.Length<1||f.Length>max)throw new IOException("Transition metadata size");
-            var bytes=new byte[(int)f.Length];f.ReadExactly(bytes);return bytes;
-        }
-        var manifest=Metadata("transition.json",16384);var signature=Metadata("transition.sig",1024);
-        var m=UpdaterTransitionKit.VerifyManifest(manifest,signature,key,ReleaseVersion.Current);
-        var archivePath=Path.Combine(dir,"transition.zip");
-        if((File.GetAttributes(archivePath)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked transition archive");
-        using var archive=new FileStream(archivePath,FileMode.Open,FileAccess.Read,FileShare.Read);
+        using var kit=SshUpdaterRelease.Open(dataDir,ReleaseVersion.Current,key);
+        if(kit==null)return false;
+        var manifest=kit.Metadata;var signature=kit.Signature;var m=kit.Manifest;var archive=kit.Archive;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(25));var token=timeout.Token;
         await Task.Run(()=>UpdaterTransitionKit.VerifyArchive(archive,m,token),token);
         if(!allowed())return false;

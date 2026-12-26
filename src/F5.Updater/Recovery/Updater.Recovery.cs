@@ -119,6 +119,7 @@ sealed partial class Updater {
         }
     }
     static void ValidateTransaction(Transaction t){
+        if(t.AttemptId!=null&&!Guid.TryParseExact(t.AttemptId,"N",out _))throw new InvalidDataException("Invalid recovery attempt identifier");
         if(!Package.ValidVersion(t.Version)||!Package.ValidVersion(t.Previous)||(t.RepairId==null?Version.Parse(t.Version)<=Version.Parse(t.Previous):!Guid.TryParseExact(t.RepairId,"N",out _)||t.Version!=t.Previous||t.Originals==null))throw new IOException("Invalid recovery transaction");
         if(t.Originals!=null&&(t.Originals.Length!=Parts.Length||t.Originals.Any(x=>x==null||
             !Parts.Any(p=>p.Name==x.Name)||x.Files is <0 or >30000||x.Bytes<0||x.Bytes>Package.MaxExpanded||
@@ -175,11 +176,11 @@ sealed partial class Updater {
         // heartbeat on this attempt without restarting an already running service.
         if(t.OriginalServiceRunning==false){
             if(RepairServiceRunning())throw new IOException("Original stopped service state not confirmed");
-            Save(Result,new Report(t.Version,"rolled-back","Original bytes restored; service remains stopped; health not confirmed",t.RepairId));File.Delete(Tx);return;
+            Save(Result,new Report(t.Version,"rolled-back","Original bytes restored; service remains stopped; health not confirmed",t.RepairId,t.AttemptId));File.Delete(Tx);return;
         }
         var boundary=DateTimeOffset.UtcNow;
         Service(true);
         if(!await Health(t.Previous,boundary))throw new IOException("Previous binaries restored; waiting for server heartbeat, recovery journal retained");
-        Save(Result,new Report(t.Version,"rolled-back",t.RepairId==null?detail:"Original bytes restored; integrity not confirmed",t.RepairId));File.Delete(Tx);
+        Save(Result,new Report(t.Version,"rolled-back",t.RepairId==null?detail:"Original bytes restored; integrity not confirmed",t.RepairId,t.AttemptId));File.Delete(Tx);
     }
 }

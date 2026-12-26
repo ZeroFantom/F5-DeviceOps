@@ -32,7 +32,8 @@ public record Heartbeat(
     bool RemoteCommands = false,
     string? RecordingDeclined = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        string? GameBuild = null);
+        string? GameBuild = null,
+    string? ServiceScmState = null);
 
 /// <summary>Назначение единого PIN для выбранных станций. Значение PIN не следует журналировать.</summary>
 public record AdminPinSet(string[] AgentIds, string Pin);

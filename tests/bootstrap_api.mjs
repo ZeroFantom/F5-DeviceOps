@@ -15,7 +15,11 @@ await req('/api/v1/admin/bootstrap/ssh-identity','POST',{confirm:true},'bad',401
 await req('/api/v1/admin/bootstrap/ssh-identity','POST',{confirm:false},key,400);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,agentUser:'admin'},key,400);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,releasePublicKey:null},key,204);
-const sshOnly=await req('/api/v1/admin/bootstrap');assert.equal(sshOnly.defaults.releasePublicKey,null);assert.equal(sshOnly.ready,false);
+const sshOnly=await req('/api/v1/admin/bootstrap');assert.equal(sshOnly.defaults.releasePublicKey,null);assert.equal(sshOnly.ready,false);assert.equal(sshOnly.defaults.autoRefreshSshLogin,false);
+await req('/api/v1/admin/bootstrap/defaults','POST',{...d,autoRefreshSshLogin:true},key,204);
+assert.equal((await req('/api/v1/admin/bootstrap')).defaults.autoRefreshSshLogin,true);
+await req('/api/v1/admin/bootstrap/defaults','POST',{...d,autoRefreshSshLogin:false},key,204);
+assert.equal((await req('/api/v1/admin/bootstrap')).defaults.autoRefreshSshLogin,false);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,releasePublicKey:'invalid'},key,400);
 await req('/api/v1/admin/bootstrap/defaults','POST',d,key,204);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,releasePublicKey:null},key,204);

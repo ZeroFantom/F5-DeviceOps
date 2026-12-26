@@ -8,7 +8,8 @@ internal sealed class ServiceUpdateEndpoints(
     UpdaterSelfRelease updaterSelfRelease,
     BootstrapEnrollment bootstrap,
     BundledStationRelease stationRelease,
-    Releases releases)
+    Releases releases,
+    ReleasePersistenceGate persistence)
 {
     /// <summary>Регистрирует операции модуля в существующей группе маршрутов.</summary>
     internal void Map(RouteGroupBuilder service)
@@ -19,6 +20,29 @@ internal sealed class ServiceUpdateEndpoints(
         service.MapGet("/release", GetRelease);
         service.MapGet("/release/{version}/{name}", GetReleaseById);
         service.MapPost("/release/report", PostReleaseReport);
+        service.MapGet("/release-safety", GetReleaseSafety);
+    }
+
+    static ReleasePersistenceGate.RequestContext? Context(HttpContext ctx)
+    {
+        string? Header(string name)=>ctx.Request.Headers.TryGetValue(name,out var values)&&values.Count==1?values[0]:null;
+        if(ctx.Request.Headers["X-F5-Update-Boot"].Count!=1||ctx.Request.Headers["X-F5-Update-Volumes"].Count!=1||
+           ctx.Request.Headers["X-F5-Update-Session"].Count!=1||ctx.Request.Headers["X-F5-Persistence-Attempt"].Count>1)return null;
+        return ReleasePersistenceGate.Parse(Header("X-F5-Update-Boot"),Header("X-F5-Update-Volumes"),Header("X-F5-Update-Session"),Header("X-F5-Persistence-Attempt"));
+    }
+    /// <summary>Повторная проверка допуска до скачивания или записи; не переключает заморозку.</summary>
+    IResult GetReleaseSafety(HttpContext ctx,string id,string purpose,string version)
+    {
+        if(!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
+        if(!Releases.Allowed(updatePilot,id)||purpose is not ("release" or "updater")||!ReleaseVersion.UpdateCompatible(version))
+            return Results.BadRequest();
+        if(purpose=="updater"){
+            if(version!=ReleaseVersion.Current)return Results.NotFound();
+            return Results.Ok(persistence.Check(id,null,Context(ctx),self:true));
+        }
+        var target=releases.Target(id);
+        if(target==null||target.Version!=version||target.State is "completed" or "failed" or "rolled-back")return Results.NotFound();
+        return Results.Ok(persistence.Check(id,target,Context(ctx),record:true,requireAttempt:true));
     }
 
     /// <summary>Разрешает ключ самообновления только для выбранного пилотного ПК.</summary>
@@ -30,7 +54,7 @@ internal sealed class ServiceUpdateEndpoints(
         if (!store.Auth(id, Bearer(ctx), true))
             return Results.Unauthorized();
         var key = UpdaterSelfKey(id);
-        if (key == null || !updaterSelfRelease.Ready(ReleaseVersion.Current, key))
+        if (key == null || !persistence.OrdinaryAllowed(id) || !updaterSelfRelease.Ready(ReleaseVersion.Current, key))
             return Results.NoContent();
         return Results.Ok(new { version = ReleaseVersion.Current, protocol = 1, busy = store.PcBusy(id) });
     }
@@ -41,7 +65,7 @@ internal sealed class ServiceUpdateEndpoints(
         if (!store.Auth(id, Bearer(ctx), true))
             return Results.Unauthorized();
         var key = UpdaterSelfKey(id);
-        if (key == null || version != ReleaseVersion.Current || !updaterSelfRelease.Ready(version, key))
+        if (key == null || !persistence.OrdinaryAllowed(id) || version != ReleaseVersion.Current || !updaterSelfRelease.Ready(version, key))
             return Results.NotFound();
         var stream = updaterSelfRelease.Open(version, name);
         return stream == null ? Results.NotFound() : Results.File(stream, "application/octet-stream");
@@ -75,11 +99,22 @@ internal sealed class ServiceUpdateEndpoints(
         var target = releases.Target(id);
         if (target == null || target.State is "completed" or "failed" or "rolled-back")
             return Results.NoContent();
+        if (target.RequireAttempt && ctx.Request.Headers["X-F5-Update-Attempt"] != "1")
+            return Results.NoContent();
         if (target.RepairId != null && ctx.Request.Headers["X-F5-Repair-Protocol"].ToString() != "2")
             return Results.NoContent();
         var busy = store.PcBusy(id);
         var now = DateTimeOffset.UtcNow;
-        if (ctx.Request.IsHttps && !busy && target.State == "waiting" && target.RepairId == null &&
+        var context = Context(ctx);
+        var permit = persistence.Check(id,target,context,record:true);
+        if (!permit.Allowed && !Releases.Interrupted(target,now))
+        {
+            // Old Updaters treat a missing target as idle and may ask for a
+            // self-update. Both package routes have their own admission gate.
+            if(ctx.Request.Headers["X-F5-Persistence-Protocol"]!="1")return Results.NoContent();
+            return Results.Ok(new {target.Version,target.State,busy=true,target.RepairId,target.RepairExpires,target.AttemptId});
+        }
+        if (permit.Allowed && !permit.Manual && ctx.Request.IsHttps && !busy && target.State == "waiting" && target.RepairId == null &&
             ctx.Request.Headers["X-F5-Repair-Protocol"] == "2" && store.WaitingUpdater(id, now) is { } waitingPc &&
             UpdaterSelfKey(id) is { } waitingKey && updaterSelfRelease.Ready(ReleaseVersion.Current, waitingKey) &&
             releases.OfferWaitingUpdate(target, waitingPc, now))
@@ -88,14 +123,14 @@ internal sealed class ServiceUpdateEndpoints(
         {
             var protocol = ctx.Request.Headers["X-F5-Rollout-Check"].ToString();
             if (protocol == "1")
-                return Results.Ok(new { target.Version, target.State, busy, target.RepairId, target.RepairExpires,
+                return Results.Ok(new { target.Version, target.State, busy, target.RepairId, target.RepairExpires, target.AttemptId,
                     applyingSince = target.Updated });
-            if (protocol.Length == 0 && !busy && Releases.OfferSelfUpdate(target, store.RolloutEvidence(id), now) &&
+            if (permit.Allowed && !permit.Manual && protocol.Length == 0 && !busy && Releases.OfferSelfUpdate(target, store.RolloutEvidence(id), now) &&
                 UpdaterSelfKey(id) is { } selfKey && updaterSelfRelease.Ready(ReleaseVersion.Current, selfKey))
                 return Results.NoContent();
         }
 
-        return Results.Ok(new { target.Version, target.State, busy, target.RepairId, target.RepairExpires });
+        return Results.Ok(new { target.Version, target.State, busy, target.RepairId, target.RepairExpires, target.AttemptId });
     }
 
     /// <summary>Получение подписанного файла релиза.</summary>
@@ -107,9 +142,11 @@ internal sealed class ServiceUpdateEndpoints(
             return Results.Unauthorized();
         var t = releases.Target(id);
         if (t == null || t.Version != version ||
+            t.RequireAttempt && ctx.Request.Headers["X-F5-Update-Attempt"] != "1" ||
             t.RepairId != null && ctx.Request.Headers["X-F5-Repair-Protocol"].ToString() != "2" ||
             t.State is "completed" or "failed" or "rolled-back")
             return Results.NotFound();
+        if(!persistence.Check(id,t,Context(ctx),requireAttempt:true).Allowed)return Results.Conflict();
         var path = releases.FilePath(version, name);
         return path == null ? Results.NotFound() : Results.File(path, "application/octet-stream", enableRangeProcessing: true);
     }
@@ -128,6 +165,8 @@ internal sealed class ServiceUpdateEndpoints(
         if (report.RepairId != null && report.State is ("waiting" or "downloading" or "applying") &&
             ctx.Request.Headers["X-F5-Repair-Protocol"].ToString() != "2")
             return Results.Conflict();
+        if((report.State is "downloading" or "applying")&&
+            !persistence.Check(id,releases.Target(id),Context(ctx),requireAttempt:true).Allowed)return Results.Conflict();
         if (report.State == "applying" && store.PcBusy(id))
             return Results.Conflict();
         return releases.Report(id, report) ? Results.NoContent() : Results.Conflict();

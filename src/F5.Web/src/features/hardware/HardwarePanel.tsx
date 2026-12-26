@@ -733,6 +733,8 @@ function SshCandidatePanel(props: PageProps & { stationId: string }) {
         lastProbe: string | null;
         autoPending?: boolean;
         probeOrigin?: string | null;
+        autoRefreshEnabled?: boolean;
+        nextAutoProbeAt?: string | null;
         lastEvidenceAt?: string | null;
         recoveryAttempt?: string | null;
         recoveryOutcome?: string | null;
@@ -984,7 +986,9 @@ function SshCandidatePanel(props: PageProps & { stationId: string }) {
               Последняя проверка · {status(r.probeState)}
               {r.probeOrigin === 'initial'
                 ? ' · при установке'
-                : r.probeOrigin === 'manual'
+                : r.probeOrigin === 'refresh'
+                  ? ' · автоматически'
+                  : r.probeOrigin === 'manual'
                   ? ' · вручную'
                   : ''}
             </p>

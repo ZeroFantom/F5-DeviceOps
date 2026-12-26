@@ -151,6 +151,7 @@ internal static class DeviceOpsRegistration
             services.AddHostedService<VendorCatalog>(sp => sp.GetRequiredService<VendorCatalog>());
         services.AddSingleton(compatibilityMonitor);
         services.AddSingleton(compatibilityPolicy);
+        services.AddSingleton(new ReleasePersistenceGate(store, compatibilityMonitor, compatibilityPolicy, releases));
         services.AddSingleton(assets);
         services.AddSingleton(updaterSelfRelease);
         services.AddSingleton(hardware);

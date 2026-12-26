@@ -54,7 +54,9 @@ public record AgentView(
     bool ServerHost = false,
     bool LauncherOpenReady = false,
     string? AppsStatus = null,
-    PeripheralLinkReport? PeripheralLinks = null);
+    PeripheralLinkReport? PeripheralLinks = null,
+    string? AgentImageState = null,
+    string? ServiceScmState = null);
 
 /// <summary>Отчёт службы о версии, выполняемой задаче, доступных функциях и результатах локальных проверок.</summary>
 public record ServiceHeartbeat(
@@ -91,4 +93,5 @@ public record ServiceHeartbeat(
     bool LauncherOpenReady = false,
     string? AppsStatus = null,
     string? AltCatalog = null,
-    AltCheck[]? AltChecks = null);
+    AltCheck[]? AltChecks = null,
+    string? AgentImageState = null);

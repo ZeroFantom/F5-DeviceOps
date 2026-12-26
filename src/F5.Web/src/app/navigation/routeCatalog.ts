@@ -53,6 +53,7 @@ export const routeSections: Record<string, RouteLink[]> = {
   deployment: [
     ['deployment', 'Первое подключение', 'Download'],
     ['remote', 'Удалённая установка', 'HardDriveDownload'],
+    ['releases', 'Обновления F5', 'ClipboardList'],
   ],
 };
 export const routeActions: RouteLink[] = [
@@ -88,6 +89,7 @@ const parents = new Map(pages.map(([id]) => [id, id]));
 for (const [parent, tabs] of Object.entries({ ...routeSections, ...routeSettings, commands: routeActions }))
   for (const [id] of tabs) parents.set(id, parent);
 parents.set('remote', 'admin');
+parents.set('releases', 'admin');
 parents.set('webrules', 'club');
 parents.set('compare', 'analytics');
 const views = new Set(['commands', 'rollout', 'desktop', 'groups', 'pin', 'policies']);
@@ -106,7 +108,7 @@ export function getRoute(hash = location.hash) {
   const { id, params } = parseHash(hash);
   if (id === 'stations') return views.has(params.get('view') || '') ? params.get('view')! : 'stations';
   if (id === 'assets' || id === 'guestcatalog') return 'studio';
-  if (id === 'releases' || id === 'acceptance') return 'deployment';
+  if (id === 'acceptance') return 'deployment';
   if (id === 'adminai' || id === 'aisettings') return 'ai';
   if (id === 'deployment' && params.get('pc')) return 'remote';
   return parents.has(id) && !views.has(id) ? id : 'stations';
@@ -114,7 +116,7 @@ export function getRoute(hash = location.hash) {
 export const parentOf = (route: string) => parents.get(route) ?? 'stations';
 /** Выбирает название страницы или активной вложенной настройки для заголовка. */
 export function titleOf(route: string) {
-  const key = route === 'webrules' ? 'policies' : route === 'remote' ? 'deployment' : route;
+  const key = route === 'webrules' ? 'policies' : route === 'remote' || route === 'releases' ? 'deployment' : route;
   if (routeSettings[parentOf(key)] || ['compare', 'studio'].includes(key)) {
     const child = children.find(([id]) => id === key);
     if (child) return child[1];
@@ -156,6 +158,7 @@ export const descriptions: Record<string, string> = {
   'stations?view=pin': 'Единый код на всех ПК.',
   'stations?view=groups': 'Состав групп и тарифы.',
   remote: 'Установка на обнаруженную станцию по WinRM или SSH.',
+  releases: 'Подтверждённые этапы, фактические версии компонентов, допуск сохранности, повтор неудачных назначений и переход Updater.',
   diagnostics: 'Ошибки станций, сервера и фоновых задач.',
   'stations?view=policies&policy=downloads': 'Списки читов из GitHub и свои названия для CS2 и Dota 2.',
   'stations?view=policies&policy=check': 'Состояние политик на ПК и проверка домена.',

@@ -124,9 +124,10 @@ sealed class RemoteDeployment(string dataDir,LanDiscovery discovery,Store store,
     object TransitionStatus(){
         var policy=bootstrap.RemoteDefaults();string? fingerprint=null;bool filesPresent=false;
         try{
-            if(policy?.ReleasePublicKey is {} key)fingerprint=ReleaseTrust.Fingerprint(key);
-            var dir=Path.Combine(dataDir,"updater-transitions",ReleaseVersion.Current);
-            filesPresent=new[]{"transition.json","transition.sig","transition.zip"}.All(n=>File.Exists(Path.Combine(dir,n)));
+            if(policy?.ReleasePublicKey is {} key){
+                fingerprint=ReleaseTrust.Fingerprint(key);
+                filesPresent=SshUpdaterRelease.Available(dataDir,ReleaseVersion.Current,key);
+            }
         }catch{fingerprint=null;filesPresent=false;}
         return new{version=ReleaseVersion.Current,club=policy?.Club,releaseFingerprint=fingerprint,filesPresent,sshReady=SshDeployment.Ready()&&policy!=null};
     }

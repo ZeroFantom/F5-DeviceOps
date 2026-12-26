@@ -98,7 +98,7 @@ export function SectionTabs({ route, children }: { route: string; children: Reac
       </div>
     );
   const parent = parentOf(route),
-    root = route === 'remote' || route === 'deployment' ? 'deployment' : parent,
+    root = route === 'remote' || route === 'deployment' || route === 'releases' ? 'deployment' : parent,
     tabs = sections[root];
   if (!tabs && parent === route) return <>{children}</>;
   return (

@@ -159,6 +159,13 @@ internal static class ServerCommands
             return true;
         }
 
+        if (args is ["--ssh-freshness-self-test"])
+        {
+            StationSshTrust.SelfTest();
+            return true;
+        }
+
+        if (args is ["--release-persistence-self-test"]){ReleasePersistenceGate.SelfTest();return true;}
         if (args is ["--ssh-deployment-self-test"])
         {
             Releases.SelfTest();
@@ -225,6 +232,7 @@ internal static class ServerCommands
             StationCompatibility.SelfTest();
             ClubCompatibilityMonitor.SelfTest();
             ClubCompatibilityPolicy.SelfTest();
+            ReleasePersistenceGate.SelfTest();
             OperationTracker.SelfTest();
             GuestTickets.SelfTest();
             AdminAccounts.SelfTest();

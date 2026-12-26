@@ -51,13 +51,21 @@ static class Package {
                 throw new InvalidDataException("Invalid interrupted rollout timestamp");
             since=value;
         }
-        return new(version.GetString()!,state.GetString()!,busy.GetBoolean(),repairId,since);
+        string? attemptId=null;
+        if(root.TryGetProperty("attemptId",out var attempt)&&attempt.ValueKind!=JsonValueKind.Null){
+            if(attempt.ValueKind!=JsonValueKind.String||!Guid.TryParseExact(attempt.GetString(),"N",out _))throw new InvalidDataException("Invalid update attempt identifier");
+            attemptId=attempt.GetString();
+        }
+        return new(version.GetString()!,state.GetString()!,busy.GetBoolean(),repairId,since,attemptId);
     }
     /// <summary>Проверяет сохранённый терминальный отчёт перед его повторной отправкой.</summary>
     internal static Report ReadTerminalReport(string path){
         var report=Read<Report>(path);
         if(!ValidVersion(report.Version)||report.State is not ("completed" or "failed" or "rolled-back")||
-            report.Detail==null||report.Detail.Length>1000||report.RepairId!=null&&!Guid.TryParseExact(report.RepairId,"N",out _))throw new InvalidDataException("Invalid pending update report");
+            report.Detail==null||report.Detail.Length>1000||report.RepairId!=null&&!Guid.TryParseExact(report.RepairId,"N",out _)||
+            report.AttemptId!=null&&!Guid.TryParseExact(report.AttemptId,"N",out _)||report.Milestone is not (null or "received" or "verified" or "started")||
+            report.Milestone=="started"&&report.State!="completed"||report.Milestone=="received"&&report.State!="failed"||
+            report.Milestone=="verified"&&report.State is not ("failed" or "rolled-back"))throw new InvalidDataException("Invalid pending update report");
         return report;
     }
     /// <summary>Проверяет RSA-подпись и соответствие манифеста запрошенной версии и архитектуре.</summary>

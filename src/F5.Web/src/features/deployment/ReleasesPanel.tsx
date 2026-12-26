@@ -11,16 +11,12 @@ import { writeAdmin, deleteAdmin } from '../../shared/api/api';
 import { Metrics, date, StationSelect } from '../../shared/stations/TelemetryUi';
 import { Feedback, StationPicker, BlockReason } from '../../shared/ui/AdminUi';
 import { UpdaterTransitionPanel } from './UpdaterTransitionPanel';
-interface Target {
-  id: string;
-  version: string;
-  state: string;
-  detail: string;
-  updated: string;
-  repairId?: string | null;
-  repairExpires?: string | null;
-}
+import { completionProof, connectionEvidence, evidenceSteps, retryEligible, type RolloutTarget as Target } from './rolloutEvidence';
+import './rollout-evidence.css';
 interface ReleaseStation extends Station {
+  jobs?:{state:string}[];
+  agentImageState?:string|null;
+  serviceScmState?:string|null;
   lastSeen?: string | null;
   serviceVersion?: string | null;
   serviceLastSeen?: string | null;
@@ -29,6 +25,7 @@ interface ReleaseStation extends Station {
 }
 interface Releases {
   automaticStatus?: string;
+  pilotStationId?:string|null;
   versions: string[];
   targets: Target[];
 }
@@ -48,7 +45,7 @@ const states: Record<string, string> = {
   waiting: 'Проверка готовности ПК',
   downloading: 'Загрузка',
   applying: 'Установка',
-  completed: 'Установлено',
+  completed: 'Отчёт завершён',
   failed: 'Ошибка',
   'rolled-back': 'Откат',
 };
@@ -94,7 +91,7 @@ export function ReleasesPanel(props: PageProps) {
     ['updater', 'Переход Updater'],
     ['repair', 'Восстановление'],
   ] as const;
-  const [tab, setTab] = useState<(typeof tabs)[number][0]>('assign'),
+  const [tab, setTab] = useState<(typeof tabs)[number][0]>('status'),
     [stationId, setStationId] = useState('');
   const [transitionBusy, setTransitionBusy] = useState(false);
   const targets = data.data?.targets || [],
@@ -119,7 +116,13 @@ export function ReleasesPanel(props: PageProps) {
       !targets.some((t) => t.id === s.id && active(t.state)),
   );
   const stale = !!data.error || !!fleet.error || !data.data || !fleet.data;
+  const selectedSafety = useResource<{persistence?:{decision:{allowed:boolean;state:string;reason:string;until?:string|null;manual?:boolean};observation?:{version:string;context:{volumes:string[]};at:string}|null;approval?:{until:string}|null}|null}>(tab==='status'&&stationId&&!stale?'/station-compatibility/'+encodeURIComponent(stationId)+'/policy':null,props,timing.poll.operations);
+  const safety=selectedSafety.error?null:selectedSafety.data?.persistence;
   const differences = versionDifferences(stale ? [] : targets, stations, versions);
+  const stationById = new Map(stations.map(s=>[s.id,s]));
+  const proofs = new Map(targets.map(t=>[t.id,completionProof(t,stationById.get(t.id),stale)]));
+  const confirmed=targets.filter(t=>t.state==='completed'&&proofs.get(t.id)?.status==='confirmed').length;
+  const awaiting=targets.filter(t=>t.state==='completed'&&proofs.get(t.id)?.status==='unknown').length;
   const canAssign =
     !m.busy &&
     !stale &&
@@ -196,7 +199,7 @@ export function ReleasesPanel(props: PageProps) {
                         ? 'Подтвердите риск возврата исходных файлов.'
                         : null;
   const stateLabel = (x: Target) =>
-    differences.has(x.id)
+    (differences.has(x.id)||proofs.get(x.id)?.status==='different')
       ? mismatchLabel
       : x.repairId
         ? (
@@ -205,12 +208,20 @@ export function ReleasesPanel(props: PageProps) {
               waiting: 'Проверка готовности ПК',
               downloading: 'Проверка и загрузка',
               applying: 'Восстановление',
-              completed: 'Восстановление подтверждено',
+              completed: 'Отчёт о восстановлении завершён',
               failed: 'Восстановление не выполнено',
               'rolled-back': 'Возвращены прежние файлы',
             } as Record<string, string>
           )[x.state] || x.state
-        : states[x.state] || x.state;
+        : x.state==='completed' ? proofs.get(x.id)?.status==='confirmed' ? 'Проверено после обновления' : 'Ждём проверку после обновления' : states[x.state] || x.state;
+  const visibleTargets=targets.filter(x=>(!stationId||stationId===x.id)&&[x.version,stateLabel(x),differences.get(x.id)||'',x.repairId?'восстановление':'обновление',names.get(x.id)||''].some(v=>v.toLowerCase().includes(filter.toLowerCase())));
+  const retryAllowed=(x:Target)=> (!data.data?.pilotStationId||data.data.pilotStationId===x.id)&&retryEligible(x,stationById.get(x.id),data.data?.versions??[],stale);
+  const retries=visibleTargets.filter(retryAllowed);
+  async function retry(list:Target[]) {
+    if(stale||m.busy||transitionBusy||!list.length||list.length>100||list.some(x=>!retryAllowed(x)))return;
+    if(!(await askConfirm('Повторить только '+list.length+' неудачных назначений? Это поставит их в очередь; Updater проверит локальную готовность. ПК не перезагружаются.')))return;
+    await m.run(async()=>{await writeAdmin('/releases/retry',props.session,{confirm:true,targets:list.map(x=>({id:x.id,version:x.version,state:x.state,updated:x.updated,attemptId:x.attemptId}))});data.refresh();fleet.refresh();m.setNotice('Повтор поставлен в очередь. Исполнение и итог пока не подтверждены.');});
+  }
   async function repair() {
     if (m.busy || transitionBusy || !canRepair || !acceptRollback || !repairStation) return;
     if (
@@ -243,7 +254,7 @@ export function ReleasesPanel(props: PageProps) {
         id="release"
         label="Обновления F5"
         value={tab}
-        tabs={tabs}
+        tabs={tabs.filter(([id])=>id!=='assign')}
         onChange={(next) => {
           if (!transitionBusy && !m.busy) setTab(next);
         }}
@@ -264,11 +275,12 @@ export function ReleasesPanel(props: PageProps) {
                   value: String(targets.filter((x) => ['downloading', 'applying'].includes(x.state)).length),
                 },
                 {
-                  label: 'Завершено назначений',
-                  value: String(targets.filter((x) => x.state === 'completed').length),
+                  label: 'Проверено после обновления',
+                  value: stale?'—':String(confirmed),
                 },
               ]}
             />
+            {awaiting>0&&<p role="status">Ждём свежие heartbeat Agent и Service после отчёта Updater на {awaiting} ПК. Это не ошибка и не повод для автоматического отката.</p>}
             {differences.size > 0 && (
               <div className="toolbar settings-card">
                 <strong>Версии расходятся с завершёнными назначениями на {differences.size} ПК</strong>
@@ -407,6 +419,7 @@ export function ReleasesPanel(props: PageProps) {
                   <tr key={s.id}>
                     <td>
                       <ActionLink href={'#stations?pc=' + encodeURIComponent(s.id)}>{s.name}</ActionLink>
+                      <small className="rollout-connection">{connectionEvidence(s,!!fleet.error)}</small>
                       {differences.has(s.id) && (
                         <div>
                           <strong>{mismatchLabel}</strong>
@@ -415,8 +428,8 @@ export function ReleasesPanel(props: PageProps) {
                         </div>
                       )}
                     </td>
-                    <td>{!fleet.error && s.online ? s.snapshot?.agentVersion || '—' : '—'}</td>
-                    <td>{!fleet.error && s.serviceOnline ? s.serviceVersion || '—' : '—'}</td>
+                    <td>{!fleet.error && s.online ? s.snapshot?.agentVersion || '—' : '—'}<small> · {s.lastSeen?date(s.lastSeen):'нет heartbeat'}</small></td>
+                    <td>{!fleet.error && s.serviceOnline ? s.serviceVersion || '—' : '—'}<small> · {s.serviceLastSeen?date(s.serviceLastSeen):'нет heartbeat'}</small></td>
                     <td>{u?.version || '—'}</td>
                     <td>
                       {u
@@ -532,12 +545,14 @@ export function ReleasesPanel(props: PageProps) {
         {tab === 'status' && (
           <section className="panel">
             <h3>Состояние назначений</h3>
+            <p>Выберите ПК для проверки допуска сохранности. Повтор постановки в очередь не разрешает запись на защищённые диски.</p>
             <div className="toolbar">
               <StationSelect
                 stations={stations.filter((s) => targets.some((t) => t.id === s.id))}
                 value={stationId}
                 onChange={setStationId}
                 empty="Все ПК"
+                history
                 disabled={stale}
               />
               <input
@@ -547,18 +562,19 @@ export function ReleasesPanel(props: PageProps) {
                 onChange={(e) => setFilter(e.target.value)}
               />
             </div>
+            {stationId&&<div className="rollout-safety" role="status">
+              <strong>Сохранность обновления · {names.get(stationId)||'ПК'}</strong>
+              <p>{safety?.decision.reason??'Нет свежего подтверждения сохранности записи.'}</p>
+              {safety?.observation&&<small>Тома: {safety.observation.context.volumes.join(', ')} · наблюдение {date(safety.observation.at)}</small>}
+              {safety?.approval&&<small>Ручной допуск до {date(safety.approval.until)}. Не измерение состояния заморозки.</small>}
+              <ActionLink href={'#stations?pc='+encodeURIComponent(stationId)+'&tab=equipment'}>Открыть карточку ПК для проверки допуска</ActionLink>
+            </div>}
+            <div className="toolbar">
+              <button className="secondary" disabled={stale||transitionBusy||m.busy||!retries.length||retries.length>100} onClick={()=>void retry(retries)}>Повторить ошибки в выборке · {retries.length}</button>
+              <small>Только коррелированные неудачные обычные назначения. Повтор не разрешает запись на защищённый диск и не запускает установку немедленно.</small>
+            </div>
             <div className="account-list">
-              {targets
-                .filter(
-                  (x) =>
-                    (!stationId || stationId === x.id) &&
-                    [
-                      x.version,
-                      stateLabel(x),
-                      differences.get(x.id) || '',
-                      x.repairId ? 'восстановление' : 'обновление',
-                    ].some((v) => v.toLowerCase().includes(filter.toLowerCase())),
-                )
+              {visibleTargets
                 .map((x) => (
                   <article className="settings-card" key={x.id}>
                     <div className="section-heading">
@@ -567,6 +583,12 @@ export function ReleasesPanel(props: PageProps) {
                       </strong>
                       <span>{stateLabel(x)}</span>
                     </div>
+                    <small className="rollout-connection">{connectionEvidence(stationById.get(x.id),stale)}</small>
+                    {stationId!==x.id&&stationById.has(x.id)&&<button type="button" className="secondary" disabled={stale||transitionBusy||m.busy} onClick={()=>{setStationId(x.id);setFilter('');}}>Проверить допуск</button>}
+                    <ol className="rollout-steps" aria-label="Подтверждённые в этой попытке этапы">{evidenceSteps(x,stale).map(step=><li key={step.label} className={step.confirmed?'rollout-step-confirmed':''}>{step.confirmed?'✓':'—'} {step.label}</li>)}</ol>
+                    {x.milestone==null&&<small>Этапы не подтверждены отдельным отчётом Updater (возможен старый клиент).</small>}
+                    {x.state==='completed'&&<div className="rollout-postcheck"><strong>Свежие heartbeat после отчёта · v{x.version}</strong><small>Agent: {proofs.get(x.id)?.agent==='match'?'версия совпадает':proofs.get(x.id)?.agent==='different'?'версия расходится':'ожидается подтверждение'}</small><small>Service: {proofs.get(x.id)?.service==='match'?'версия совпадает':proofs.get(x.id)?.service==='different'?'версия расходится':'ожидается подтверждение'}</small></div>}
+                    {['failed','rolled-back'].includes(x.state)&&<small>Этапы выше — исторические сведения. Установка нужной версии сейчас не подтверждена; {x.state==='rolled-back'?'Updater сообщил возврат предыдущих файлов.':'проверьте причину перед повтором.'}</small>}
                     {x.repairId && (
                       <p>
                         Восстановление · <code>{x.repairId}</code>
@@ -584,10 +606,13 @@ export function ReleasesPanel(props: PageProps) {
                         администратора.
                       </p>
                     )}
-                    {x.state !== 'applying' && (
+                    {retryAllowed(x)&&<button className="secondary" disabled={transitionBusy||m.busy} onClick={()=>void retry([x])}>Повторить только этот ПК</button>}
+                    {!x.repairId&&['failed','rolled-back'].includes(x.state)&&!x.attemptConfirmed&&<small>Безопасный повтор не поддержан прежним отчётом Updater: сначала проверьте версию и состояние ПК.</small>}
+                    {(['failed','rolled-back'].includes(x.state)||proofs.get(x.id)?.status==='different')&&stationById.get(x.id)?.serviceOnline&&<button className="secondary" disabled={stale||transitionBusy||m.busy} onClick={()=>{setRepairId(x.id);setAcceptRollback(false);setAllowOffline(false);setTab('repair');}}>Проверить возможность подписанного восстановления</button>}
+                    {active(x.state)&&x.state !== 'applying' && (
                       <button
                         className="secondary"
-                        disabled={transitionBusy || m.busy}
+                        disabled={stale||transitionBusy || m.busy}
                         onClick={async () => {
                           if (await askConfirm('Снять назначение? Уже начатая установка не прерывается.'))
                             void m.run(async () => {

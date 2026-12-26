@@ -1,0 +1,11 @@
+.rollout-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:6px;list-style:none;padding:0;margin:6px 0}
+.rollout-steps li{border:1px solid var(--border, #455061);border-radius:8px;padding:7px;min-height:44px;font-size:.8rem;display:flex;align-items:center}
+.rollout-steps .rollout-step-confirmed{border-color:var(--success,#56b986);color:var(--success,#56b986)}
+.rollout-postcheck,.rollout-connection{display:block;overflow-wrap:anywhere}
+.rollout-postcheck small{display:block;margin-top:3px}
+
+.release-workspace,.release-workspace .account-list,.release-workspace .settings-card,.release-workspace .toolbar{min-width:0;max-width:100%}
+.release-workspace .settings-card :is(strong,small,p,code,button),.release-workspace .rollout-steps li{white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%}
+.release-workspace .rollout-safety{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border-left:2px solid var(--accent,#6699a5);padding:10px 12px;margin:12px 0;overflow-wrap:anywhere;white-space:normal}
+.release-workspace .rollout-safety p{margin:0}.release-workspace .rollout-safety a{justify-self:start;max-width:100%;white-space:normal}
+.updater-observations table :is(th,td){white-space:normal;overflow-wrap:anywhere;min-width:0;vertical-align:top}
