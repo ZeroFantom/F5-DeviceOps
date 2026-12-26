@@ -1,4 +1,5 @@
 import { vpnToggle } from './catalog';
+import { searchTerms, includesTerms } from '../../../shared/search/match.ts';
 import { commandId } from '../../../config/commands.ts';
 import { minimum } from '../../../config/compatibility';
 import { appHelp, managedApp, mediaCommand } from './DesktopApps';
@@ -196,16 +197,12 @@ export function CommandPicker({
     observer.observe(grid);
     return () => observer.disconnect();
   }, [showAll, value]);
-  const terms = q.split(/\s+/);
+  const terms = searchTerms(q);
   const found = entries.filter(
     ([label, key]) =>
       (q || group === 'all' || category(key) === group) &&
       (!q ||
-        terms.every((t) =>
-          (label + ' ' + key + ' ' + commandDescription(key) + ' ' + (search[key] || ''))
-            .toLowerCase()
-            .includes(t),
-        )),
+        includesTerms(label + ' ' + key + ' ' + commandDescription(key) + ' ' + (search[key] || ''), terms)),
   );
   const counts = (id: Category) =>
     id === 'all' ? entries.length : entries.filter((x) => category(x[1]) === id).length;

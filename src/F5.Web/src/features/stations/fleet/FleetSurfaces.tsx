@@ -278,7 +278,7 @@ export function HallSurface(view: SurfaceProps) {
 }
 
 const priorities = [
-  { title: 'Ошибка задания', icon: CircleAlert },
+  { title: 'Недавняя ошибка задания', icon: CircleAlert },
   { title: 'Устройства', icon: Headphones },
   { title: 'Офлайн', icon: WifiOff },
   { title: 'Частичная связь', icon: RadioTower },

@@ -361,6 +361,7 @@ sealed partial class ClubAnalytics {
         return new(days,from,now,Top(true),Top(false),traffic.OrderByDescending(x=>x.DownloadBytes+x.UploadBytes).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id,StringComparer.Ordinal).ToArray(),activity,ids.Count,gameStations,daily,resources,maps,matches.Take(500).ToArray(),matches.Length);
     }
     internal static void SelfTest(){
+        ActivityHintsTest();
         var dir=Path.Combine(Path.GetTempPath(),"f5-analytics-"+Guid.NewGuid().ToString("N"));try{
             var db=new Database(dir);var a=new ClubAnalytics(db);var now=new DateTimeOffset(2026,1,1,12,0,0,TimeSpan.Zero);var id=Guid.NewGuid().ToString("N");var run=Guid.NewGuid().ToString("N");
             var other=Guid.NewGuid().ToString("N");

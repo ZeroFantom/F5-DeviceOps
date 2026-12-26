@@ -35,6 +35,7 @@ internal sealed class GuestNoticeDisplay {
         frame.Tick+=(_,_)=>Refresh();
     }
 
+    /// <summary>Показывает уведомление на мониторе активного приложения, сохраняя фокус гостя для обычного сообщения; запускает независимую проверку срока показа.</summary>
     internal void Show(){
         // Resolve the monitor BEFORE showing; after activation the foreground
         // window may already be this notice, rather than the guest's game.
@@ -113,6 +114,8 @@ internal sealed class GuestNoticeDisplay {
         }
     }
 
+    /// <summary>Однократно запрашивает ограничение ввода только для видимого активного важного уведомления, если весь текст помещается на экране.</summary>
+    /// <param name="now">Монотонное время текущего кадра, в миллисекундах.</param>
     void UpdateInput(long now){
         if(!center||card==null||clock==null)return;
         // Never block a notice whose complete text cannot be seen without scrolling.
@@ -160,6 +163,8 @@ internal sealed class GuestNoticeDisplay {
         frame.Interval=TimeSpan.FromMilliseconds(clock.Paused?150:33);
         return true;
     }
+    /// <summary>При потере интерактивного сеанса освобождает ввод и скрывает уведомление; возобновление не повторяет доставку и не запрашивает новую блокировку.</summary>
+    /// <param name="available">Доступен ли интерактивный сеанс пользователя.</param>
     internal void SetSession(bool available){
         if(closed||interactive==available)return;
         if(!center){Close();return;}

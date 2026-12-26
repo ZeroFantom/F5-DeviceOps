@@ -134,6 +134,15 @@ try{
  assert.equal(sw.sample.launchers.find(x=>x.key==='epic').installPath,epicPath);
  assert.equal(sw.sample.launchers.find(x=>x.key==='riot').installDrive,'ambiguous');
  await call(s+'/software','POST',pc.serviceToken,{...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,installDrive:'E:'}:x)},400);
+ const readOnlyE={...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,installDrive:'E:',installPath:null,evidence:'Read-only fixture'}:x)};
+ await call(s+'/software','POST',pc.serviceToken,readOnlyE,204);
+ sw=await call(softwarePath);
+ assert.equal(sw.sample.launchers.find(x=>x.key==='steam').installDrive,'E:');
+ assert.equal(sw.sample.launchers.find(x=>x.key==='steam').installPath??null,null);
+ checkResponse('get','/api/v1/admin/agents/{id}/software',sw);
+ await call(s+'/software','POST',pc.serviceToken,{...readOnlyE,launchers:readOnlyE.launchers.map(x=>x.key==='steam'?{...x,installPath:String.raw`E:\Games\Steam\steam.exe`}:x)},400);
+ await call(s+'/software','POST',pc.serviceToken,{...readOnlyE,launchers:readOnlyE.launchers.map(x=>x.key==='steam'?{...x,state:'not-detected'}:x)},400);
+
  await call(s+'/software','POST',pc.serviceToken,{...located,launchers:located.launchers.map(x=>x.key==='steam'?{...x,state:'not-detected'}:x)},400);
  await call(s+'/software','POST',pc.serviceToken,{...legacySoftware,components:legacySoftware.components.map(x=>({...x,installDrive:'C:'}))},400);
 
@@ -156,7 +165,7 @@ try{
  const [staleSdk]=await call('admin/jobs/batch','POST',key,sdkRequest);
  assert.equal(staleSdk.status,'queued');
  assert.equal((await heartbeatSdk('1.1.15')).job,null);
- await heartbeatSdk('1.3.1');
+ await heartbeatSdk('1.4.0');
  const repair={agentIds:[pc.id],kind:'fix-faceit-ac',confirmInstallation:true};
  await call('admin/jobs/batch','POST',key,{...repair,confirmInstallation:false},400);
  await call('admin/jobs/batch','POST',key,{...repair,agentIds:[pc.id,pc.id]},400);
@@ -166,11 +175,11 @@ try{
  assert.equal(aborted.status,'queued');
  assert.equal((await heartbeatSdk('1.1.25')).job,null);
  assert.equal((await call('admin/jobs/batch','POST',key,repair))[0].status,'old-service');
- await heartbeatSdk('1.3.1');
+ await heartbeatSdk('1.4.0');
  const [fix]=await call('admin/jobs/batch','POST',key,repair);
  assert.equal(fix.status,'queued');
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot})).job,null);
- const faceit=(await heartbeatSdk('1.3.1')).job;
+ const faceit=(await heartbeatSdk('1.4.0')).job;
  assert.equal(faceit.origin,'admin-api');
  assert.equal(faceit.kind,'fix-faceit-ac');
  await call(s+'/jobs/'+fix.jobId+'/result','POST',pc.serviceToken,{state:'completed',summary:'Fixture only'});
@@ -178,7 +187,7 @@ try{
  const [sdk]=await call('admin/jobs/batch','POST',key,sdkRequest);
  assert.equal(sdk.status,'queued');
  assert.equal((await call(a+'/heartbeat','POST',pc.token,{snapshot})).job,null);
- const {job:serviceSdk}=await heartbeatSdk('1.3.1');
+ const {job:serviceSdk}=await heartbeatSdk('1.4.0');
  assert.equal(serviceSdk.id,sdk.jobId);
  assert.equal(serviceSdk.origin,'admin-api');
  assert.equal(serviceSdk.color,null);

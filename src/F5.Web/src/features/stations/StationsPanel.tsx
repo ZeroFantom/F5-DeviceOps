@@ -85,6 +85,8 @@ import {
   WorkspaceTabPanel,
 } from '../../shared/ui/WorkspaceUi';
 import { StationSoftware } from './software/StationSoftware';
+import { SeatPreferencesPanel } from '../hardware/SeatPreferencesPanel';
+import { FleetGamesLookup } from './software/FleetGamesLookup';
 import { GameLaunchStatus } from '../games/GameLaunchStatus';
 import { DesktopPanel } from '../desktop/DesktopPanel';
 import { PolicyPanel } from '../policies/PolicyPanel';
@@ -116,6 +118,7 @@ import { date, number, StationSelect, stationAvailable } from '../../shared/stat
 import { Feedback, StationPicker, Pagination } from '../../shared/ui/AdminUi';
 import type { Job, Pc, BatchResult, CancelJob } from './types';
 import { inProgress, currentJob, activeState, jobStatus, jobTitle, active } from './jobs';
+import { recentFailure, seenAge } from './fleet/fleetSignals.ts';
 import { StationLighting } from './lighting/StationLighting';
 import {
   colorJob,
@@ -257,6 +260,42 @@ function ServerBadge() {
     </span>
   );
 }
+/** A fixed slot keeps row/card geometry unchanged when the short failure marker expires. */
+function FailureMarker({ job }: { job: Job | null }) {
+  const description = job ? 'Недавняя ошибка задания · ' + jobTitle(job) + ' · подробности в истории команд' : undefined;
+  return <span className="seat-alert-slot" aria-hidden="true" title={description}>
+    {job && <span className="seat-failed" data-recent-failure="true"><CircleAlert size={16} aria-hidden="true" /></span>}
+  </span>;
+}
+function versionDescription(p: Pc, fresh: boolean) {
+  if (!versionMismatch(p, fresh)) return '';
+  const updater = observedUpdater(p, fresh);
+  const mismatch = updaterMismatch(p, fresh) && p.snapshot?.agentVersion === p.serviceVersion
+    ? 'Версия Updater отличается' : 'Разные версии';
+  return [mismatch, 'Agent ' + (p.snapshot?.agentVersion || '—'), 'Service ' + (p.serviceVersion || '—'),
+    updater && 'Updater ' + updater].filter(Boolean).join(' · ');
+}
+function StationVersions({ pc, fresh }: { pc: Pc; fresh: boolean }) {
+  const linux = linuxMode(pc);
+  const agent = pc.snapshot?.agentVersion;
+  const service = pc.serviceVersion;
+  const updater = observedUpdater(pc, fresh);
+  const grouped = !linux && !!agent && agent === service;
+  const warning = versionDescription(pc, fresh);
+  return <div className="fleet-versions" data-mismatch={!!warning}>
+    <div className="fleet-version-cells">
+      <span title={grouped ? 'Agent и Service: ' + agent : 'Agent: ' + (agent || '—')}>
+        {grouped ? 'Agent / Service' : 'Agent'} <b>{agent || '—'}</b>
+      </span>
+      {linux ? <span>Linux <b>{linux === 'headless' ? 'CLI' : 'GUI'}</b></span>
+        : !grouped && <span title={'Service: ' + (service || '—')}>Service <b>{service || '—'}</b></span>}
+      {updater && <span title={'Updater: ' + updater}>Updater <b>{updater}</b></span>}
+    </div>
+    <span className="fleet-version-alert" aria-hidden="true" title={warning || undefined}>
+      {warning && <CircleAlert size={15} />}
+    </span>
+  </div>;
+}
 /** Показывает статус ПК и обрабатывает выбор, перенос и открытие его карточки. */
 function StationTile({
   pc: p,
@@ -264,6 +303,8 @@ function StationTile({
   selected,
   disabled,
   fresh,
+  recent,
+  observedAt,
   onOpen,
   onSelect,
   cancel,
@@ -278,6 +319,8 @@ function StationTile({
   selected: boolean;
   disabled: boolean;
   fresh: boolean;
+  recent: Job | null;
+  observedAt: number;
   onOpen: () => void;
   onSelect: () => void;
 }) {
@@ -286,17 +329,15 @@ function StationTile({
     score = validScore(p),
     job = currentJob(p),
     network = fresh ? p.networkBadges : null;
-  const last = fresh ? p.jobs.at(-1) : undefined;
-  const failed =
-    last?.state === 'failed' && !job ? (
-      <span className="seat-failed" title={'Ошибка · ' + jobTitle(last)}>
-        <CircleAlert size={14} />
-        Ошибка задания
-      </span>
-    ) : null;
-  const title = [p.serverHost && serverRole, networkDescription(network), missingLabel(links(p, fresh))]
-    .filter(Boolean)
-    .join('\n');
+  const failureText = recent ? 'Недавняя ошибка задания · ' + jobTitle(recent) : '';
+  const title = [p.serverHost && serverRole,
+    fresh ? connectionLabels[state] : 'Нет свежих данных',
+    networkDescription(network), missingLabel(links(p, fresh)),
+    'Agent ' + (p.snapshot?.agentVersion || '—'),
+    !linux && 'Service ' + (p.serviceVersion || '—'),
+    observedUpdater(p, fresh) && 'Updater ' + observedUpdater(p, fresh),
+    versionDescription(p, fresh), failureText, 'Последняя связь с агентом · ' + date(p.lastSeen)
+  ].filter(Boolean).join('\n');
   if (simple) {
     const summary = linux
       ? 'Linux'
@@ -341,11 +382,11 @@ function StationTile({
               <small>
                 <i />
                 {fresh ? (state === 'full' ? 'В сети' : connectionLabels[state]) : 'Нет данных'}
+                <FailureMarker job={recent} />
               </small>
             </span>
           </span>
           <span className="seat-signals">
-            {failed}
             {p.serverHost && <ServerBadge />}
             <DownloadBadge id={p.id} />
             <MissingDevices report={links(p, fresh)} />
@@ -372,7 +413,7 @@ function StationTile({
                 {jobStatus(job)} · {jobTitle(job)}
               </b>
             ) : versionMismatch(p, fresh) ? (
-              'Разные версии'
+              updaterMismatch(p, fresh) && p.snapshot?.agentVersion === p.serviceVersion ? 'Updater ≠ Service' : 'Разные версии'
             ) : linux ? (
               'Linux'
             ) : null}
@@ -407,64 +448,34 @@ function StationTile({
         aria-current={opened ? 'true' : undefined}
       >
         <div className="fleet-tile-heading">
-          <span className="fleet-monitor">
-            <StationModel />
-          </span>
-          <div className="fleet-tile-name">
-            <div className="station-title-line">
-              <strong title={p.name}>{p.name}</strong>
-              {p.serverHost && <ServerBadge />}
+          <div className="fleet-identity">
+            <span className="fleet-monitor"><StationModel /></span>
+            <div className="fleet-tile-name">
+              <div className="station-title-line">
+                <strong title={p.name}>{p.name}</strong>
+                {p.serverHost && <ServerBadge />}
+              </div>
+              <DownloadBadge id={p.id} />
+              {modeSummary(p) && <span className="policy-badge" title={modeSummary(p)}>Свой режим</span>}
+              {p.snapshot?.machine !== p.name && (
+                <small title={p.snapshot?.machine || p.club}>{p.snapshot?.machine || p.club}</small>
+              )}
             </div>
-            <DownloadBadge id={p.id} />
-            {modeSummary(p) && (
-              <span className="policy-badge" title={modeSummary(p)}>
-                Свой режим
-              </span>
-            )}
-            {p.snapshot?.machine !== p.name && (
-              <small title={p.snapshot?.machine || p.club}>{p.snapshot?.machine || p.club}</small>
-            )}
           </div>
-          <span className="fleet-state">
-            <i />
-            {fresh
-              ? linux && p.online
-                ? 'Агент Linux в сети'
-                : connectionLabels[state]
-              : 'Нет свежих данных'}
-          </span>
-          <div className="station-flags">
-            <NetworkBadges data={network} />
-            <MissingDevices report={links(p, fresh)} />
-            {failed}
+          <div className="fleet-connection">
+            <div className="fleet-connection-line">
+              <span className="fleet-state"><i />{fresh
+                ? linux && p.online ? 'Агент Linux в сети' : connectionLabels[state]
+                : 'Нет свежих данных'}</span>
+              <FailureMarker job={recent} />
+            </div>
+            <div className="station-flags">
+              <NetworkBadges data={network} />
+              <MissingDevices report={links(p, fresh)} />
+            </div>
           </div>
         </div>
-        <div className="fleet-versions" data-mismatch={versionMismatch(p, fresh)}>
-          <span title={fresh ? (p.online ? 'Агент в сети' : 'Агент не в сети') : undefined}>
-            Agent <b>{p.snapshot?.agentVersion || '—'}</b>
-          </span>
-          {linux ? (
-            <span>
-              Linux <b>{linux === 'headless' ? 'CLI' : 'GUI'}</b>
-            </span>
-          ) : (
-            <span title={fresh ? (p.serviceOnline ? 'Служба в сети' : 'Служба не в сети') : undefined}>
-              Service <b>{p.serviceVersion || '—'}</b>
-            </span>
-          )}
-          {observedUpdater(p, fresh) && (
-            <span>
-              Updater <b>{observedUpdater(p, fresh)}</b>
-            </span>
-          )}
-          {versionMismatch(p, fresh) && (
-            <small>
-              {updaterMismatch(p, fresh) && p.snapshot?.agentVersion === p.serviceVersion
-                ? 'Версия Updater отличается'
-                : 'Разные версии'}
-            </small>
-          )}
-        </div>
+        <StationVersions pc={p} fresh={fresh} />
         <div className="fleet-health">
           {linux ? (
             <span>
@@ -491,9 +502,10 @@ function StationTile({
               <Progress job={job} />
             </div>
           ) : (
-            <small>
+            <small className="fleet-seen" title={'Последняя связь с агентом · ' + date(p.lastSeen)}
+              aria-label={'Последняя связь с агентом · ' + date(p.lastSeen)}>
               <span className="timestamp-label">Последний Agent · </span>
-              {date(p.lastSeen)}
+              <strong>{seenAge(p.lastSeen, observedAt) ?? date(p.lastSeen)}</strong>
             </small>
           )}
           <span aria-hidden="true">›</span>
@@ -769,6 +781,32 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   }
   const [restartMode, setRestartMode] = useState('ask');
   const fresh = !fleet.error && fleet.data != null;
+  const [, wakeFailureClock] = useState(0);
+  const observedAt = Date.now();
+  const recentById = new Map<string, Job>();
+  let nextFailureExpiry = Infinity;
+  if (fresh && view === 'fleet') {
+    for (const p of rows) {
+      // A locally acknowledged enqueue also supersedes any previous failure
+      // before the next fleet snapshot arrives.
+      const failure = commandState(p) ? null : recentFailure(p.jobs, observedAt);
+      if (failure) {
+        recentById.set(p.id, failure.job);
+        nextFailureExpiry = Math.min(nextFailureExpiry, failure.expiresAt);
+      }
+    }
+  }
+  useEffect(() => {
+    if (!Number.isFinite(nextFailureExpiry)) return;
+    const wake = () => wakeFailureClock(value => value + 1);
+    const visible = () => { if (!document.hidden) wake(); };
+    const timer = window.setTimeout(wake, Math.max(1, nextFailureExpiry - Date.now() + 1));
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }, [nextFailureExpiry]);
   const afterGame = useAfterGame(
     view === 'commands' && !notice && vendorUpdates.has(kind)
       ? targets.filter((pc) => !commandState(pc))
@@ -1276,7 +1314,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   /** Готовит данные для схемы зала, помечая устаревшие статусы как неизвестные. */
   function describeSeat(p: Pc): SeatInfo {
     const job = currentJob(p),
-      last = p.jobs.at(-1),
+      failure = recentById.get(p.id),
       state = connection(p);
     return {
       id: p.id,
@@ -1294,7 +1332,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
           .map((g) => g.name)
           .join(' · ') || '',
       job: fresh && job ? jobStatus(job) + ' · ' + jobTitle(job) : '',
-      failed: fresh && last?.state === 'failed' ? 'Ошибка · ' + jobTitle(last) : '',
+      failed: failure ? 'Недавняя ошибка · ' + jobTitle(failure) : '',
       version: p.snapshot?.agentVersion || '—',
       lastSeen: date(p.lastSeen),
     };
@@ -1461,6 +1499,8 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       <WorkspaceTabPanel id="fleet" value={view} label={panelLabel || undefined}>
         {view === 'fleet' && (
           <section className="panel fleet-list" aria-label="Компьютеры">
+            <SeatPreferencesPanel {...props} openStation={(id) => { location.hash = 'stations?' + new URLSearchParams({ pc: id }).toString(); }} />
+            <FleetGamesLookup {...props} openStation={(id) => { location.hash = 'stations?' + new URLSearchParams({ pc: id, tab: 'software' }).toString(); }} />
             {overview && !simple && (
               <div className="fleet-summary" role="group" aria-label="Быстрые фильтры парка">
                 {summaries.map((s) => {
@@ -1642,10 +1682,14 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
             )}
             {overview && !simple && !cards && visible.length > 0 && (
               <div className="fleet-columns" aria-hidden="true">
-                <span>Станция</span>
-                <span>Версии</span>
-                <span>Здоровье</span>
-                <span>Связь с агентом</span>
+                <div className="fleet-column-labels">
+                  <span>Станция</span>
+                  <span>Связь и сигналы</span>
+                  <span>Компоненты</span>
+                  <span>Здоровье</span>
+                  <span>Активность / задание</span>
+                </div>
+                <span className="fleet-actions-label">Действия</span>
               </div>
             )}
             <FleetSelection selected={selected} change={setSelected} disabled={m.busy}>
@@ -1681,6 +1725,8 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                       selected={ids.includes(p.id)}
                       disabled={m.busy}
                       fresh={fresh}
+                      recent={recentById.get(p.id) ?? null}
+                      observedAt={observedAt}
                       onOpen={() => openDetail(p.id)}
                       onSelect={() => toggleStation(p.id)}
                       cancel={cancel}

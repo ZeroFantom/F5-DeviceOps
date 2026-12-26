@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { PanelsTopLeft, LogOut } from 'lucide-react';
 import { PanelMenu } from '../shared/ui/PanelMenu';
 import { SectionSearch } from './navigation/SectionSearch';
-import { pages, sections, descriptions } from './navigation/pages';
+import { pages, sections } from './navigation/pages';
 import {
   groups,
   getRoute,
@@ -21,6 +21,8 @@ import { Login } from './auth/Login';
 import { useSession } from './auth/useSession';
 import { Sidebar } from './navigation/Sidebar';
 import { Brand } from './Brand';
+import { descriptionFor } from './navigation/routeCatalog.ts';
+import { HelpDialog } from '../features/help/HelpDialog';
 
 /** Preserve fleet state across station tabs, and reset page-local state when changing sections. */
 export function App() {
@@ -107,7 +109,7 @@ export function App() {
                     <span>{simple ? 'F5 DeviceOps · Local' : group}</span>
                   </div>
                   <h1>{simple ? 'Управление станциями' : title}</h1>
-                  {!simple && <p>{descriptions[route]}</p>}
+                  {!simple && <p>{descriptionFor(route)}</p>}
                 </div>
                 <div className="header-actions">
                   {simple ? (
@@ -115,15 +117,17 @@ export function App() {
                   ) : (
                     <SectionSearch sections={sections} onNavigate={() => setOpen(false)} />
                   )}
+                  <HelpDialog simple={simple} onNavigate={() => setOpen(false)} />
                   <WorkspacePicker />
                   <button
                     type="button"
                     className="secondary mode-toggle"
                     onClick={changeWorkspace}
                     aria-label={simple ? 'Полная панель' : 'Простой режим'}
+                    title={simple ? 'Полная панель' : 'Простой режим'}
                   >
                     <PanelsTopLeft size={16} aria-hidden />
-                    {simple ? 'Расширенный' : 'Простой режим'}
+                    <span className="mode-toggle-label">{simple ? 'Расширенный' : 'Простой режим'}</span>
                   </button>
                   <PanelMenu
                     account

@@ -11,6 +11,12 @@ internal static class TelemetryEndpoints
         // Game titles are canonical display names (e.g. PUBG: BATTLEGROUNDS), not process names.
         static bool ValidSubject(string name,bool game)=>UsageCatalog.ValidName(name)||game&&UsageCatalog.GameTitles.Contains(name,StringComparer.Ordinal);
         admin.MapGet("/analytics",(string? id,int? days)=>{var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();return Results.Ok(analytics.Read(id==null?all:all.Where(a=>a.Id==id).ToArray(),days??7,DateTimeOffset.UtcNow));});
+        admin.MapGet("/analytics/station-activity", (string? id, int? page) => {
+            if (page is < 0 or > 10000 || id != null && !Guid.TryParseExact(id, "N", out _)) return Results.BadRequest();
+            var all = store.Views();
+            if (id != null && !all.Any(a => a.Id == id)) return Results.NotFound();
+            return Results.Ok(analytics.ReadStationActivity(all, id, page ?? 0, DateTimeOffset.UtcNow));
+        });
         admin.MapGet("/analytics/hourly",(string name,bool game,string? id,int? hours)=>{
             if(!ValidSubject(name,game)||hours is <1 or >168)return Results.BadRequest();
             var all=store.Views();if(id!=null&&!all.Any(a=>a.Id==id))return Results.NotFound();
@@ -55,8 +61,28 @@ internal static class TelemetryEndpoints
         VendorCatalog vendorCatalog,HardwareStore hardware)
     {
         admin.MapGet("/agents/{id}/software", (string id)=>store.Exists(id)?Results.Ok(software.Read(id,vendorCatalog.View(),store.RgbSnapshot(id))):Results.NotFound());
+        admin.MapGet("/software/games",(string? query,int? page,int? size)=>
+            !GameInventoryCatalog.Valid(query,page,size)?Results.BadRequest():Results.Ok(
+                software.ReadGameCatalog(store.Views(),query,page??0,size??25,DateTimeOffset.UtcNow)));
         admin.MapGet("/software/baselines", ()=>software.Baselines());
         admin.MapPost("/software/baselines", (Dictionary<string,string> req)=>{try{software.Set(req);return Results.NoContent();}catch(InvalidDataException e){return Results.BadRequest(new {error=e.Message});}});
+        admin.MapGet("/hardware/seat-preferences",()=>Results.Ok(hardware.ReadSeats(store.Views(),DateTimeOffset.UtcNow)));
+        admin.MapPost("/agents/{id}/hardware/monitor-lookup",async(string id,MonitorSources.Request req,HttpContext ctx)=>{
+            if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+            if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} a)return Results.NotFound();
+            try{
+                var result=await hardware.LookupSeat(a,req,ctx.RequestAborted);
+                return result==null?Results.BadRequest(new{error="Проверьте точную модель и адрес официального источника."}):Results.Ok(result);
+            }catch(Exception e) when(e is HttpRequestException or InvalidDataException or System.Text.Json.JsonException or OperationCanceledException or System.Text.RegularExpressions.RegexMatchTimeoutException){
+                return Results.Conflict(new{error="Источник недоступен, формат не поддерживается или достигнут лимит. Сохранённые данные не изменены."});
+            }
+        });
+        admin.MapPost("/agents/{id}/hardware/monitor-passport",(string id,SeatPreferences.Update req,HttpContext ctx)=>{
+            if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+            if(!SeatPreferences.Valid(req))return Results.BadRequest(new{error="Проверьте характеристики и подтверждение."});
+            if(store.Views().FirstOrDefault(a=>a.Id==id) is not {} a)return Results.NotFound();
+            return hardware.SaveSeatPassport(a,req,DateTimeOffset.UtcNow)?Results.NoContent():Results.Conflict(new{error="Модель или версия паспорта изменилась. Обновите список."});
+        });
         admin.MapGet("/hardware/load",()=>Results.Ok(hardware.LiveLoad(store.Views())));
         admin.MapGet("/hardware/configuration",(string? status,string? query,int? page,int? size,string? stationId)=>{
             if(stationId!=null&&!Guid.TryParseExact(stationId,"N",out _))return Results.BadRequest();

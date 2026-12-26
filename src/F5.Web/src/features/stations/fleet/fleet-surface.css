@@ -128,8 +128,8 @@
  .fleet-controls{position:static}
  .fleet-controls .pick-help{display:none}
 }
-/* A failed command and a missing peripheral stay visible even when the
-   connection is healthy. Selection uses a separate blue edge and check. */
+/* Current peripheral alerts and a recent command failure remain distinct
+   from connection state. The transient failure is expired by the fleet clock. */
 .fleet-list{--ok:#60d9ae;--partial:#efbd7e;--absent:#ed8e95;--check:#ffc77e}
 .fleet-list :is([data-connection=full],[data-filter=full],[data-metric=full],[data-signal=good]){--signal:var(--ok)}
 .fleet-list :is([data-connection=service],[data-connection=agent],[data-filter=agent-offline],[data-filter=agent-only],[data-metric=partial]){--signal:var(--partial)}
@@ -142,15 +142,15 @@
 .shell .fleet-list :is(.fleet-summary,.simple-stats) button[data-empty=true] strong{color:var(--muted)}
 .fleet-body .fleet-card-grid article[data-connection] .fleet-state,.fleet-body .simple-seat[data-connection] .seat-name small{color:var(--signal,var(--muted))}
 .fleet-body .fleet-card-grid article .fleet-state i,.fleet-body .simple-seat .seat-name i{background:var(--signal,var(--muted));box-shadow:0 0 0 3px color-mix(in srgb,var(--signal,var(--muted)) 9%,transparent)}
-.fleet-body .fleet-card-grid article .missing-links,.fleet-body .seat-failed{
+.fleet-body .fleet-card-grid article .missing-links{
  display:inline-flex;align-items:center;gap:6px;padding:4px 8px;line-height:1.35;
  border:1px solid #efb75c47;background:#f5ae4221;color:#ffca84;font-size:12px;border-radius:7px
 }
-.fleet-body .seat-failed{border-color:#f88b8c47;background:#f76f7921;color:#ffa2a7}
+.fleet-body .seat-failed{display:grid;place-items:center;color:#ffa2a7}
 .fleet-body .station-flags{display:flex;flex-wrap:wrap;gap:5px;align-items:center;grid-column:1/-1}
 .fleet-body .station-flags:empty{display:none}
 .fleet-body .fleet-card-grid:not(.compact-fleet) article:has(.missing-links){border-color:#8c6742}
-.fleet-body .fleet-card-grid:not(.compact-fleet) article:has(.seat-failed){border-color:#9c535d}
+
 .fleet-body [data-priority="0"]{color:#ff979d}
 .fleet-body [data-priority="1"]{color:var(--check)}
 .fleet-body [data-priority="5"]{color:#5fc4ab}
@@ -191,3 +191,116 @@
  .fleet-selected span{display:none}
  .fleet-list .fleet-controls .fleet-selected{gap:4px}
 }
+
+/* Dense fleet: separate row content from an invariant action rail.
+   Header labels and row content use the same columns and horizontal padding. */
+.fleet-list {
+ --fleet-columns-layout:minmax(140px,1.3fr) minmax(118px,1fr) minmax(150px,1.05fr) minmax(78px,.62fr) minmax(130px,1fr);
+ --fleet-actions-rail:154px;
+}
+.fleet-body .fleet-card-grid .fleet-tile .fleet-tile-heading{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;gap:7px;align-items:center}
+/* Old heading child selectors used a two-row icon. The identity itself now owns
+   the 3D model and label in a single explicit in-flow row on every viewport. */
+.fleet-body .fleet-tile .fleet-identity{
+ display:grid;grid-template-columns:48px minmax(0,1fr);grid-template-rows:auto;align-items:center;
+ gap:8px;min-width:0;width:100%
+}
+.fleet-body .fleet-tile .fleet-identity .fleet-monitor{
+ display:grid;place-items:center;position:relative;grid-row:1;grid-column:1;
+ width:48px;height:46px;align-self:center;justify-self:start;margin:0
+}
+.fleet-body .fleet-tile .fleet-identity .station-model{font-size:7px;position:relative;align-self:center;justify-self:center}
+.fleet-body .fleet-tile .fleet-identity .fleet-tile-name{grid-row:1;grid-column:2;min-width:0;width:100%;max-width:100%;align-self:center}
+.fleet-identity .fleet-tile-name strong{font-size:15px;font-weight:650;letter-spacing:-.02em}
+.fleet-identity .fleet-tile-name small{font-size:12px;color:var(--muted);line-height:1.35}
+.fleet-identity .station-title-line{gap:4px 6px}
+.fleet-connection{display:grid;gap:4px;min-width:0;width:100%;align-content:center}
+.fleet-connection-line{display:flex;align-items:center;gap:4px;min-width:0;min-height:22px}
+.fleet-connection .fleet-state{min-width:0;font-size:12px;line-height:1.25;white-space:normal}
+.fleet-body .fleet-connection .fleet-state i{width:7px;height:7px;box-shadow:none;border:1px solid currentColor}
+.fleet-body .fleet-connection .station-flags{grid-row:auto;grid-column:auto;justify-content:flex-start;max-width:none;gap:4px}
+.fleet-body .fleet-connection .station-flags .missing-links{padding:2px 6px;font-size:11px;line-height:1.35}
+.fleet-body .seat-alert-slot{display:inline-grid;place-items:center;width:22px;height:22px;flex:0 0 22px;vertical-align:middle}
+.fleet-body .seat-failed{display:grid;place-items:center;width:20px;height:20px;padding:0;border:1px solid #f88b8c55;border-radius:6px;background:#f76f7918;color:#ffa2a7}
+.fleet-body .fleet-tile .fleet-versions{display:grid;grid-template-columns:minmax(0,1fr) 18px;gap:4px;min-width:0;width:100%;align-items:start}
+.fleet-version-cells{display:grid;gap:3px;min-width:0}
+.fleet-body .fleet-tile .fleet-version-cells>span{display:flex;justify-content:space-between;align-items:baseline;gap:5px;max-width:none;min-width:0;font-size:11.5px;line-height:1.3;color:var(--muted);white-space:normal;overflow-wrap:anywhere}
+.fleet-body .fleet-tile .fleet-version-cells b{color:var(--fg);font-size:12px;font-weight:600;white-space:nowrap;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.fleet-body .fleet-tile .fleet-version-alert{display:grid;place-items:center;width:18px;height:18px;min-width:18px;max-width:18px;color:var(--warn)}
+.fleet-body .fleet-tile .fleet-versions[data-mismatch=true] .fleet-version-alert{border-radius:5px;background:#dab48817}
+.fleet-body .fleet-tile .fleet-health{gap:4px;align-content:center;font-variant-numeric:tabular-nums}
+.fleet-body .fleet-tile .fleet-health b{font-size:14px;font-weight:650;letter-spacing:-.02em}
+.fleet-body .fleet-tile .fleet-health progress{height:4px;border-radius:3px;accent-color:var(--accent);background:var(--raised)}
+.fleet-body .fleet-tile .fleet-health progress::-webkit-progress-bar{background:var(--raised)}
+.fleet-body .fleet-tile .fleet-health progress::-webkit-progress-value{background:var(--accent);border-radius:3px}
+.fleet-body .fleet-tile .fleet-seen{font-size:12px;color:var(--muted)}
+.fleet-body .fleet-tile .fleet-seen strong{font-size:13px;font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums}
+.fleet-body .simple-seat .seat-name .seat-alert-slot{width:20px;height:20px;flex-basis:20px}
+
+/* Only non-simple compact rows use this action rail. Active and idle stations
+   retain the same first grid track even when a cancellation control appears. */
+@container(min-width:640px){
+ .shell .fleet-workspace .fleet-body .compact-fleet article.fleet-tile{
+  display:grid;grid-template-columns:minmax(0,1fr) var(--fleet-actions-rail);gap:0;align-items:stretch;width:100%;min-width:0
+ }
+ .shell .fleet-workspace .fleet-body .compact-fleet article.fleet-tile > .fleet-tile-main{
+  grid-column:1;grid-row:1;grid-template-columns:repeat(2,minmax(0,1fr));align-content:center;align-items:center;
+  width:100%;min-width:0;min-height:68px;padding:8px 10px 8px 16px;column-gap:13px;row-gap:7px
+ }
+ .shell .fleet-workspace .fleet-body .compact-fleet article.fleet-tile > .fleet-tile-actions{
+  grid-column:2;grid-row:1;display:flex;align-items:center;justify-content:center;flex-direction:column;
+  min-width:0;margin:0;padding:0 36px 0 0;border:0;background:transparent
+ }
+ .shell .fleet-workspace .fleet-body .compact-fleet article.fleet-tile > .fleet-tile-actions > button{width:110px;min-width:0;max-width:100%;white-space:nowrap}
+ .shell .fleet-body .compact-fleet .fleet-tile .fleet-identity{grid-template-columns:44px minmax(0,1fr)}
+ .shell .fleet-body .compact-fleet .fleet-tile .fleet-identity .fleet-monitor{width:44px;height:43px;grid-row:1;grid-column:1}
+ .shell .fleet-body .compact-fleet .fleet-tile .fleet-identity .station-model{font-size:6.5px}
+}
+@container(max-width:919px){
+ .fleet-list .fleet-columns{display:none}
+ .shell .fleet-body .compact-fleet .fleet-tile .fleet-tile-heading{
+  grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto
+ }
+}
+@container(min-width:920px){
+ .fleet-list .fleet-columns{
+  display:grid;grid-template-columns:minmax(0,1fr) var(--fleet-actions-rail);gap:0;padding:0;align-items:center;
+  font-size:11px;font-weight:600;letter-spacing:.015em
+ }
+ .fleet-list .fleet-column-labels,.shell .fleet-workspace .fleet-body .compact-fleet article.fleet-tile > .fleet-tile-main{
+  display:grid;grid-template-columns:var(--fleet-columns-layout);align-items:center;padding:8px 10px 8px 16px;
+  column-gap:13px;row-gap:0
+ }
+ .fleet-list .fleet-actions-label{padding:8px 36px 8px 0;text-align:center}
+ .shell .fleet-body .compact-fleet .fleet-tile .fleet-tile-heading{display:contents}
+ .fleet-body .compact-fleet .fleet-tile .fleet-connection{align-self:center}
+ .fleet-body .compact-fleet .fleet-tile .fleet-versions{padding-left:0}
+ .fleet-body .compact-fleet .fleet-tile .fleet-health{max-width:130px}
+ .fleet-body .compact-fleet .fleet-tile .fleet-tile-bottom{padding:0}
+ .fleet-body .compact-fleet .fleet-tile .station-job-summary{gap:2px}
+ .fleet-body .compact-fleet .fleet-tile .station-job-summary small{
+  display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+ }
+}
+@container(max-width:639px){
+ .shell .fleet-workspace .fleet-body .compact-fleet article.fleet-tile{
+  display:flex;flex-direction:column;border:0;border-bottom:1px solid var(--line);border-radius:0
+ }
+ .shell .fleet-workspace .fleet-body .compact-fleet article.fleet-tile > .fleet-tile-main{
+  grid-template-columns:minmax(0,1.35fr) minmax(0,.65fr);align-content:start;align-items:start;
+  width:100%;min-width:0;gap:9px 10px;padding:11px 38px 11px 13px
+ }
+ .shell .fleet-workspace .fleet-body .compact-fleet .fleet-tile .fleet-tile-heading{
+  grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;gap:3px
+ }
+ .shell .fleet-body .compact-fleet .fleet-tile .fleet-identity{grid-template-columns:44px minmax(0,1fr)}
+ .shell .fleet-body .compact-fleet .fleet-tile .fleet-identity .fleet-monitor{width:44px;height:43px;grid-row:1;grid-column:1}
+ .shell .fleet-body .compact-fleet .fleet-tile .fleet-identity .station-model{font-size:6.5px}
+ .fleet-body .compact-fleet .fleet-tile .fleet-versions{grid-column:1;max-width:none}
+ .fleet-body .compact-fleet .fleet-tile .fleet-health{grid-column:2;min-height:20px;width:100%}
+ .fleet-body .compact-fleet .fleet-tile .fleet-tile-bottom{grid-column:1/-1;width:100%}
+ .fleet-body .compact-fleet .fleet-tile .fleet-connection-line{min-height:22px}
+ .fleet-body .compact-fleet article.fleet-tile > .fleet-tile-actions{padding:0 38px 11px 13px;justify-content:flex-end;border:0}
+}
+
+@container(max-width:639px){.fleet-body .compact-fleet .fleet-tile .fleet-health .score-label{margin-inline-end:4px}}

@@ -45,11 +45,11 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.3.1','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.4.0','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['policyRgbReady']=True
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.3.1','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.0','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -113,6 +113,9 @@ with tempfile.TemporaryDirectory() as temp:
                          cpuLoad=93 if n!=2 or i==0 else 20,ramLoad=45,gpuLoad=37) for i in [2,1,0]]) for n in [1,2,3]]},
                 'admin/hardware/configuration':{'evaluatedAt':now,'stations':1,'different':0,'matches':0,'insufficient':1,'total':1,'pageIndex':0,'pageSize':25,'rows':[{'id':pcid,'name':'LAB-01','status':'insufficient','measuredAt':now,'cohortPeers':0,'fields':[{'key':'power','label':'План электропитания','state':'no-consensus','current':'Balanced','reference':None,'knownPeers':0,'support':0,'eligiblePeers':0}]}]},
                 'admin/hardware/catalog':{'at':now,'stationCount':1,'freshHardwareStations':1,'freshPeripheralStations':0,'totalModels':1,'pageIndex':0,'pageSize':25,'rows':[{'category':'ram','model':'FIXTURE-RAM','manufacturer':'Fixture','capacityBytes':16000000000,'unit':'component','freshCount':2,'lastKnownCount':0,'stations':1,'distribution':[{'id':pcid,'name':'LAB-01','quantity':2,'fresh':True,'at':now}]}]},
+                'admin/software/games':{'total':2,'page':0,'size':25,'matchingStations':1,'freshStations':1,'staleStations':0,'missingStations':0,'rows':[
+                    {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','buildVersion':'123456','evidence':'manifest'}},
+                    {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','evidence':'partial'}}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
                 'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
                 'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'reason':'review','sessionState':'unknown','reviewPending':True},
@@ -178,13 +181,35 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/accounts/me':{'personal':False},
                 'admin/langame-vpn':{'configured':False,'canChange':False},
             }
+            activity_hint_reads=[]
             vpn_requests=[]
+            held_fleet=[]
             def mock(route):
                 url = route.request.url.split('?')[0]
                 if url.endswith('/api/openapi.json'):
                     return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
                 path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
+                if path == 'admin/software/games' and state.get('seat_picker_test'):
+                    assert method=='GET'
+                    assert 'size=100' in route.request.url
+                    base=fixtures[path]['rows'][0]
+                    if 'page=1' in route.request.url:
+                        return route.fulfill(json=dict(total=101,page=1,size=100,rows=[{**base,'id':pcid}]))
+                    return route.fulfill(json=dict(total=101,page=0,size=100,rows=[{**base,'id':'f'*32} for _ in range(100)]))
+                if path == 'admin/analytics/station-activity':
+                    assert method == 'GET'
+                    activity_hint_reads.append(route.request.url)
+                    at = datetime.now(timezone.utc)
+                    def hint(n, state, reason, valid=True):
+                        return dict(id=f'{n:032x}', name=f'HINT-{n}', state=state, reason=reason,
+                            usageAt=at.isoformat(), hardwareAt=at.isoformat(), validUntil=(at+timedelta(seconds=24 if valid else -1)).isoformat(),
+                            samples=5, spanSeconds=240, cpuPeak=7, gpuPeak=5)
+                    if state.get('seat_picker_test'):
+                        return route.fulfill(json=dict(at=at.isoformat(),page=0,total=2,pageSize=25,rows=[{**hint(1,'likely-idle','low-stable-load'),'id':pcid},{**hint(2,'likely-occupied','foreground-game',False),'id':'e'*32}]))
+                    return route.fulfill(json=dict(at=at.isoformat(),page=0,total=4,pageSize=25,rows=[
+                        hint(1,'likely-occupied','foreground-game'),hint(2,'likely-idle','low-stable-load'),
+                        hint(3,'unknown','game-without-active-foreground'),hint(4,'likely-occupied','foreground-game',False)]))
                 if path=='admin/operations/history' and 'offset=50' in route.request.url:
                     report=fixtures[path]
                     return route.fulfill(json={**report,'offset':50,'rows':report['rows'][-1:]})
@@ -625,6 +650,9 @@ with tempfile.TemporaryDirectory() as temp:
                     if state['saved']:
                         config.update(root=nasroot,user='fixture',local=False)
                     return route.fulfill(json=[config])
+                if method == 'GET' and path=='admin/agents' and state.get('hold_fleet_reads'):
+                    held_fleet.append(route)
+                    return
                 if method == 'GET' and path in fixtures:
                     return route.fulfill(json=fixtures[path])
                 unexpected.append(method+' '+path)
@@ -763,6 +791,14 @@ with tempfile.TemporaryDirectory() as temp:
             design('Обзор','Дежурный')
             expect(page.locator('.watch-stream')).to_be_visible()
             design('Обзор','Обзор')
+            page.get_by_role('button',name='Справка и обучение',exact=True).click()
+            simple_help=page.get_by_role('dialog',name='Справка и обучение')
+            simple_help.get_by_role('searchbox').fill('импортировать VPN токен')
+            simple_help.get_by_role('button',name=re.compile('Импортировать VPN-токен LANGAME')).click()
+            expect(simple_help.get_by_text('Режим не меняется автоматически.',exact=False)).to_be_visible()
+            expect(simple_help.get_by_role('link')).to_have_count(0)
+            simple_help.get_by_role('button',name='Закрыть справку',exact=True).click()
+            expect(page.locator('.simple-shell')).to_be_visible()
             page.get_by_role('button',name='Полная панель',exact=True).click()
             assert not commands
             fixtures['admin/agents']=previous
@@ -777,11 +813,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Закрыть',exact=True).first.click()
             page.get_by_role('button',name=re.compile('^LAB-01')).wait_for()
             assert not page.locator('.download-badge').count()
-            assert page.locator('nav a').evaluate_all("nodes=>nodes.map(n=>n.getAttribute('href'))") == [
+            nav=page.get_by_role('navigation',name='Основные разделы',exact=True)
+            assert nav.locator('a').evaluate_all("nodes=>nodes.map(n=>n.getAttribute('href'))") == [
                 '#stations','#stations?view=commands','#club','#hardware','#traffic','#parts',
                 '#analytics','#guests','#ai','#admin'
             ], 'Sidebar routes differ from the expected navigation contract'
-            nav=page.get_by_role('navigation',name='Основные разделы')
             assert nav.locator('.nav-group-toggle').count()==3
             active=nav.get_by_role('button',name='Работа с ПК',exact=True)
             assert active.get_attribute('aria-expanded')=='true' and active.get_attribute('aria-disabled')=='true'
@@ -1007,8 +1043,8 @@ with tempfile.TemporaryDirectory() as temp:
             bios=commands.pop()
             assert bios['kind']=='restart-firmware' and bios['confirmRestart'] and not bios['urgentRestart'] and not bios['silentRestart']
             page.get_by_role('button',name='Закрыть',exact=True).click()
-            assert page.locator('nav a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
-            assert page.locator('nav').evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
+            assert nav.locator('a').evaluate_all("nodes=>nodes.every(n=>n.querySelectorAll('svg').length===1 && ['none','normal'].includes(getComputedStyle(n,'::before').content))")
+            assert nav.evaluate("n=>getComputedStyle(n).scrollbarWidth==='none'")
             # Network flags distinguish observed processes, VPN adapters and a verified country.
             abroad=dict(publicIp='203.0.113.72',countryCode='DE',country='Germany',region='Berlin',vpn=True,
                         zapret=False,warp=True,fixnet=False)
@@ -1230,6 +1266,49 @@ with tempfile.TemporaryDirectory() as temp:
             page.keyboard.press('Escape')
             switcher.wait_for(state='hidden')
             assert len(commands)==0
+            # Contextual help uses local documentation only, never dispatches commands.
+            help_writes=[]
+            def record_help_write(request):
+                if '/api/' in request.url and request.method in ('POST','PUT','PATCH','DELETE'):
+                    help_writes.append(request.url)
+            page.on('request',record_help_write)
+            help_button=page.get_by_role('button',name='Справка и обучение',exact=True)
+            help_button.click()
+            help_dialog=page.get_by_role('dialog',name='Справка и обучение')
+            expect(help_dialog.get_by_role('heading',name='Рабочие станции',exact=True)).to_be_visible()
+            assert help_dialog.get_by_role('searchbox').evaluate('el=>document.activeElement===el')
+            expect(help_dialog.get_by_text('Как пользоваться',exact=True)).to_be_visible()
+            help_dialog.get_by_role('searchbox').fill('Как отправить сообщение гостю?')
+            help_dialog.get_by_role('button',name=re.compile('Отправить сообщение гостю')).first.click()
+            expect(help_dialog.get_by_text('Шаг 1 из 3',exact=True)).to_be_visible()
+            help_dialog.get_by_role('button',name='Далее',exact=True).click()
+            expect(help_dialog.get_by_text('Шаг 2 из 3',exact=True)).to_be_visible()
+            expect(help_dialog.get_by_text('Тип и предпросмотр',exact=True)).to_be_visible()
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
+                assert help_dialog.evaluate('el=>el.scrollWidth <= el.clientWidth+2'), width
+                page.screenshot(path=str(root/f'react-ux-help-{width}.png'))
+                if width==320:
+                    help_dialog.get_by_role('button',name='Темы и поиск',exact=True).click()
+                    expect(help_dialog.get_by_role('searchbox')).to_be_visible()
+                    help_dialog.get_by_role('button',name='К инструкции',exact=True).click()
+                    expect(help_dialog.get_by_text('Шаг 2 из 3',exact=True)).to_be_visible()
+            page.keyboard.press('Escape')
+            help_dialog.wait_for(state='hidden')
+            assert help_button.evaluate('el=>document.activeElement===el')
+            help_button.click()
+            help_dialog.get_by_role('searchbox').fill('Как отправить сообщение гостю?')
+            help_dialog.get_by_role('button',name=re.compile('Отправить сообщение гостю')).first.click()
+            help_dialog.get_by_role('link',name='Перейти: Действия на ПК',exact=True).click()
+            help_dialog.wait_for(state='hidden')
+            expect(page.get_by_role('heading',name='Действия на ПК',exact=True)).to_be_visible()
+            assert page.evaluate('location.hash')=='#stations?view=commands'
+            nav.get_by_role('link',name='Рабочие станции',exact=True).click()
+            expect(page.get_by_role('heading',name='Рабочие станции',exact=True)).to_be_visible()
+            assert page.evaluate('location.hash')=='#stations'
+            assert len(commands)==0 and not help_writes, help_writes
+            page.remove_listener('request',record_help_write)
             reveal_fleet_filters()
             sort_field=page.locator('.fleet-filters').get_by_role('combobox',name='Сортировка',exact=True)
             sort_field.click()
@@ -1261,7 +1340,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.3.1'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.4.0'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1335,7 +1414,10 @@ with tempfile.TemporaryDirectory() as temp:
             notice_ui.get_by_role('button',name='5 с',exact=True).click()
             expect(notice_ui).to_contain_text('снимается блокировка')
             send_notice.click()
-            expect(notice_confirm).to_contain_text('занимает монитор активного приложения на 5 с')
+            expect(notice_confirm).to_contain_text('запрашивает показ на мониторе активного приложения на 5 с')
+            expect(notice_confirm).to_contain_text('Только если Windows разрешит, окно действительно на переднем плане и текст целиком виден')
+            expect(notice_confirm).to_contain_text('ввод может быть заблокирован не более чем на 30 с')
+            expect(notice_confirm).to_contain_text('Ctrl+Alt+Del')
             expect(notice_confirm).to_contain_text('Windows может ограничить показ поверх эксклюзивного полноэкранного режима')
             notice_confirm.get_by_role('button',name='Назад').click()
             assert len(notices)==1
@@ -2183,6 +2265,73 @@ with tempfile.TemporaryDirectory() as temp:
             ])
             fixtures['admin/agents']=[station]
             nav.get_by_role('link',name='Рабочие станции',exact=True).click()
+            # Fleet search distinguishes a registered copy from a partial copy.
+            before_search=len(commands)
+            lookup=page.locator('details').filter(has=page.get_by_text('Найти игру на ПК',exact=True))
+            lookup.locator('summary').click()
+            expect(lookup.get_by_text('Неполная установка',exact=True)).to_be_visible()
+            expect(lookup.get_by_text('Манифест и папка',exact=True)).to_be_visible()
+            with page.expect_response(lambda r:'/software/games?' in r.url and 'query=CS2' in r.url):
+                lookup.get_by_role('textbox',name='Поиск игры по парку').fill('CS2')
+            expect(lookup.get_by_text('Совпадения · 2 записей на 1 ПК.',exact=False)).to_be_visible()
+            assert len(commands)==before_search
+            lookup.locator('summary').click()
+            # Combined picker must read all bounded pages, retain unknowns and never issue a command.
+            state['seat_picker_test']=True
+            second_id='e'*32
+            fixtures['admin/hardware/seat-preferences']=[dict(id=pcid,name='LAB-01',club='Fixture',online=True,modeAt=now,width=1920,height=1080,hertz=144,detailAt=now,model='Synthetic panel',code='TEST',widthCm=54,heightCm=30,approxClass='24',passport=None,ramBytes=16*1024**3,gpus=[],lookups=[]),dict(id=second_id,name='LAB-UNKNOWN',club='Fixture',online=True,modeAt=None,width=None,height=None,hertz=None,detailAt=None,model=None,code=None,widthCm=None,heightCm=None,approxClass=None,passport=None,ramBytes=None,gpus=None,lookups=None)]
+            picker=page.get_by_role('region',name='Подбор места')
+            picker.get_by_role('button',name='Подобрать ПК').click()
+            expect(picker.get_by_text('Кандидаты: 2 по заданным параметрам',exact=False)).to_be_visible()
+            expect(picker.get_by_text('Вероятно простаивает',exact=True)).to_be_visible()
+            expect(picker.get_by_text('Активность неизвестна',exact=True)).to_be_visible()
+            picker.get_by_label('Игра (необязательно)').fill('CS2')
+            with page.expect_response(lambda r:'/software/games?' in r.url and 'page=1' in r.url):
+                picker.get_by_role('button',name='Проверить опись').click()
+            expect(picker.get_by_text('101 наблюдений',exact=False)).to_be_visible()
+            expect(picker.get_by_text('Кандидаты: 1 по заданным параметрам',exact=False)).to_be_visible()
+            expect(picker.get_by_text('Нет записи в доступной описи',exact=True)).to_be_visible()
+            picker.get_by_label('Минимум Гц сейчас').select_option('240')
+            expect(picker.get_by_text('Не подходит',exact=True)).to_be_visible()
+            picker.get_by_label('Минимум Гц сейчас').select_option('')
+            picker.get_by_label('Количество мест').select_option('2')
+            picker.get_by_label('Рядом по схеме зала').check()
+            expect(picker.get_by_text('Нет подтверждённой связной группы такого размера на схеме.',exact=True)).to_be_visible()
+            # Evidence may wrap, but every rendered text fragment must stay in its own
+            # cell; merely checking total document width missed real overlapping text.
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
+                geometry=picker.locator('.seat-results').evaluate('''el=>{
+                    const errors=[];
+                    for (const row of el.querySelectorAll('tbody tr')) {
+                        const cells=[...row.querySelectorAll('td')];
+                        const boxes=cells.map(c=>c.getBoundingClientRect());
+                        for(let i=0;i<cells.length;i++) {
+                            const cell=cells[i],box=boxes[i];
+                            if(cell.scrollWidth>cell.clientWidth+2) errors.push({kind:'cell overflow',text:cell.textContent,scroll:cell.scrollWidth,width:cell.clientWidth});
+                            const text=document.createTreeWalker(cell,NodeFilter.SHOW_TEXT);
+                            while(text.nextNode()) {
+                                if(!text.currentNode.textContent.trim())continue;
+                                const range=document.createRange();range.selectNodeContents(text.currentNode);
+                                for(const r of range.getClientRects())if(r.width>0&&(r.left<box.left-1||r.right>box.right+1||r.top<box.top-1||r.bottom>box.bottom+1))errors.push({kind:'text outside cell',text:text.currentNode.textContent,rect:[r.left,r.right,r.top,r.bottom],cell:[box.left,box.right,box.top,box.bottom]});
+                            }
+                            for(let j=i+1;j<boxes.length;j++) {
+                                const b=boxes[j];
+                                if(Math.min(box.right,b.right)-Math.max(box.left,b.left)>1&&Math.min(box.bottom,b.bottom)-Math.max(box.top,b.top)>1)errors.push({kind:'overlapping cells',i,j});
+                            }
+                        }
+                    }
+                    return {rows:el.querySelectorAll('tbody tr').length,errors};
+                }''')
+                assert geometry['rows']==2 and not geometry['errors'], (width,geometry)
+                picker.screenshot(path=str(root/f'react-ux-seat-picker-{width}.png'))
+            assert len(commands)==before_search
+            picker.get_by_role('button',name='Свернуть').click()
+            state.pop('seat_picker_test',None)
+            assert activity_hint_reads
+            activity_hint_reads.clear()
+            fixtures.pop('admin/hardware/seat-preferences',None)
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
             page.get_by_role('heading',name='История измерений').wait_for()
             page.get_by_role('tab',name='Температуры',exact=True).click()
@@ -2446,6 +2595,112 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.get_by_role('switch',name='Гостевой AI')).to_be_checked()
             page.get_by_role('tab',name='История команд',exact=True).click()
             page.get_by_text('История команд пока пуста.').wait_for()
+            page.get_by_role('button',name='Закрыть',exact=True).click()
+            # A completed failure remains in history, but the live fleet indicator has a fixed,
+            # absolute 30-second lifetime. The same stale snapshot must never renew it.
+            # Anchor to the browser's clock, not a long-lived fixture timestamp.
+            seen=datetime.fromtimestamp(page.evaluate('Date.now()')/1000,timezone.utc)
+            older=(seen-timedelta(minutes=5)).isoformat()
+            recent=(seen-timedelta(seconds=5)).isoformat()
+            expires_at=int((seen+timedelta(seconds=25)).timestamp()*1000)
+            recent_job={'id':'recent-job','kind':'inventory','state':'failed','created':older,'updated':recent,'result':'Синтетическая ошибка для проверки истории'}
+            old_job={**recent_job,'id':'old-job','updated':older}
+            pending_job={**recent_job,'id':'pending-job','state':'queued','created':seen.isoformat(),'updated':seen.isoformat()}
+            old_id='e'*32
+            pending_id='f'*32
+            versions={'version':'1.2.1','state':'ready'}
+            fixture_snapshot={**station['snapshot'],'agentVersion':'1.2.2'}
+            fixtures['admin/agents']=[
+                {**station,'jobs':[recent_job],'snapshot':fixture_snapshot,'serviceVersion':'1.2.2','updater':versions,'health':{'score':95,'coverage':100,'state':'good'}},
+                {**station,'id':old_id,'name':'LAB-OLD','jobs':[old_job],'snapshot':{**fixture_snapshot,'machine':'LAB-OLD'},'serviceVersion':'1.2.2','updater':versions},
+                {**station,'id':pending_id,'name':'LAB-ACTIVE','jobs':[pending_job,recent_job],'snapshot':{**fixture_snapshot,'machine':'LAB-ACTIVE'},'serviceVersion':'1.2.2','updater':versions},
+            ]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.compact-fleet .fleet-tile')).to_have_count(3,timeout=9000)
+            # data-seat-id is for movable cards only; data-pick-id identifies a
+            # station in both compact rows and cards. Require every row to exist.
+            recent_tile=page.locator('.compact-fleet .fleet-tile[data-pick-id="'+pcid+'"]')
+            old_tile=page.locator('.compact-fleet .fleet-tile[data-pick-id="'+old_id+'"]')
+            pending_tile=page.locator('.compact-fleet .fleet-tile[data-pick-id="'+pending_id+'"]')
+            for fixture_tile in (recent_tile,old_tile,pending_tile):
+                expect(fixture_tile).to_be_visible(timeout=9000)
+            expect(recent_tile.locator('.seat-failed')).to_have_count(1,timeout=9000)
+            assert page.evaluate('Date.now()')<expires_at
+            expect(old_tile.locator('.seat-failed')).to_have_count(0)
+            expect(pending_tile.locator('.seat-failed')).to_have_count(0)
+            expect(recent_tile.locator('.fleet-version-cells')).to_contain_text('Agent / Service')
+            expect(recent_tile.locator('.fleet-version-cells')).to_contain_text('1.2.2')
+            expect(recent_tile.locator('.fleet-version-cells')).to_contain_text('1.2.1')
+            expect(recent_tile.locator('.fleet-version-alert')).to_have_attribute('title',re.compile('Версия Updater отличается'))
+            def assert_fleet_layout(width):
+                # Using element geometry catches overlap/clipped labels that a
+                # document scrollWidth assertion alone cannot detect.
+                controls=page.locator('.page-header .header-actions > button:visible, .page-header .header-actions > .account-menu .menu-trigger:visible')
+                boxes=controls.evaluate_all('nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})')
+                assert len(boxes)==5, boxes
+                for i,a in enumerate(boxes):
+                    if width<=600:
+                        assert a['w']>=43.5 and a['h']>=43.5, (width,a)
+                    for b in boxes[i+1:]:
+                        overlap_x=min(a['x']+a['w'],b['x']+b['w'])-max(a['x'],b['x'])
+                        overlap_y=min(a['y']+a['h'],b['y']+b['h'])-max(a['y'],b['y'])
+                        assert overlap_x<=1 or overlap_y<=1, ('header controls overlap',width,a,b)
+                if width<=600:
+                    expect(page.locator('.mode-toggle-label')).to_be_hidden()
+                    expect(page.locator('.header-actions .design-button > span')).to_be_hidden()
+                    expect(page.get_by_role('button',name='Простой режим',exact=True)).to_be_visible()
+                for tile in (recent_tile,old_tile,pending_tile):
+                    assert tile.evaluate('el=>el.scrollWidth <= el.clientWidth+2'), width
+                    model=tile.locator('.fleet-identity .station-model').bounding_box()
+                    label=tile.locator('.fleet-identity .fleet-tile-name strong').first.bounding_box()
+                    assert model and label and model['x']+model['width']+2<=label['x'], ('station identity not side by side',width,model,label)
+                    assert min(model['y']+model['height'],label['y']+label['height'])>max(model['y'],label['y']), ('station identity stacked',width,model,label)
+                if width==1440:
+                    header=page.locator('.fleet-column-labels > span').evaluate_all('nodes=>nodes.map(n=>n.getBoundingClientRect().left)')
+                    assert len(header)==5
+                    elements=['.fleet-identity','.fleet-connection','.fleet-versions','.fleet-health','.fleet-tile-bottom']
+                    recent_main=recent_tile.locator('.fleet-tile-main').bounding_box()
+                    for tile in (recent_tile,old_tile,pending_tile):
+                        points=tile.evaluate('(el,selectors)=>selectors.map(s=>el.querySelector(s).getBoundingClientRect().left)',elements)
+                        assert all(abs(a-b)<3 for a,b in zip(header,points)), ('fleet header/row misalignment',header,points)
+                        main=tile.locator('.fleet-tile-main').bounding_box()
+                        assert abs(main['width']-recent_main['width'])<2, ('active action changed row width',recent_main,main)
+                    cancel_box=pending_tile.get_by_role('button',name='Отменить задание на LAB-ACTIVE',exact=True).bounding_box()
+                    activity_box=pending_tile.locator('.fleet-tile-bottom').bounding_box()
+                    assert cancel_box['x'] >= activity_box['x']+activity_box['width']-1, ('cancel overlaps activity',cancel_box,activity_box)
+                    line_count=page.get_by_role('heading',name='Рабочие станции',exact=True).evaluate("(el)=>{const range=document.createRange();range.selectNodeContents(el);return new Set([...range.getClientRects()].filter(r=>r.width>0).map(r=>Math.round(r.top))).size}")
+                    assert line_count==1, ('desktop title wraps unnecessarily',line_count)
+            page.set_viewport_size({'width':1440,'height':850})
+            assert_fleet_layout(1440)
+            before_height=recent_tile.bounding_box()['height']
+            assert before_height<120
+            assert abs(pending_tile.bounding_box()['height']-before_height)<3, 'Action rail changed fixture row height'
+            page.screenshot(path=str(root/'react-ux-fleet-recent-1440.png'))
+            # Deliberately hold subsequent fleet reads: disappearance must be the
+            # local deadline, not a fresh server snapshot or an API error.
+            state['hold_fleet_reads']=True
+            try:
+                expect(recent_tile.locator('.seat-failed')).to_have_count(0,timeout=32000)
+                assert page.evaluate('Date.now()')>=expires_at, 'Failure indicator expired before its real deadline'
+                assert held_fleet, 'No fleet refresh was held; local expiry was not isolated'
+                expect(recent_tile).to_be_visible()
+                expect(old_tile).to_be_visible()
+                expect(pending_tile).to_be_visible()
+                assert abs(recent_tile.bounding_box()['height']-before_height)<2, 'Transient failure changed row height'
+            finally:
+                state.pop('hold_fleet_reads',None)
+                for held in held_fleet:
+                    held.fulfill(json=fixtures['admin/agents'])
+                held_fleet.clear()
+            expect(recent_tile.locator('.fleet-version-alert')).to_have_attribute('title',re.compile('Версия Updater отличается'))
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
+                assert_fleet_layout(width)
+                page.screenshot(path=str(root/f'react-ux-fleet-{width}.png'))
+            recent_tile.locator('[data-pick-open]').click()
+            page.get_by_role('tab',name='История команд',exact=True).click()
+            expect(page.get_by_text('Синтетическая ошибка для проверки истории',exact=True)).to_be_visible()
             page.get_by_role('button',name='Закрыть',exact=True).click()
             fixtures['admin/agents']=[station]+[{**station,'id':f'{n:032x}','name':f'LAB-{n:02d}','online':False,'serviceOnline':True} for n in range(2,14)]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -2949,6 +3204,21 @@ with tempfile.TemporaryDirectory() as temp:
                 applications=[dict(name=f'App-{n}',runningSeconds=n*100,activeSeconds=n*40,observedStarts=n,stations=1) for n in range(1,21)],
                 activity=[dict(id=pcid,name='LAB-01',activeSeconds=12200,gameSeconds=3800)])
             nav.get_by_role('link',name='Аналитика',exact=True).click()
+            # Station activity is opt-in, advisory and independent of command selection.
+            assert not activity_hint_reads
+            before_hints=len(commands)
+            hint_panel=page.locator('.station-activity-hint')
+            hint_panel.locator('summary').click()
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-1'))).to_contain_text('Вероятно занят')
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-2'))).to_contain_text('Вероятно простаивает')
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-3'))).to_contain_text('Неизвестно')
+            expect(hint_panel.get_by_role('row',name=re.compile('HINT-4'))).to_contain_text('Оценка устарела')
+            expect(hint_panel).to_contain_text('не данные LANGAME')
+            page.set_viewport_size({'width':390,'height':845})
+            assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth')
+            page.set_viewport_size({'width':1440,'height':850})
+            hint_panel.locator('summary').click()
+            assert activity_hint_reads and len(commands)==before_hints
             graph=page.get_by_role('slider',name=re.compile('Динамика по дням'))
             expect(graph).to_have_attribute('data-mode','2d')
             assert graph.locator('.trend-line').count()==2, 'Missing days must break the curve'

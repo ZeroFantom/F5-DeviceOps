@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { searchTerms, includesTerms } from '../../shared/search/match.ts';
 
 interface Section {
   id: string;
@@ -11,15 +12,10 @@ export function SectionSearch({ sections, onNavigate }: { sections: Section[]; o
   const dialog = useRef<HTMLDialogElement>(null),
     input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
-  const terms = query.trim().toLocaleLowerCase().split(/\s+/);
-  const matches = sections.filter((s) =>
-    terms.every((t) =>
-      [s.label, s.id.includes('?') ? '' : s.id, s.group, s.description]
-        .join(' ')
-        .toLocaleLowerCase()
-        .includes(t),
-    ),
-  );
+  const terms = searchTerms(query);
+  const matches = sections.filter(s => includesTerms(
+    [s.label, s.id.includes('?') ? '' : s.id, s.group, s.description].join(' '), terms,
+  ));
   function show() {
     if (!dialog.current || document.querySelector('dialog[open]')) return;
     setQuery('');
