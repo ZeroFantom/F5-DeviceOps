@@ -21,6 +21,13 @@ sealed partial class Updater {
     static bool StillAssigned(Target requested,Target current)=>
         current.State=="downloading"&&current.Version==requested.Version&&current.RepairId==requested.RepairId&&current.AttemptId==requested.AttemptId;
 
+    // The local journal describes an actual restored transaction. Only the authenticated
+    // HTTPS production channel can transport that extra proof to the failure ledger.
+    // Explicit loopback lab mode still reports the ordinary terminal outcome.
+    static bool VerifiedRollbackChannel(Uri origin,bool insecureLab)=>origin.Scheme==Uri.UriSchemeHttps&&!insecureLab;
+    static Report ReportForTransport(Report report,bool verifiedChannel)=>
+        report.RollbackVerified&&!verifiedChannel?report with{RollbackVerified=false}:report;
+
     internal async Task Run(){CheckTree(Root);CheckTree(Agent);using var run=Lock(Path.Combine(Up,"run.lock"));
         if(File.Exists(Path.Combine(Root,"migration.json"))||File.Exists(Path.Combine(Up,"self-repair.json")))return;
         // Recovery is local and must not depend on network availability.
@@ -35,7 +42,8 @@ sealed partial class Updater {
         using var http=new HttpClient(LocalTls.Handler(uri,cfg.TlsPin)){BaseAddress=new Uri(uri.GetLeftPart(UriPartial.Authority)+"/api/v1/service/"+cfg.Id+"/release/"),Timeout=TimeSpan.FromMinutes(15)};http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",cfg.Token);http.DefaultRequestHeaders.Add("X-F5-Repair-Protocol","2");
         http.DefaultRequestHeaders.Add("X-F5-Rollout-Check","1");
         http.DefaultRequestHeaders.Add("X-F5-Update-Attempt","1");
-        http.DefaultRequestHeaders.Add("X-F5-Rollback-Verified","1");
+        var verifiedRollbackChannel=VerifiedRollbackChannel(uri,cfg.AllowInsecureLab);
+        if(verifiedRollbackChannel)http.DefaultRequestHeaders.Add("X-F5-Rollback-Verified","1");
         string? safetyAttempt=null;
         UpdatePersistenceDecision? permit=null;
         string? persistenceInterrupted=null;
@@ -77,7 +85,7 @@ sealed partial class Updater {
                 persistenceInterrupted??="Истекло ограниченное окно загрузки по свежей истории UWF.";throw;
             }finally{stopped.Cancel();await watching;}
         }
-        async Task Send(Report r,bool terminal=false){ReleaseSafetyClient.Headers(http,r.AttemptId??r.RepairId);ComponentEventSpool.Add(Root,"updater","updater-"+r.State);using var response=await http.PostAsJsonAsync("report",r,Package.Json);if(terminal&&response.StatusCode==HttpStatusCode.Conflict)return;response.EnsureSuccessStatusCode();}
+        async Task Send(Report r,bool terminal=false){ReleaseSafetyClient.Headers(http,r.AttemptId??r.RepairId);ComponentEventSpool.Add(Root,"updater","updater-"+r.State);using var response=await http.PostAsJsonAsync("report",ReportForTransport(r,verifiedRollbackChannel),Package.Json);if(terminal&&response.StatusCode==HttpStatusCode.Conflict)return;response.EnsureSuccessStatusCode();}
         async Task Flush(){if(!File.Exists(Result))return;await Send(Package.ReadTerminalReport(Result),true);File.Delete(Result);}
         await Flush();DeleteTree(Stage);Directory.CreateDirectory(Stage);var targetPath=Path.Combine(Stage,"target.json");if(!await Fetch("../release",targetPath,8192)){
             // Separate from the Agent/Service rollout. Old servers return 404.

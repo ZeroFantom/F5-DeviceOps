@@ -217,6 +217,11 @@ try{
     Publish-Fixture $new $true
     Admin 'releases/assign' 'POST' @{version=$target;agentIds=@($a.id)} | Out-Null
     Run-Updater 'rollback' 'rolled-back'
+    # This isolated HTTP fixture confirms actual rollback on the station, not
+    # trusted HTTPS evidence for production quarantine. The terminal state must
+    # still reach the server with the exact attempt and no countable marker.
+    $rolled=@((Admin 'releases').targets | Where-Object id -eq $a.id)
+    Require ($rolled.Count -eq 1 -and $rolled[0].attemptConfirmed -eq $true -and $rolled[0].attemptId -match '^[a-f0-9]{32}$' -and $rolled[0].rollbackVerified -eq $false) 'Loopback rollback must stay correlated but not count as HTTPS evidence'
     Wait-Heartbeat $previous
     Require ((Get-Content -LiteralPath (Join-Path $up 'version.txt') -Raw).Trim() -eq $previous) 'Rollback version marker mismatch'
     Require ((Get-FileHash -LiteralPath $liveExe).Hash -eq $oldServiceHash -and (Get-FileHash -LiteralPath $liveAgent).Hash -eq $oldAgentHash) 'Original launcher hash mismatch'
