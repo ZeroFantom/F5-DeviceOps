@@ -192,7 +192,18 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
                 path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
-                if path == 'admin/software/games' and state.get('seat_picker_test'):
+                if path == 'admin/software/games' and state.get('fleet_lookup_test'):
+                    args=parse_qs(urlparse(route.request.url).query)
+                    query=args.get('query',[''])[0]
+                    assert query, 'Opening search must not request all installed games'
+                    if query=='many':
+                        base=fixtures[path]['rows'][0]
+                        n=int(args.get('page',['0'])[0])
+                        size=int(args.get('size',['25'])[0])
+                        return route.fulfill(json=dict(total=6775, page=n, size=size, matchingStations=45,freshStations=45,staleStations=0,missingStations=0,rows=[{**base,'station':f'LAB-{i:02}'} for i in range(1,26)]))
+                    if query=='none':
+                        return route.fulfill(json=dict(total=0,page=0,size=25,matchingStations=0,freshStations=45,staleStations=0,missingStations=0,rows=[]))
+                if path == 'admin/software/games' and state.get('seat_picker_test') and 'size=100' in route.request.url:
                     assert method=='GET'
                     assert 'size=100' in route.request.url
                     base=fixtures[path]['rows'][0]
@@ -2308,21 +2319,64 @@ with tempfile.TemporaryDirectory() as temp:
             nav.get_by_role('link',name='Рабочие станции',exact=True).click()
             # Fleet search distinguishes a registered copy from a partial copy.
             before_search=len(commands)
-            lookup=page.locator('details').filter(has=page.get_by_text('Найти игру на ПК',exact=True))
-            lookup.locator('summary').click()
-            expect(lookup.get_by_text('Неполная установка',exact=True)).to_be_visible()
-            expect(lookup.get_by_text('Манифест и папка',exact=True)).to_be_visible()
-            with page.expect_response(lambda r:'/software/games?' in r.url and 'query=CS2' in r.url):
-                lookup.get_by_role('textbox',name='Поиск игры по парку').fill('CS2')
-            expect(lookup.get_by_text('Совпадения · 2 записей на 1 ПК.',exact=False)).to_be_visible()
+            state['fleet_lookup_test']=True
+            # The fleet stays physically still when a tool opens, switches or closes.
+            fleet_metrics=lambda:page.evaluate("""() => {
+                const b=document.querySelector('.fleet-body').getBoundingClientRect();
+                return [document.documentElement.scrollHeight,document.documentElement.scrollWidth,b.top,b.height,b.width];
+            }""")
+            tools=page.get_by_role('group',name='Поиск по парку')
+            game_button=tools.get_by_role('button',name='Найти игру на ПК')
+            lookup=page.locator('.fleet-lookup-dialog')
+            for width,height in ((1440,900),(1024,768),(992,600),(992,450),(390,844)):
+                page.set_viewport_size({'width':width,'height':height})
+                game_button.scroll_into_view_if_needed()
+                baseline=fleet_metrics()
+                if width>850: assert baseline[0]<=height+2, (width,height,baseline)
+                page.screenshot(path=str(root/f'react-ux-search-closed-{width}-{height}.png'))
+                with page.expect_response(lambda r:'/software/games?' in r.url and 'query=CS2' in r.url):
+                    game_button.click()
+                    expect(lookup.get_by_text('Введите название игры или ID для поиска по парку.')).to_be_visible()
+                    expect(lookup.locator('table')).to_have_count(0)
+                    lookup.get_by_role('textbox',name='Поиск игры по парку').fill('CS2')
+                expect(lookup.get_by_text('Неполная установка',exact=True)).to_be_visible()
+                expect(lookup.get_by_text('Манифест и папка',exact=True)).to_be_visible()
+                expect(lookup.get_by_text('Совпадения · 2 записей на 1 ПК.',exact=False)).to_be_visible()
+                assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics())), (width,height,baseline,fleet_metrics())
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+                page.screenshot(path=str(root/f'react-ux-search-open-{width}-{height}.png'))
+                page.keyboard.press('Escape')
+                expect(lookup).to_be_hidden()
+                expect(game_button).to_be_focused()
+                assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics()))
+                game_button.click()
+                expect(lookup.get_by_role('textbox',name='Поиск игры по парку')).to_have_value('CS2')
+                lookup.get_by_role('textbox',name='Поиск игры по парку').fill('')
+                expect(lookup.locator('table')).to_have_count(0)
+                lookup.get_by_role('button',name='Закрыть поиск').click()
+            page.set_viewport_size({'width':992,'height':600})
+            baseline=fleet_metrics()
+            game_button.click()
+            lookup.get_by_role('textbox',name='Поиск игры по парку').fill('many')
+            expect(lookup.get_by_text('Совпадения · 6775 записей на 45 ПК.',exact=False)).to_be_visible()
+            assert lookup.locator('tbody tr').count()==25
+            lookup.get_by_role('group',name='Страницы поиска игр').get_by_role('button',name='Следующая страница').click()
+            expect(lookup.get_by_role('group',name='Страницы поиска игр')).to_contain_text('2 / 271')
+            assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics()))
+            page.screenshot(path=str(root/'react-ux-search-many-992.png'))
+            lookup.get_by_role('textbox',name='Поиск игры по парку').fill('none')
+            expect(lookup.get_by_text('Нет совпадений в доступных снимках.',exact=False)).to_be_visible()
+            assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics()))
+            lookup.get_by_role('button',name='Закрыть поиск').click()
+            state.pop('fleet_lookup_test',None)
+            page.set_viewport_size({'width':1440,'height':850})
             assert len(commands)==before_search
-            lookup.locator('summary').click()
             # Combined picker must read all bounded pages, retain unknowns and never issue a command.
             state['seat_picker_test']=True
             second_id='e'*32
             fixtures['admin/hardware/seat-preferences']=[dict(id=pcid,name='LAB-01',club='Fixture',online=True,modeAt=now,width=1920,height=1080,hertz=144,detailAt=now,model='Synthetic panel',code='TEST',widthCm=54,heightCm=30,approxClass='24',passport=None,ramBytes=16*1024**3,gpus=[],lookups=[]),dict(id=second_id,name='LAB-UNKNOWN',club='Fixture',online=True,modeAt=None,width=None,height=None,hertz=None,detailAt=None,model=None,code=None,widthCm=None,heightCm=None,approxClass=None,passport=None,ramBytes=None,gpus=None,lookups=None)]
-            picker=page.get_by_role('region',name='Подбор места')
-            picker.get_by_role('button',name='Подобрать ПК').click()
+            tools.get_by_role('button',name='Подбор места').click()
+            picker=lookup.get_by_role('region',name='Подбор места')
             expect(picker.get_by_text('Кандидаты: 2 по заданным параметрам',exact=False)).to_be_visible()
             expect(picker.get_by_text('Вероятно простаивает',exact=True)).to_be_visible()
             expect(picker.get_by_text('Активность неизвестна',exact=True)).to_be_visible()
@@ -2366,9 +2420,13 @@ with tempfile.TemporaryDirectory() as temp:
                     return {rows:el.querySelectorAll('tbody tr').length,errors};
                 }''')
                 assert geometry['rows']==2 and not geometry['errors'], (width,geometry)
-                picker.screenshot(path=str(root/f'react-ux-seat-picker-{width}.png'))
+                lookup.screenshot(path=str(root/f'react-ux-seat-picker-{width}.png'))
             assert len(commands)==before_search
-            picker.get_by_role('button',name='Свернуть').click()
+            lookup.get_by_role('button',name='Найти игру на ПК').click()
+            expect(lookup.locator('.seat-picker')).to_be_hidden()
+            lookup.get_by_role('button',name='Подбор места').click()
+            expect(picker.get_by_label('Количество мест')).to_have_value('2')
+            lookup.get_by_role('button',name='Закрыть поиск').click()
             state.pop('seat_picker_test',None)
             assert activity_hint_reads
             activity_hint_reads.clear()
