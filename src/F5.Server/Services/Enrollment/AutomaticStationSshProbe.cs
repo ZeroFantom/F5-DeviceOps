@@ -2,7 +2,7 @@ using F5.Shared;
 
 // Drain persisted first-install attempts and explicitly enabled, previously verified refreshes.
 // A failed, cancelled or changed binding is never retried automatically.
-internal sealed class AutomaticStationSshProbe(Database db,Store store,BootstrapEnrollment bootstrap,string dataDir,ILogger<AutomaticStationSshProbe> log,InitializationGate initializationGate):BackgroundService {
+internal sealed class AutomaticStationSshProbe(Database db,Store store,BootstrapEnrollment bootstrap,string dataDir,ILogger<AutomaticStationSshProbe> log,InitializationGate initializationGate,ReleasePersistenceGate persistence):BackgroundService {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken){
         if(!OperatingSystem.IsWindows())return;
         await initializationGate.WaitReady(stoppingToken);
@@ -32,7 +32,7 @@ internal sealed class AutomaticStationSshProbe(Database db,Store store,Bootstrap
                             catch{await cancellation.CancelAsync();}
                         }
                         var watch=Watch();
-                        try{await StationSshTrust.Check(db,dataDir,next.Id,CurrentPolicy,cancellation.Token,automatic:true,refresh:refresh,expected:next);}
+                        try{await StationSshTrust.Check(db,dataDir,next.Id,CurrentPolicy,cancellation.Token,automatic:true,refresh:refresh,expected:next,corroborate:persistence.ObserveSsh);}
                         catch(OperationCanceledException) when(cancellation.IsCancellationRequested&&!stoppingToken.IsCancellationRequested){}
                         finally{await cancellation.CancelAsync();await watch;}
                     }

@@ -158,7 +158,7 @@ internal static class StationSshTrust {
         Database.Put(c,t,"settings",Key(row.Id),Database.Json(current with{ProbeState=valid?outcome:"invalidated",AutoPending=false}));
         return valid;
     }
-    internal static async Task<IResult> Check(Database db,string dataDir,string id,Func<SshProfile?> currentPolicy,CancellationToken ct,bool automatic=false,bool refresh=false,Candidate? expected=null){
+    internal static async Task<IResult> Check(Database db,string dataDir,string id,Func<SshProfile?> currentPolicy,CancellationToken ct,bool automatic=false,bool refresh=false,Candidate? expected=null,Action<string>? corroborate=null){
         if(!await Probes.WaitAsync(0,ct))return Results.Conflict(new{error="Другая проверка SSH выполняется."});
         try{
             Candidate row;var now=DateTimeOffset.UtcNow;var policy=currentPolicy();
@@ -181,7 +181,7 @@ internal static class StationSshTrust {
                 accepted=FinishProbe(c,t,row,latestPolicy,DateTimeOffset.UtcNow,outcome);t.Commit();
             }
             if(!accepted)return Results.Conflict(new{error="Привязка, политика или актуальность наблюдения изменилась; результат не принят."});
-            if(outcome=="verified"&&evidence!=null)SshPersistenceEvidence.Record(id,evidence,DateTimeOffset.UtcNow);
+            if(outcome=="verified"&&evidence!=null){SshPersistenceEvidence.Record(id,evidence,DateTimeOffset.UtcNow);corroborate?.Invoke(id);}
             return Results.Ok(View(db,id));
         }finally{Probes.Release();}
     }

@@ -6,7 +6,6 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
     readonly TimeProvider time=clock??TimeProvider.System;
     readonly object gate=new();
     readonly Dictionary<string,Observation> observed=new(StringComparer.Ordinal);
-    readonly HashSet<(string Id,string Boot)> blockedBoots=[];
     internal sealed record RequestContext(UpdatePersistenceContext Context,bool NoUser,string? Attempt,bool HistoryAware=false,UwfHistoryEvidence? History=null);
     internal sealed record Observation(string Version,string Attempt,UpdatePersistenceContext Context,DateTimeOffset At,bool HistoryAware=false,UwfHistoryEvidence? History=null);
     internal sealed record Approval(string Version,string Attempt,UpdatePersistenceContext Context,long Revision,DateTimeOffset Until,string Actor);
@@ -43,11 +42,8 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
         var now=time.GetUtcNow();
         return (policies.Read(id).Policy,store.PcServiceOnline(id)?monitor.Latest(id,now):null,now);
     }
-    bool BootBlocked(string id,UpdatePersistenceContext? context)=>
-        context is {} c&&c.Valid()?blockedBoots.Contains((id,c.BootId)):blockedBoots.Any(x=>x.Id==id);
-    void BlockBoot(string id,UpdatePersistenceContext? context){
-        if(context is { } c&&c.Valid()&&blockedBoots.Count<10000)blockedBoots.Add((id,c.BootId));
-    }
+    bool BootBlocked(string id,UpdatePersistenceContext? context)=>monitor.BootBlocked(id,context);
+    void BlockBoot(string id,UpdatePersistenceContext? context)=>monitor.BlockBoot(id,context);
     bool SshBlocked(string id,StationCompatibilityObservation? report,DateTimeOffset now){
         var ssh=SshPersistenceEvidence.Read(id,now);
         if(ssh==null)return false;
@@ -56,6 +52,11 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
             BlockBoot(id,ctx);return true;
         }
         return SshPersistenceEvidence.Protective(ssh);
+    }
+    /// <summary>Called after a pinned login is accepted; bind a fresh contradiction immediately to the independently observed local boot.</summary>
+    internal void ObserveSsh(string id){
+        var (_,r,n)=Inputs(id);
+        lock(gate){if(SshBlocked(id,r,n))observed.Remove(id);}
     }
     internal bool OrdinaryAllowed(string id){
         var (p,r,n)=Inputs(id);
@@ -100,7 +101,6 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
             return Wait("event-history-unconfirmed","Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.");
         }
         var active=target!;
-        if(blockedBoots.Count>=10000)return Unknown();
         // Initial metadata may expose the assignment ID; it cannot grant access to bytes.
         if(!requireAttempt&&request.Attempt==null)return new(true,"event-advisory-metadata","Вероятное отключение по журналу; требуется сверка точной попытки.");
         if(record){
@@ -200,6 +200,10 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
             var protective=History(boot,"transition-pending");
             Require(!service.Check(id,next,nextRequest with{History=protective},true,true).Allowed,"pending protection revokes");
             Require(!service.Check(id,next,nextRequest,true,true).Allowed,"same-boot stale positive cannot regrant");
+            monitor=new ClubCompatibilityMonitor(new Database(root));
+            service=new ReleasePersistenceGate(store,monitor,policies,releases,fake);
+            Report(langame with{UpdateContext=boot,UwfHistorySupported=true,UwfHistory=History(boot)});
+            Require(!service.Check(id,next,nextRequest,true,true).Allowed,"negative request latch survives monitor and gate restart");
             var differentBoot=boot with{BootId=Guid.NewGuid().ToString("N")};
             Report(langame with{UpdateContext=differentBoot,UwfHistorySupported=true,UwfHistory=History(differentBoot,"unknown")});
             Require(!service.Check(id,next,nextRequest,true,true).Allowed,"reboot invalidates old request");
@@ -213,6 +217,32 @@ internal sealed class ReleasePersistenceGate(Store store,ClubCompatibilityMonito
             Require(service.Check(id,next,newRequest with{History=null},true,true).Allowed,"ordinary absent UWF channel allowed");
             Report(plain with{UpdateContext=differentBoot,UwfHistorySupported=true,UwfHistory=History(differentBoot,"transition-pending")});
             Require(!service.Check(id,next,newRequest,true,true).Allowed,"ordinary positive protective warning overrides declaration");
+            var sshBoot=boot with{BootId=Guid.NewGuid().ToString("N")};
+            var sshHistory=new UwfHistoryEvidence("likely-unprotected",sshBoot.BootId,fake.Now,fake.Now.AddSeconds(-30),fake.Now.AddSeconds(-60));
+            Report(langame with{UpdateContext=sshBoot,UwfHistorySupported=true,UwfHistory=sshHistory});
+            var sshRequest=nextRequest with{Context=sshBoot,History=sshHistory};
+            var optional=new SshPersistenceEvidence.Observation("likely-unprotected",fake.Now,sshHistory.BootAt,sshHistory.TransitionAt);
+            SshPersistenceEvidence.Record(id,optional,fake.Now);
+            Require(!service.Check(id,next,sshRequest with{History=null},true,true).Allowed,"positive SSH cannot replace Updater evidence");
+            Require(service.Check(id,next,sshRequest,true,true).Allowed,"matching optional SSH not required to grant");
+            fake.Now=fake.Now.AddSeconds(1);
+            SshPersistenceEvidence.Record(id,optional with{State="conflict",ObservedAt=fake.Now},fake.Now);
+            service.ObserveSsh(id);
+            Require(service.Check(id,next,sshRequest,true,true) is {Allowed:false,State:"event-protection-warning"},"fresh SSH contradiction revokes");
+            fake.Now=fake.Now.AddMinutes(4);
+            var freshAgain=sshHistory with{ObservedAt=fake.Now};
+            Report(langame with{UpdateContext=sshBoot,UwfHistorySupported=true,UwfHistory=freshAgain});
+            Require(!service.Check(id,next,sshRequest with{History=freshAgain},true,true).Allowed,"expired SSH conflict cannot regrant same boot");
+            monitor=new ClubCompatibilityMonitor(new Database(root));
+            service=new ReleasePersistenceGate(store,monitor,policies,releases,fake);
+            Report(langame with{UpdateContext=sshBoot,UwfHistorySupported=true,UwfHistory=freshAgain});
+            Require(!service.Check(id,next,sshRequest with{History=freshAgain},true,true).Allowed,"SSH conflict durable after monitor and gate restart");
+            var newerBoot=sshBoot with{BootId=Guid.NewGuid().ToString("N")};
+            var newerHistory=new UwfHistoryEvidence("likely-unprotected",newerBoot.BootId,fake.Now,fake.Now.AddSeconds(-20),fake.Now.AddSeconds(-50));
+            var newerRequest=sshRequest with{Context=newerBoot,History=newerHistory};
+            Report(langame with{UpdateContext=newerBoot,UwfHistorySupported=true,UwfHistory=newerHistory});
+            Require(service.Check(id,next,newerRequest,true,true).Allowed,"new independent boot not blocked by previous SSH contradiction");
+
         }finally{try{Directory.Delete(root,true);}catch{}}
         Console.WriteLine("PASS: release persistence policy, boot/volume context, ordinary/unknown/protected admission");
     }

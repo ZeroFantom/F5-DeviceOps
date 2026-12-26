@@ -183,7 +183,7 @@ internal static class DeviceOpsRegistration
         services.AddHostedService<BootstrapEnrollment>(_ => bootstrap);
         services.AddHostedService<AutomaticStationSshProbe>(sp =>
             new AutomaticStationSshProbe(database, store, bootstrap, dataDir,
-            sp.GetRequiredService<ILogger<AutomaticStationSshProbe>>(), initializationGate));
+            sp.GetRequiredService<ILogger<AutomaticStationSshProbe>>(), initializationGate, sp.GetRequiredService<ReleasePersistenceGate>()));
         services.AddHostedService<LanDiscovery>(sp => sp.GetRequiredService<LanDiscovery>());
         services.AddSingleton(bootstrap);
         services.AddSingleton(stationRelease);

@@ -57,7 +57,7 @@ internal sealed class AdminStationTrustEndpoints(
                 station.Club.Equals(current.Club, StringComparison.OrdinalIgnoreCase) ? current.Ssh : null;
         }
 
-        return await StationSshTrust.Check(database, dataDir, id, CurrentPolicy, ctx.RequestAborted);
+        return await StationSshTrust.Check(database, dataDir, id, CurrentPolicy, ctx.RequestAborted, corroborate:persistence.ObserveSsh);
     }
 
     /// <summary>Подтверждённое восстановление конфликтующей SSH-привязки.</summary>
