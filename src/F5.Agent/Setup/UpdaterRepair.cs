@@ -154,7 +154,7 @@ sealed partial class SetupForm {
                 throw;
             }
         }
-        beginHandoff?.Invoke();
+        try{beginHandoff?.Invoke();}catch{Directory.Delete(dir,true);throw;}
         WriteMigration(UpdaterRepairMarker,plan);
         try{
             SetTask(UpdaterTask,false);CheckUpdaterIdle();CheckUpdaterOriginal(live,plan);
@@ -283,10 +283,11 @@ sealed partial class SetupForm {
             var installed=ReadMigrationText(UpdaterVersion,256).Trim();
             if(!ReleaseVersion.UpdateCompatible(installed)||VersionAt(Path.Combine(Root,"bin"))!=installed||VersionAt(Agent)!=installed)
                 throw new IOException("Installed component versions disagree");
+            await RequireManagedPersistence(m.Version);
             // Attempt marker precedes the shared repair transaction. A restart
             // between markers leaves the original intact and is not retried.
             await ApplyUpdaterReplacement(source,original,m.Version,true,true,m.UpdaterHash,true,
-                ()=>WriteMigration(attempted,new SelfHandoffAttempt(1,station.Id,original.Version,m.Version,original.Hash,m.UpdaterHash)));
+                ()=>{RequireManagedPersistence(m.Version).GetAwaiter().GetResult();WriteMigration(attempted,new SelfHandoffAttempt(1,station.Id,original.Version,m.Version,original.Hash,m.UpdaterHash));});
             Finish("completed");return 0;
         }catch(Exception e){
             Console.Error.WriteLine("F5:UPDATER-HANDOFF-NOT-CONFIRMED|"+e.GetType().Name);return 1;

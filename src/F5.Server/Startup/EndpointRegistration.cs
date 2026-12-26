@@ -45,6 +45,7 @@ internal static class EndpointRegistration
         var guestLanRooms = app.Services.GetRequiredService<GuestLanRooms>();
         var assets = app.Services.GetRequiredService<AssetStore>();
         var releases = app.Services.GetRequiredService<Releases>();
+        var persistence = app.Services.GetRequiredService<ReleasePersistenceGate>();
         var updaterSelfRelease = app.Services.GetRequiredService<UpdaterSelfRelease>();
         var hardware = app.Services.GetRequiredService<HardwareStore>();
         var stationGroups = app.Services.GetRequiredService<StationGroups>();
@@ -74,7 +75,7 @@ internal static class EndpointRegistration
         app.MapHub<F5RealtimeHub>(DeviceOpsDefaults.Protocol.Hub);
         app.MapGet("/api/health", () => new { status = "ok", version = ReleaseVersion.Current });
         var admin = app.MapGroup(DeviceOpsDefaults.Protocol.Admin);
-        new AdminCompatibilityEndpoints(compatibilityMonitor, store, access, compatibilityPolicy, releases).Map(admin);
+        new AdminCompatibilityEndpoints(compatibilityMonitor, store, access, compatibilityPolicy, releases, persistence).Map(admin);
         DiagnosticEndpoints.Map(admin, new StationDiagnostics(database), diagnosticStore, workerDiagnostics, store,
             hardware, software, vendorCatalog, traffic, analytics, ctx =>
             AdminSessions.SameOrigin(ctx) && adminSessions.Authorize(ctx, Bearer(ctx)), ctx =>
@@ -168,7 +169,7 @@ internal static class EndpointRegistration
         new AdminProcessEndpoints(releases, store, recordings, live, signals).Map(admin);
         TelemetryEndpoints.MapInventory(admin, store, software, vendorCatalog, hardware);
         new AdminStationTrustEndpoints(store, initializationGate, bootstrap, database, access, dataDir, releases,
-            updatePilot, deploymentGate).Map(admin);
+            updatePilot, deploymentGate, persistence).Map(admin);
         new PeripheralAssets(database).Map(admin, store);
         var peripheralPresence = new PeripheralPresenceStore(database);
         var downloadPolicies = new DownloadPolicies(database);
@@ -270,7 +271,7 @@ internal static class EndpointRegistration
         new ServicePoolWorkerEndpoints(store, inferencePool, poolAccess).Map(service);
         new ServiceManagementEndpoints(store, bootstrap).Map(service);
         // Service token and current club policy, not the guest or Agent token.
-        new ServiceUpdateEndpoints(updatePilot, store, updaterSelfRelease, bootstrap, stationRelease, releases).Map(service);
+        new ServiceUpdateEndpoints(updatePilot, store, updaterSelfRelease, bootstrap, stationRelease, releases, persistence).Map(service);
         var networkPackages = new NetworkPackages(Path.Combine(dataDir, "network-profiles"));
         new ServicePackageEndpoints(store, networkPackages, assets).Map(service);
         new ServiceInventoryEndpoints(store, software, signals, traffic, peripheralPresence, hardware).Map(service);

@@ -135,7 +135,18 @@ function Test-StandaloneServer([switch]$Restored) {
             if($station.id -notmatch '^[a-fA-F0-9]{32}$'){throw 'Fixture registration failed'}
             $serviceHeaders=@{Authorization="Bearer $($station.serviceToken)"}
             $endpoint="$url/api/v1/service/$($station.id)"
-            $null=Invoke-RestMethod "$endpoint/heartbeat" -Method Post -Headers $serviceHeaders -ContentType 'application/json' -Body '{"version":"1.1.6"}'
+            $heartbeat=@{version='1.1.6';compatibility=@{observedAt=[DateTimeOffset]::UtcNow.ToString('o');serviceScanComplete=$true;products=@();uwfCurrent=$null;uwfNext=$null}} | ConvertTo-Json -Depth 5 -Compress
+            $null=Invoke-RestMethod "$endpoint/heartbeat" -Method Post -Headers $serviceHeaders -ContentType 'application/json' -Body $heartbeat
+            if((Invoke-WebRequest "$endpoint/release" -Headers $serviceHeaders).StatusCode -ne 204){throw 'Unknown disk permitted release'}
+            if((Invoke-WebRequest "$endpoint/updater-release" -Headers $serviceHeaders).StatusCode -ne 204){throw 'Unknown disk permitted self update'}
+            $null=Invoke-RestMethod "$url/api/v1/admin/station-compatibility/$($station.id)/policy" -Method Post -Headers $headers -ContentType 'application/json' -Body '{"revision":0,"mode":"ordinary","confirm":true}'
+            $protected=@{version='1.1.6';compatibility=@{observedAt=[DateTimeOffset]::UtcNow.ToString('o');serviceScanComplete=$true;products=@(@{product='langame';running=$true});uwfCurrent=$null;uwfNext=$null}} | ConvertTo-Json -Depth 6 -Compress
+            $null=Invoke-RestMethod "$endpoint/heartbeat" -Method Post -Headers $serviceHeaders -ContentType 'application/json' -Body $protected
+            if((Invoke-WebRequest "$endpoint/release" -Headers $serviceHeaders).StatusCode -ne 204){throw 'LANGAME bypassed ordinary declaration'}
+            if((Invoke-WebRequest "$endpoint/release/$version/manifest.json" -Headers $serviceHeaders -SkipHttpErrorCheck).StatusCode -ne 409){throw 'Protected station obtained Agent/Service release'}
+            if((Invoke-WebRequest "$endpoint/updater-release/$version/transition.json" -Headers $serviceHeaders -SkipHttpErrorCheck).StatusCode -ne 404){throw 'Protected station obtained Updater package'}
+            $heartbeat=@{version='1.1.6';compatibility=@{observedAt=[DateTimeOffset]::UtcNow.ToString('o');serviceScanComplete=$true;products=@();uwfCurrent=$null;uwfNext=$null}} | ConvertTo-Json -Depth 5 -Compress
+            $null=Invoke-RestMethod "$endpoint/heartbeat" -Method Post -Headers $serviceHeaders -ContentType 'application/json' -Body $heartbeat
             $assignment=Invoke-RestMethod "$endpoint/release" -Headers $serviceHeaders
             if($assignment.version -ne $version -or $assignment.state -ne 'queued'){throw 'Automatic upgrade not assigned'}
             $manifest=Invoke-RestMethod "$endpoint/release/$version/manifest.json" -Headers $serviceHeaders

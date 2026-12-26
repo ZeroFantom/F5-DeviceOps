@@ -23,6 +23,6 @@ internal static class ClubSoftwareProbe {
         // Keep the existing API contract, but do not load or call the UWF WMI provider.
         // Null means unknown; it must never be interpreted as UWF disabled.
         bool? current=null,next=null;
-        return new(DateTimeOffset.UtcNow,complete,evidence.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new ClubSoftwareEvidence(x.Key,x.Value)).ToArray(),current,next,StationStateProbe.Read(stationId));
+        return new(DateTimeOffset.UtcNow,complete,evidence.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new ClubSoftwareEvidence(x.Key,x.Value)).ToArray(),current,next,StationStateProbe.Read(stationId),UpdatePersistenceContext.Read());
     }
 }

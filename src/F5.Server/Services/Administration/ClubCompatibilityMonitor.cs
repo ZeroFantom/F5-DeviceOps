@@ -60,6 +60,9 @@ internal sealed class ClubCompatibilityMonitor(Database? database=null) {
         }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException or System.Text.Json.JsonException){result.Clear();}
         return result;
     }
+    internal StationCompatibilityObservation? Latest(string id,DateTimeOffset now){
+        lock(gate){Prune(now);return latest.GetValueOrDefault(id);}
+    }
     internal View[] Read(AgentView[] stations,DateTimeOffset now){
         lock(gate){
             Prune(now);

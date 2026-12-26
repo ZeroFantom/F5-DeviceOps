@@ -2210,6 +2210,9 @@
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          },
+          "409": {
+            "description": "Сохранность записи не подтверждена; загрузка запрещена"
           }
         },
         "parameters": [
@@ -17337,6 +17340,102 @@
                         "service",
                         "completedAt"
                       ]
+                    },
+                    "persistence": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "decision": {
+                              "$ref": "#/components/schemas/UpdatePersistenceDecision"
+                            },
+                            "observation": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "version": {
+                                      "type": "string"
+                                    },
+                                    "attempt": {
+                                      "type": "string"
+                                    },
+                                    "context": {
+                                      "$ref": "#/components/schemas/UpdatePersistenceContext"
+                                    },
+                                    "at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  },
+                                  "required": [
+                                    "version",
+                                    "attempt",
+                                    "context",
+                                    "at"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "approval": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "version": {
+                                      "type": "string"
+                                    },
+                                    "attempt": {
+                                      "type": "string"
+                                    },
+                                    "context": {
+                                      "$ref": "#/components/schemas/UpdatePersistenceContext"
+                                    },
+                                    "revision": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "minimum": 0
+                                    },
+                                    "until": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "actor": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "version",
+                                    "attempt",
+                                    "context",
+                                    "revision",
+                                    "until",
+                                    "actor"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "revision": {
+                              "type": "integer",
+                              "format": "int64",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "decision",
+                            "revision"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   }
                 }
@@ -32289,6 +32388,263 @@
           }
         }
       }
+    },
+    "/api/v1/service/{id}/release-safety": {
+      "get": {
+        "summary": "Допуск до новой загрузки и применения",
+        "description": "Не измеряет текущий режим LANGAME. Проверяется перед каждым новым пакетом и применением.",
+        "operationId": "get_v1_service_id_release_safety",
+        "tags": [
+          "Развёртывание и версии"
+        ],
+        "x-access": "Токен службы Windows именно этой станции. Он выдаётся отдельно от токена агента.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Идентификатор зарегистрированной станции."
+          },
+          {
+            "name": "purpose",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "release",
+                "updater"
+              ]
+            },
+            "description": "Канал обновлений."
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Версия назначения."
+          },
+          {
+            "name": "X-F5-Update-Boot",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Идентификатор загрузки"
+          },
+          {
+            "name": "X-F5-Update-Volumes",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Буквы затрагиваемых томов через запятую"
+          },
+          {
+            "name": "X-F5-Update-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Безымянное наблюдение WTS"
+          },
+          {
+            "name": "X-F5-Persistence-Attempt",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Идентификатор текущей попытки"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Допуск",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatePersistenceDecision"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверная версия или канал"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Нет назначения"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/station-compatibility/{id}/release-safety": {
+      "post": {
+        "summary": "Подтвердить технический режим",
+        "description": "Проверенное администратором пятиминутное согласование; не переключает защиту и не измеряет её состояние.",
+        "operationId": "post_v1_admin_station_compatibility_id_release_safety",
+        "tags": [
+          "Станции и группы"
+        ],
+        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Идентификатор зарегистрированной станции."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "attempt": {
+                    "type": "string"
+                  },
+                  "context": {
+                    "$ref": "#/components/schemas/UpdatePersistenceContext"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "version",
+                  "attempt",
+                  "context",
+                  "revision",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Согласовано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "attempt": {
+                      "type": "string"
+                    },
+                    "context": {
+                      "$ref": "#/components/schemas/UpdatePersistenceContext"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 0
+                    },
+                    "until": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "actor": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "attempt",
+                    "context",
+                    "revision",
+                    "until",
+                    "actor"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "409": {
+            "description": "Нет совпадающих свежих данных"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Отозвать согласование",
+        "description": "Не переключает защиту станции и не отменяет локальное восстановление.",
+        "operationId": "delete_v1_admin_station_compatibility_id_release_safety",
+        "tags": [
+          "Станции и группы"
+        ],
+        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Идентификатор зарегистрированной станции."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Отозвано"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -39603,6 +39959,16 @@
             "required": [
               "state"
             ]
+          },
+          "updateContext": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdatePersistenceContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "description": "Сведения о полноте проверки и обнаруженных средствах защиты диска."
@@ -46015,6 +46381,60 @@
         "required": [
           "confirm",
           "targets"
+        ]
+      },
+      "UpdatePersistenceContext": {
+        "description": "Идентификатор загрузки Windows и буквы томов; не доказывает текущее состояние заморозки.",
+        "type": "object",
+        "properties": {
+          "bootId": {
+            "type": "string"
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "bootId",
+          "volumes"
+        ]
+      },
+      "UpdatePersistenceDecision": {
+        "description": "Допуск сохранности записи, ручное согласование не является измерением.",
+        "type": "object",
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manual": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allowed",
+          "state",
+          "reason",
+          "manual"
         ]
       }
     }

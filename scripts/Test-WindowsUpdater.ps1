@@ -80,7 +80,10 @@ function Wait-Heartbeat([string]$v){
         try{
             $h=Get-Content -LiteralPath $health -Raw | ConvertFrom-Json
             $pc=@(Admin 'agents' | Where-Object id -eq $a.id)
-            if($h.version -eq $v -and $pc.Count -eq 1 -and $pc[0].serviceOnline -and $pc[0].serviceVersion -eq $v -and (Get-Service $svc).Status -eq 'Running'){return}
+            if($h.version -eq $v -and $pc.Count -eq 1 -and $pc[0].serviceOnline -and $pc[0].serviceVersion -eq $v -and (Get-Service $svc).Status -eq 'Running'){
+                $policy=Admin "station-compatibility/$($a.id)/policy"
+                if($policy.persistence.decision.state -eq 'ordinary-declared'){return}
+            }
         }catch{}
         Start-Sleep -Seconds 1
     }
@@ -182,6 +185,7 @@ try{
     $server=Start-FixtureServer
     $null=Admin 'server-club' 'POST' @{name='CI-UPDATER';confirm=$true}
     $a=Admin 'agents' 'POST' @{name='CI-UPDATER';club='CI-UPDATER'}
+    $null=Admin "station-compatibility/$($a.id)/policy" 'POST' @{revision=0;mode='ordinary';confirm=$true}
     $null=New-Item -ItemType Directory -Path $serviceRoot;$ownedService=$true
     $up=Join-Path $serviceRoot 'updater'
     $null=New-Item -ItemType Directory -Path $up

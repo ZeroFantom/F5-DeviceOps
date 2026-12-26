@@ -10,7 +10,7 @@ internal sealed class ClubCompatibilityPolicy(Database db,TimeProvider? clock=nu
     internal sealed record Policy(long Revision,string Mode);
     internal sealed record Window(string Id,long Revision,DateTimeOffset Until,string Actor);
     internal sealed record VersionEvidence(string State,string? Expected,string? Agent,string? Service,DateTimeOffset? CompletedAt);
-    internal sealed record View(Policy Policy,Window? Maintenance,string SessionState,VersionEvidence? ReleaseEvidence=null);
+    internal sealed record View(Policy Policy,Window? Maintenance,string SessionState,VersionEvidence? ReleaseEvidence=null,ReleasePersistenceGate.View? Persistence=null);
     // Compare fresh reported versions only, not cached offline values. No claim about the cause or physical image persistence.
     internal static VersionEvidence CheckRelease(AgentView station,ReleaseTarget? target){
         var agent=station.Online&&Releases.ValidVersion(station.Snapshot?.AgentVersion)?station.Snapshot!.AgentVersion:null;
