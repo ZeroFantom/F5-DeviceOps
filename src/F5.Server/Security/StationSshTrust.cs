@@ -11,6 +11,7 @@ internal static class StationSshTrust {
     internal record RecoveryHistory(DateTimeOffset At,string Actor,string PreviousFingerprint,string NewFingerprint,string PreviousIp,string NewIp);
     internal record RecoveryRequest(bool Confirm,string? PreviousFingerprint,string? NewFingerprint,DateTimeOffset ObservedAt);
     static readonly SemaphoreSlim Probes=new(1,1);
+    internal static readonly TimeSpan RefreshInterval=TimeSpan.FromMinutes(5);
     internal static string Key(string id)=>"station-ssh-candidate:"+id;
     static string Fingerprint(string key)=>"SHA256:"+Convert.ToBase64String(SHA256.HashData(Convert.FromBase64String(key.Split(' ')[1]))).TrimEnd('=');
     internal static void Observe(SqliteConnection c,SqliteTransaction t,string id,string ip,StationPreparationReport? report,SshProfile? policy,DateTimeOffset now,bool initial=false){
@@ -110,23 +111,38 @@ internal static class StationSshTrust {
         row.ServerPublicKey==policy.PublicKey&&row.AdminUser==policy.AdminUser&&row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10)&&
         (row.LastProbe==null||now-row.LastProbe>=TimeSpan.FromSeconds(30));
     internal static bool AutoEligible(Candidate? row,SshProfile? policy,DateTimeOffset now)=>Eligible(row,policy,now)&&row is {AutoPending:true,LastProbe:null};
-    internal static Candidate[] Pending(Database db,DateTimeOffset now){
+    /// <summary>Только прежний успешный вход и свежая совпадающая привязка; любая неудача требует ручной проверки.</summary>
+    internal static bool RefreshEligible(Candidate? row,SshProfile? policy,DateTimeOffset now)=>
+        Eligible(row,policy,now)&&row is {State:"candidate",Conflict:null,EvidenceIssue:null,ProbeState:"verified",LastProbe:{} login}&&
+        login<=now&&now-login>=RefreshInterval&&SshManagement.PrivateIp(row.Ip);
+    internal static Candidate[] Pending(Database db,DateTimeOffset now,SshProfile? refreshPolicy=null){
         using var c=db.Open();
         using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id LIKE 'station-ssh-candidate:%'");
         using var reader=cmd.ExecuteReader();var rows=new List<Candidate>();
         while(reader.Read())rows.Add(Database.Decode<Candidate>(reader.GetString(0)));
         var ips=rows.GroupBy(x=>x.Ip,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.Ordinal);
         var keys=rows.GroupBy(x=>x.HostPublicKey,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.Ordinal);
-        return rows.Where(row=>row is {State:"candidate",AutoPending:true,LastProbe:null}&&row.ProbeState!="unconfirmed"&&row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10)&&ips[row.Ip]==1&&keys[row.HostPublicKey]==1)
-            .OrderBy(x=>x.ObservedAt).Take(100).ToArray();
+        return rows.Where(row=>((row is {State:"candidate",AutoPending:true,LastProbe:null}&&row.ProbeState!="unconfirmed"&&row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10))||RefreshEligible(row,refreshPolicy,now))&&ips[row.Ip]==1&&keys[row.HostPublicKey]==1)
+            .OrderBy(x=>x.LastProbe.HasValue).ThenBy(x=>x.LastProbe??x.ObservedAt).Take(100).ToArray();
+    }
+    static bool SameIdentity(Candidate a,Candidate b)=>a.Id==b.Id&&a.Ip==b.Ip&&
+        a.Machine.Equals(b.Machine,StringComparison.OrdinalIgnoreCase)&&a.HostPublicKey==b.HostPublicKey&&
+        a.ServerPublicKey==b.ServerPublicKey&&a.AdminUser==b.AdminUser;
+    /// <summary>Проверяет неизменность выбранной привязки, пока выполняется автоматическая проверка.</summary>
+    internal static bool StillCurrent(Database db,Candidate expected,DateTimeOffset now){
+        using var c=db.Open();using var t=c.BeginTransaction(deferred:true);
+        var row=EquipmentHistory.Read<Candidate>(c,t,Key(expected.Id));
+        return row is {State:"candidate",Conflict:null,EvidenceIssue:null}&&SameIdentity(row,expected)&&
+            row.ObservedAt<=now.AddMinutes(2)&&now-row.ObservedAt<=TimeSpan.FromMinutes(10)&&
+            !Collision(c,t,row.Id,row.Ip,row.HostPublicKey);
     }
     // Persist the attempt before opening a network connection. Manual checks consume an
     // outstanding automatic attempt too; a crash, error or cancellation never re-arms it.
-    internal static Candidate? Claim(SqliteConnection c,SqliteTransaction t,string id,SshProfile? policy,DateTimeOffset now,bool automatic){
+    internal static Candidate? Claim(SqliteConnection c,SqliteTransaction t,string id,SshProfile? policy,DateTimeOffset now,bool automatic,bool refresh=false,Candidate? expected=null){
         var candidate=EquipmentHistory.Read<Candidate>(c,t,Key(id));
-        if(candidate==null||!(automatic?AutoEligible(candidate,policy,now):Eligible(candidate,policy,now))||
+        if(candidate==null||expected!=null&&(!SameIdentity(candidate,expected)||candidate.LastProbe!=expected.LastProbe)||!(refresh?automatic&&RefreshEligible(candidate,policy,now):automatic?AutoEligible(candidate,policy,now):Eligible(candidate,policy,now))||
            Collision(c,t,id,candidate.Ip,candidate.HostPublicKey))return null;
-        var row=candidate with{ProbeState="checking",LastProbe=now,AutoPending=false,ProbeOrigin=automatic?"initial":"manual"};
+        var row=candidate with{ProbeState="checking",LastProbe=now,AutoPending=false,ProbeOrigin=refresh?"refresh":automatic?"initial":"manual"};
         Database.Put(c,t,"settings",Key(id),Database.Json(row));return row;
     }
     // A completed probe is not evidence for a changed policy or an expired/conflicting observation.
@@ -142,23 +158,30 @@ internal static class StationSshTrust {
         Database.Put(c,t,"settings",Key(row.Id),Database.Json(current with{ProbeState=valid?outcome:"invalidated",AutoPending=false}));
         return valid;
     }
-    internal static async Task<IResult> Check(Database db,string dataDir,string id,Func<SshProfile?> currentPolicy,CancellationToken ct,bool automatic=false){
+    internal static async Task<IResult> Check(Database db,string dataDir,string id,Func<SshProfile?> currentPolicy,CancellationToken ct,bool automatic=false,bool refresh=false,Candidate? expected=null,Action<string>? corroborate=null){
         if(!await Probes.WaitAsync(0,ct))return Results.Conflict(new{error="Другая проверка SSH выполняется."});
         try{
             Candidate row;var now=DateTimeOffset.UtcNow;var policy=currentPolicy();
             using(var c=db.Open())using(var t=c.BeginTransaction()){
-                var claimed=Claim(c,t,id,policy,now,automatic);
+                var claimed=Claim(c,t,id,policy,now,automatic,refresh,expected);
                 if(claimed==null)return Results.Conflict(new{error="Нет свежей однозначной привязки и действующей политики SSH. Перепроверьте конфигурацию станции."});
                 row=claimed;t.Commit();
             }
-            var outcome=await SshDeployment.ProbeCandidate(dataDir,row,ct);
-            ct.ThrowIfCancellationRequested();
+            SshPersistenceEvidence.Observation? evidence=null;
+            var outcome=await SshDeployment.ProbeCandidate(dataDir,row,ct,refresh||!automatic?x=>evidence=x:null);
+            if(ct.IsCancellationRequested){
+                // A cancelled or interrupted claimed refresh is terminal, never silently re-armed.
+                using var c=db.Open();using var t=c.BeginTransaction();
+                FinishProbe(c,t,row,null,DateTimeOffset.UtcNow,"invalidated");t.Commit();
+                ct.ThrowIfCancellationRequested();
+            }
             // Resolve the live policy outside the database transaction to avoid lock inversion with Store.
             var latestPolicy=currentPolicy();bool accepted;
             using(var c=db.Open())using(var t=c.BeginTransaction()){
                 accepted=FinishProbe(c,t,row,latestPolicy,DateTimeOffset.UtcNow,outcome);t.Commit();
             }
             if(!accepted)return Results.Conflict(new{error="Привязка, политика или актуальность наблюдения изменилась; результат не принят."});
+            if(outcome=="verified"&&evidence!=null){SshPersistenceEvidence.Record(id,evidence,DateTimeOffset.UtcNow);corroborate?.Invoke(id);}
             return Results.Ok(View(db,id));
         }finally{Probes.Release();}
     }
@@ -282,14 +305,16 @@ internal static class StationSshTrust {
         var expiresAt=(row.ObservedAt<login?row.ObservedAt:login).AddMinutes(10);
         return expiresAt>now?new(row.AdminUser,row.Ip,row.Machine,expiresAt):null;
     }
-    internal static object View(Database db,string id,SshProfile? policy=null){
+    internal static object View(Database db,string id,SshProfile? policy=null,bool refreshEnabled=false){
         using var c=db.Open();using var t=c.BeginTransaction(deferred:true);
         var row=EquipmentHistory.Read<Candidate>(c,t,Key(id));
         var conflict=row==null?null:Explain(c,t,row);
         var state=row==null?"not-observed":conflict!=null?"conflict":row.State;
         var console=ConsoleFor(c,t,id,policy,DateTimeOffset.UtcNow);
         var maintenance=SshMaintenance.Read(c,t,id);
-        return new{state,console,conflict,maintenance,evidenceIssue=row?.EvidenceIssue,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,lastEvidenceAt=row?.LastEvidenceAt,recoveryAttempt=row?.RecoveryAttempt,recoveryOutcome=row?.RecoveryOutcome,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
+        var nextAutoProbeAt=refreshEnabled&&policy!=null&&state=="candidate"&&row is {Conflict:null,EvidenceIssue:null,ProbeState:"verified",LastProbe:{} previous}&&
+            row.ServerPublicKey==policy.PublicKey&&row.AdminUser==policy.AdminUser?previous.Add(RefreshInterval):(DateTimeOffset?)null;
+        return new{state,console,conflict,maintenance,evidenceIssue=row?.EvidenceIssue,ip=row?.Ip,machine=row?.Machine,fingerprint=row==null?null:Fingerprint(row.HostPublicKey),at=row?.ObservedAt,probeState=row?.ProbeState,lastProbe=row?.LastProbe,autoPending=state=="candidate"&&row is {AutoPending:true,LastProbe:null}&&DateTimeOffset.UtcNow-row.ObservedAt<=TimeSpan.FromMinutes(10),probeOrigin=row?.ProbeOrigin,autoRefreshEnabled=refreshEnabled&&policy!=null,nextAutoProbeAt,lastEvidenceAt=row?.LastEvidenceAt,recoveryAttempt=row?.RecoveryAttempt,recoveryOutcome=row?.RecoveryOutcome,conflictObservation=row?.Conflict is {} observed?new{ip=observed.Ip,machine=observed.Machine,fingerprint=Fingerprint(observed.HostPublicKey),at=observed.ObservedAt}:null};
     }
     internal static void SelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-ssh-candidate-"+Guid.NewGuid().ToString("N"));
@@ -406,6 +431,32 @@ internal static class StationSshTrust {
             Observe(c,t,abandoned,"192.168.10.8",New(abandoned,6),policy,now,true);
             Observe(c,t,abandoned,"192.168.10.8",New(abandoned,6) with{At=now.AddSeconds(1)},policy,now,false);
             if(Read(abandoned)?.AutoPending!=false)throw new Exception("Manual recheck must not extend pending initial attempt");
+            // Refreshes are explicitly opted in by the caller and can only follow a successful pinned login.
+            var recurring=new string('1',32);var good=New(recurring,11);
+            Observe(c,t,recurring,"192.168.10.31",good,policy,now,false);
+            var initialManual=Claim(c,t,recurring,policy,now,false)??throw new Exception("Initial manual claim");
+            if(!FinishProbe(c,t,initialManual,policy,now,"verified")||RefreshEligible(Read(recurring),policy,now.AddMinutes(4)))throw new Exception("Refresh too early");
+            var due=now.AddMinutes(5);
+            Observe(c,t,recurring,"192.168.10.31",good with{At=due.AddSeconds(-20)},policy,due,false);
+            if(!RefreshEligible(Read(recurring),policy,due)||RefreshEligible(Read(recurring),null,due)||
+               Claim(c,t,recurring,policy,due,true)!=null||RefreshEligible(Read(recurring)! with{ObservedAt=now.AddMinutes(-11)},policy,due))
+                throw new Exception("Refresh requires opt-in and current matching report");
+            var refresh=Claim(c,t,recurring,policy,due,true,refresh:true)??throw new Exception("Refresh claim missing");
+            if(refresh.ProbeOrigin!="refresh"||Claim(c,t,recurring,policy,due,true,refresh:true)!=null||
+               Claim(c,t,recurring,policy,due,true,refresh:true,expected:initialManual)!=null||
+               !FinishProbe(c,t,refresh,policy,due.AddSeconds(1),"denied"))throw new Exception("Refresh claim or failure invalid");
+            var later=due.AddMinutes(5);
+            Observe(c,t,recurring,"192.168.10.31",good with{At=later},policy,later,false);
+            if(RefreshEligible(Read(recurring),policy,later)||Claim(c,t,recurring,policy,later,true,refresh:true)!=null)
+                throw new Exception("Failed refresh retried automatically");
+            var retryManual=Claim(c,t,recurring,policy,later,false)??throw new Exception("Manual recovery unavailable");
+            if(!FinishProbe(c,t,retryManual,policy,later,"verified"))throw new Exception("Manual login not accepted");
+            var nextDue=later.AddMinutes(5);
+            Observe(c,t,recurring,"192.168.10.31",good with{At=nextDue},policy,nextDue,false);
+            var cancelled=Claim(c,t,recurring,policy,nextDue,true,refresh:true)??throw new Exception("Refresh after successful manual login missing");
+            if(FinishProbe(c,t,cancelled,null,nextDue,"verified")||Read(recurring)?.ProbeState!="invalidated"||RefreshEligible(Read(recurring),policy,nextDue.AddMinutes(5)))
+                throw new Exception("Revoked policy or cancellation must invalidate refresh");
+            Console.WriteLine("PASS: opt-in refresh cadence, durable claim, no automatic retry after failure, manual recovery and revocation (no network)");
             t.Commit();
             if(Pending(db,now).Any(x=>x.Id==fresh||x.Id==manual||x.Id==recheck||x.Id==abandoned))throw new Exception("Claim replay after database reopen");
             Console.WriteLine("PASS: SSH candidate identity, freshness, collision and durable one-time attempt (no network)");

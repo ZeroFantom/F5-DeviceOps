@@ -4,8 +4,8 @@ Set-StrictMode -Version Latest
 if($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'){throw 'Requires a disposable GitHub-hosted Windows runner'}
 $root=Split-Path $PSScriptRoot -Parent
 $version=([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
-$previous='1.3.1';$target=$version
-if($version -ne '1.4.0'){throw 'Review the upgrade fixture versions'}
+$previous='1.4.0';$target=$version
+if($version -ne '1.4.1'){throw 'Review the upgrade fixture versions'}
 $svc='F5DeviceOpsService'
 $serviceRoot=Join-Path $env:ProgramFiles 'F5-DeviceOps-Service'
 $agentRoot=Join-Path $env:ProgramFiles 'F5-DeviceOps-Agent'
@@ -80,7 +80,10 @@ function Wait-Heartbeat([string]$v){
         try{
             $h=Get-Content -LiteralPath $health -Raw | ConvertFrom-Json
             $pc=@(Admin 'agents' | Where-Object id -eq $a.id)
-            if($h.version -eq $v -and $pc.Count -eq 1 -and $pc[0].serviceOnline -and $pc[0].serviceVersion -eq $v -and (Get-Service $svc).Status -eq 'Running'){return}
+            if($h.version -eq $v -and $pc.Count -eq 1 -and $pc[0].serviceOnline -and $pc[0].serviceVersion -eq $v -and (Get-Service $svc).Status -eq 'Running'){
+                $policy=Admin "station-compatibility/$($a.id)/policy"
+                if($policy.persistence.decision.state -eq 'ordinary-declared'){return}
+            }
         }catch{}
         Start-Sleep -Seconds 1
     }
@@ -182,6 +185,7 @@ try{
     $server=Start-FixtureServer
     $null=Admin 'server-club' 'POST' @{name='CI-UPDATER';confirm=$true}
     $a=Admin 'agents' 'POST' @{name='CI-UPDATER';club='CI-UPDATER'}
+    $null=Admin "station-compatibility/$($a.id)/policy" 'POST' @{revision=0;mode='ordinary';confirm=$true}
     $null=New-Item -ItemType Directory -Path $serviceRoot;$ownedService=$true
     $up=Join-Path $serviceRoot 'updater'
     $null=New-Item -ItemType Directory -Path $up

@@ -186,7 +186,16 @@ sealed class SshDeployment {
             }finally{try{if(!proc.HasExited)proc.Kill(true);}catch{}}
         }catch{return null;}finally{try{if(Directory.Exists(stage))Directory.Delete(stage,true);}catch{}}
     }
-    internal static async Task<string> ProbeCandidate(string dataDir,StationSshTrust.Candidate row,CancellationToken ct){
+    internal static string ParseCandidateProbe(string? raw,Action<SshPersistenceEvidence.Observation>? evidence,DateTimeOffset now){
+        var lines=raw?.Split('\n').Select(x=>x.TrimEnd('\r')).ToArray();
+        if(lines is {Length:>0}&&lines[0]=="F5:VERIFIED-STATION"){
+            if(lines.Length==2&&lines[1].StartsWith("F5:UWF|",StringComparison.Ordinal)&&evidence!=null&&
+               SshPersistenceEvidence.Normalize(lines[1][7..],now) is {} observed)evidence(observed);
+            return "verified";
+        }
+        return raw switch{"F5:READ-ONLY"=>"read-only","F5:SERVER"=>"windows-server",_=>"denied"};
+    }
+    internal static async Task<string> ProbeCandidate(string dataDir,StationSshTrust.Candidate row,CancellationToken ct,Action<SshPersistenceEvidence.Observation>? evidence=null){
         if(!SshManagement.OnLink(row.Ip)||!Guid.TryParseExact(row.Id,"N",out _)||
             StationPreparation.NormalizeHost(new(row.Machine,row.HostPublicKey,row.ServerPublicKey,row.AdminUser))==null)return "denied";
         Config cfg;
@@ -204,10 +213,10 @@ sealed class SshDeployment {
             using var proc=Process.Start(Start(cfg,pinned,row.Ip,row.AdminUser,true))??throw new IOException();
             try{
                 var output=ProbeOutput(proc.StandardOutput,timeout.Token);var errors=ProbeOutput(proc.StandardError,timeout.Token);
-                await proc.StandardInput.WriteLineAsync(Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new{machine=row.Machine,ip=row.Ip,stationId=row.Id},Json)).AsMemory(),timeout.Token);
+                await proc.StandardInput.WriteLineAsync(Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new{machine=row.Machine,ip=row.Ip,stationId=row.Id,uwf=evidence!=null},Json)).AsMemory(),timeout.Token);
                 proc.StandardInput.Close();await proc.WaitForExitAsync(timeout.Token);
                 var raw=(await output)?.Trim();var err=await errors;
-                return proc.ExitCode==0&&err!=null?raw switch{"F5:VERIFIED-STATION"=>"verified","F5:READ-ONLY"=>"read-only","F5:SERVER"=>"windows-server",_=>"denied"}:"denied";
+                return proc.ExitCode==0&&err!=null?ParseCandidateProbe(raw,evidence,DateTimeOffset.UtcNow):"denied";
             }finally{try{if(!proc.HasExited)proc.Kill(true);}catch{}}
         }catch{return "denied";}finally{try{if(Directory.Exists(stage))Directory.Delete(stage,true);}catch{}}
     }
@@ -247,20 +256,9 @@ sealed class SshDeployment {
         if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(F5.Shared.DeviceOpsDefaults.Variables.SshKnownHostsFile)))return false;
         var cfg=Settings();
         if(SuggestedPublicKey()!=row.ServerPublicKey||!CandidateCompatible(row.Ip,row.HostPublicKey,File.ReadLines(cfg.KnownHosts)))return false;
-        var dir=Path.Combine(dataDir,"updater-transitions",ReleaseVersion.Current);
-        byte[] Metadata(string name,int max){
-            var path=Path.Combine(dir,name);
-            for(string? p=Path.GetFullPath(path);p!=null;p=Path.GetDirectoryName(p))
-                if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked transition file");
-            using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-            if(f.Length<1||f.Length>max)throw new IOException("Transition metadata size");
-            var bytes=new byte[(int)f.Length];f.ReadExactly(bytes);return bytes;
-        }
-        var manifest=Metadata("transition.json",16384);var signature=Metadata("transition.sig",1024);
-        var m=UpdaterTransitionKit.VerifyManifest(manifest,signature,key,ReleaseVersion.Current);
-        var archivePath=Path.Combine(dir,"transition.zip");
-        if((File.GetAttributes(archivePath)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked transition archive");
-        using var archive=new FileStream(archivePath,FileMode.Open,FileAccess.Read,FileShare.Read);
+        using var kit=SshUpdaterRelease.Open(dataDir,ReleaseVersion.Current,key);
+        if(kit==null)return false;
+        var manifest=kit.Metadata;var signature=kit.Signature;var m=kit.Manifest;var archive=kit.Archive;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(25));var token=timeout.Token;
         await Task.Run(()=>UpdaterTransitionKit.VerifyArchive(archive,m,token),token);
         if(!allowed())return false;
@@ -287,6 +285,8 @@ sealed class SshDeployment {
         }finally{try{if(Directory.Exists(stage))Directory.Delete(stage,true);}catch{}}
     }
     internal static void SelfTest(){
+        SshPersistenceEvidence.SelfTest();
+        if(ParseCandidateProbe("F5:VERIFIED-STATION\nF5:UWF|invalid",_=>throw new Exception("malformed evidence"),DateTimeOffset.UtcNow)!="verified")throw new Exception("optional SSH parsing");
         foreach(var script in new[]{Bridge,ProbeBridge,DiagnosticBridge,UpdaterTransitionBridge})
             _=BridgeCommand(script.ReplaceLineEndings("\r\n"));
         var b=new byte[51];System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(b,11);Encoding.ASCII.GetBytes("ssh-ed25519").CopyTo(b,4);System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(b.AsSpan(15),32);RandomNumberGenerator.Fill(b.AsSpan(19));
@@ -315,7 +315,7 @@ try{
     if(-not $line -or $line.Length -gt 1024){exit 1}
     $r=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line))|ConvertFrom-Json
     if($r.machine -notmatch '^[a-zA-Z0-9][a-zA-Z0-9-]{0,14}$' -or $env:COMPUTERNAME -ine $r.machine -or -not (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -eq $r.ip)){exit 1}
-    $type=(Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop).ProductType
+    $os=Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop;$type=$os.ProductType
     if($type -in @(2,3)){[Console]::WriteLine('F5:SERVER');exit 0}
     if($type -ne 1){exit 1}
     if(([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){
@@ -330,6 +330,47 @@ try{
             $settings=Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
             if($settings.id -cne $r.stationId){exit 1}
             [Console]::WriteLine('F5:VERIFIED-STATION')
+            if($r.uwf -eq $true){try{
+                $timer=[Diagnostics.Stopwatch]::StartNew()
+                $u='Microsoft-Windows-UnifiedWriteFilter'
+                $sys='Microsoft-Windows-Kernel-General'
+                $time='TimeCreated[timediff(@SystemTime) <= 604800000]'
+                $pathType=[System.Diagnostics.Eventing.Reader.PathType]::LogName
+                function Scan($channel,$predicate){
+                    $q=[System.Diagnostics.Eventing.Reader.EventLogQuery]::new($channel,$pathType,"*[System[($predicate) and $time]]")
+                    $q.ReverseDirection=$true
+                    $reader=[System.Diagnostics.Eventing.Reader.EventLogReader]::new($q)
+                    $list=[Collections.Generic.List[object]]::new()
+                    try{while($timer.Elapsed.TotalSeconds -lt 3 -and $list.Count -le 128){
+                        $item=$reader.ReadEvent([TimeSpan]::FromMilliseconds(125))
+                        if($null -eq $item){$a=$list.ToArray();[array]::Reverse($a);return ,$a}
+                        try{if($item.LogName -ne $channel -or $null -eq $item.RecordId -or $null -eq $item.TimeCreated -or $null -eq $item.Level){throw 'incomplete'}
+                            $list.Add(@{recordId=$item.RecordId;at=$item.TimeCreated.ToUniversalTime().ToString('o');id=$item.Id;level=$item.Level})
+                        }finally{$item.Dispose()}
+                    };throw 'budget'}finally{$reader.Dispose()}
+                }
+                function Complete($channel){
+                    $cfg=[System.Diagnostics.Eventing.Reader.EventLogConfiguration]::new($channel)
+                    try{if(-not $cfg.IsEnabled){throw 'disabled'}}finally{$cfg.Dispose()}
+                    $session=[System.Diagnostics.Eventing.Reader.EventLogSession]::GlobalSession
+                    $info=$session.GetLogInformation($channel,$pathType)
+                    if($null -eq $info.RecordCount -or $info.RecordCount -lt 0 -or ($info.RecordCount -gt 0 -and $info.OldestRecordNumber -ne 1)){throw 'coverage'}
+                }
+                $system=Scan 'System' "((Provider[@Name='$sys'] and (EventID=12 or EventID=1)) or (Provider[@Name='Microsoft-Windows-Eventlog'] and EventID=104))"
+                $boots=@($system | Where-Object id -eq 12)
+                if($boots.Count -lt 2){throw 'boot'}
+                $old=[System.Diagnostics.Eventing.Reader.EventLogReader]::new('System')
+                try{$evt=$old.ReadEvent([TimeSpan]::FromMilliseconds(125));if($null -eq $evt){throw 'coverage'};try{if($evt.TimeCreated.ToUniversalTime() -gt [DateTime]::Parse($boots[0].at).ToUniversalTime()){throw 'coverage'}}finally{$evt.Dispose()}}finally{$old.Dispose()}
+                Complete "$u/Operational";Complete "$u/Admin"
+                $op=Scan "$u/Operational" "Provider[@Name='$u'] and (EventID=1001 or EventID=1002 or EventID=1026 or EventID=1028 or Level=1 or Level=2)"
+                $admin=Scan "$u/Admin" "Provider[@Name='$u'] and (Level=1 or Level=2)"
+                Complete "$u/Operational";Complete "$u/Admin"
+                if($timer.Elapsed.TotalSeconds -gt 6){throw 'budget'}
+                $data=@{observedAt=[DateTime]::UtcNow.ToString('o');bootEstimate=$os.LastBootUpTime.ToUniversalTime().ToString('o');system=@($system);op=@($op);admin=@($admin);complete=$true}|ConvertTo-Json -Depth 5 -Compress
+                $mem=[IO.MemoryStream]::new();$zip=[IO.Compression.GZipStream]::new($mem,[IO.Compression.CompressionMode]::Compress,$true)
+                try{$bytes=[Text.Encoding]::UTF8.GetBytes($data);$zip.Write($bytes,0,$bytes.Length)}finally{$zip.Dispose()}
+                try{$encoded=[Convert]::ToBase64String($mem.ToArray());if($encoded.Length -le 7000){[Console]::WriteLine('F5:UWF|'+$encoded)}}finally{$mem.Dispose()}
+            }catch{}}
         }else{[Console]::WriteLine('F5:VERIFIED')}
     }else{[Console]::WriteLine('F5:READ-ONLY')}
     exit 0

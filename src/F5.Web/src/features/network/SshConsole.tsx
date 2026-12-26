@@ -14,7 +14,7 @@ interface SshMaintenance {
 }
 export function MaintenanceState({ check, conflict }: { check: SshMaintenance; conflict: boolean }) {
   const labels: Record<string, string> = {
-    observed: 'Служба работает, ключ станции совпадает. Вход проверяется отдельно.',
+    observed: 'На момент отчёта служба работала, ключ станции совпадал. Вход проверяется отдельно.',
     unmanaged: 'Служба работает. Подтвердить управление через F5 не удалось.',
     review: 'Нужно сверить привязку станции. Автоматическая замена ключа запрещена.',
     busy: 'Проверка отложена до освобождения ПК.',
@@ -39,7 +39,7 @@ export function MaintenanceState({ check, conflict }: { check: SshMaintenance; c
       }
     >
       <div>
-        <strong>Автопроверка SSH</strong>
+        <strong>Плановая проверка службы SSH</strong>
         <small>{date(check.at)}</small>
       </div>
       <span>
@@ -62,6 +62,10 @@ export interface SshEvidence {
   at?: string | null;
   probeState?: string | null;
   lastProbe?: string | null;
+  lastEvidenceAt?: string | null;
+  autoRefreshEnabled?: boolean;
+  nextAutoProbeAt?: string | null;
+  probeOrigin?: string | null;
   fingerprint?: string | null;
   conflictObservation?: { ip: string; machine: string; fingerprint: string; at: string } | null;
   conflict?: { reason: string; otherMachine?: string | null; blocked: boolean } | null;
@@ -128,7 +132,7 @@ export function sshRefresh(data: SshEvidence, now: number) {
     return !Number.isFinite(at) || now - at >= 600000 || at - now > 120000;
   };
   if (stale(data.at)) return 'station';
-  return data.probeState === 'verified' && stale(data.lastProbe) ? 'login' : null;
+  return data.probeState === 'verified' && (stale(data.lastProbe)||Date.parse(data.lastProbe||'')>now) ? 'login' : null;
 }
 function privateIp(ip: string) {
   if (!/^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip)) return false;
@@ -200,12 +204,15 @@ export function SshConsole({ data, ...props }: Props & { data: SshEvidence | nul
     tick(Date.now());
   }, [data]);
   useEffect(() => {
-    if (!data?.console) return;
+    if (!data) return;
     const timer = window.setInterval(() => tick(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [data]);
   const line = revoked ? null : command(data, props, now);
   const refresh = data && sshRefresh(data, now);
+  const observed=Date.parse(data?.at||'');
+  const stationFresh=!!data&&data.state==='candidate'&&!data.evidenceIssue&&!data.conflict&&!data.conflictObservation&&!props.unavailable&&
+    Number.isFinite(observed)&&observed<=now+120000&&now-observed<600000;
   const reason =
     props.unavailable ||
     (revoked
@@ -219,11 +226,15 @@ export function SshConsole({ data, ...props }: Props & { data: SshEvidence | nul
             : refresh === 'station'
               ? 'Сведения о станции устарели. В разделе «Подготовка» нажмите «Перепроверить конфигурацию», затем «Проверить SSH-подключение».'
               : refresh === 'login'
-                ? 'Проверка входа устарела. В разделе «Подготовка» нажмите «Проверить SSH-подключение».'
+                ? data.autoRefreshEnabled&&data.nextAutoProbeAt
+                  ? 'Проверка входа устарела. Ожидается автоматическая проверка, если станция и политика доступны. Можно проверить вручную в «Подготовке».'
+                  : 'Проверка входа устарела. В разделе «Подготовка» нажмите «Проверить SSH-подключение».'
                 : data.probeState === 'unconfirmed'
                   ? sshEvidenceIssue(data)
                   : data.probeState === 'checking'
-                    ? 'Идёт проверка входа'
+                    ? Date.now()-Date.parse(data.lastProbe||'')>=30000
+                      ? 'Предыдущая проверка не завершена. В «Подготовке» можно проверить вход вручную.'
+                      : 'Идёт проверка входа'
                     : data.probeState !== 'verified'
                       ? 'Вход не подтверждён'
                       : 'Нужны действующая политика SSH и свежая проверка станции');
@@ -290,6 +301,11 @@ export function SshConsole({ data, ...props }: Props & { data: SshEvidence | nul
           <small>{reason}</small>
         )}
       </div>
+      {data&&data.state!=='not-observed'&&<div className="ssh-evidence-times">
+        <small>Отчёт станции · {date(data.lastEvidenceAt??data.at)} · {stationFresh?'служба и ключ подтверждены отчётом':'текущая связь не подтверждена'}</small>
+        <small>Проверка входа · {date(data.lastProbe)}{data.probeOrigin==='refresh'?' · автоматически':data.probeOrigin==='manual'?' · вручную':data.probeOrigin==='initial'?' · при установке':''}</small>
+        <small>{data.autoRefreshEnabled?(data.nextAutoProbeAt?`Автопроверка входа не раньше ${date(data.nextAutoProbeAt)}`:data.probeState==='checking'?'Вход проверяется':'Автопроверка разрешена; нужен явный успешный вход'):'Автообновление входа выключено или недоступно'}</small>
+      </div>}
       {!line &&
         !props.unavailable &&
         data &&

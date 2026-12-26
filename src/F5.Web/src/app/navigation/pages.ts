@@ -16,6 +16,7 @@ import { GuestAccountsPanel } from '../../features/access/GuestAccountsPanel';
 import { GameRoomsPanel } from '../../features/games/GameRoomsPanel';
 import { ScenarioStudio } from '../../features/studio/ScenarioStudio';
 import { DeploymentPanel, RemoteInstall } from '../../features/deployment/DeploymentPanel';
+import { ReleasesPanel } from '../../features/deployment/ReleasesPanel';
 import { ApiPanel } from '../../features/docs/ApiPanel';
 import { AiSettingsPanel, GuestAiStations } from '../../features/ai/AiSettingsPanel';
 
@@ -39,6 +40,7 @@ export const pages: Record<string, ComponentType<PageProps>> = {
   traffic: TrafficPanel,
   analytics: AnalyticsPanel,
   deployment: DeploymentPanel,
+  releases: ReleasesPanel,
   storage: NasStoragePanel,
   studio: ScenarioStudio,
   operations: OperationsPanel,

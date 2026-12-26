@@ -24,7 +24,8 @@ internal sealed class AdminDeviceCareEndpoints(
             return Results.StatusCode(403);
         if (!store.Exists(id))
             return Results.NotFound();
-        deviceUse.Configure(id, request.Enabled, DateTimeOffset.UtcNow);
+        if(request.Transitions&&!request.Enabled)return Results.BadRequest();
+        deviceUse.Configure(id, request.Enabled, DateTimeOffset.UtcNow,request.Transitions);
         signals.Wake(id, false);
         return Results.NoContent();
     }

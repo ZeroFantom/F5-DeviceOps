@@ -93,6 +93,7 @@ sealed class UpdaterSelfRelease {
                 UpdaterTransitionKit.VerifyArchive(input,UpdaterTransitionKit.VerifyManifest(manifest,signature,publicKey,version),ct);
                 File.WriteAllBytes(Path.Combine(stage,"transition.json"),manifest);
                 File.WriteAllBytes(Path.Combine(stage,"transition.sig"),signature);
+                SshUpdaterRelease.RecordInstallerOrigin(stage, version, manifest, signer);
             }
             ct.ThrowIfCancellationRequested();
             Directory.Move(stage,target);
@@ -126,6 +127,9 @@ sealed class UpdaterSelfRelease {
             try{publish.PublishInstalled(kit,wrong,default);}catch(InvalidDataException){rejected=true;}
             if(!rejected||!publish.Ready(version,key.ToXmlString(false))||publish.Ready(version,wrong.ToXmlString(false)))
                 throw new Exception("Automatic publisher replaced trust");
+            // The same exact installer package can be deliberately delivered over SSH,
+            // without treating externally published HTTPS kits as installer-origin.
+            SshUpdaterRelease.SelfTest(dir, version, key, wrong.ToXmlString(false));
             var archive=Path.Combine(publish.root,version,"transition.zip");
             using(var f=File.Open(archive,FileMode.Open,FileAccess.ReadWrite)){
                 var original=f.ReadByte();f.Position=0;f.WriteByte((byte)(original^1));

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.4.0",
+    "version": "1.4.1",
     "description": "Контракты REST для панели администратора, агента и службы Windows. Способы авторизации приведены для каждого метода. Идентификатор непредвиденной ошибки доступен в поле errorId и заголовке X-F5-Error-Id, если ответ ещё не начат. Старые операции со статусом 410 оставлены для совместимости."
   },
   "paths": {
@@ -139,7 +139,7 @@
                 },
                 "example": {
                   "status": "ok",
-                  "version": "1.4.0"
+                  "version": "1.4.1"
                 }
               }
             }
@@ -1965,6 +1965,28 @@
               "type": "string"
             },
             "description": "Идентификатор зарегистрированной станции."
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
           }
         ],
         "security": [
@@ -2053,6 +2075,28 @@
               ]
             },
             "description": "Имя выбранного объекта."
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
           }
         ],
         "security": [
@@ -2147,6 +2191,40 @@
               ]
             },
             "description": "Протокол WTS-защищённого восстановления, обязателен для получения repair."
+          },
+          {
+            "name": "X-F5-Update-Attempt",
+            "in": "header",
+            "required": false,
+            "description": "Значение 1 означает поддержку корреляции попытки. Только такие Updater получают строгое назначение повторной попытки.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
           }
         ],
         "security": [
@@ -2198,6 +2276,9 @@
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          },
+          "409": {
+            "description": "Сохранность записи не подтверждена; загрузка запрещена"
           }
         },
         "parameters": [
@@ -2244,6 +2325,40 @@
               ]
             },
             "description": "Протокол WTS-защищённого восстановления, обязателен для получения repair."
+          },
+          {
+            "name": "X-F5-Update-Attempt",
+            "in": "header",
+            "required": false,
+            "description": "Значение 1 означает поддержку корреляции попытки. Только такие Updater получают строгое назначение повторной попытки.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
           }
         ],
         "security": [
@@ -2310,6 +2425,28 @@
               ]
             },
             "description": "Обязательно для idle-check."
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
           }
         ],
         "requestBody": {
@@ -9698,7 +9835,14 @@
                       "type": [
                         "object",
                         "null"
-                      ]
+                      ],
+                      "properties": {
+                        "autoRefreshSshLogin": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Явное разрешение администратора на периодический read-only вход только ранее verified станции. По умолчанию выключено."
+                        }
+                      }
                     },
                     "suggestions": {
                       "type": [
@@ -9820,6 +9964,11 @@
                   "ssh": {
                     "type": "object",
                     "description": "SshProfile; см. BOOTSTRAP.md и SshManagement.cs"
+                  },
+                  "autoRefreshSshLogin": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Разрешить периодическую проверку входа после прежней успешной проверки; только при свежей привязке и текущей политике, не чаще 5 минут, без автоматического повтора неудачи."
                   }
                 },
                 "required": [
@@ -17313,6 +17462,169 @@
                         "service",
                         "completedAt"
                       ]
+                    },
+                    "persistence": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "decision": {
+                              "$ref": "#/components/schemas/UpdatePersistenceDecision"
+                            },
+                            "observation": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "version": {
+                                      "type": "string"
+                                    },
+                                    "attempt": {
+                                      "type": "string"
+                                    },
+                                    "context": {
+                                      "$ref": "#/components/schemas/UpdatePersistenceContext"
+                                    },
+                                    "at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "historyAware": {
+                                      "type": "boolean"
+                                    },
+                                    "history": {
+                                      "anyOf": [
+                                        {
+                                          "$ref": "#/components/schemas/UwfHistoryEvidence"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "version",
+                                    "attempt",
+                                    "context",
+                                    "at"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "approval": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "version": {
+                                      "type": "string"
+                                    },
+                                    "attempt": {
+                                      "type": "string"
+                                    },
+                                    "context": {
+                                      "$ref": "#/components/schemas/UpdatePersistenceContext"
+                                    },
+                                    "ssh": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "state": {
+                                      "type": "string",
+                                      "enum": [
+                                        "unknown",
+                                        "conflict",
+                                        "likely-protected",
+                                        "likely-unprotected",
+                                        "transition-pending"
+                                      ]
+                                    },
+                                    "observedAt": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "bootAt": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "format": "date-time"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "transitionAt": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "format": "date-time"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "state",
+                                    "observedAt",
+                                    "bootAt",
+                                    "transitionAt"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "revision": {
+                                      "type": "integer",
+                                      "format": "int64",
+                                      "minimum": 0
+                                    },
+                                    "until": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "actor": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "version",
+                                    "attempt",
+                                    "context",
+                                    "revision",
+                                    "until",
+                                    "actor"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "revision": {
+                              "type": "integer",
+                              "format": "int64",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "decision",
+                            "revision"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   }
                 }
@@ -17684,6 +17996,17 @@
                           }
                         ],
                         "nullable": true
+                      },
+                      "lastUwfHistory": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/UwfHistoryEvidence"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Сохранённое историческое наблюдение только для отображения; не используется для допуска."
                       }
                     }
                   }
@@ -23138,8 +23461,21 @@
                       "enum": [
                         "initial",
                         "manual",
+                        "refresh",
                         null
                       ]
+                    },
+                    "autoRefreshEnabled": {
+                      "type": "boolean",
+                      "description": "Действующая политика и готовность сервера разрешают повторную проверку ранее подтверждённого входа."
+                    },
+                    "nextAutoProbeAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "Самый ранний срок следующей проверки, не гарантирует выполнение. Null после ошибки или без допуска."
                     },
                     "recoveryAttempt": {
                       "type": [
@@ -23388,8 +23724,21 @@
                       "enum": [
                         "initial",
                         "manual",
+                        "refresh",
                         null
                       ]
+                    },
+                    "autoRefreshEnabled": {
+                      "type": "boolean",
+                      "description": "Действующая политика и готовность сервера разрешают повторную проверку ранее подтверждённого входа."
+                    },
+                    "nextAutoProbeAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "Самый ранний срок следующей проверки, не гарантирует выполнение. Null после ошибки или без допуска."
                     },
                     "recoveryAttempt": {
                       "type": [
@@ -23600,8 +23949,21 @@
                       "enum": [
                         "initial",
                         "manual",
+                        "refresh",
                         null
                       ]
+                    },
+                    "autoRefreshEnabled": {
+                      "type": "boolean",
+                      "description": "Действующая политика и готовность сервера разрешают повторную проверку ранее подтверждённого входа."
+                    },
+                    "nextAutoProbeAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date-time",
+                      "description": "Самый ранний срок следующей проверки, не гарантирует выполнение. Null после ошибки или без допуска."
                     },
                     "recoveryAttempt": {
                       "type": [
@@ -29947,7 +30309,7 @@
     "/api/v1/admin/agents/{id}/device-use": {
       "post": {
         "summary": "Настроить сбор суточных показателей",
-        "description": "Отключение удаляет собранные минутные суммы станции.",
+        "description": "Включает/выключает существующие минутные замеры и отдельно разрешает частые выборочные переходы с transitions=true. Отключение удаляет соответствующие собранные показатели.",
         "security": [
           {
             "bearerAuth": []
@@ -30007,7 +30369,7 @@
     "/api/v1/admin/agents/{id}/device-care/dismiss": {
       "post": {
         "summary": "Снять предупреждение",
-        "description": "Закрывает признаки указанного переключателя до конкретного времени доказательства.",
+        "description": "Закрывает признаки указанного переключателя до конкретного времени доказательства. При checkedOk оператор явно подтверждает личный осмотр без замечаний; сохраняется дата, новые свидетельства снова могут создать предупреждение.",
         "security": [
           {
             "bearerAuth": []
@@ -30067,7 +30429,7 @@
     "/api/v1/agent/{id}/device-use/record": {
       "post": {
         "summary": "Передать минутные суммы",
-        "description": "Завершённая минута UTC, аппаратные состояния фиксированного набора кнопок и доступность микрофона. Повторная доставка идемпотентна.",
+        "description": "Завершённая минута UTC, состояния фиксированных кнопок и доступность микрофона; при отдельном разрешении также агрегаты выборочных переходов. Никаких событий ввода. Повторная доставка идемпотентна; без разрешения данные переходов отклоняются.",
         "security": [
           {
             "bearerAuth": []
@@ -32222,6 +32584,337 @@
           }
         }
       }
+    },
+    "/api/v1/admin/releases/retry": {
+      "post": {
+        "summary": "Повтор только выбранных неудачных обновлений",
+        "description": "Проверяет предыдущую версию, терминальный статус, отметку времени и идентификатор, подтверждённый Updater, опубликованный выпуск, доступность Service, ограничения пилота и активные задания. Атомарно записывает новые назначения с новыми идентификаторами; старые отчёты не принимаются. Не запускает установку или перезагрузку немедленно.",
+        "operationId": "post_v1_admin_releases_retry",
+        "tags": [
+          "Развёртывание и версии"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access": "Авторизация администратора клуба и проверка доверенного origin; явное подтверждение.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseRetryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Повтор поставлен в очередь; установка не подтверждена."
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует подтверждение."
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "409": {
+            "description": "Изменилось назначение или версия, нет подтверждённой корреляции или станция не готова к повтору."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/service/{id}/release-safety": {
+      "get": {
+        "summary": "Допуск до новой загрузки и применения",
+        "description": "Не измеряет текущий режим LANGAME. Проверяется перед каждым новым пакетом и применением.",
+        "operationId": "get_v1_service_id_release_safety",
+        "tags": [
+          "Развёртывание и версии"
+        ],
+        "x-access": "Токен службы Windows именно этой станции. Он выдаётся отдельно от токена агента.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Идентификатор зарегистрированной станции."
+          },
+          {
+            "name": "purpose",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "release",
+                "updater"
+              ]
+            },
+            "description": "Канал обновлений."
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Версия назначения."
+          },
+          {
+            "name": "X-F5-Update-Boot",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Идентификатор загрузки"
+          },
+          {
+            "name": "X-F5-Update-Volumes",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Буквы затрагиваемых томов через запятую"
+          },
+          {
+            "name": "X-F5-Update-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Безымянное наблюдение WTS"
+          },
+          {
+            "name": "X-F5-Persistence-Attempt",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Идентификатор текущей попытки"
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Допуск",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatePersistenceDecision"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверная версия или канал"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Нет назначения"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/station-compatibility/{id}/release-safety": {
+      "post": {
+        "summary": "Устаревшее ручное согласование (не выдаётся)",
+        "description": "Устаревший ручной допуск; возвращает конфликт. Не может обойти автоматическую сверку.",
+        "operationId": "post_v1_admin_station_compatibility_id_release_safety",
+        "tags": [
+          "Станции и группы"
+        ],
+        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Идентификатор зарегистрированной станции."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "attempt": {
+                    "type": "string"
+                  },
+                  "context": {
+                    "$ref": "#/components/schemas/UpdatePersistenceContext"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "version",
+                  "attempt",
+                  "context",
+                  "revision",
+                  "confirm"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Согласовано",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "attempt": {
+                      "type": "string"
+                    },
+                    "context": {
+                      "$ref": "#/components/schemas/UpdatePersistenceContext"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 0
+                    },
+                    "until": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "actor": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "attempt",
+                    "context",
+                    "revision",
+                    "until",
+                    "actor"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "409": {
+            "description": "Нет совпадающих свежих данных"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      },
+      "delete": {
+        "summary": "Отозвать согласование",
+        "description": "Удаляет текущую сверку; последующая свежая автоматическая проверка может рассчитать новый допуск. Не переключает защиту.",
+        "operationId": "delete_v1_admin_station_compatibility_id_release_safety",
+        "tags": [
+          "Станции и группы"
+        ],
+        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Идентификатор зарегистрированной станции."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Отозвано"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Станция не найдена"
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -33751,8 +34444,18 @@
             "description": "Локальный BuildID/AppVersion, не версия из каталога поставщика; при неполной установке не передаётся."
           },
           "evidence": {
-            "type": ["string", "null"],
-            "enum": ["manifest", "partial", "files", "folder", "unknown", null],
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "manifest",
+              "partial",
+              "files",
+              "folder",
+              "unknown",
+              null
+            ],
             "description": "Манифест и папка, неполная установка, исполняемые файлы, только папка или неизвестное состояние. Null — старый отчёт. Ни одно состояние не доказывает целостность/лицензию."
           }
         },
@@ -37073,6 +37776,21 @@
                 "type": "null"
               }
             ]
+          },
+          "serviceScmState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "running",
+              "stopped",
+              "pending",
+              "paused",
+              "unknown",
+              null
+            ],
+            "description": "Наблюдаемое Agent состояние службы в SCM Windows, не подтверждение heartbeat или исправности. Недоступные и старые агенты — неизвестно."
           }
         },
         "required": [],
@@ -37426,6 +38144,19 @@
               null
             ],
             "description": "on-demand разрешает запуск Worker на одно задание. Только ready подтверждает пройденную проверку UI Automation. Старые службы передают automationReady."
+          },
+          "agentImageState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "present",
+              "not-observed",
+              "unknown",
+              null
+            ],
+            "description": "Локально наблюдаемый образ установленного Agent, не подтверждение режима tray или работы процесса. От старого/недоступного Service неизвестно."
           }
         },
         "required": [],
@@ -37892,6 +38623,11 @@
             "type": "boolean",
             "default": false,
             "description": "Для текущего внешнего IP подтверждена Россия (country_code=RU). Требуются сетевой отчёт не старше 45 секунд и геоданные моложе 12 часов. Без подтверждения запуск Zapret запрещён, остановка доступна."
+          },
+          "deviceTransitionEnabled": {
+            "type": "boolean",
+            "default": false,
+            "description": "Отдельно разрешённые выборочные переходы фиксированных контролов; старые агенты игнорируют поле."
           }
         },
         "required": [
@@ -38842,6 +39578,34 @@
               "at",
               "devices"
             ]
+          },
+          "agentImageState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "present",
+              "not-observed",
+              "unknown",
+              null
+            ],
+            "description": "Локально наблюдаемый образ установленного Agent, не подтверждение режима tray или работы процесса. От старого/недоступного Service неизвестно."
+          },
+          "serviceScmState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "running",
+              "stopped",
+              "pending",
+              "paused",
+              "unknown",
+              null
+            ],
+            "description": "Наблюдаемое Agent состояние службы в SCM Windows, не подтверждение heartbeat или исправности. Недоступные и старые агенты — неизвестно."
           }
         },
         "required": [
@@ -39165,6 +39929,35 @@
             ],
             "format": "date-time",
             "description": "Срок начала восстановления; не прерывает applying."
+          },
+          "attemptId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-fA-F0-9]{32}$",
+            "description": "Идентификатор попытки обновления; старые назначения/клиенты могут не иметь его."
+          },
+          "milestone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "received",
+              "verified",
+              "started",
+              null
+            ],
+            "description": "Явный накопительный отчёт Updater: получено; проверены подпись, хеш и файлы пакета; файлы установлены или сверены и heartbeat службы подтверждён. Отсутствие — этап неизвестен. Исторический отчёт не доказывает текущее состояние."
+          },
+          "attemptConfirmed": {
+            "type": "boolean",
+            "description": "Updater вернул идентификатор этой попытки; разрешает точный безопасный повтор терминальной ошибки."
+          },
+          "requireAttempt": {
+            "type": "boolean",
+            "description": "Назначение повтора требует поддержку X-F5-Update-Attempt и соответствующий идентификатор в отчётах."
           }
         },
         "required": [
@@ -39265,6 +40058,14 @@
             ],
             "format": "date-time",
             "description": "Срок начала восстановления; не прерывает applying."
+          },
+          "attemptId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-fA-F0-9]{32}$",
+            "description": "Идентификатор попытки обновления; старые назначения/клиенты могут не иметь его."
           }
         },
         "required": [
@@ -39330,6 +40131,27 @@
             ],
             "pattern": "^[a-fA-F0-9]{32}$",
             "description": "Уникальный идентификатор восстановления; null или отсутствует для обычного обновления."
+          },
+          "attemptId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-fA-F0-9]{32}$",
+            "description": "Идентификатор попытки обновления; старые назначения/клиенты могут не иметь его."
+          },
+          "milestone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "received",
+              "verified",
+              "started",
+              null
+            ],
+            "description": "Явный накопительный отчёт Updater: получено; проверены подпись, хеш и файлы пакета; файлы установлены или сверены и heartbeat службы подтверждён. Отсутствие — этап неизвестен. Исторический отчёт не доказывает текущее состояние."
           }
         },
         "required": [
@@ -39411,6 +40233,29 @@
             },
             "required": [
               "state"
+            ]
+          },
+          "updateContext": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UpdatePersistenceContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "uwfHistorySupported": {
+            "type": "boolean"
+          },
+          "uwfHistory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UwfHistoryEvidence"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -44097,6 +44942,17 @@
               0,
               1
             ]
+          },
+          "transitions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceTransitionMinute"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Необязательные минутные суммы при отдельно разрешённых выборочных замерах переходов."
           }
         },
         "required": [
@@ -44112,6 +44968,11 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          },
+          "transitions": {
+            "type": "boolean",
+            "default": false,
+            "description": "Отдельное явное разрешение частых выборочных замеров; только вместе с enabled. Снятие разрешения удаляет соответствующие агрегаты."
           }
         },
         "required": [
@@ -44127,6 +44988,11 @@
           },
           "evidence": {
             "type": "integer"
+          },
+          "checkedOk": {
+            "type": "boolean",
+            "default": false,
+            "description": "Администратор лично проверил устройство и не выявил замечаний; сохраняется дата осмотра. Без флага — только снятие предупреждения."
           }
         },
         "required": [
@@ -44204,6 +45070,109 @@
                 "evidence"
               ]
             }
+          },
+          "transitionEnabled": {
+            "type": "boolean"
+          },
+          "transitionCoverage": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "samples": {
+                    "type": "integer"
+                  },
+                  "coveredMilliseconds": {
+                    "type": "integer"
+                  },
+                  "minutes": {
+                    "type": "integer"
+                  },
+                  "latest": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "samples",
+                  "coveredMilliseconds",
+                  "minutes",
+                  "latest"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Фактические замеры, непрерывное покрытие и последняя UTC-минута. Null — неизвестно."
+          },
+          "transitions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "control": {
+                  "type": "string"
+                },
+                "presses": {
+                  "type": "integer"
+                },
+                "releases": {
+                  "type": "integer"
+                },
+                "rapid": {
+                  "type": "integer"
+                },
+                "holdDrops": {
+                  "type": "integer"
+                },
+                "rapidMinutes": {
+                  "type": "integer"
+                },
+                "holdDropMinutes": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "control",
+                "presses",
+                "releases",
+                "rapid",
+                "holdDrops",
+                "rapidMinutes",
+                "holdDropMinutes"
+              ]
+            },
+            "description": "Суммы по пяти кнопкам мыши и группе служебных клавиш за 24 часа. Только наблюдаемые переходы, не аппаратные клики; отсутствие данных не означает ноль."
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "control": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "type": "integer"
+                },
+                "reviewedAt": {
+                  "type": "integer"
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "checked-ok"
+                  ]
+                }
+              },
+              "required": [
+                "control",
+                "evidence",
+                "reviewedAt",
+                "outcome"
+              ]
+            },
+            "description": "Подтверждённые оператором осмотры, до 100 на станцию за 30 дней. Не подтверждение ремонта или гарантии исправности."
           }
         },
         "required": [
@@ -45768,6 +46737,231 @@
           "name",
           "club",
           "online"
+        ]
+      },
+      "ReleaseRetryItem": {
+        "type": "object",
+        "description": "Точный терминальный отчёт выбранной неудачной обычной попытки.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          },
+          "version": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "failed",
+              "rolled-back"
+            ]
+          },
+          "updated": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attemptId": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{32}$"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "state",
+          "updated",
+          "attemptId"
+        ]
+      },
+      "ReleaseRetryRequest": {
+        "type": "object",
+        "description": "Явное подтверждение атомарного повтора точных неудачных попыток.",
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          },
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/ReleaseRetryItem"
+            }
+          }
+        },
+        "required": [
+          "confirm",
+          "targets"
+        ]
+      },
+      "UpdatePersistenceContext": {
+        "description": "Идентификатор загрузки Windows и буквы томов; не доказывает текущее состояние заморозки.",
+        "type": "object",
+        "properties": {
+          "bootId": {
+            "type": "string"
+          },
+          "volumes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "bootId",
+          "volumes"
+        ]
+      },
+      "UpdatePersistenceDecision": {
+        "description": "Кратковременный результат автоматической сверки. История UWF не является измерением каждого тома.",
+        "type": "object",
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manual": {
+            "type": "boolean"
+          },
+          "eventCorroborated": {
+            "type": "boolean",
+            "description": "Автоматическая краткая сверка Service и Updater; не измерение разморозки."
+          }
+        },
+        "required": [
+          "allowed",
+          "state",
+          "reason",
+          "manual"
+        ]
+      },
+      "UwfHistoryEvidence": {
+        "description": "Пассивная корреляция событий UWF; не измерение текущей защиты или отдельных томов.",
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "conflict",
+              "likely-unprotected",
+              "likely-protected",
+              "transition-pending"
+            ]
+          },
+          "bootId": {
+            "type": "string"
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "bootAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transitionAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "bootId",
+          "observedAt"
+        ]
+      },
+      "DeviceTransitionMinute": {
+        "type": "object",
+        "description": "Только суммы наблюдаемых переходов за завершённую UTC-минуту: пять кнопок мыши и общая группа пяти служебных клавиш. Никаких отдельных событий, клавиш группы, времён нажатий, последовательностей, колеса или идентификаторов гостя.",
+        "additionalProperties": false,
+        "properties": {
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3000
+          },
+          "coveredMilliseconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000
+          },
+          "presses": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 6,
+            "maxItems": 6
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 6,
+            "maxItems": 6
+          },
+          "rapid": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 6,
+            "maxItems": 6
+          },
+          "holdDrops": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "minItems": 6,
+            "maxItems": 6
+          }
+        },
+        "required": [
+          "samples",
+          "coveredMilliseconds",
+          "presses",
+          "releases",
+          "rapid",
+          "holdDrops"
         ]
       }
     }

@@ -151,6 +151,7 @@ internal static class DeviceOpsRegistration
             services.AddHostedService<VendorCatalog>(sp => sp.GetRequiredService<VendorCatalog>());
         services.AddSingleton(compatibilityMonitor);
         services.AddSingleton(compatibilityPolicy);
+        services.AddSingleton(new ReleasePersistenceGate(store, compatibilityMonitor, compatibilityPolicy, releases));
         services.AddSingleton(assets);
         services.AddSingleton(updaterSelfRelease);
         services.AddSingleton(hardware);
@@ -182,7 +183,7 @@ internal static class DeviceOpsRegistration
         services.AddHostedService<BootstrapEnrollment>(_ => bootstrap);
         services.AddHostedService<AutomaticStationSshProbe>(sp =>
             new AutomaticStationSshProbe(database, store, bootstrap, dataDir,
-            sp.GetRequiredService<ILogger<AutomaticStationSshProbe>>(), initializationGate));
+            sp.GetRequiredService<ILogger<AutomaticStationSshProbe>>(), initializationGate, sp.GetRequiredService<ReleasePersistenceGate>()));
         services.AddHostedService<LanDiscovery>(sp => sp.GetRequiredService<LanDiscovery>());
         services.AddSingleton(bootstrap);
         services.AddSingleton(stationRelease);

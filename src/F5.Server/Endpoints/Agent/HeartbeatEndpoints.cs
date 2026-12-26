@@ -71,7 +71,8 @@ internal sealed class AgentHeartbeatEndpoints(
                 adminSession: req.AdminSession,
                 pinProtection: req.PinProtection,
                 stationTools: req.StationTools,
-                remoteCommands: req.RemoteCommands);
+                remoteCommands: req.RemoteCommands,
+                serviceScmState: req.ServiceScmState);
             clubGameDigest = store.ExchangeGameBuild(id, req.GameBuild);
             cancelJobId = store.PendingCancellation(id, false);
             if (req.Snapshot != null)
@@ -112,6 +113,7 @@ internal sealed class AgentHeartbeatEndpoints(
             ZapretAllowed: badges?.CountryCode == "RU",
             NetworkBadges: badges,
             RgbRefresh: store.RgbRefresh(id),
-            ClubGameDigest: clubGameDigest));
+            ClubGameDigest: clubGameDigest,
+            DeviceTransitionEnabled: deviceUse.TransitionEnabled(id)));
     }
 }

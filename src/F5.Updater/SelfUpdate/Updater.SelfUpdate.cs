@@ -22,7 +22,7 @@ sealed partial class Updater {
         while((read=await targetStream.ReadAsync(buf,ct))>0){if(targetBytes.Length+read>8192)throw new IOException("Updater target size");targetBytes.Write(buf,0,read);}
         var target=System.Text.Json.JsonSerializer.Deserialize<SelfRelease>(targetBytes.ToArray(),Package.Json);
         if(target==null||target.Protocol!=1||target.Busy||!NewerSelfVersion(target.Version,ReleaseVersion.Current))return;
-        if(!UpdateSessionGuard.SelfUpdateAllowed()||AutomationBusy())return;
+        if(!UpdateSessionGuard.SelfUpdateAllowed()||AutomationBusy()||!(await ReleaseSafetyClient.Check(http,"updater",target.Version,null)).Allowed)return;
         var key=Package.ReadText(Path.Combine(Up,"release-public.xml"),16384);
         if(File.Exists(SelfLastResult)){
             var prior=Package.Read<HandoffResult>(SelfLastResult);
@@ -42,6 +42,7 @@ sealed partial class Updater {
         var work=Path.Combine(root,"download");DeleteTree(work);Directory.CreateDirectory(work);
         try{
             async Task Fetch(string name,long limit){
+                if(!(await ReleaseSafetyClient.Check(http,"updater",target.Version,null,ct)).Allowed)throw new IOException("Persistence gate");
                 using var r=await http.GetAsync("../updater-release/"+target.Version+"/"+name,HttpCompletionOption.ResponseHeadersRead,ct);
                 r.EnsureSuccessStatusCode();if(r.Content.Headers.ContentLength>limit)throw new IOException("Updater download size");
                 await using var src=await r.Content.ReadAsStreamAsync(ct);
@@ -58,7 +59,7 @@ sealed partial class Updater {
             Save(Path.Combine(work,"verified.json"),new SelfStage(1,m.Version,m.Sha256,m.UpdaterHash));
             Directory.Move(work,stage);
             ComponentEventSpool.Add(Root,"updater","updater-self-package-staged");
-            ArmHandoff(Package.Read<SelfStage>(receipt),key);
+            if((await ReleaseSafetyClient.Check(http,"updater",target.Version,null,ct)).Allowed)ArmHandoff(Package.Read<SelfStage>(receipt),key);
         }finally{DeleteTree(work);}
     }
     internal static void SelfVersionTest(){

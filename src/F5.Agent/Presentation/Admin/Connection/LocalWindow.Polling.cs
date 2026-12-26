@@ -105,7 +105,7 @@ internal sealed partial class LocalWindow {
         // A slow WMI inventory should not hold back the first RGB and AI reports.
         var current=snapshot??(heartbeatRgb!=null?new Snapshot(Environment.MachineName,Environment.OSVersion.VersionString,[],"Идёт проверка устройств."):null);
         var heartbeatStation=cfg;
-        bool full=current!=null&&(!delta||!ReferenceEquals(snapshot,sent)||heartbeatRgb?.At!=rgbSent||(aiRuntime?.At??default)!=aiSent||DateTimeOffset.UtcNow-sentAt>TimeSpan.FromMinutes(5));heartbeatPending=true;using var resp=await Send(HttpMethod.Post,"heartbeat",new Heartbeat(full?current! with{AgentVersion=ReleaseVersion.Current,MaintenanceAllowed=false,Elevated=AgentElevated(),GameRecoveryReady=true,TargetGameUpdateReady=true,Rgb=heartbeatRgb,Ai=aiRuntime,PeripheralHealthReady=true}:null,heartbeatSession,PinProtection:true,StationTools:true,Usage:usage,AudioStatus:audioReport,RemoteCommands:true,RecordingDeclined:recordingDeclined,GameBuild:ReportGameBuild(heartbeatStation)));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:lifetime.Token)??throw new InvalidDataException("Empty heartbeat response");if(exiting)return;heartbeatPending=false;
+        bool full=current!=null&&(!delta||!ReferenceEquals(snapshot,sent)||heartbeatRgb?.At!=rgbSent||(aiRuntime?.At??default)!=aiSent||DateTimeOffset.UtcNow-sentAt>TimeSpan.FromMinutes(5));heartbeatPending=true;using var resp=await Send(HttpMethod.Post,"heartbeat",new Heartbeat(full?current! with{AgentVersion=ReleaseVersion.Current,MaintenanceAllowed=false,Elevated=AgentElevated(),GameRecoveryReady=true,TargetGameUpdateReady=true,Rgb=heartbeatRgb,Ai=aiRuntime,PeripheralHealthReady=true}:null,heartbeatSession,PinProtection:true,StationTools:true,Usage:usage,AudioStatus:audioReport,RemoteCommands:true,RecordingDeclined:recordingDeclined,GameBuild:ReportGameBuild(heartbeatStation),ServiceScmState:ObserveServiceScm()));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:lifetime.Token)??throw new InvalidDataException("Empty heartbeat response");if(exiting)return;heartbeatPending=false;
         ObserveClubGame(heartbeatStation,data);
         if(data.RgbRefresh is {} refresh&&refresh!=lastRgbRefresh){
             lastRgbRefresh=refresh;
@@ -114,7 +114,7 @@ internal sealed partial class LocalWindow {
         guest.UpdateRegion(data);
         if(work is {IsCompleted:false})jobControl?.Observe(data);
         UpdateNetworkBadges(data.NetworkBadges);
-        SetDeviceUse(data?.DeviceUseEnabled==true);
+        SetDeviceUse(data?.DeviceUseEnabled==true,data?.DeviceTransitionEnabled==true);
         if(downloadLoop==null||downloadLoop.IsCompleted){
             var stop=lifetime.Token;
             downloadLoop=Task.Run(()=>new DownloadMonitor().Run(async item=>{

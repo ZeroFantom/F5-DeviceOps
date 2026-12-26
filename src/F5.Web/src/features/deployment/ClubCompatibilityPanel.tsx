@@ -12,6 +12,8 @@ interface Observation {
   products: { product: string; running: boolean }[];
   uwfCurrent: boolean | null;
   uwfNext: boolean | null;
+  uwfHistorySupported?: boolean;
+  uwfHistory?: { state: string; observedAt: string; bootAt?: string | null; transitionAt?: string | null } | null;
 }
 interface Compatibility {
   id: string;
@@ -21,6 +23,7 @@ interface Compatibility {
   guestSession: string;
   observation: Observation | null;
   stationState?: string;
+  lastUwfHistory?: Observation["uwfHistory"];
   firstMarkerAnomaly?: { kind: string; at: string } | null;
 }
 const names: Record<string, string> = { langame: 'LANGAME', gizmo: 'Gizmo', ccboot: 'CCBOOT' };
@@ -33,6 +36,12 @@ export function ClubCompatibilityPanel(props: PageProps & { pcId: string }) {
     policy: { revision: number; mode: string };
     maintenance: { id: string; until: string } | null;
     sessionState: string;
+    persistence?: {
+      decision: { allowed: boolean; state: string; reason: string; until?: string | null; manual: boolean; eventCorroborated?: boolean };
+      observation?: { version: string; attempt: string; context: { bootId: string; volumes: string[] }; at: string } | null;
+      ssh?: { state: string; observedAt: string } | null;
+      revision: number;
+    };
     releaseEvidence?: {
       state: string;
       expected: string | null;
@@ -72,6 +81,26 @@ export function ClubCompatibilityPanel(props: PageProps & { pcId: string }) {
     });
   }
 
+  const persistence = settings.error ? null : settings.data?.persistence;
+  const policy = settings.data?.policy;
+  const observation = persistence?.observation;
+  async function confirmOrdinary() {
+    if (!policy || !(await askConfirm('Я проверил конфигурацию этого ПК: нет заморозки, защиты записи или бездисковой загрузки. Установить режим обычных дисков?'))) return;
+    await m.run(async () => {
+      try {
+        await writeAdmin(path + '/policy', props.session, { revision: policy.revision, mode: 'ordinary', confirm: true });
+        m.setNotice('Конфигурация обычных дисков подтверждена.');
+      } finally { settings.refresh(); }
+    });
+  }
+  const historyStates: Record<string, string> = {
+    'likely-unprotected': 'Вероятно выключен по журналу и последующей загрузке; тома не измерены',
+    'likely-protected': 'Вероятно включён по журналу; запись запрещена',
+    'transition-pending': 'Ожидается переход после события; запись запрещена',
+    conflict: 'Противоречивые события; запись запрещена',
+    unknown: 'Нет достоверной истории; состояние неизвестно',
+  };
+  const history = obs?.uwfHistory;
   const release = settings.error ? null : settings.data?.releaseEvidence;
   const marker = row?.stationState || 'unknown';
   const anomaly = marker === 'foreign-marker' || marker === 'changed-marker';
@@ -170,6 +199,27 @@ export function ClubCompatibilityPanel(props: PageProps & { pcId: string }) {
         </p>
       )}
       {settings.error && <p role="alert">{settings.error}</p>}
+      {persistence && (
+        <div className="compat-details">
+          <h4>Сохранность загрузки и обновления F5</h4>
+          <p role="status">{persistence.decision.reason}</p>
+          <p>Пассивная история UWF: {history ? historyStates[history.state] || historyStates.unknown : obs?.uwfHistorySupported ? historyStates.unknown : 'Компонент не передаёт историю'}</p>
+          {!history && row?.lastUwfHistory && <p>Сохранённое наблюдение (не текущий допуск): {historyStates[row.lastUwfHistory.state] || historyStates.unknown} · {date(row.lastUwfHistory.observedAt)}</p>}
+          {history?.transitionAt && <p>Последний наблюдаемый переход {date(history.transitionAt)}{history.bootAt && ' · загрузка ' + date(history.bootAt)}</p>}
+          <p>Журнал не доказывает текущее состояние каждого тома. Допуск рассчитывается автоматически по свежей сверке Service, Updater, загрузки, томов и отсутствия пользователя.</p>
+          {observation && <p>Релиз {observation.version} · тома {observation.context.volumes.join(', ')} · наблюдение {date(observation.at)}</p>}
+          {persistence.ssh && <p>Дополнительное SSH-наблюдение: {historyStates[persistence.ssh.state] || historyStates.unknown} · {date(persistence.ssh.observedAt)}. Не самостоятельный допуск.</p>}
+          {persistence.decision.eventCorroborated && <p>Автоматическая краткая сверка: {date(persistence.decision.until || '')}. Будет повторена перед записью.</p>}
+          {row?.serviceOnline && obs?.serviceScanComplete && !obs.products.length && obs.uwfCurrent !== true &&
+            obs.uwfNext !== true && !['likely-protected', 'transition-pending', 'conflict'].includes(history?.state || '') && policy?.mode !== 'ordinary' && (
+              <button className="secondary" disabled={m.busy} onClick={() => void confirmOrdinary()}>Подтвердить обычные диски</button>
+            )}
+          <p>Обычная разблокировка LANGAME не снимает заморозку; отсутствие службы само по себе не доказывает сохранность данных.</p>
+          {persistence.decision.state !== 'ordinary-declared' && (
+            <p>Автоматический переход Updater по HTTPS и SSH отложен. Для старого Updater нужен проверенный подписанный комплект вручную в подтверждённом техническом режиме.</p>
+          )}
+        </div>
+      )}
       <Feedback error={m.error} notice={m.notice} />
       <details className="compat-details">
         <summary>Состояние образа и версии компонентов</summary>

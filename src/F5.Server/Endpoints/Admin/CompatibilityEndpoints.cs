@@ -7,7 +7,8 @@ internal sealed class AdminCompatibilityEndpoints(
     Store store,
     IRequestAccess access,
     ClubCompatibilityPolicy compatibilityPolicy,
-    Releases releases)
+    Releases releases,
+    ReleasePersistenceGate persistence)
 {
     /// <summary>Регистрирует операции модуля в существующей группе маршрутов.</summary>
     internal void Map(RouteGroupBuilder admin)
@@ -18,6 +19,8 @@ internal sealed class AdminCompatibilityEndpoints(
         admin.MapPost("/station-compatibility/{id}/policy", PostStationCompatibilityPolicy);
         admin.MapPost("/station-compatibility/{id}/maintenance", PostStationCompatibilityMaintenance);
         admin.MapDelete("/station-compatibility/{id}/maintenance/{windowId}", DeleteStationCompatibilityMaintenance);
+        admin.MapPost("/station-compatibility/{id}/release-safety", ConfirmReleaseSafety);
+        admin.MapDelete("/station-compatibility/{id}/release-safety", RevokeReleaseSafety);
     }
 
     /// <summary>Настроенный режим диска и временное окно.</summary>
@@ -26,7 +29,7 @@ internal sealed class AdminCompatibilityEndpoints(
         if (store.Views().FirstOrDefault(s => s.Id == id) is not { } station)
             return Results.NotFound();
         return Results.Ok(compatibilityPolicy.Read(id) with { ReleaseEvidence = ClubCompatibilityPolicy.CheckRelease(station,
-            releases.ObservedTarget(id)) });
+            releases.ObservedTarget(id)), Persistence = persistence.Read(id) });
     }
 
     /// <summary>Подтвердить режим диска станции.</summary>
@@ -39,6 +42,7 @@ internal sealed class AdminCompatibilityEndpoints(
         if (!ClubCompatibilityPolicy.Valid(req))
             return Results.BadRequest(new { error = "Подтвердите режим диска и актуальную ревизию." });
         var result = compatibilityPolicy.Set(id, req);
+        if(result!=null)persistence.Revoke(id);
         return result == null ? Results.Conflict(new { error = "Политика изменена. Обновите данные." }) : Results.Ok(result);
     }
 
@@ -58,6 +62,23 @@ internal sealed class AdminCompatibilityEndpoints(
             return Results.Conflict(new { error = "Служба станции не в сети." });
         var result = compatibilityPolicy.Begin(id, req, access.AuditActor(ctx));
         return result == null ? Results.Conflict(new { error = "Уточните режим, ревизию или завершите прежнее окно." }) : Results.Ok(result);
+    }
+
+    /// <summary>Отдельное подтверждение администратором технического режима в LANGAME; не измерение разморозки.</summary>
+    IResult ConfirmReleaseSafety(HttpContext ctx,string id,ReleasePersistenceGate.ConfirmRequest req)
+    {
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(!store.Exists(id))return Results.NotFound();
+        var result=persistence.Confirm(id,req,access.AuditActor(ctx));
+        return result==null?Results.Conflict(new {error="Ручной допуск больше не выдаётся: ожидается автоматическая свежая сверка Service и Updater."}):Results.Ok(result);
+    }
+
+    /// <summary>Отзывает только согласование загрузки обновления, не переключает режим станции.</summary>
+    IResult RevokeReleaseSafety(HttpContext ctx,string id)
+    {
+        if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
+        if(!store.Exists(id))return Results.NotFound();
+        persistence.Revoke(id);return Results.NoContent();
     }
 
     /// <summary>Закрыть конкретное окно обслуживания.</summary>
