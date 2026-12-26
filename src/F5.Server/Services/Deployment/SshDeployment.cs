@@ -287,7 +287,7 @@ sealed partial class SshDeployment {
     internal static void SelfTest(){
         SshPersistenceEvidence.SelfTest();
         LegacyMigrationSelfTest();
-        _=BridgeCommand(LegacyDeliveryBridge);
+        LegacyDeliverySelfTest();
         if(ParseCandidateProbe("F5:VERIFIED-STATION\nF5:UWF|invalid",_=>throw new Exception("malformed evidence"),DateTimeOffset.UtcNow)!="verified")throw new Exception("optional SSH parsing");
         foreach(var script in new[]{Bridge,ProbeBridge,DiagnosticBridge,UpdaterTransitionBridge})
             _=BridgeCommand(script.ReplaceLineEndings("\r\n"));

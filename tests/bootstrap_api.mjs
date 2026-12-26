@@ -39,4 +39,17 @@ await req('/api/v1/admin/bootstrap/bundle','POST',{},key,409);
 await req('/api/v1/admin/bootstrap/bundle/revoke','POST',{},key,204);
 await req('/api/bootstrap/auto','POST',{ticket:'A'.repeat(64),nonce:'B'.repeat(64),machine:'PC-BOOT',version:'1.1.0',agentUser:'USER'},'',403);
 await req('/api/bootstrap/kit/'+'a'.repeat(32),'GET',undefined,'bad',403);
+const legacyPc=await req('/api/v1/admin/agents','POST',{name:'LEGACY-FIXTURE'});
+try {
+  const view=await req('/api/v1/admin/agents/'+legacyPc.id+'/legacy-transition');
+  assert.equal(view.failures,0);assert.equal(view.canReset,false);assert.equal(view.state,'disabled');
+  await req('/api/v1/admin/agents/'+legacyPc.id+'/legacy-transition','GET',undefined,'bad',401);
+  await req('/api/v1/admin/agents/'+legacyPc.id+'/legacy-transition','POST',{confirm:true},key,403);
+  const c={bootId:'b'.repeat(32),volumes:['C:']};
+  const h={state:'likely-unprotected',bootId:c.bootId,observedAt:new Date().toISOString(),bootAt:new Date(Date.now()-30000).toISOString(),transitionAt:new Date(Date.now()-60000).toISOString()};
+  const admission={attempt:'a'.repeat(32),phase:'prepare',previous:'1.2.2',previousUpdater:'1.2.1',version:view.target,kitSha256:'c'.repeat(64),context:c,history:h,noUser:true};
+  await req('/api/v1/service/'+legacyPc.id+'/legacy-transition/admission','POST',admission,legacyPc.serviceToken,401);
+  await req('/api/v1/service/'+legacyPc.id+'/legacy-transition/admission','POST',admission,legacyPc.token,401);
+}finally{await req('/api/v1/admin/agents/'+legacyPc.id,'DELETE',undefined,key,204);}
+console.log('PASS: legacy migration status, owner-only reset and HTTPS service admission fail closed');
 console.log('PASS: bootstrap settings admin authorization, HTTP denial, no grant without pending request and SSH readiness fail-closed');

@@ -74,6 +74,40 @@ try{
         }catch(Exception e)when(e is IOException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or CryptographicException or JsonException){return applied?"unknown":"waiting";}
         finally{try{if(Directory.Exists(stage))Directory.Delete(stage,true);}catch{}}
     }
+    static void LegacyDeliverySelfTest(){
+        _=BridgeCommand(LegacyDeliveryBridge);
+        if(Encoding.UTF8.GetByteCount(LegacyDeliveryTail)>24576||
+           LegacyDeliveryTail.IndexOf("F5:STAGE",StringComparison.Ordinal)>LegacyDeliveryTail.IndexOf("[IO.Directory]::CreateDirectory",StringComparison.Ordinal)||
+           LegacyDeliveryTail.IndexOf("F5:APPLY",StringComparison.Ordinal)>LegacyDeliveryTail.IndexOf("Expand-Archive",StringComparison.Ordinal)||
+           LegacyDeliveryTail.IndexOf("Extracted digest",StringComparison.Ordinal)>LegacyDeliveryTail.IndexOf("[Diagnostics.Process]::Start",StringComparison.Ordinal))
+            throw new Exception("Legacy delivery boundary ordering");
+        if(OperatingSystem.IsWindows()&&Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true"&&Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted"){
+            // Parse the fixed source in Windows PowerShell 5.1, never execute a
+            // bridge, contact a station or create its staging directory.
+            var script="""
+$ErrorActionPreference='Stop'
+foreach($i in 1..2){$line=[Console]::In.ReadLine();$source=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($line));$tokens=$null;$errors=$null
+    $null=[System.Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
+    if($errors.Count){exit 1}
+}
+[Console]::WriteLine('F5:PARSED')
+""";
+            var exe=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
+            using var p=Process.Start(new ProcessStartInfo(exe,BridgeCommand(script)["powershell.exe ".Length..]){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true})??throw new IOException();
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            try{
+                p.StandardInput.WriteLine(Convert.ToBase64String(Encoding.UTF8.GetBytes(LegacyDeliveryBridge)));
+                p.StandardInput.WriteLine(Convert.ToBase64String(Encoding.UTF8.GetBytes(LegacyDeliveryTail)));
+                p.StandardInput.Close();
+                var stdout=ProbeOutput(p.StandardOutput,timeout.Token);var stderr=ProbeOutput(p.StandardError,timeout.Token);
+                p.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();
+                if(p.ExitCode!=0||stdout.GetAwaiter().GetResult()?.Trim()!="F5:PARSED"||stderr.GetAwaiter().GetResult()==null)throw new Exception("Fixed delivery PowerShell syntax");
+            }finally{try{if(!p.HasExited)p.Kill(true);}catch{}}
+        }
+        Console.WriteLine("PASS: fixed hash-bound legacy delivery loader and stage/apply/helper verification boundaries");
+    }
+
     const string LegacyDeliveryTail="""
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'

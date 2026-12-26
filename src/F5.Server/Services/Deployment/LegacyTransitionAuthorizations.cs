@@ -39,7 +39,7 @@ internal sealed class LegacyTransitionAuthorizations(TimeProvider? timeProvider=
            request.Version!=p.Version||!string.Equals(request.KitSha256,p.KitSha256,StringComparison.OrdinalIgnoreCase)||
            !p.Context.Matches(request.Context)||request.History?.Blocks()!=true||!request.History.Valid(request.Context,time.GetUtcNow()))return false;
         remember(request.Context,request.History);
-        lock(gate){if(active.GetValueOrDefault(station)==row)active[station]=row with{Phase="denied"};}
+        lock(gate){if(active.GetValueOrDefault(station) is {} current&&current.Permit.Attempt==p.Attempt)active[station]=current with{Phase="denied"};}
         return true;
     }
     internal bool Committed(string station,string attempt){lock(gate){var entry=active.GetValueOrDefault(station);return entry?.Permit.Attempt==attempt&&entry.Applied;}}
@@ -56,6 +56,11 @@ internal sealed class LegacyTransitionAuthorizations(TimeProvider? timeProvider=
            !a.Check(p.Station,q)||a.Check(p.Station,q))throw new Exception("Legacy transition prepare admission");
         allowed=false;if(a.Check(p.Station,q with{Phase="commit"}))throw new Exception("Revoked legacy permission accepted");
         allowed=true;if(!a.Check(p.Station,q with{Phase="commit"})||a.Check(p.Station,q with{Phase="commit"}))throw new Exception("Legacy transition one-time commit");
+        bool latched=false;
+        var negative=history with{State="transition-pending",TransitionAt=now};
+        if(!a.Deny(p.Station,q with{Phase="deny",History=negative},(c,h)=>latched=c.Matches(ctx)&&h.Blocks())||
+           !latched||!a.Committed(p.Station,p.Attempt)||a.Check(p.Station,q with{Phase="commit"}))
+            throw new Exception("Negative evidence cannot clear committed outcome or regrant");
         a.Revoke(p.Station,p.Attempt);if(a.Check(p.Station,q))throw new Exception("Legacy transition revoked");
         Console.WriteLine("PASS: explicit legacy migration exact station/attempt/version/hash/boot/volume/WTS, phase order and no replay");
     }
