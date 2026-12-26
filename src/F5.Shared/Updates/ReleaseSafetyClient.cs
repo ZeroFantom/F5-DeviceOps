@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace F5.Shared;
 
 /// <summary>Кратковременный допуск сервера; ручное подтверждение не является измерением состояния фильтра записи.</summary>
-public sealed record UpdatePersistenceDecision(bool Allowed,string State,string Reason,DateTimeOffset? Until=null,bool Manual=false);
+public sealed record UpdatePersistenceDecision(bool Allowed,string State,string Reason,DateTimeOffset? Until=null,bool Manual=false,bool EventCorroborated=false);
 
 /// <summary>Проверяет допуск до загрузки и до начала изменения компонентов, без обращения к фильтрам записи.</summary>
 public static class ReleaseSafetyClient
@@ -27,9 +27,9 @@ public static class ReleaseSafetyClient
         return history;
     }
     /// <summary>Последняя локальная проверка без сети перед заменой; неизвестное состояние защищённой станции не разрешает запись.</summary>
-    public static bool LocalHistoryAllows(bool manual){
+    public static bool LocalHistoryAllows(bool eventCorroborated){
         var history=UwfEventHistoryReader.Read(UpdatePersistenceContext.Read());
-        return manual?history?.State=="likely-unprotected":history?.Blocks()!=true;
+        return eventCorroborated?history?.State=="likely-unprotected":history?.Blocks()!=true;
     }
     static UpdatePersistenceDecision Unavailable()=>new(false,"unknown","Нет свежего подтверждения сохранности обновления. Проверьте сервер и технический режим.");
     /// <summary>Отсутствие нового протокола или просроченный допуск блокируют новую загрузку.</summary>
@@ -49,9 +49,10 @@ public static class ReleaseSafetyClient
             if(answer==null||string.IsNullOrWhiteSpace(answer.Reason)||answer.Reason.Length>1000)return Unavailable();
             if(!answer.Allowed)return answer;
             if(history?.Blocks()==true)return Unavailable();
-            if(answer.Manual){
+            if(answer.Manual)return Unavailable();
+            if(answer.EventCorroborated){
                 var now=DateTimeOffset.UtcNow;
-                if(answer.State!="manual-technical-window"||answer.Until<=now||answer.Until>now.AddMinutes(6)||answer.Until==null||
+                if(answer.State!="event-corroborated-window"||answer.Until<=now||answer.Until>now.AddMinutes(6)||answer.Until==null||
                     purpose!="release"||history?.State!="likely-unprotected"||UpdateSessionGuard.SessionEvidenceExitCode()!=0)return Unavailable();
             }else if(answer.State!="ordinary-declared"||answer.Until!=null)return Unavailable();
             return answer;

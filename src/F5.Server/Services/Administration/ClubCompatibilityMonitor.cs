@@ -6,8 +6,10 @@ internal sealed class ClubCompatibilityMonitor(Database? database=null) {
     readonly Dictionary<string,StationCompatibilityObservation> latest=new(StringComparer.Ordinal);
     readonly Dictionary<string,string> stateEvidence=new(StringComparer.Ordinal);
     internal sealed record MarkerAnomaly(string Kind,DateTimeOffset At);
-    internal sealed record View(string Id,string Name,bool ServiceOnline,string Protection,string GuestSession,StationCompatibilityObservation? Observation,string StationState="unknown",MarkerAnomaly? FirstMarkerAnomaly=null);
+    internal sealed record View(string Id,string Name,bool ServiceOnline,string Protection,string GuestSession,StationCompatibilityObservation? Observation,string StationState="unknown",MarkerAnomaly? FirstMarkerAnomaly=null,UwfHistoryEvidence? LastUwfHistory=null);
     static string AnomalyKey(string id)=>"station-state-first-anomaly:v1:"+id;
+    const string UwfPrefix="station-uwf-history:v1:";
+    static string UwfKey(string id)=>UwfPrefix+id;
     static string Key(string id)=>"station-state-baseline:v1:"+id;
     internal static string Compare(string? baseline,string marker)=>baseline==null?"baseline-created":baseline==marker?"same-marker":"changed-marker";
     static string ObserveMarker(Database? db,string id,StationStateObservation? observation,DateTimeOffset now){
@@ -29,9 +31,37 @@ internal sealed class ClubCompatibilityMonitor(Database? database=null) {
             t.Commit();return state;
         }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException or System.Text.Json.JsonException){return "unknown";}
     }
+    // Historical UI only. Admission always uses the fresh in-memory Latest report,
+    // never this database snapshot. Write once on transition/boot or at most every 15 min.
+    static void SaveUwfHistory(Database? db,string id,UwfHistoryEvidence? evidence){
+        if(db==null||evidence==null)return;
+        try{
+            using var c=db.Open();using var t=c.BeginTransaction();
+            using(var station=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",id)))if(station.ExecuteScalar()==null)return;
+            var old=EquipmentHistory.Read<UwfHistoryEvidence>(c,t,UwfKey(id));
+            if(old==null||old.BootId!=evidence.BootId||old.State!=evidence.State||old.BootAt!=evidence.BootAt||
+               old.TransitionAt!=evidence.TransitionAt||evidence.ObservedAt-old.ObservedAt>=TimeSpan.FromMinutes(15))
+                Database.Put(c,t,"settings",UwfKey(id),Database.Json(evidence));
+            t.Commit();
+        }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException or System.Text.Json.JsonException){}
+    }
+    Dictionary<string,UwfHistoryEvidence> LastUwfHistory(){
+        var result=new Dictionary<string,UwfHistoryEvidence>(StringComparer.Ordinal);
+        if(database==null)return result;
+        try{
+            using var c=database.Open();
+            using var cmd=Database.Command(c,null,"SELECT id,payload FROM settings WHERE id LIKE 'station-uwf-history:v1:%'");
+            using var reader=cmd.ExecuteReader();
+            while(reader.Read()){
+                var row=Database.Decode<UwfHistoryEvidence>(reader.GetString(1));
+                if(row.Valid(new(row.BootId,["C:"]),row.ObservedAt))result[reader.GetString(0)[UwfPrefix.Length..]]=row;
+            }
+        }catch(Exception e) when(e is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException or System.Text.Json.JsonException){result.Clear();}
+        return result;
+    }
     internal void Forget(string id){
         lock(gate){latest.Remove(id);stateEvidence.Remove(id);}
-        if(database!=null){using var c=database.Open();using var t=c.BeginTransaction();Database.Execute(c,t,"DELETE FROM settings WHERE id=$id OR id=$anomaly",("$id",Key(id)),("$anomaly",AnomalyKey(id)));t.Commit();}
+        if(database!=null){using var c=database.Open();using var t=c.BeginTransaction();Database.Execute(c,t,"DELETE FROM settings WHERE id=$id OR id=$anomaly OR id=$uwf",("$id",Key(id)),("$anomaly",AnomalyKey(id)),("$uwf",UwfKey(id)));t.Commit();}
     }
     void Prune(DateTimeOffset now){
         foreach(var id in latest.Where(x=>!StationCompatibility.Fresh(x.Value,now)).Select(x=>x.Key).ToArray()){latest.Remove(id);stateEvidence.Remove(id);}
@@ -43,6 +73,7 @@ internal sealed class ClubCompatibilityMonitor(Database? database=null) {
             if(latest.TryGetValue(id,out var old)&&old.ObservedAt>=report!.ObservedAt)return;
             if(latest.Count>=10000&&!latest.ContainsKey(id))return;
             stateEvidence[id]=ObserveMarker(database,id,report!.StationState,now);
+            SaveUwfHistory(database,id,report!.UwfHistory);
             latest[id]=report!;
         }
     }
@@ -66,10 +97,10 @@ internal sealed class ClubCompatibilityMonitor(Database? database=null) {
     internal View[] Read(AgentView[] stations,DateTimeOffset now){
         lock(gate){
             Prune(now);
-            var anomalies=ReadAnomalies();
+            var anomalies=ReadAnomalies();var history=LastUwfHistory();
             return stations.Select(s=>{
                 var observation=s.ServiceOnline?latest.GetValueOrDefault(s.Id):null;
-                return new View(s.Id,s.Name,s.ServiceOnline,StationCompatibility.Protection(observation,now),"unknown",observation,observation==null?"unknown":stateEvidence.GetValueOrDefault(s.Id,"unknown"),anomalies.GetValueOrDefault(s.Id));
+                return new View(s.Id,s.Name,s.ServiceOnline,StationCompatibility.Protection(observation,now),"unknown",observation,observation==null?"unknown":stateEvidence.GetValueOrDefault(s.Id,"unknown"),anomalies.GetValueOrDefault(s.Id),history.GetValueOrDefault(s.Id));
             }).ToArray();
         }
     }
@@ -93,6 +124,14 @@ internal sealed class ClubCompatibilityMonitor(Database? database=null) {
             var db=new Database(root);
             using(var c=db.Open())using(var t=c.BeginTransaction()){Database.Put(c,t,"agents","a","{}");t.Commit();}
             var persisted=new ClubCompatibilityMonitor(db);
+            var context=new UpdatePersistenceContext(Guid.NewGuid().ToString("N"),["C:"]);
+            var historical=new UwfHistoryEvidence("likely-unprotected",context.BootId,now,now.AddSeconds(-30),now.AddSeconds(-60));
+            persisted.Observe("a",sample with{UpdateContext=context,UwfHistorySupported=true,UwfHistory=historical},now);
+            var archival=new ClubCompatibilityMonitor(new Database(root));
+            if(archival.Latest("a",now)!=null||archival.Read([station with{ServiceOnline=false}],now).Single().LastUwfHistory!=historical)
+                throw new Exception("UWF history must persist only for UI");
+            persisted=new ClubCompatibilityMonitor(db);
+
             persisted.Observe("a",sample with{StationState=new("marker-present",marker)},now);
             if(persisted.Read([station],now).Single().StationState!="baseline-created")throw new Exception("Missing StationState baseline");
             var reopened=new ClubCompatibilityMonitor(new Database(root));

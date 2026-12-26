@@ -37,6 +37,7 @@ sealed partial class Updater {
         http.DefaultRequestHeaders.Add("X-F5-Update-Attempt","1");
         string? safetyAttempt=null;
         UpdatePersistenceDecision? permit=null;
+        string? persistenceInterrupted=null;
         // An explicit ordinary declaration is required even for the optional SDK preparation.
         if(Environment.UserInteractive&&uri.Scheme=="https"&&!cfg.AllowInsecureLab&&
             (await ReleaseSafetyClient.Check(http,"updater",ReleaseVersion.Current,null)).Allowed){
@@ -46,12 +47,34 @@ sealed partial class Updater {
         async Task<bool> Fetch(string path,string file,long limit){
             ReleaseSafetyClient.Headers(http,safetyAttempt);
             var duration=TimeSpan.FromMinutes(15);
-            if(!path.StartsWith("..")&&permit?.Until is {} until){
+            var protectedTransfer=!path.StartsWith("..")&&permit?.EventCorroborated==true;
+            if(protectedTransfer&&permit?.Until is {} until){
                 duration=until-DateTimeOffset.UtcNow;
-                if(duration<=TimeSpan.Zero)throw new OperationCanceledException("Persistence window expired");
+                if(duration<=TimeSpan.Zero){persistenceInterrupted="Истекло окно свежей сверки журнала UWF.";throw new OperationCanceledException(persistenceInterrupted);}
             }
             using var timeout=new CancellationTokenSource(duration);
-            return await ReleaseDownload.Fetch(http,path,file,limit,timeout.Token);
+            if(!protectedTransfer)return await ReleaseDownload.Fetch(http,path,file,limit,timeout.Token);
+            // Separate authenticated client: never change headers of the active file transfer.
+            using var observer=new HttpClient(LocalTls.Handler(uri,cfg.TlsPin)){BaseAddress=http.BaseAddress,Timeout=TimeSpan.FromSeconds(15)};
+            observer.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",cfg.Token);
+            using var stopped=new CancellationTokenSource();
+            async Task Watch(){
+                try{
+                    while(!stopped.IsCancellationRequested){
+                        await Task.Delay(TimeSpan.FromSeconds(15),stopped.Token);
+                        var check=await ReleaseSafetyClient.Check(observer,"release",path.Split('/')[0],safetyAttempt,stopped.Token);
+                        if(stopped.IsCancellationRequested)return;
+                        if(!check.Allowed||!check.EventCorroborated){
+                            persistenceInterrupted=check.Reason;timeout.Cancel();return;
+                        }
+                    }
+                }catch(OperationCanceledException) when(stopped.IsCancellationRequested){}
+            }
+            var watching=Watch();
+            try{return await ReleaseDownload.Fetch(http,path,file,limit,timeout.Token);}
+            catch(OperationCanceledException) when(timeout.IsCancellationRequested){
+                persistenceInterrupted??="Истекло ограниченное окно загрузки по свежей истории UWF.";throw;
+            }finally{stopped.Cancel();await watching;}
         }
         async Task Send(Report r,bool terminal=false){ReleaseSafetyClient.Headers(http,r.AttemptId??r.RepairId);ComponentEventSpool.Add(Root,"updater","updater-"+r.State);using var response=await http.PostAsJsonAsync("report",r,Package.Json);if(terminal&&response.StatusCode==HttpStatusCode.Conflict)return;response.EnsureSuccessStatusCode();}
         async Task Flush(){if(!File.Exists(Result))return;await Send(Package.ReadTerminalReport(Result),true);File.Delete(Result);}
@@ -132,13 +155,13 @@ sealed partial class Updater {
             if(repair&&RepairServiceRunning()!=originalServiceRunning)throw new IOException("Service state changed during preparation");
             if(!await PersistenceReady())return;
             DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:replacements,OriginalServiceRunning:originalServiceRunning,AttemptId:target.AttemptId));await Send(new(v,"applying","Replacing binaries",target.RepairId,target.AttemptId,milestone));
-            if(repair||permit?.Manual==true)RequireRepairSessionClear();
-            if(!ReleaseSafetyClient.LocalHistoryAllows(permit?.Manual==true))throw new IOException("UWF event history no longer supports persistence");
+            if(repair||permit?.EventCorroborated==true)RequireRepairSessionClear();
+            if(!ReleaseSafetyClient.LocalHistoryAllows(permit?.EventCorroborated==true))throw new IOException("UWF event history no longer supports persistence");
             Service(false);
             await WaitForStationFiles();
             CheckRecovery(Parts,Backup,previous,Package.RequireComponent,originals,replacements,repair,!repair);
-            if(repair||permit?.Manual==true)RequireRepairSessionClear();
-            if(!ReleaseSafetyClient.LocalHistoryAllows(permit?.Manual==true))throw new IOException("UWF event history no longer supports persistence");
+            if(repair||permit?.EventCorroborated==true)RequireRepairSessionClear();
+            if(!ReleaseSafetyClient.LocalHistoryAllows(permit?.EventCorroborated==true))throw new IOException("UWF event history no longer supports persistence");
             if(permit?.Until is {} expiry&&expiry<=DateTimeOffset.UtcNow)throw new IOException("Persistence window expired");
             foreach(var p in Parts){if(!originals.Single(x=>x.Name==p.Name).Absent)Directory.Move(p.Live,Path.Combine(Backup,p.Name));else if(!PathAbsent(p.Live))throw new IOException("Absent original appeared during repair");Directory.Move(Path.Combine(files,p.Name),p.Live);}
             RequireReplacement(Parts,v,replacements,Package.RequireComponent);
@@ -157,6 +180,7 @@ sealed partial class Updater {
                 await ConfirmRollback(t,"Previous binaries restored: "+e.GetType().Name);
                 await ResumeOnce();await Flush();
             }else {
+                if(persistenceInterrupted!=null){DeleteTree(Stage);await Wait(persistenceInterrupted);return;}
                 var current=await ReleaseSafetyClient.Check(http,"release",v,safetyAttempt);
                 if(!current.Allowed){await Wait(current.Reason);return;}
                 await Finish("failed",e.GetType().Name+": update not applied");

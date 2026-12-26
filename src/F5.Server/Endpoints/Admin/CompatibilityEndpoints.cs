@@ -70,7 +70,7 @@ internal sealed class AdminCompatibilityEndpoints(
         if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
         if(!store.Exists(id))return Results.NotFound();
         var result=persistence.Confirm(id,req,access.AuditActor(ctx));
-        return result==null?Results.Conflict(new {error="Нужен актуальный Updater, свободная станция, совпадающие загрузка, тома и попытка. Проверьте технический режим."}):Results.Ok(result);
+        return result==null?Results.Conflict(new {error="Ручной допуск больше не выдаётся: ожидается автоматическая свежая сверка Service и Updater."}):Results.Ok(result);
     }
 
     /// <summary>Отзывает только согласование загрузки обновления, не переключает режим станции.</summary>

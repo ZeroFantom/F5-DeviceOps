@@ -17942,6 +17942,17 @@
                           }
                         ],
                         "nullable": true
+                      },
+                      "lastUwfHistory": {
+                        "anyOf": [
+                          {
+                            "$ref": "#/components/schemas/UwfHistoryEvidence"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Сохранённое историческое наблюдение только для отображения; не используется для допуска."
                       }
                     }
                   }
@@ -32696,8 +32707,8 @@
     },
     "/api/v1/admin/station-compatibility/{id}/release-safety": {
       "post": {
-        "summary": "Подтвердить технический режим",
-        "description": "Проверенное администратором пятиминутное согласование; не переключает защиту и не измеряет её состояние.",
+        "summary": "Устаревшее ручное согласование (не выдаётся)",
+        "description": "Устаревший ручной допуск; возвращает конфликт. Не может обойти автоматическую сверку.",
         "operationId": "post_v1_admin_station_compatibility_id_release_safety",
         "tags": [
           "Станции и группы"
@@ -32813,7 +32824,7 @@
       },
       "delete": {
         "summary": "Отозвать согласование",
-        "description": "Не переключает защиту станции и не отменяет локальное восстановление.",
+        "description": "Удаляет текущую сверку; последующая свежая автоматическая проверка может рассчитать новый допуск. Не переключает защиту.",
         "operationId": "delete_v1_admin_station_compatibility_id_release_safety",
         "tags": [
           "Станции и группы"
@@ -46621,7 +46632,7 @@
         ]
       },
       "UpdatePersistenceDecision": {
-        "description": "Допуск сохранности записи, ручное согласование не является измерением.",
+        "description": "Кратковременный результат автоматической сверки. История UWF не является измерением каждого тома.",
         "type": "object",
         "properties": {
           "allowed": {
@@ -46646,6 +46657,10 @@
           },
           "manual": {
             "type": "boolean"
+          },
+          "eventCorroborated": {
+            "type": "boolean",
+            "description": "Автоматическая краткая сверка Service и Updater; не измерение разморозки."
           }
         },
         "required": [

@@ -114,7 +114,7 @@ internal sealed class ServiceUpdateEndpoints(
             if(ctx.Request.Headers["X-F5-Persistence-Protocol"]!="1")return Results.NoContent();
             return Results.Ok(new {target.Version,target.State,busy=true,target.RepairId,target.RepairExpires,target.AttemptId});
         }
-        if (permit.Allowed && !permit.Manual && ctx.Request.IsHttps && !busy && target.State == "waiting" && target.RepairId == null &&
+        if (permit.Allowed && !permit.Manual && !permit.EventCorroborated && permit.State=="ordinary-declared" && ctx.Request.IsHttps && !busy && target.State == "waiting" && target.RepairId == null &&
             ctx.Request.Headers["X-F5-Repair-Protocol"] == "2" && store.WaitingUpdater(id, now) is { } waitingPc &&
             UpdaterSelfKey(id) is { } waitingKey && updaterSelfRelease.Ready(ReleaseVersion.Current, waitingKey) &&
             releases.OfferWaitingUpdate(target, waitingPc, now))
@@ -125,7 +125,7 @@ internal sealed class ServiceUpdateEndpoints(
             if (protocol == "1")
                 return Results.Ok(new { target.Version, target.State, busy, target.RepairId, target.RepairExpires, target.AttemptId,
                     applyingSince = target.Updated });
-            if (permit.Allowed && !permit.Manual && protocol.Length == 0 && !busy && Releases.OfferSelfUpdate(target, store.RolloutEvidence(id), now) &&
+            if (permit.Allowed && !permit.Manual && !permit.EventCorroborated && permit.State=="ordinary-declared" && protocol.Length == 0 && !busy && Releases.OfferSelfUpdate(target, store.RolloutEvidence(id), now) &&
                 UpdaterSelfKey(id) is { } selfKey && updaterSelfRelease.Ready(ReleaseVersion.Current, selfKey))
                 return Results.NoContent();
         }
