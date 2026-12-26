@@ -28,7 +28,7 @@ internal sealed class ClubCompatibilityMonitor(Database? database=null) {
     static bool Blocked(BootLatch value,UpdatePersistenceContext? context)=>value.Saturated||
         (context is {} c&&c.Valid()?value.Boots.Contains(c.BootId,StringComparer.Ordinal):value.Boots.Length!=0);
     static bool LedgerFailure(Exception e)=>e is Microsoft.Data.Sqlite.SqliteException or IOException or
-        InvalidOperationException or System.Text.Json.JsonException or UnauthorizedAccessException;
+        InvalidOperationException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException;
     internal bool BootBlocked(string id,UpdatePersistenceContext? context){
         lock(gate){
             if(volatileBootOverflow||Blocked(volatileBootLatches.GetValueOrDefault(id,EmptyLatch()),context))return true;
