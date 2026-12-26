@@ -1670,7 +1670,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   toggle={toggleStation}
                 />
               ) : (
-                <div ref={arrangement.grid} className={'fleet-card-grid' + (cards ? '' : ' compact-fleet')}>
+                <div ref={arrangement.grid} className={'fleet-card-grid' + (cards ? '' : ' compact-fleet')} data-windowed={visible.length > size}>
                   {pageRows.map((p) => (
                     <StationTile
                       place={arrangement.tile(p, visible)}

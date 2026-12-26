@@ -13,7 +13,7 @@ import {
   type PointerEvent,
 } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
-import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { ZoomIn, ZoomOut, RotateCcw, ChartNoAxesCombined } from 'lucide-react';
 
 export function Sections({
   label,
@@ -69,7 +69,7 @@ const stamp = (t: number, span: number) =>
       ? { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }
       : { hour: '2-digit', minute: '2-digit', second: '2-digit' },
   );
-const colors = ['#beaaff', '#55e1bd', '#68c9ff', '#ffae79'];
+const colors = ['#c0abff', '#58d9b4', '#78b9fa', '#f7be77'];
 export function Trend<T extends Timed>({
   title,
   points,
@@ -157,14 +157,14 @@ export function Trend<T extends Timed>({
           <h3>{title}</h3>
           {actions}
         </div>
-        <p>Нет измерений за период.</p>
+        <div className="chart-empty" role="status"><ChartNoAxesCombined aria-hidden size={34} /><strong>Нет измерений за период.</strong><small>График появится, когда поступят подтверждённые данные.</small></div>
         {range && <button onClick={() => setRange(null)}>Весь период</button>}
       </section>
     );
   if (single) {
     const point = measured[0];
     return (
-      <section className="panel trend-panel single-trend">
+      <section className={compact ? "panel trend-panel compact-trend single-trend" : "panel trend-panel single-trend"}>
         <div className="section-heading">
           <h3>{title}</h3>
           {actions}
@@ -174,13 +174,16 @@ export function Trend<T extends Timed>({
           <strong>{when(point.t)}</strong>
           <span>Один замер</span>
         </div>
+        <div className="single-chart-content">
         {series.map((s, i) => (
           <div className="sample-bar" key={s.label}>
             <span>{s.label}</span>
-            <Bar color={colors[i]} ratio={(point.values[i] ?? 0) / ceiling} />
+            {point.values[i] != null ? <Bar color={colors[i]} ratio={point.values[i]! / ceiling} /> : <span className="sample-missing">Нет данных</span>}
             <b>{format(point.values[i])}</b>
           </div>
         ))}
+        <small>Для динамики нужны несколько измерений.</small>
+        </div>
         {range && (
           <button className="secondary" onClick={() => setRange(null)}>
             Весь период
@@ -267,11 +270,11 @@ export function Trend<T extends Timed>({
         </div>
       </div>
       <div className="chart-readout">
-        <strong>{when(current.t)}</strong>
+        <strong><small>{cursor === undefined ? 'Последний замер' : 'Выбранный замер'}</small><time dateTime={new Date(current.t).toISOString()}>{when(current.t)}</time></strong>
         {series.map((s, i) => (
           <span key={i}>
-            <i className={'series-dot series-' + i} />
-            {s.label} <b>{format(current.values[i])}</b>
+            <i aria-hidden className={'series-dot series-' + i} />
+            <span className="chart-series-name">{s.label}</span><b>{format(current.values[i])}</b>
           </span>
         ))}
       </div>
@@ -330,7 +333,7 @@ export function Trend<T extends Timed>({
         <defs>
           {series.map((s, i) => (
             <linearGradient key={s.label} id={uid + '-area' + i} x1="0" x2="0" y1="0" y2="1">
-              <stop stopColor={colors[i]} stopOpacity={depth ? 0.32 : 0.22} />
+              <stop stopColor={colors[i]} stopOpacity={depth ? 0.22 : 0.10} />
               <stop offset="1" stopColor={colors[i]} stopOpacity=".015" />
             </linearGradient>
           ))}
@@ -416,7 +419,7 @@ export function Trend<T extends Timed>({
           y2={bottom}
           stroke="currentColor"
           opacity=".42"
-          strokeDasharray="4 4"
+          strokeDasharray="2 4"
         />
         {series.map(
           (s, i) =>

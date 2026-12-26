@@ -253,6 +253,7 @@ function Leaders({ data, inspect }: { data: Report; inspect: (name: string) => v
       {!items.length ? (
         <p>Нет наблюдений за период.</p>
       ) : (
+        <div className="leader-window" data-windowed={items.length > size}>
         <table className="leader-grid as-list" data-fields={fields.length} aria-label={'Рейтинг · ' + group}>
           <thead>
             <tr>
@@ -323,6 +324,7 @@ function Leaders({ data, inspect }: { data: Report; inspect: (name: string) => v
             })}
           </tbody>
         </table>
+        </div>
       )}
       {items.length > 0 && (
         <Pagination

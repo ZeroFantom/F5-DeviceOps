@@ -422,7 +422,11 @@ jobs:
         if: always()
         with:
           name: F5-web-design-mock
-          path: ui-screenshots/
+          path: |
+            ui-screenshots/
+            src/F5.Web/react-trend-*.png
+            src/F5.Web/react-ux-*.png
+            src/F5.Web/react-preview.png
           if-no-files-found: ignore
       - name: Verify Telegram employee editing
         run: python tests/telegram_staff_ui.py

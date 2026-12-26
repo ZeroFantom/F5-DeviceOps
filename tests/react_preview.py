@@ -45,11 +45,11 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.2.5','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.3.0','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['policyRgbReady']=True
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.2.5','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.3.0','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -185,6 +185,9 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
                 path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
+                if path=='admin/operations/history' and 'offset=50' in route.request.url:
+                    report=fixtures[path]
+                    return route.fulfill(json={**report,'offset':50,'rows':report['rows'][-1:]})
                 if path=='admin/langame-vpn/config' and method=='POST':
                     body=route.request.post_data_json
                     assert body=={'token':'synthetic-ui-token-12345','confirm':True}
@@ -660,11 +663,17 @@ with tempfile.TemporaryDirectory() as temp:
                 activate()
                 for phrase in phrases:expect(approval).to_contain_text(phrase)
                 expect(approval.get_by_role('button',name='Отмена')).to_be_focused()
+                approval.screenshot(path=str(root/'react-ux-confirm.png'))
                 approval.get_by_role('button',name='Подтвердить').click()
                 expect(approval).to_have_count(0)
                 page.evaluate('window.reviewAction=false')
             page.goto(f'http://127.0.0.1:{server.server_port}/react/')
             page.get_by_role('heading', name='Вход в F5 DeviceOps').wait_for()
+            for width in [1440,390,320]:
+                page.set_viewport_size({'width':width,'height':845})
+                assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth'), width
+                page.screenshot(path=str(root/f'react-ux-login-{width}.png'))
+            page.set_viewport_size({'width':1440,'height':850})
             page.locator('input[name=login]').fill('fixture')
             page.locator('input[name=secret]').fill('test-only')
             page.get_by_role('button', name='Войти').click()
@@ -1252,7 +1261,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.2.5'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.3.0'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -2454,9 +2463,12 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('.fleet-filters').evaluate("""el=>{const items=el.querySelectorAll('[role=combobox]');return items.length===4&&Array.from(items).every(n=>Math.abs(n.getBoundingClientRect().bottom-items[0].getBoundingClientRect().bottom)<2)}""")
             page.get_by_role('button',name=re.compile('^Все станции')).click()
             pager.get_by_text('1–12 из 13',exact=True).wait_for()
+            relative_fleet_pager=lambda: pager.evaluate("e=>e.getBoundingClientRect().top-e.closest('.fleet-list').getBoundingClientRect().top")
+            fleet_pager_top=relative_fleet_pager()
             pager.get_by_role('button',name='Следующая страница').click()
             page.get_by_role('button',name=re.compile('^LAB-13')).wait_for()
             assert abs(page.locator('.fleet-tile').first.bounding_box()['width']-first_width)<3, 'Single card stretched on final page'
+            assert abs(relative_fleet_pager()-fleet_pager_top)<3, 'Fleet pagination jumped on partial page'
             fixtures['admin/agents']=[station]
             page.screenshot(path=str(root/'react-preview.png'),full_page=True)
             nav.get_by_role('link',name='Проблемы и логи',exact=True).click()
@@ -2598,8 +2610,14 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate("location.hash='operations'")
             page.get_by_text('Передача файла',exact=True).wait_for()
             page.get_by_text('После перезапуска сервера часть результатов неизвестна.',exact=False).wait_for()
+            op_pager=page.get_by_role('group',name='Страницы операций')
+            relative_op_pager=lambda: op_pager.evaluate("e=>e.getBoundingClientRect().top-e.closest('.operation-history').getBoundingClientRect().top")
+            op_pager_top=relative_op_pager()
             with page.expect_request(lambda r:'/admin/operations/history?' in r.url and 'offset=50' in r.url):
-                page.get_by_role('group',name='Страницы операций').get_by_role('button',name='Следующая страница').click()
+                op_pager.get_by_role('button',name='Следующая страница').click()
+            expect(page.locator('.operation-history tbody tr')).to_have_count(1)
+            expect(page.locator('.operation-history tbody tr')).to_contain_text('Завершено')
+            assert abs(relative_op_pager()-op_pager_top)<3, 'Operation pagination jumped on partial page'
             with page.expect_request(lambda r:'/admin/operations/history?' in r.url and 'offset=0' in r.url and 'status=unknown' in r.url):
                 page.get_by_role('button',name=re.compile('^Исход неизвестен')).click()
             with page.expect_request(lambda r:'/admin/operations/history?' in r.url and 'query=NAS' in r.url):
@@ -2934,6 +2952,19 @@ with tempfile.TemporaryDirectory() as temp:
             expect(graph).to_have_attribute('data-mode','2d')
             assert graph.locator('.trend-line').count()==2, 'Missing days must break the curve'
             assert ' C' in graph.locator('.trend-line').first.get_attribute('d')
+            expect(page.locator('.chart-readout')).to_contain_text('Последний замер')
+            for width in [1440,390,320]:
+                page.set_viewport_size({'width':width,'height':845})
+                page.locator('.trend-panel').screenshot(path=str(root/f'react-trend-{width}.png'))
+                # Allow ResizeObserver to settle without evaluating a dynamic script under CSP.
+                for _ in range(20):
+                    if page.evaluate('() => document.documentElement.scrollWidth <= innerWidth'):
+                        break
+                    page.wait_for_timeout(50)
+                overflow=page.evaluate('''() => ({width:document.documentElement.scrollWidth, viewport:innerWidth, rows:Array.from(document.querySelectorAll('body *')).map(e=>({tag:e.tagName,cls:typeof e.className==='string'?e.className:'svg',right:Math.round(e.getBoundingClientRect().right),width:Math.round(e.getBoundingClientRect().width),scroll:e.scrollWidth})).filter(e=>e.right>innerWidth+2&&e.width>1).slice(0,30)})''')
+                assert overflow['width'] <= overflow['viewport'], (width, overflow)
+                page.screenshot(path=str(root/f'react-ux-analytics-{width}.png'))
+            page.set_viewport_size({'width':1440,'height':850})
             graph.click()
             assert graph.evaluate("n=>getComputedStyle(n).outlineStyle==='none'")
             graph.press('Home')

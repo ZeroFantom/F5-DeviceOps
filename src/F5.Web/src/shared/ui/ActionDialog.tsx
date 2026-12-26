@@ -75,6 +75,8 @@ function Question({ item, clear }: { item: Request; clear: () => void }) {
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const cancel = () => finish(null);
+    const hidden = () => { if (document.hidden) cancel(); };
+    document.addEventListener('visibilitychange', hidden);
     window.addEventListener('hashchange', cancel);
     window.addEventListener('pagehide', cancel);
     try {
@@ -84,6 +86,7 @@ function Question({ item, clear }: { item: Request; clear: () => void }) {
       cancel();
     }
     return () => {
+      document.removeEventListener('visibilitychange', hidden);
       window.removeEventListener('hashchange', cancel);
       window.removeEventListener('pagehide', cancel);
       if (!closed.current) {

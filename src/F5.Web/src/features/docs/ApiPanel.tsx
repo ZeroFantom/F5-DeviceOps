@@ -51,7 +51,9 @@ function Reference({spec}: {spec: Spec}) {
   const [query, search] = useState('');
   const [method, setMethod] = useState('');
   const [group, setGroup] = useState('');
-  const routes = useMemo(() => routesOf(spec), [spec]);
+  const allRoutes = useMemo(() => routesOf(spec), [spec]);
+  const [archive, showArchive] = useState(() => allRoutes.some(row => row.id === anchor().id && row.operation.deprecated));
+  const routes = useMemo(() => allRoutes.filter(row => archive || !row.operation.deprecated), [allRoutes, archive]);
   const schemas = spec.components?.schemas ?? {};
   const names = useMemo(() => Object.keys(schemas).sort(), [schemas]);
   const groups = useMemo(() => [...new Set(routes.map(route => route.group))].sort(), [routes]);
@@ -75,11 +77,11 @@ function Reference({spec}: {spec: Spec}) {
   }
   useEffect(() => {
     function followLink() {
-      if (location.hash.split('?')[0] === '#api') { reset(); select(anchor()); }
+      if (location.hash.split('?')[0] === '#api') { reset(); const next = anchor(); if (allRoutes.some(row => row.id === next.id && row.operation.deprecated)) showArchive(true); select(next); }
     }
     window.addEventListener('hashchange', followLink);
     return () => window.removeEventListener('hashchange', followLink);
-  }, []);
+  }, [allRoutes]);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const index = list.current;
@@ -118,6 +120,7 @@ function Reference({spec}: {spec: Spec}) {
               .map(m => <option key={m} value={m}>{m.toUpperCase()}</option>)}
           </select>
         </div>}
+        {!onModels && allRoutes.some(row => row.operation.deprecated) && <label className="ref-archive"><input type="checkbox" checked={archive} onChange={e => { showArchive(e.target.checked); reset(); }}/> Архивные методы</label>}
         <div className="ref-count"><span role="status">Найдено {total}</span>
           {(query || method || group) && <button className="ref-link" type="button" onClick={reset}>Сбросить фильтры</button>}
         </div>

@@ -1060,10 +1060,11 @@ export function AnalyticsPanel(props: PageProps) {
                     Последняя карта — последнее подтверждённое наблюдение.
                   </p>
                   {sessions.error && <p role="alert">{sessions.error}</p>}
-                  {sessions.loading && <p>Загрузка…</p>}
-                  {!sessions.loading && !sessionRows.length && <p>Нет наблюдаемых сессий.</p>}
                   <DataTable
                     paged
+                    pageKey={[subject, id, days, sessionPage].join('|')}
+                    loading={sessions.loading && !sessions.data}
+                    emptyLabel={sessions.error ? 'Отчёт недоступен.' : 'Нет наблюдаемых сессий.'}
                     columns={[
                       'ПК',
                       'Первое / последнее наблюдение',

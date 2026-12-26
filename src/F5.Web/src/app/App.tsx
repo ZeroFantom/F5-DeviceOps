@@ -55,6 +55,11 @@ export function App() {
         <div className="auth-brand">
           <Brand />
           <span>Локальное управление инфраструктурой клуба</span>
+          <div className="auth-identity" aria-hidden="true">
+            <div className="auth-signal"><i/><i/><i/><i/><i/></div>
+            <strong>Инфраструктура<br/>под контролем</strong>
+            <small>СТАНЦИИ / СЕТЬ / ДИАГНОСТИКА</small>
+          </div>
         </div>
         <main className="auth-main">
           {error && (
