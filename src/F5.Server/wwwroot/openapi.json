@@ -1965,6 +1965,28 @@
               "type": "string"
             },
             "description": "Идентификатор зарегистрированной станции."
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
           }
         ],
         "security": [
@@ -2053,6 +2075,28 @@
               ]
             },
             "description": "Имя выбранного объекта."
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
           }
         ],
         "security": [
@@ -2159,6 +2203,28 @@
                 "1"
               ]
             }
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
           }
         ],
         "security": [
@@ -2271,6 +2337,28 @@
                 "1"
               ]
             }
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
           }
         ],
         "security": [
@@ -2337,6 +2425,28 @@
               ]
             },
             "description": "Обязательно для idle-check."
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
           }
         ],
         "requestBody": {
@@ -17378,6 +17488,19 @@
                                     "at": {
                                       "type": "string",
                                       "format": "date-time"
+                                    },
+                                    "historyAware": {
+                                      "type": "boolean"
+                                    },
+                                    "history": {
+                                      "anyOf": [
+                                        {
+                                          "$ref": "#/components/schemas/UwfHistoryEvidence"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
                                     }
                                   },
                                   "required": [
@@ -23282,7 +23405,10 @@
                       "description": "Действующая политика и готовность сервера разрешают повторную проверку ранее подтверждённого входа."
                     },
                     "nextAutoProbeAt": {
-                      "type": ["string", "null"],
+                      "type": [
+                        "string",
+                        "null"
+                      ],
                       "format": "date-time",
                       "description": "Самый ранний срок следующей проверки, не гарантирует выполнение. Null после ошибки или без допуска."
                     },
@@ -23542,7 +23668,10 @@
                       "description": "Действующая политика и готовность сервера разрешают повторную проверку ранее подтверждённого входа."
                     },
                     "nextAutoProbeAt": {
-                      "type": ["string", "null"],
+                      "type": [
+                        "string",
+                        "null"
+                      ],
                       "format": "date-time",
                       "description": "Самый ранний срок следующей проверки, не гарантирует выполнение. Null после ошибки или без допуска."
                     },
@@ -23764,7 +23893,10 @@
                       "description": "Действующая политика и готовность сервера разрешают повторную проверку ранее подтверждённого входа."
                     },
                     "nextAutoProbeAt": {
-                      "type": ["string", "null"],
+                      "type": [
+                        "string",
+                        "null"
+                      ],
                       "format": "date-time",
                       "description": "Самый ранний срок следующей проверки, не гарантирует выполнение. Null после ошибки или без допуска."
                     },
@@ -32512,6 +32644,28 @@
               "type": "string"
             },
             "description": "Идентификатор текущей попытки"
+          },
+          {
+            "name": "X-F5-Uwf-History-Protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Клиент поддерживает пассивное наблюдение журналов UWF."
+          },
+          {
+            "name": "X-F5-Uwf-History",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 180
+            },
+            "description": "Классификация, идентификатор загрузки и время; без текста событий. Не является разрешением на запись."
           }
         ],
         "responses": {
@@ -40020,6 +40174,19 @@
                 "type": "null"
               }
             ]
+          },
+          "uwfHistorySupported": {
+            "type": "boolean"
+          },
+          "uwfHistory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UwfHistoryEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "description": "Сведения о полноте проверки и обнаруженных средствах защиты диска."
@@ -46486,6 +46653,56 @@
           "state",
           "reason",
           "manual"
+        ]
+      },
+      "UwfHistoryEvidence": {
+        "description": "Пассивная корреляция событий UWF; не измерение текущей защиты или отдельных томов.",
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "conflict",
+              "likely-unprotected",
+              "likely-protected",
+              "transition-pending"
+            ]
+          },
+          "bootId": {
+            "type": "string"
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "bootAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transitionAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "bootId",
+          "observedAt"
         ]
       }
     }

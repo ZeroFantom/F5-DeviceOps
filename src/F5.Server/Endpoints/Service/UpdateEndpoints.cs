@@ -27,8 +27,8 @@ internal sealed class ServiceUpdateEndpoints(
     {
         string? Header(string name)=>ctx.Request.Headers.TryGetValue(name,out var values)&&values.Count==1?values[0]:null;
         if(ctx.Request.Headers["X-F5-Update-Boot"].Count!=1||ctx.Request.Headers["X-F5-Update-Volumes"].Count!=1||
-           ctx.Request.Headers["X-F5-Update-Session"].Count!=1||ctx.Request.Headers["X-F5-Persistence-Attempt"].Count>1)return null;
-        return ReleasePersistenceGate.Parse(Header("X-F5-Update-Boot"),Header("X-F5-Update-Volumes"),Header("X-F5-Update-Session"),Header("X-F5-Persistence-Attempt"));
+           ctx.Request.Headers["X-F5-Update-Session"].Count!=1||ctx.Request.Headers["X-F5-Persistence-Attempt"].Count>1||ctx.Request.Headers["X-F5-Uwf-History-Protocol"].Count>1||ctx.Request.Headers["X-F5-Uwf-History"].Count>1)return null;
+        return ReleasePersistenceGate.Parse(Header("X-F5-Update-Boot"),Header("X-F5-Update-Volumes"),Header("X-F5-Update-Session"),Header("X-F5-Persistence-Attempt"),ctx.Request.Headers.ContainsKey("X-F5-Uwf-History-Protocol")||ctx.Request.Headers.ContainsKey("X-F5-Uwf-History"),Header("X-F5-Uwf-History"));
     }
     /// <summary>Повторная проверка допуска до скачивания или записи; не переключает заморозку.</summary>
     IResult GetReleaseSafety(HttpContext ctx,string id,string purpose,string version)
@@ -54,7 +54,7 @@ internal sealed class ServiceUpdateEndpoints(
         if (!store.Auth(id, Bearer(ctx), true))
             return Results.Unauthorized();
         var key = UpdaterSelfKey(id);
-        if (key == null || !persistence.OrdinaryAllowed(id) || !updaterSelfRelease.Ready(ReleaseVersion.Current, key))
+        if (key == null || !persistence.Check(id,null,Context(ctx),self:true).Allowed || !updaterSelfRelease.Ready(ReleaseVersion.Current, key))
             return Results.NoContent();
         return Results.Ok(new { version = ReleaseVersion.Current, protocol = 1, busy = store.PcBusy(id) });
     }
@@ -65,7 +65,7 @@ internal sealed class ServiceUpdateEndpoints(
         if (!store.Auth(id, Bearer(ctx), true))
             return Results.Unauthorized();
         var key = UpdaterSelfKey(id);
-        if (key == null || !persistence.OrdinaryAllowed(id) || version != ReleaseVersion.Current || !updaterSelfRelease.Ready(version, key))
+        if (key == null || !persistence.Check(id,null,Context(ctx),self:true).Allowed || version != ReleaseVersion.Current || !updaterSelfRelease.Ready(version, key))
             return Results.NotFound();
         var stream = updaterSelfRelease.Open(version, name);
         return stream == null ? Results.NotFound() : Results.File(stream, "application/octet-stream");

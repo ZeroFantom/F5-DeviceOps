@@ -12,6 +12,8 @@ interface Observation {
   products: { product: string; running: boolean }[];
   uwfCurrent: boolean | null;
   uwfNext: boolean | null;
+  uwfHistorySupported?: boolean;
+  uwfHistory?: { state: string; observedAt: string; bootAt?: string | null; transitionAt?: string | null } | null;
 }
 interface Compatibility {
   id: string;
@@ -112,6 +114,14 @@ export function ClubCompatibilityPanel(props: PageProps & { pcId: string }) {
       } finally { settings.refresh(); }
     });
   }
+  const historyStates: Record<string, string> = {
+    'likely-unprotected': 'Вероятно выключен по журналу и последующей загрузке; тома не измерены',
+    'likely-protected': 'Вероятно включён по журналу; запись запрещена',
+    'transition-pending': 'Ожидается переход после события; запись запрещена',
+    conflict: 'Противоречивые события; запись запрещена',
+    unknown: 'Нет достоверной истории; состояние неизвестно',
+  };
+  const history = obs?.uwfHistory;
   const release = settings.error ? null : settings.data?.releaseEvidence;
   const marker = row?.stationState || 'unknown';
   const anomaly = marker === 'foreign-marker' || marker === 'changed-marker';
@@ -214,6 +224,9 @@ export function ClubCompatibilityPanel(props: PageProps & { pcId: string }) {
         <div className="compat-details">
           <h4>Сохранность загрузки и обновления F5</h4>
           <p role="status">{persistence.decision.reason}</p>
+          <p>Пассивная история UWF: {history ? historyStates[history.state] || historyStates.unknown : obs?.uwfHistorySupported ? historyStates.unknown : 'Компонент не передаёт историю'}</p>
+          {history?.transitionAt && <p>Последний наблюдаемый переход {date(history.transitionAt)}{history.bootAt && ' · загрузка ' + date(history.bootAt)}</p>}
+          <p>Журнал не доказывает текущее состояние каждого тома. Требуется явное подтверждение технического режима.</p>
           {observation && <p>Релиз {observation.version} · тома {observation.context.volumes.join(', ')} · наблюдение {date(observation.at)}</p>}
           {persistence.approval ? (
             <><p>Ручной допуск до {date(persistence.approval.until)}</p>
@@ -222,7 +235,7 @@ export function ClubCompatibilityPanel(props: PageProps & { pcId: string }) {
             <button className="secondary" disabled={m.busy} onClick={() => void confirmTechnical()}>Подтвердить технический режим</button>
           ) : null}
           {row?.serviceOnline && obs?.serviceScanComplete && !obs.products.length && obs.uwfCurrent !== true &&
-            obs.uwfNext !== true && policy?.mode !== 'ordinary' && (
+            obs.uwfNext !== true && !['likely-protected', 'transition-pending', 'conflict'].includes(history?.state || '') && policy?.mode !== 'ordinary' && (
               <button className="secondary" disabled={m.busy} onClick={() => void confirmOrdinary()}>Подтвердить обычные диски</button>
             )}
           <p>Обычная разблокировка LANGAME не снимает заморозку; отсутствие службы само по себе не доказывает сохранность данных.</p>

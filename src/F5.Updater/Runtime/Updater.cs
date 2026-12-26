@@ -133,10 +133,12 @@ sealed partial class Updater {
             if(!await PersistenceReady())return;
             DeleteTree(Backup);Directory.CreateDirectory(Backup);Save(Tx,new Transaction(v,previous,Originals:originals,RepairId:target.RepairId,Replacements:replacements,OriginalServiceRunning:originalServiceRunning,AttemptId:target.AttemptId));await Send(new(v,"applying","Replacing binaries",target.RepairId,target.AttemptId,milestone));
             if(repair||permit?.Manual==true)RequireRepairSessionClear();
+            if(!ReleaseSafetyClient.LocalHistoryAllows(permit?.Manual==true))throw new IOException("UWF event history no longer supports persistence");
             Service(false);
             await WaitForStationFiles();
             CheckRecovery(Parts,Backup,previous,Package.RequireComponent,originals,replacements,repair,!repair);
             if(repair||permit?.Manual==true)RequireRepairSessionClear();
+            if(!ReleaseSafetyClient.LocalHistoryAllows(permit?.Manual==true))throw new IOException("UWF event history no longer supports persistence");
             if(permit?.Until is {} expiry&&expiry<=DateTimeOffset.UtcNow)throw new IOException("Persistence window expired");
             foreach(var p in Parts){if(!originals.Single(x=>x.Name==p.Name).Absent)Directory.Move(p.Live,Path.Combine(Backup,p.Name));else if(!PathAbsent(p.Live))throw new IOException("Absent original appeared during repair");Directory.Move(Path.Combine(files,p.Name),p.Live);}
             RequireReplacement(Parts,v,replacements,Package.RequireComponent);
