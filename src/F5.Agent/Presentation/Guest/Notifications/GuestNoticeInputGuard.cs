@@ -13,6 +13,10 @@ internal sealed class GuestNoticeInputGuard {
     internal void Stop()=>Interlocked.Exchange(ref stopped,1);
 
     internal static long Deadline(long now,int remainingMs)=>now+Math.Clamp(remainingMs,0,30000);
+    /// <summary>Запускает один ограниченный запрос системной блокировки для видимого окна текущего процесса на переднем плане, без повышения прав и повторных попыток.</summary>
+    /// <param name="hwnd">Собственный HWND уведомления.</param>
+    /// <param name="remainingMs">Остаток срока показа; ограничивается сверху 30 секундами.</param>
+    /// <returns>Дескриптор ограничителя либо null, когда запрос недопустим.</returns>
     internal static GuestNoticeInputGuard? Start(nint hwnd,int remainingMs){
         if(!OperatingSystem.IsWindows()||remainingMs<=0||!NoticeDesktop.IsOwnForegroundVisible(hwnd))return null;
         var guard=new GuestNoticeInputGuard();
@@ -30,7 +34,14 @@ internal sealed class GuestNoticeInputGuard {
         return guard;
     }
 
-    // Injectable policy for self-tests: never actually lock a CI runner.
+    /// <summary>Обеспечивает получение и освобождение ввода на одном потоке; срок, потеря фокуса и отмена прекращают блокировку независимо от UI.</summary>
+    /// <param name="foreground">Проверка видимого активного окна.</param>
+    /// <param name="change">Операция получения или освобождения блокировки, подставляемая в тестах без реального блокирования ввода.</param>
+    /// <param name="now">Монотонное время в миллисекундах.</param>
+    /// <param name="end">Абсолютный монотонный предел запроса.</param>
+    /// <param name="cancelled">Независимый признак отмены.</param>
+    /// <param name="wait">Ограниченная пауза между проверками.</param>
+    /// <param name="report">Передача состояния без зависимости от UI.</param>
     internal static void Run(Func<bool> foreground,Func<bool,bool> change,Func<long> now,long end,
         Func<bool> cancelled,Action<int> wait,Action<State> report){
         bool acquired=false;

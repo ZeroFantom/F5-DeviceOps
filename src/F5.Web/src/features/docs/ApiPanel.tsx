@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {ArrowUpRight, Braces, Code2, Library, Link2, Search, ShieldCheck} from 'lucide-react';
 import {messageOf} from '../../shared/api/api';
+import { searchTerms, includesTerms } from '../../shared/search/match.ts';
 import {contractUrl, methods, routesOf, sample, schemaType, httpTemplate, type Route, type Spec} from './openapi';
 import {Body, CopyText, FieldInfo, JsonBlock, SchemaView, TextBlock, type Models} from './SchemaView';
 import './reference.css';
@@ -58,12 +59,12 @@ function Reference({spec}: {spec: Spec}) {
   const names = useMemo(() => Object.keys(schemas).sort(), [schemas]);
   const groups = useMemo(() => [...new Set(routes.map(route => route.group))].sort(), [routes]);
   const onModels = selection.page === 'model';
-  const words = query.toLowerCase().trim().split(/\s+/);
+  const words = searchTerms(query);
   const visible = routes.filter(row => (!method || row.method === method) &&
-    (!group || row.group === group) && words.every(word => row.search.includes(word)));
+    (!group || row.group === group) && includesTerms(row.search, words));
   const matches = names.filter(name => {
     const modelText = [name, schemas[name].description, ...Object.keys(schemas[name].properties ?? {})].join(' ').toLowerCase();
-    return words.every(word => modelText.includes(word));
+    return includesTerms(modelText, words);
   });
   const route = visible.find(item => item.id === selection.id) ?? visible[0];
   const model = matches.find(item => item === selection.id) ?? matches[0];

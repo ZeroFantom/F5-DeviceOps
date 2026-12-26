@@ -79,6 +79,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.route('**/api/**', mock)
             page.goto(f'http://127.0.0.1:{server.server_port}/setup')
             page.get_by_role('heading', name='Настройте F5 Server').wait_for()
+            before_help=list(calls)
+            page.get_by_text('Справка по первичной настройке',exact=True).click()
+            expect_help=page.locator('.setup-help')
+            assert expect_help.get_attribute('open') is not None
+            assert 'не передавайте его в чат' in expect_help.inner_text()
+            assert calls==before_help
+            page.get_by_text('Справка по первичной настройке',exact=True).click()
             guide=page.locator('.setup-entry').inner_text()
             assert 'Linux' not in guide and 'Windows' in guide and 'клавишу C' in guide and 'в терминале' in guide
             page.get_by_label('Одноразовый код').fill('123')

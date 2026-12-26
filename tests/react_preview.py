@@ -763,6 +763,14 @@ with tempfile.TemporaryDirectory() as temp:
             design('Обзор','Дежурный')
             expect(page.locator('.watch-stream')).to_be_visible()
             design('Обзор','Обзор')
+            page.get_by_role('button',name='Справка и обучение',exact=True).click()
+            simple_help=page.get_by_role('dialog',name='Справка и обучение')
+            simple_help.get_by_role('searchbox').fill('импортировать VPN токен')
+            simple_help.get_by_role('button',name=re.compile('Импортировать VPN-токен LANGAME')).click()
+            expect(simple_help.get_by_text('Режим не меняется автоматически.',exact=False)).to_be_visible()
+            expect(simple_help.get_by_role('link')).to_have_count(0)
+            simple_help.get_by_role('button',name='Закрыть справку',exact=True).click()
+            expect(page.locator('.simple-shell')).to_be_visible()
             page.get_by_role('button',name='Полная панель',exact=True).click()
             assert not commands
             fixtures['admin/agents']=previous
@@ -1230,6 +1238,44 @@ with tempfile.TemporaryDirectory() as temp:
             page.keyboard.press('Escape')
             switcher.wait_for(state='hidden')
             assert len(commands)==0
+            # Contextual help uses local documentation only, never dispatches commands.
+            help_writes=[]
+            def record_help_write(request):
+                if '/api/' in request.url and request.method in ('POST','PUT','PATCH','DELETE'):
+                    help_writes.append(request.url)
+            page.on('request',record_help_write)
+            help_button=page.get_by_role('button',name='Справка и обучение',exact=True)
+            help_button.click()
+            help_dialog=page.get_by_role('dialog',name='Справка и обучение')
+            expect(help_dialog.get_by_role('heading',name='Рабочие станции',exact=True)).to_be_visible()
+            assert help_dialog.get_by_role('searchbox').evaluate('el=>document.activeElement===el')
+            expect(help_dialog.get_by_text('Как пользоваться',exact=True)).to_be_visible()
+            help_dialog.get_by_role('searchbox').fill('Как отправить сообщение гостю?')
+            help_dialog.get_by_role('button',name=re.compile('Отправить сообщение гостю')).first.click()
+            expect(help_dialog.get_by_text('Шаг 1 из 3',exact=True)).to_be_visible()
+            help_dialog.get_by_role('button',name='Далее',exact=True).click()
+            expect(help_dialog.get_by_text('Шаг 2 из 3',exact=True)).to_be_visible()
+            expect(help_dialog.get_by_text('Тип и предпросмотр',exact=True)).to_be_visible()
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
+                assert help_dialog.evaluate('el=>el.scrollWidth <= el.clientWidth+2'), width
+                page.screenshot(path=str(root/f'react-ux-help-{width}.png'))
+            page.keyboard.press('Escape')
+            help_dialog.wait_for(state='hidden')
+            assert help_button.evaluate('el=>document.activeElement===el')
+            help_button.click()
+            help_dialog.get_by_role('searchbox').fill('Как отправить сообщение гостю?')
+            help_dialog.get_by_role('button',name=re.compile('Отправить сообщение гостю')).first.click()
+            help_dialog.get_by_role('link',name='Перейти: Действия на ПК',exact=True).click()
+            help_dialog.wait_for(state='hidden')
+            expect(page.get_by_role('heading',name='Действия на ПК',exact=True)).to_be_visible()
+            assert page.evaluate('location.hash')=='#stations?view=commands'
+            nav.get_by_role('link',name='Рабочие станции',exact=True).click()
+            expect(page.get_by_role('heading',name='Рабочие станции',exact=True)).to_be_visible()
+            assert page.evaluate('location.hash')=='#stations'
+            assert len(commands)==0 and not help_writes, help_writes
+            page.remove_listener('request',record_help_write)
             reveal_fleet_filters()
             sort_field=page.locator('.fleet-filters').get_by_role('combobox',name='Сортировка',exact=True)
             sort_field.click()

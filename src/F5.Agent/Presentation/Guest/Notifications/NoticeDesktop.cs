@@ -28,6 +28,7 @@ internal static class NoticeDesktop {
     /// <summary>Pick the monitor containing the largest part of the foreground window, including negative screen coordinates.</summary>
     internal static PixelPoint? CenterOfMonitor(int left,int top,int right,int bottom)=>
         right>left&&bottom>top?new PixelPoint(left+(right-left)/2,top+(bottom-top)/2):null;
+    /// <summary>Возвращает точку монитора активного окна до показа собственного уведомления; null означает, что Windows не предоставила сведения.</summary>
     internal static PixelPoint? ForegroundMonitorPoint(){
         if(!OperatingSystem.IsWindows())return null;
         var foreground=GetForegroundWindow();
@@ -39,6 +40,8 @@ internal static class NoticeDesktop {
             CenterOfMonitor(info.Monitor.Left,info.Monitor.Top,info.Monitor.Right,info.Monitor.Bottom):null;
     }
 
+    /// <summary>Подтверждает принадлежность окна текущему процессу, его видимость, передний план и отсутствие сворачивания.</summary>
+    /// <param name="window">Проверяемый дескриптор окна; чужое окно не подходит.</param>
     internal static bool IsOwnForegroundVisible(nint window)=>OperatingSystem.IsWindows()&&OwnWindow(window)&&
         GetForegroundWindow()==window&&IsWindowVisible(window)&&!IsIconic(window);
 
@@ -49,8 +52,10 @@ internal static class NoticeDesktop {
         return SetWindowPos(window,new nint(-1),0,0,0,0,noSize|noMove|noActivate|noOwnerZOrder);
     }
 
-    // Run the shell calls outside Avalonia's dispatcher. The caller bounds each probe and
-    // tracks the overall lifetime separately, including when Explorer cannot answer.
+    /// <summary>Проверяет виртуальный рабочий стол уведомления вне диспетчера Avalonia и при допустимых условиях перемещает только собственное временное окно.</summary>
+    /// <param name="window">Собственный дескриптор уведомления.</param>
+    /// <returns>True при подтверждённой принадлежности текущему столу, false при неподтверждённом перемещении, null при отсутствии доступного API или сведений.</returns>
+    /// <remarks>Вызывающий код ограничивает время проверки отдельно, в том числе если Explorer не отвечает.</remarks>
     internal static Task<bool?> IsCurrentAsync(nint window){
         if(!OperatingSystem.IsWindowsVersionAtLeast(10)||!OwnWindow(window))return Task.FromResult<bool?>(null);
         long started=Environment.TickCount64;

@@ -11,8 +11,8 @@ public sealed record AdapterFlow(string Adapter,string LocalIp,int Prefix,string
 public sealed record NetworkTools(bool Zapret,bool Warp,bool Fixnet);
 /// <summary>Краткие сведения о внешнем подключении для карточки станции.</summary>
 public sealed record NetworkBadges(string? PublicIp,string? CountryCode,string? Country,string? Region,bool? Zapret,bool? Warp,bool? Fixnet,bool? Vpn){
-    // Club-specific heuristic, not evidence of a particular VPN adapter or provider.
-    // The server emits badges only for fresh measurements with country tied to the same IP.
+    /// <summary>Оценивает вероятное переключение VPN LANGAME по стране внешнего IP, если WARP и Fixnet подтверждённо выключены.</summary>
+    /// <remarks>Это клубная эвристика, не доказательство конкретного адаптера или провайдера VPN. Null означает, что исходных данных недостаточно; сервер связывает страну со свежим IP.</remarks>
     public bool? LangameVpnByIp=>!string.IsNullOrEmpty(PublicIp)&&CountryCode is {Length:2} code&&code.All(char.IsAsciiLetterUpper)&&Warp==false&&Fixnet==false?code!="RU":null;
 }
 

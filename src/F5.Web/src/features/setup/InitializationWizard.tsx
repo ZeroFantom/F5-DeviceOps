@@ -1,3 +1,4 @@
+import { SetupHelp } from '../help/HelpDialog';
 import { routes } from '../../config/protocol';
 import { jsonResponse } from '../../shared/api/http';
 import { askConfirm } from '../../shared/ui/ActionDialog';
@@ -398,6 +399,7 @@ export function InitializationWizard({ onComplete }: { onComplete: () => void })
         <span className="setup-local">Локальная настройка сервера</span>
       </header>
       {content}
+      <SetupHelp />
     </main>
   );
   if (!grant || !state)

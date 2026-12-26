@@ -320,3 +320,39 @@ test('batch skips offline recipients, preserves order and counts individual resu
   assert.deepEqual(result.skipped.map(x=>x.status),['skipped','not-found']);
   assert.deepEqual(batchProgress(['completed','skipped','not-found','failed','delivered']),{total:5,done:1,pending:1,skipped:2,errors:1});
 });
+
+test('contextual learning covers every canonical section without exposing station IDs', async () => {
+  const { getRoute, fragment, searchIndex, descriptions, helpTarget } = await import('../src/app/navigation/routeCatalog.ts');
+  const { topics, walkthroughs } = await import('../src/features/help/helpContent.ts');
+  const entries = searchIndex(descriptions);
+  assert.equal(new Set(entries.map(row => row.id)).size, entries.length);
+  assert.deepEqual(topics.map(topic => topic.target).sort(), entries.map(row => row.id).sort());
+  for (const { id } of entries) {
+    assert.ok(topics.some(t => t.target === id && t.steps.length && t.caution && t.access), id);
+    assert.ok(entries.some(row => row.id === id));
+    assert.notEqual(getRoute('#' + id), undefined);
+  }
+  assert.equal(fragment('commands'), 'stations?view=commands');
+  assert.equal(getRoute('#assets'), 'studio');
+  assert.equal(getRoute('#releases'), 'deployment');
+  assert.equal(getRoute('#deployment?pc=example'), 'remote');
+  assert.equal(helpTarget('#stations?pc=private-pc&tab=jobs'), 'stations');
+  assert.equal(helpTarget('#stations?pc=private-pc&view=policies&policy=check'), 'stations?view=policies&policy=check');
+  assert.equal(helpTarget('#stations?view=policies&policy=downloads'), 'stations?view=policies&policy=downloads');
+  assert.equal(helpTarget('#stations?view=policies&policy=sites'), 'webrules');
+  assert.equal(helpTarget('#unknown?token=private'), 'stations');
+  const targets = new Set(entries.map(row => row.id));
+  for (const guide of walkthroughs)
+    for (const step of guide.steps)
+      if (step.target) assert.ok(targets.has(step.target), step.target);
+});
+
+test('operator help search accepts natural Russian questions, never executes a command', async () => {
+  const { findHelp } = await import('../src/features/help/helpSearch.ts');
+  assert.equal(findHelp('Как отправить сообщение гостю?')[0]?.id, 'guide-notices');
+  assert.equal(findHelp('где импортировать VPN токен')[0]?.id, 'guide-vpn');
+  assert.ok(findHelp('нет связи со станцией').some(row => row.id === 'guide-diagnostics'));
+  assert.ok(findHelp('журнал событий').some(row => row.id === 'events'));
+  assert.equal(findHelp('zzzzzzzyyy').length, 0);
+  assert.equal(new Set(findHelp('').map(row => row.id)).size, findHelp('').length);
+});
