@@ -746,10 +746,10 @@ with tempfile.TemporaryDirectory() as temp:
             # The sidebar brand, active fill, accent and geometry must be route invariant.
             sidebar=page.locator('.sidebar')
             nav_link=sidebar.get_by_role('link',name='Рабочие станции',exact=True)
-            active_style=lambda link:link.evaluate('''el=>{const s=getComputedStyle(el),b=getComputedStyle(el,'::before'),r=el.getBoundingClientRect(),icon=el.querySelector('svg').getBoundingClientRect();return [s.backgroundColor,s.color,s.boxShadow,s.borderInlineStartColor,b.backgroundColor,b.width,b.height,r.width,r.height,Math.abs(r.top+r.height/2-icon.top-icon.height/2)]}''')
+            active_style=lambda link:link.evaluate('''el=>{const s=getComputedStyle(el),b=getComputedStyle(el,'::before'),r=el.getBoundingClientRect(),icon=el.querySelector('svg').getBoundingClientRect();return [s.backgroundColor,s.color,s.boxShadow,s.borderInlineStartColor,s.backgroundImage,s.backgroundSize,s.backgroundPosition,r.width,r.height,Math.abs(r.top+r.height/2-icon.top-icon.height/2)]}''')
             brand_color=lambda:sidebar.locator('.brand>b').evaluate('el=>getComputedStyle(el).backgroundColor')
             baseline_nav=active_style(nav_link)
-            assert baseline_nav[2]=='none' and baseline_nav[5]=='2px' and baseline_nav[6]=='18px' and baseline_nav[-1]<=1
+            assert baseline_nav[2]=='none' and baseline_nav[5]=='2px 18px' and baseline_nav[6]=='3px 50%' and baseline_nav[-1]<=1
             base_brand=brand_color()
             sidebar.screenshot(path=str(root/'react-ux-sidebar-fleet.png'),animations='disabled')
             action_link=sidebar.get_by_role('link',name='Действия на ПК',exact=True)

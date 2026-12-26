@@ -8,8 +8,7 @@
 .shell[data-layout] .sidebar nav a{position:relative;display:flex;align-items:center;gap:10px;border:1px solid transparent;box-shadow:none;border-radius:8px}
 .shell[data-layout] .sidebar nav a>svg{display:block;width:18px;height:18px;flex:0 0 18px;align-self:center}
 .shell[data-layout] .sidebar nav a:not([aria-current]):hover{background:#182534;color:var(--ink-text);border-color:transparent}
-.shell[data-layout] .sidebar nav a[aria-current=page]{background:#20323f;color:var(--ink-ice);border-color:transparent;box-shadow:none}
-.shell[data-layout] .sidebar nav a[aria-current=page]::before{content:"";position:absolute;inset-inline-start:3px;inset-block:0;margin-block:auto;width:2px;height:18px;border-radius:2px;background:var(--ink-ice)}
+.shell[data-layout] .sidebar nav a[aria-current=page]{background-color:#20323f;background-image:linear-gradient(var(--ink-ice),var(--ink-ice));background-size:2px 18px;background-repeat:no-repeat;background-position:3px center;color:var(--ink-ice);border-color:transparent;box-shadow:none}
 .shell[data-layout] .sidebar nav a[aria-current=page]>svg{color:var(--ink-ice);opacity:1}
 .shell[data-layout] .sidebar nav a:focus-visible{outline:2px solid var(--ink-ice);outline-offset:-2px}
 .shell[data-layout] :is(.brand>b,.simple-logo){background:#b3eaf0;color:#101c25;box-shadow:none}
