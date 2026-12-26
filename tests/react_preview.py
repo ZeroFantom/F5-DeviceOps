@@ -752,6 +752,11 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             station_buttons=page.locator('.fleet-tile-main')
             expect(station_buttons).to_have_count(12,timeout=9000)
+            pulse=page.locator('.fleet-pulse')
+            expect(pulse).to_have_attribute('data-fresh','true')
+            expect(pulse.get_by_role('img')).to_have_attribute('aria-label',re.compile('Полная связь: 12'))
+            assert pulse.locator('svg rect[data-segment=full]').get_attribute('width')=='1000'
+
             expect(page.locator('.fleet-list').get_by_text('Снять выбор',exact=True)).to_have_count(0)
             expect(page.locator('.fleet-list').get_by_text('Выбрать',exact=True)).to_have_count(0)
             sweep(station_buttons.first,station_buttons.nth(4))
@@ -2367,6 +2372,12 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('tab',name='Температуры',exact=True).click()
             page.get_by_role('heading',name='Температуры · °C').wait_for()
             tabs=page.get_by_role('tablist',name='Разделы компьютера')
+            for width in (320,390):
+                page.set_viewport_size({'width':width,'height':850})
+                assert tabs.evaluate('el=>el.scrollWidth<=el.clientWidth+2')
+                assert tabs.get_by_role('tab').evaluate_all('els=>els.every(el=>el.getBoundingClientRect().height>=43.5)')
+            page.set_viewport_size({'width':1440,'height':850})
+
             tabs.get_by_role('tab',name='Обзор и графики').focus()
             tabs.get_by_role('tab',name='Обзор и графики').press('ArrowRight')
             assert tabs.get_by_role('tab',name='Программы и игры').get_attribute('aria-selected')=='true'
@@ -3296,8 +3307,8 @@ with tempfile.TemporaryDirectory() as temp:
             leaders=page.locator('.leaders')
             leaders.get_by_role('button',name='Станции',exact=True).click()
             ranked=leaders.locator('.leader').first
-            expect(ranked.locator('.station-model .case')).to_be_visible()
-            expect(ranked.locator('.case-face i').first).to_be_visible()
+            expect(ranked.locator('.station-model-vector')).to_be_visible()
+            expect(ranked.locator('.station-model-vector')).to_have_attribute('viewBox','0 0 64 64')
             leaders.get_by_role('button',name='Приложения',exact=True).click()
             expect(leaders.locator('.leader')).to_have_count(6)
             expect(leaders.get_by_role('button',name='Карточки')).to_have_count(0)
@@ -3597,11 +3608,12 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('#react-nav').is_hidden()
             assert page.locator('#main-content').evaluate('el=>document.activeElement===el')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
-            tower=page.locator('.station-model .case').first
-            expect(tower).to_have_css('transform-style','preserve-3d')
+            tower=page.locator('.station-model-vector').first
+            expect(tower).to_be_visible()
+            expect(tower).to_have_attribute('viewBox','0 0 64 64')
             page.emulate_media(reduced_motion='reduce')
             expect(tower).to_have_css('transition-duration','0s')
-            expect(tower.locator('.case-face i').first).to_have_css('animation-name','none')
+            expect(tower).to_have_css('animation-name','none')
             menu.hover()
             assert menu.evaluate("el=>getComputedStyle(el).translate==='none' && getComputedStyle(el).transitionDuration==='0s'")
             assert page.locator('.page-content').evaluate("el=>getComputedStyle(el).animationName==='none'")

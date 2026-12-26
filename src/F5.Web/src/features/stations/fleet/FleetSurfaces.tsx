@@ -42,7 +42,8 @@ type SurfaceProps = PageProps & {
 function signal(s: SeatInfo) {
   if (s.connection === 'unknown') return 'unknown';
   if (s.connection === 'offline') return 'down';
-  if (s.missing || s.failed || s.connection !== 'full') return 'attention';
+  if (s.connection !== 'full') return 'partial';
+  if (s.missing || s.failed) return 'attention';
   return 'good';
 }
 function Inspector({ seat: s, zone, view }: { seat: SeatInfo; zone?: string; view: SurfaceProps }) {
@@ -131,6 +132,8 @@ export function HallSurface(view: SurfaceProps) {
         data-pickable={seat.selectable}
         aria-keyshortcuts="Space"
         data-signal={symbol}
+        data-connection={seat.connection}
+        data-issue={seat.failed ? "failure" : seat.missing ? "peripheral" : undefined}
         data-focused={active.id === seat.id}
         role="button"
         aria-label={title}
@@ -149,14 +152,15 @@ export function HallSurface(view: SurfaceProps) {
         <title>{title}</title>
         <rect className="seat-base" x="-46" y="-35" width="92" height="88" rx="14" />
         <use className="hall-desk" href="#desk-illustration" />
-        {(seat.selected || symbol === 'attention' || symbol === 'down') && (
-          <g data-pick-mark={seat.selected ? true : undefined} transform="translate(33 -23)">
+        <g className="hall-connection-mark" transform="translate(-34 -23)"><rect width="11" height="5" rx="2" fill="currentColor"/></g>
+        {(seat.selected || seat.failed || seat.missing || symbol === 'attention' || symbol === 'down' || symbol === 'partial' || symbol === 'unknown') && (
+          <g className="hall-issue-mark" data-pick-mark={seat.selected ? true : undefined} transform="translate(33 -23)">
             <circle r={seat.selected ? 12 : 9} fill="#102030" stroke="currentColor" />
             <path
               d={
                 seat.selected
                   ? 'M-4 0l3 3L4 -3'
-                  : symbol === 'attention'
+                  : seat.failed || seat.missing || symbol === 'attention' || symbol === 'partial' || symbol === 'unknown'
                     ? 'M0 -4v4m0 3v.2'
                     : 'M-3 -3L3 3M3 -3L-3 3'
               }
@@ -188,7 +192,9 @@ export function HallSurface(view: SurfaceProps) {
                   : 'Условная схема'}
           </strong>
           <span data-signal="good">На связи</span>
-          <span data-signal="attention">Проверить</span>
+          <span data-signal="partial">Частично</span>
+          <span data-signal="attention">Есть предупреждение</span>
+          <span data-signal="unknown">Нет данных</span>
           <span data-signal="down">Офлайн</span>
         </div>
         <div className="hall-scroll">
@@ -339,7 +345,7 @@ export function DutySurface(view: SurfaceProps) {
               );
             })}
             <text x="62" y="62" textAnchor="middle">
-              {buckets[6].length ? '—' : attention}
+              {attention}
             </text>
             <text x="62" y="81" textAnchor="middle" className="meter-caption">
               из {total} ПК
@@ -356,7 +362,8 @@ export function DutySurface(view: SurfaceProps) {
                   </span>
                 ),
             )}
-            {!attention && <small>{buckets[6].length ? 'Данные устарели' : 'Нет предупреждений'}</small>}
+            {!!buckets[6].length && <small>Нет данных · {buckets[6].length}</small>}
+            {!attention && !buckets[6].length && <small>Нет предупреждений</small>}
           </div>
         </div>
         <Inspector seat={current} view={view} />
