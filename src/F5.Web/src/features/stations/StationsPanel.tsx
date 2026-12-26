@@ -1678,11 +1678,14 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
             )}
             {overview && !simple && !cards && visible.length > 0 && (
               <div className="fleet-columns" aria-hidden="true">
-                <span>Станция</span>
-                <span>Связь и сигналы</span>
-                <span>Компоненты</span>
-                <span>Здоровье</span>
-                <span>Последняя активность / задание</span>
+                <div className="fleet-column-labels">
+                  <span>Станция</span>
+                  <span>Связь и сигналы</span>
+                  <span>Компоненты</span>
+                  <span>Здоровье</span>
+                  <span>Активность / задание</span>
+                </div>
+                <span className="fleet-actions-label">Действия</span>
               </div>
             )}
             <FleetSelection selected={selected} change={setSelected} disabled={m.busy}>

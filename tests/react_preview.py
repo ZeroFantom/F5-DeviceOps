@@ -2541,8 +2541,49 @@ with tempfile.TemporaryDirectory() as temp:
             expect(recent_tile.locator('.fleet-version-cells')).to_contain_text('1.2.2')
             expect(recent_tile.locator('.fleet-version-cells')).to_contain_text('1.2.1')
             expect(recent_tile.locator('.fleet-version-alert')).to_have_attribute('title',re.compile('Версия Updater отличается'))
+            def assert_fleet_layout(width):
+                # Using element geometry catches overlap/clipped labels that a
+                # document scrollWidth assertion alone cannot detect.
+                controls=page.locator('.page-header .header-actions > button:visible, .page-header .header-actions > .account-menu .menu-trigger:visible')
+                boxes=controls.evaluate_all('nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})')
+                assert len(boxes)==5, boxes
+                for i,a in enumerate(boxes):
+                    if width<=600:
+                        assert a['w']>=43.5 and a['h']>=43.5, (width,a)
+                    for b in boxes[i+1:]:
+                        overlap_x=min(a['x']+a['w'],b['x']+b['w'])-max(a['x'],b['x'])
+                        overlap_y=min(a['y']+a['h'],b['y']+b['h'])-max(a['y'],b['y'])
+                        assert overlap_x<=1 or overlap_y<=1, ('header controls overlap',width,a,b)
+                if width<=600:
+                    expect(page.locator('.mode-toggle-label')).to_be_hidden()
+                    expect(page.locator('.header-actions .design-button > span')).to_be_hidden()
+                    expect(page.get_by_role('button',name='Простой режим',exact=True)).to_be_visible()
+                for tile in (recent_tile,old_tile,pending_tile):
+                    assert tile.evaluate('el=>el.scrollWidth <= el.clientWidth+2'), width
+                    model=tile.locator('.fleet-identity .station-model').bounding_box()
+                    label=tile.locator('.fleet-identity .fleet-tile-name strong').first.bounding_box()
+                    assert model and label and model['x']+model['width']+2<=label['x'], ('station identity not side by side',width,model,label)
+                    assert min(model['y']+model['height'],label['y']+label['height'])>max(model['y'],label['y']), ('station identity stacked',width,model,label)
+                if width==1440:
+                    header=page.locator('.fleet-column-labels > span').evaluate_all('nodes=>nodes.map(n=>n.getBoundingClientRect().left)')
+                    assert len(header)==5
+                    elements=['.fleet-identity','.fleet-connection','.fleet-versions','.fleet-health','.fleet-tile-bottom']
+                    recent_main=recent_tile.locator('.fleet-tile-main').bounding_box()
+                    for tile in (recent_tile,old_tile,pending_tile):
+                        points=tile.evaluate('(el,selectors)=>selectors.map(s=>el.querySelector(s).getBoundingClientRect().left)',elements)
+                        assert all(abs(a-b)<3 for a,b in zip(header,points)), ('fleet header/row misalignment',header,points)
+                        main=tile.locator('.fleet-tile-main').bounding_box()
+                        assert abs(main['width']-recent_main['width'])<2, ('active action changed row width',recent_main,main)
+                    cancel_box=pending_tile.get_by_role('button',name='Отменить задание на LAB-ACTIVE',exact=True).bounding_box()
+                    activity_box=pending_tile.locator('.fleet-tile-bottom').bounding_box()
+                    assert cancel_box['x'] >= activity_box['x']+activity_box['width']-1, ('cancel overlaps activity',cancel_box,activity_box)
+                    line_count=page.get_by_role('heading',name='Рабочие станции',exact=True).evaluate("(el)=>{const range=document.createRange();range.selectNodeContents(el);return new Set([...range.getClientRects()].filter(r=>r.width>0).map(r=>Math.round(r.top))).size}")
+                    assert line_count==1, ('desktop title wraps unnecessarily',line_count)
+            page.set_viewport_size({'width':1440,'height':850})
+            assert_fleet_layout(1440)
             before_height=recent_tile.bounding_box()['height']
             assert before_height<120
+            assert abs(pending_tile.bounding_box()['height']-before_height)<3, 'Action rail changed fixture row height'
             page.screenshot(path=str(root/'react-ux-fleet-recent-1440.png'))
             # Deliberately hold subsequent fleet reads: disappearance must be the
             # local deadline, not a fresh server snapshot or an API error.
@@ -2564,7 +2605,7 @@ with tempfile.TemporaryDirectory() as temp:
             for width in (320,390,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
-                assert recent_tile.evaluate('el=>el.scrollWidth <= el.clientWidth+2'), width
+                assert_fleet_layout(width)
                 page.screenshot(path=str(root/f'react-ux-fleet-{width}.png'))
             recent_tile.locator('[data-pick-open]').click()
             page.get_by_role('tab',name='История команд',exact=True).click()

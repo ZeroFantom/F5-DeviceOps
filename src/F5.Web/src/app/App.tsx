@@ -124,9 +124,10 @@ export function App() {
                     className="secondary mode-toggle"
                     onClick={changeWorkspace}
                     aria-label={simple ? 'Полная панель' : 'Простой режим'}
+                    title={simple ? 'Полная панель' : 'Простой режим'}
                   >
                     <PanelsTopLeft size={16} aria-hidden />
-                    {simple ? 'Расширенный' : 'Простой режим'}
+                    <span className="mode-toggle-label">{simple ? 'Расширенный' : 'Простой режим'}</span>
                   </button>
                   <PanelMenu
                     account
