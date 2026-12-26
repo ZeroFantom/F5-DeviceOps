@@ -5,6 +5,33 @@ namespace F5.AgentInternal;
 internal static class GuestNoticeTests {
     internal static void Run(){
         static void Check(bool value){if(!value)throw new InvalidOperationException("Guest notification display policy failed");}
+        // The Windows monitor rectangle is physical, not a DIP or primary-only rectangle.
+        Check(NoticeDesktop.CenterOfMonitor(-1920,0,0,1080)==new Avalonia.PixelPoint(-960,540));
+        Check(NoticeDesktop.CenterOfMonitor(1920,-200,4480,1240)==new Avalonia.PixelPoint(3200,520));
+        Check(NoticeDesktop.CenterOfMonitor(0,0,0,100)==null);
+        Check(!NoticeDesktop.RaiseOwnNotice(0));
+        Check(!NoticeDesktop.IsOwnForegroundVisible(0));
+        Check(GuestNoticeInputGuard.Deadline(100,999999)==30100);
+        Check(GuestNoticeInputGuard.Deadline(100,-1)==100);
+        // All guard tests use fakes; they never block input on the machine which runs tests.
+        void CheckGuard(int loseAt,bool granted,int cancelAt,int deadline,int expectedAcquire,int expectedRelease){
+            long ticks=0;
+            var calls=new List<bool>();var states=new List<GuestNoticeInputGuard.State>();
+            GuestNoticeInputGuard.Run(()=>ticks<loseAt,enable=>{calls.Add(enable);return !enable||granted;},
+                ()=>ticks,deadline,()=>ticks>=cancelAt,d=>ticks+=d,states.Add);
+            Check(calls.Count(x=>x)==expectedAcquire&&calls.Count(x=>!x)==expectedRelease);
+            Check(ticks<=deadline);
+            if(expectedRelease==1)Check(states.Contains(GuestNoticeInputGuard.State.Blocked)&&
+                states.Last()==GuestNoticeInputGuard.State.Released);
+            else Check(states.Last()==GuestNoticeInputGuard.State.Unavailable);
+        }
+        CheckGuard(999,true,999,200,1,1); // deadline
+        CheckGuard(60,true,999,200,1,1); // lost foreground
+        CheckGuard(999,true,30,200,1,1); // close/session cancellation
+        CheckGuard(999,false,999,200,1,0); // OS refused, no retry
+        CheckGuard(0,true,999,200,0,0); // no visible foreground
+        CheckGuard(999,true,0,200,0,0); // cancelled before acquire
+        CheckGuard(999,true,999,0,0,0); // already expired
         var utc=DateTimeOffset.UtcNow;
         GuestNotice Notice(string kind,int? duration=null)=>new(Guid.NewGuid().ToString("N"),kind,"Сообщение",utc.AddSeconds(kind=="center"?120:20),duration);
         var inbox=new GuestNoticeInbox();
