@@ -663,6 +663,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     ? commandCards.filter(([, key]) => targets.every((p) => !linuxIssue(p, key)))
     : commandCards.filter(([, key]) => key !== commandId.RgbPc);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersPanel = useRef<HTMLDivElement>(null);
   const [networkFilter, setNetworkFilter] = useState<NetworkFilter[]>([]);
   const disconnected = rows.filter((p) => missingLinks(links(p, !fleet.error)).length > 0);
   const visible = rows
@@ -929,8 +930,9 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     return { r, station, job, state, first };
   });
   useEffect(() => {
+    if (filtersPanel.current?.matches(':popover-open')) filtersPanel.current.hidePopover();
     setFiltersOpen(false);
-  }, [simple]);
+  }, [simple, view]);
   useEffect(() => {
     setPage(0);
   }, [filter, networkFilter, groupId, search, size]);
@@ -1550,7 +1552,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   className="secondary toggle-filters"
                   aria-expanded={filtersOpen}
                   aria-controls={simple ? 'simple-filters' : 'fleet-filters'}
-                  onClick={() => setFiltersOpen((old) => !old)}
+                  popoverTarget={simple ? 'simple-filters' : 'fleet-filters'}
                 >
                   <SlidersHorizontal size={15} aria-hidden />
                   Фильтры{hiddenFilters > 0 ? ' · ' + hiddenFilters : ''}
@@ -1595,8 +1597,11 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
             <div
               className={simple ? 'simple-filter-panel' : 'fleet-filter-fields'}
               id={simple ? 'simple-filters' : 'fleet-filters'}
-              hidden={!filtersOpen}
+              ref={filtersPanel}
+              popover="auto"
+              onToggle={event=>setFiltersOpen(event.currentTarget.matches(':popover-open'))}
             >
+              <div className="fleet-filter-heading"><strong>Фильтры станций</strong><button type="button" className="secondary" onClick={()=>filtersPanel.current?.hidePopover()}>Готово</button></div>
               <div className="toolbar fleet-filters">
                 <StationSelect
                   stations={rows}

@@ -88,3 +88,14 @@
  .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list .fleet-lookup-tools button{min-height:28px;padding-block:3px}
  .shell[data-layout] .fleet-workspace[data-view=fleet] .fleet-list .fleet-body{min-height:48px}
 }
+/* Native auto popover keeps the normal filters outside the fleet layout too.
+   Outside clicks and Escape dismiss it; selections stay applied. */
+.shell .fleet-workspace[data-view=fleet] .fleet-list :is(.fleet-filter-fields,.simple-filter-panel)[popover]:not(:popover-open){display:none}
+.shell .fleet-workspace[data-view=fleet] .fleet-list :is(.fleet-filter-fields,.simple-filter-panel)[popover]:popover-open{
+ position:fixed;inset:0 auto auto 50%;transform:translateX(-50%);margin:clamp(12px,14dvh,100px) 0 0;
+ width:min(820px,calc(100vw - 24px));max-width:none;max-height:calc(86dvh - 12px);overflow:auto;
+ background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:12px;
+ box-shadow:0 12px 40px #0009;overscroll-behavior:contain
+}
+.fleet-filter-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px}
+.fleet-filter-heading button{min-height:32px;padding:4px 10px}
