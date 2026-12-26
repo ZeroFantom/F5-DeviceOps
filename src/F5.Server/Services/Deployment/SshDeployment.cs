@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using F5.Shared;
 
 // Fixed bootstrap protocol; no arbitrary commands, password forwarding or trust-on-first-use.
-sealed class SshDeployment {
+sealed partial class SshDeployment {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     sealed record Config(string Exe,string Identity,string KnownHosts);
     static string LocalFile(string? path,long limit){
@@ -104,11 +104,11 @@ sealed class SshDeployment {
         if(command.Length>7800)throw new InvalidDataException("SSH bridge exceeds Windows shell limit");
         return command;
     }
-    static ProcessStartInfo Start(Config cfg,string pinned,string ip,string user,bool probe=false,bool diagnostics=false,bool updaterTransition=false){
+    static ProcessStartInfo Start(Config cfg,string pinned,string ip,string user,bool probe=false,bool diagnostics=false,bool updaterTransition=false,bool legacyPreflight=false,bool legacyDelivery=false){
         if(!Regex.IsMatch(user,@"\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,19}\z")||!SshManagement.PrivateIp(ip))throw new InvalidDataException("Некорректный SSH адрес или пользователь.");
         var p=new ProcessStartInfo(cfg.Exe){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardInputEncoding=new UTF8Encoding(false)};
         string path=pinned.Replace('\\','/');
-        foreach(var a in new[]{"-F","none","-T","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile=\""+path+"\"","-o","GlobalKnownHostsFile=none","-o","HostKeyAlgorithms=ssh-ed25519","-o","UpdateHostKeys=no","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","PreferredAuthentications=publickey","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","PermitLocalCommand=no","-o","ConnectTimeout=10","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=3","-i",cfg.Identity,"-l",user,ip,BridgeCommand(updaterTransition?UpdaterTransitionBridge:diagnostics?DiagnosticBridge:probe?ProbeBridge:Bridge)})p.ArgumentList.Add(a);
+        foreach(var a in new[]{"-F","none","-T","-o","StrictHostKeyChecking=yes","-o","UserKnownHostsFile=\""+path+"\"","-o","GlobalKnownHostsFile=none","-o","HostKeyAlgorithms=ssh-ed25519","-o","UpdateHostKeys=no","-o","BatchMode=yes","-o","IdentitiesOnly=yes","-o","IdentityAgent=none","-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no","-o","PreferredAuthentications=publickey","-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","PermitLocalCommand=no","-o","ConnectTimeout=10","-o","ServerAliveInterval=15","-o","ServerAliveCountMax=3","-i",cfg.Identity,"-l",user,ip,BridgeCommand(legacyDelivery?LegacyDeliveryBridge:legacyPreflight?LegacyPreflightBridge:updaterTransition?UpdaterTransitionBridge:diagnostics?DiagnosticBridge:probe?ProbeBridge:Bridge)})p.ArgumentList.Add(a);
         return p;
     }
     internal static async Task<string> Probe(string dataDir,string ip,string machine,string user,CancellationToken ct){
@@ -286,6 +286,8 @@ sealed class SshDeployment {
     }
     internal static void SelfTest(){
         SshPersistenceEvidence.SelfTest();
+        LegacyMigrationSelfTest();
+        _=BridgeCommand(LegacyDeliveryBridge);
         if(ParseCandidateProbe("F5:VERIFIED-STATION\nF5:UWF|invalid",_=>throw new Exception("malformed evidence"),DateTimeOffset.UtcNow)!="verified")throw new Exception("optional SSH parsing");
         foreach(var script in new[]{Bridge,ProbeBridge,DiagnosticBridge,UpdaterTransitionBridge})
             _=BridgeCommand(script.ReplaceLineEndings("\r\n"));

@@ -15,15 +15,15 @@ await req('/api/v1/admin/bootstrap/ssh-identity','POST',{confirm:true},'bad',401
 await req('/api/v1/admin/bootstrap/ssh-identity','POST',{confirm:false},key,400);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,agentUser:'admin'},key,400);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,releasePublicKey:null},key,204);
-const sshOnly=await req('/api/v1/admin/bootstrap');assert.equal(sshOnly.defaults.releasePublicKey,null);assert.equal(sshOnly.ready,false);assert.equal(sshOnly.defaults.autoRefreshSshLogin,true);
+const sshOnly=await req('/api/v1/admin/bootstrap');assert.equal(sshOnly.defaults.releasePublicKey,null);assert.equal(sshOnly.ready,false);assert.equal(sshOnly.defaults.autoRefreshSshLogin,true);assert.equal(sshOnly.defaults.autoLegacyMigration,true);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,autoRefreshSshLogin:true},key,204);
 assert.equal((await req('/api/v1/admin/bootstrap')).defaults.autoRefreshSshLogin,true);
-await req('/api/v1/admin/bootstrap/defaults','POST',{...d,autoRefreshSshLogin:false},key,204);
+await req('/api/v1/admin/bootstrap/defaults','POST',{...d,autoRefreshSshLogin:false,autoLegacyMigration:false},key,204);
 assert.equal((await req('/api/v1/admin/bootstrap')).defaults.autoRefreshSshLogin,false);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,releasePublicKey:'invalid'},key,400);
 await req('/api/v1/admin/bootstrap/defaults','POST',d,key,204);
 await req('/api/v1/admin/bootstrap/defaults','POST',{...d,releasePublicKey:null},key,204);
-const s=await req('/api/v1/admin/bootstrap');assert.equal(s.defaults.autoRefreshSshLogin,false);assert.equal(s.ready,false);assert.equal(s.origin,null);assert.equal(s.automaticReady,false);assert.equal(s.defaults.club,d.club);assert.equal(s.defaults.releasePublicKey,d.releasePublicKey);assert.equal(s.suggestions,null);assert.deepEqual(s.pending,[]);
+const s=await req('/api/v1/admin/bootstrap');assert.equal(s.defaults.autoRefreshSshLogin,false);assert.equal(s.defaults.autoLegacyMigration,false);assert.equal(s.ready,false);assert.equal(s.origin,null);assert.equal(s.automaticReady,false);assert.equal(s.defaults.club,d.club);assert.equal(s.defaults.releasePublicKey,d.releasePublicKey);assert.equal(s.suggestions,null);assert.deepEqual(s.pending,[]);
 const code=randomBytes(16).toString('hex'),id=createHash('sha256').update(Buffer.from(code,'hex')).digest('hex').toUpperCase();
 await req('/api/bootstrap/hello','POST',{id,machine:'PC-BOOT',version:'0.9.9'},'',403);
 await req('/api/v1/admin/bootstrap/approve','POST',{id,code},key,409);

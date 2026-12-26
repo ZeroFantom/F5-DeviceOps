@@ -9,7 +9,7 @@ internal sealed class ServiceUpdateEndpoints(
     BootstrapEnrollment bootstrap,
     BundledStationRelease stationRelease,
     Releases releases,
-    ReleasePersistenceGate persistence)
+    ReleasePersistenceGate persistence, LegacyTransitionAuthorizations legacyTransitions)
 {
     /// <summary>Регистрирует операции модуля в существующей группе маршрутов.</summary>
     internal void Map(RouteGroupBuilder service)
@@ -21,6 +21,7 @@ internal sealed class ServiceUpdateEndpoints(
         service.MapGet("/release/{version}/{name}", GetReleaseById);
         service.MapPost("/release/report", PostReleaseReport);
         service.MapGet("/release-safety", GetReleaseSafety);
+        service.MapPost("/legacy-transition/admission", PostLegacyTransitionAdmission);
     }
 
     static ReleasePersistenceGate.RequestContext? Context(HttpContext ctx)
@@ -30,6 +31,15 @@ internal sealed class ServiceUpdateEndpoints(
            ctx.Request.Headers["X-F5-Update-Session"].Count!=1||ctx.Request.Headers["X-F5-Persistence-Attempt"].Count>1||ctx.Request.Headers["X-F5-Uwf-History-Protocol"].Count>1||ctx.Request.Headers["X-F5-Uwf-History"].Count>1)return null;
         return ReleasePersistenceGate.Parse(Header("X-F5-Update-Boot"),Header("X-F5-Update-Volumes"),Header("X-F5-Update-Session"),Header("X-F5-Persistence-Attempt"),ctx.Request.Headers.ContainsKey("X-F5-Uwf-History-Protocol")||ctx.Request.Headers.ContainsKey("X-F5-Uwf-History"),Header("X-F5-Uwf-History"));
     }
+    /// <summary>Одноразовая сверка подписанного помощника миграции по существующей регистрации станции.</summary>
+    IResult PostLegacyTransitionAdmission(HttpContext ctx,string id,LegacyTransitionCheck request){
+        if(!ctx.Request.IsHttps||!store.Auth(id,Bearer(ctx),true))return Results.Unauthorized();
+        if(!Releases.Allowed(updatePilot,id))return Results.Conflict();
+        var accepted=request.Phase=="deny"?legacyTransitions.Deny(id,request,(context,history)=>persistence.RecordLegacyNegative(id,context,history)):legacyTransitions.Check(id,request);
+        if(!accepted)return Results.Conflict();
+        return Results.NoContent();
+    }
+
     /// <summary>Повторная проверка допуска до скачивания или записи; не переключает заморозку.</summary>
     IResult GetReleaseSafety(HttpContext ctx,string id,string purpose,string version)
     {

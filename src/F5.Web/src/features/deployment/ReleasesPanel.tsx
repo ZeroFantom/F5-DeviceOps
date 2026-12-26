@@ -1,3 +1,4 @@
+import { LegacyTransitionStatus } from '../hardware/HardwarePanel';
 import { useResource, type PageProps, useFleet } from '../../shared/hooks/useResource';
 import { type Station } from '../../shared/stations/types';
 import { useMutation } from '../../shared/hooks/useMutation';
@@ -566,6 +567,7 @@ export function ReleasesPanel(props: PageProps) {
                 onChange={(e) => setFilter(e.target.value)}
               />
             </div>
+            {stationId&&<LegacyTransitionStatus {...props} id={stationId} readOnly/>}
             {stationId&&<div className="rollout-safety" role="status">
               <strong>Сохранность обновления · {names.get(stationId)||'ПК'}</strong>
               <p>{selectedSafety.error || safety?.decision.reason || (selectedSafety.loading ? 'Получаем состояние станции…' : 'Нет свежего отчёта о режиме диска.')}</p>

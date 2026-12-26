@@ -8,8 +8,8 @@ using F5.Shared;
 sealed record BootstrapApproval(string Id,string Code);
 sealed record SshIdentityPreparation(bool Confirm);
 // Missing on older clients preserves an existing explicit choice, otherwise defaults on.
-sealed record BootstrapDefaultsChange(string Club,string AgentUser,string? ReleasePublicKey,SshProfile Ssh,bool? AutoRefreshSshLogin=null){
-    internal BootstrapDefaults Resolve(BootstrapDefaults? existing)=>new(Club,AgentUser,ReleasePublicKey,Ssh,AutoRefreshSshLogin??existing?.AutoRefreshSshLogin??true);
+sealed record BootstrapDefaultsChange(string Club,string AgentUser,string? ReleasePublicKey,SshProfile Ssh,bool? AutoRefreshSshLogin=null,bool? AutoLegacyMigration=null){
+    internal BootstrapDefaults Resolve(BootstrapDefaults? existing)=>new(Club,AgentUser,ReleasePublicKey,Ssh,AutoRefreshSshLogin??existing?.AutoRefreshSshLogin??true,AutoLegacyMigration??existing?.AutoLegacyMigration??true);
 }
 sealed class BootstrapEnrollment(Store store,Database database,string? configuredOrigin,string? tlsPin=null,InitializationGate? initializationGate=null):BackgroundService {
     const string Settings="bootstrap-defaults";

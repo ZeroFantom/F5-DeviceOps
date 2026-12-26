@@ -342,9 +342,28 @@ $r|ConvertTo-Json -Compress -Depth 4
         }catch(IOException) when(File.Exists(path)){return Read(root,stationId);}
         finally{if(File.Exists(temp))File.Delete(temp);}
     }
-    // Only an explicit administrator service job invokes this method. Keep the installation report.
+    static readonly SemaphoreSlim RecheckGate=new(1,1);
+    static bool Due(StationPreparationReport? report,DateTimeOffset now)=>report==null||report.At>now.AddMinutes(2)||now-report.At>=TimeSpan.FromMinutes(5);
     /// <summary>Обновляет отдельный отчёт проверки по запросу администратора без повторной установки или замены первого отчёта.</summary>
     public static async Task<StationPreparationReport> CaptureRecheck(string root,string stationId,CancellationToken ct){
+        var requested=DateTimeOffset.UtcNow;
+        await RecheckGate.WaitAsync(ct);
+        try{
+            var latest=Read(root,stationId,true);
+            if(latest!=null&&latest.At>=requested)return latest;
+            return await CaptureRecheckCore(root,stationId,ct);
+        }finally{RecheckGate.Release();}
+    }
+    /// <summary>Выполняет только свежую фоновую проверку, не создавая задания и не меняя конфигурацию.</summary>
+    public static async Task CaptureRecheckIfDue(string root,string stationId,CancellationToken ct){
+        if(!await RecheckGate.WaitAsync(0,ct))return;
+        try{
+            var now=DateTimeOffset.UtcNow;
+            if(Due(Read(root,stationId,true)??Read(root,stationId),now))
+                await CaptureRecheckCore(root,stationId,ct);
+        }finally{RecheckGate.Release();}
+    }
+    static async Task<StationPreparationReport> CaptureRecheckCore(string root,string stationId,CancellationToken ct){
         // No installation is attempted here. Its historical outcome belongs to the initial report only.
         var o=await Probe(ct);
         var report=new StationPreparationReport(1,stationId,DateTimeOffset.UtcNow,"unknown",o.SshService,Clean(o.Board),Clean(o.Bios),o.FirmwareProfile,o.WakeOnLan,o.WindowsWakeAdapters,null,o.SshHost);
@@ -444,7 +463,7 @@ $r|ConvertTo-Json -Compress -Depth 4
         try{
             if(!ClaimWakeAttempt(dir)||ClaimWakeAttempt(dir))throw new Exception("Initial wake attempt must not repeat");
             File.WriteAllText(Path.Combine(dir,Name),JsonSerializer.Serialize(r,Json));
-            if(Read(dir,id)!=r||Read(dir,new string('b',32))!=null||CaptureInitial(dir,id,"failed",CancellationToken.None).GetAwaiter().GetResult()!=r||Read(dir,id,true)!=null)throw new Exception("Station preparation one-time evidence");
+            if(Due(r,r.At.AddMinutes(4))||!Due(r,r.At.AddMinutes(5))||!Due(null,r.At)||Read(dir,id)!=r||Read(dir,new string('b',32))!=null||CaptureInitial(dir,id,"failed",CancellationToken.None).GetAwaiter().GetResult()!=r||Read(dir,id,true)!=null)throw new Exception("Station preparation one-time evidence");
             var newer=r with{At=r.At.AddSeconds(5),WakeOnLan="enabled"};
             File.WriteAllText(Path.Combine(dir,RecheckName),JsonSerializer.Serialize(newer,Json));
             if(Read(dir,id,true)!=newer||Read(dir,id)!=r||Read(dir,new string('b',32),true)!=null)throw new Exception("Recheck must not replace original evidence");

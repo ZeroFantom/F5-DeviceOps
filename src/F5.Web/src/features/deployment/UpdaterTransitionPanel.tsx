@@ -1,3 +1,4 @@
+import { LegacyTransitionStatus } from '../hardware/HardwarePanel';
 import { useResource, type PageProps } from '../../shared/hooks/useResource';
 import { type Station } from '../../shared/stations/types';
 import { timing } from '../../config/runtime';
@@ -389,6 +390,7 @@ export function UpdaterTransitionPanel({
           setNotice('');
         }}
       />
+      {selected.length===1 && <LegacyTransitionStatus {...props} id={selected[0]} readOnly/>}
       {phase === 'idle' && <BlockReason reason={readinessReason} />}
       <div className="toolbar">
         <button type="button" disabled={!ready || phase !== 'idle' || !complete} onClick={() => void check()}>

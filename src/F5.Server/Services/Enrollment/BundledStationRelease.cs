@@ -9,6 +9,7 @@ sealed class BundledStationRelease(string data, Releases releases, Func<string?>
     const string Archive = "station-bundle.zip";
     readonly string version = ReleaseVersion.Current;
     readonly UpdaterSelfRelease updater = new(data);
+    readonly UpdaterSelfRelease migration = new(data,migration:true);
     internal volatile string? LocalKey;
     internal volatile string? VerifiedKey;
     internal volatile string Status = "Ожидается проверка пакета";
@@ -41,7 +42,7 @@ sealed class BundledStationRelease(string data, Releases releases, Func<string?>
 
     [SupportedOSPlatform("windows")]
     void PrepareInstalled(string? configured, CancellationToken ct) {
-        if (LocalKey != null && releases.Exists(version) && updater.Ready(version, LocalKey)) return;
+        if (LocalKey != null && releases.Exists(version) && updater.Ready(version, LocalKey) && migration.Ready(version,LocalKey)) return;
         var name = "F5-DeviceOps-Release-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(data).ToUpperInvariant())));
         var provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;
         var exists = CngKey.Exists(name, provider);
@@ -88,7 +89,10 @@ sealed class BundledStationRelease(string data, Releases releases, Func<string?>
         // Never sign the fallback sibling tree accepted for manual deployment.
         try {
             var kit = LinuxServerPackage.Kit ?? Path.Combine(AppContext.BaseDirectory, "deployment-kit");
-            if (Directory.Exists(kit) && RemoteDeployment.ClientKitReady()) updater.PublishInstalled(kit, rsa, ct);
+            if (Directory.Exists(kit) && RemoteDeployment.ClientKitReady()){
+                updater.PublishInstalled(kit, rsa, ct);
+                if(OperatingSystem.IsWindows())migration.PublishInstalled(kit,rsa,ct);
+            }
         } catch (Exception e) when (e is not OperationCanceledException) {
             Console.Error.WriteLine("Updater self-release: " + e.Message);
         }

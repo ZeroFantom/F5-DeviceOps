@@ -188,7 +188,7 @@ sealed partial class SetupForm {
     }
 
     // Both entry points use the same staged replacement, locks, health check and rollback.
-    static async Task<bool> Upgrade(SetupForm? ui){
+    static async Task<bool> Upgrade(SetupForm? ui,Action? managedGuard=null,Func<Task>? managedCommit=null){
         void Report(string text){if(ui==null)InstallationLog.Write(text);else ui.Say(text);}
         void Step(int completed,string label){if(ui==null)InstallationLog.Write(label);else ui.Stage(completed,label);}
         RequireAdmin();RequireExternalKit();CheckNoMigration();if(File.Exists(UpdaterRepairMarker))throw new InstallationFailure("Сначала восстановите Updater.");
@@ -215,10 +215,12 @@ sealed partial class SetupForm {
         }
         var warning=p.LegacyAutomation?" Устаревший Worker будет отключён. Настройте его заново после перехода.":"";
         if(ui!=null&&!await ui.Confirm($"Перейти с {previous} на {p.Target} (или восстановить ту же версию)? Завершите задания, закройте игры и Worker. Установщик запросит паузу управляемого Agent, заново зарегистрирует службу станции и сохранит настройки и токены.{warning}"))return false;
+        managedGuard?.Invoke();
         using var migrationLock=OpenMaintenanceLock(Path.Combine(Root,"migration.lock"));CheckNoMigration();
         using var runLock=hasUpdater?OpenMaintenanceLock(Path.Combine(UpdaterRoot,"run.lock")):null;CheckUpdaterIdle();
         if(ExistingTask("F5DeviceOpsUpdaterHandoff")!=null)throw new InstallationFailure("Сначала завершите самообновление Updater.");if(File.Exists(UpdaterRepairMarker))throw new InstallationFailure("Сначала восстановите Updater.");
         if(!OriginalComponents())throw new InstallationFailure("Версия изменилась во время подготовки");
+        managedGuard?.Invoke();
         var backup=BackupOf(p);var stage=Path.Combine(backup,"stage");Directory.CreateDirectory(stage);Protect(backup);
         Step(0,"1/6. Подготовка копии компонентов…");
         using var pause=new MaintenancePause();
@@ -228,10 +230,13 @@ sealed partial class SetupForm {
             CheckMigrationRestore(p);
             // Never interrupt the running client if the service is still executing a job.
             gate=await WaitForOperationLock();
+            managedGuard?.Invoke();
             await pause.Wait(Report);
             CheckUpdaterIdle();ClientReplacement.CheckTasks();
             if(!Idle()||!OriginalComponents())
                 throw new InstallationFailure("Состояние станции изменилось до начала перехода.");
+            if(managedCommit!=null)await managedCommit();
+            managedGuard?.Invoke();
             WriteMigration(MigrationMarker,p); // durable record before changing tasks or live binaries
         }catch{
             gate?.Dispose();
@@ -239,13 +244,16 @@ sealed partial class SetupForm {
             throw;
         }
         try {
+            managedGuard?.Invoke();
             ComponentEventSpool.Add(Root,"updater","migration-started");
             Step(1,"2/6. Приостановка фонового обновления и автоматизации…");SetTask(UpdaterTask,updaterEnabled==null?null:false);SetTask(WorkerTask,workerEnabled==null?null:false);
             CheckUpdaterIdle();if(!Idle()||!OriginalComponents()||!RegisteredStationSettingsValid())throw new InstallationFailure("Активные процессы F5 или станция изменилась во время подготовки");
             if(p.AgentEnabled==true)SetTask(AgentTask,false);
+            managedGuard?.Invoke();
             Step(2,"3/6. Остановка службы…");
             await StopStationService();
             await WaitForClientFiles();
+            managedGuard?.Invoke();
             Step(3,"4/6. Замена компонентов с резервированием…");
             await Task.Run(()=>{
                 foreach(var part in parts){
@@ -270,7 +278,7 @@ sealed partial class SetupForm {
             // The new service rechecks the authenticated club policy under operation.lock.
             try{
                 var station=JsonSerializer.Deserialize<RegisteredStation>(ReadMigrationText(Path.Combine(Root,AgentDefaults.Files.Settings),16384),Json);
-                if(station!=null&&!station.AllowInsecureLab&&new Uri(station.Server).Scheme=="https")
+                if(managedGuard==null&&station!=null&&!station.AllowInsecureLab&&new Uri(station.Server).Scheme=="https")
                     InstallerProtocol.Write(Path.Combine(Root,"ssh-after-setup.json"),new{station=station.Id,version=p.Target});
             }catch(Exception e){Report("Не удалось запланировать проверку версии OpenSSH. "+e.GetType().Name);}
             pause.Resume();
@@ -294,6 +302,7 @@ sealed partial class SetupForm {
                 }
                 throw new IOException("Автоматический откат не подтверждён ("+rollback.GetType().Name+"). Если журнал сохранён, выполните восстановление прерванной миграции после диагностики.",new AggregateException(e,rollback));
             }
+            if(managedGuard!=null)throw new ManagedLegacyRollbackException();
             if(ui==null)throw new InstallationFailure("Обновление не выполнено. Прежняя версия восстановлена, связь со службой подтверждена.");
             throw new IOException("Обновление не выполнено ("+e.GetType().Name+"); прежняя версия восстановлена, heartbeat подтверждён.",e);
         }finally{gate?.Dispose();}

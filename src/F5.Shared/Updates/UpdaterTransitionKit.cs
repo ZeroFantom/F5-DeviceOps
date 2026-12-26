@@ -17,19 +17,27 @@ public static class UpdaterTransitionKit {
     static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     static bool Hash(string? x)=>x is {Length:64}&&x.All(Uri.IsHexDigit);
     /// <summary>Сверяет подписанный манифест с ожидаемой версией комплекта.</summary>
-    public static Manifest VerifyManifest(byte[] bytes,byte[] signature,string key,string version){
+    public static Manifest VerifyManifest(byte[] bytes,byte[] signature,string key,string version)=>VerifyManifestCore(bytes,signature,key,version,false);
+    /// <summary>Проверяет отдельно подписанный комплект полного перехода старой станции.</summary>
+    public static Manifest VerifyMigrationManifest(byte[] bytes,byte[] signature,string key,string version)=>VerifyManifestCore(bytes,signature,key,version,true);
+    static Manifest VerifyManifestCore(byte[] bytes,byte[] signature,string key,string version,bool migration){
         if(bytes.Length is <=0 or >16384||signature.Length is <=0 or >1024)throw new InvalidDataException("Transition metadata size");
         using var rsa=RSA.Create();rsa.FromXmlString(ReleaseTrust.PublicKey(key));
         if(!rsa.VerifyData(bytes,signature,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1))throw new InvalidDataException("Transition signature");
         using var parsed=JsonDocument.Parse(bytes);
         if(parsed.RootElement.ValueKind!=JsonValueKind.Object||parsed.RootElement.EnumerateObject().GroupBy(p=>p.Name,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()!=1))throw new InvalidDataException("Transition metadata fields");
         var m=JsonSerializer.Deserialize<Manifest>(bytes,Json);
-        if(m is not {Schema:1,Purpose:"f5-updater-transition",Architecture:"win-x64",Size:>0 and <=MaxArchive}||
+        if(m is not {Schema:1,Architecture:"win-x64",Size:>0 and <=MaxArchive}||m.Purpose!=(migration?"f5-legacy-station-transition":"f5-updater-transition")||
             m.Version!=version||!ReleaseVersion.UpdateCompatible(version)||!Hash(m.Sha256)||!Hash(m.UpdaterHash))throw new InvalidDataException("Transition manifest");
         return m;
     }
     /// <summary>Проверяет структуру и содержимое архива до извлечения.</summary>
-    public static void VerifyArchive(Stream input,Manifest m,CancellationToken ct=default){
+    public static void VerifyArchive(Stream input,Manifest m,CancellationToken ct=default)=>VerifyArchiveCore(input,m,false,ct);
+    /// <summary>Проверяет подписанный архив Agent, Service и Updater без извлечения.</summary>
+    public static void VerifyMigrationArchive(Stream input,Manifest m,CancellationToken ct=default)=>VerifyArchiveCore(input,m,true,ct);
+    static void VerifyArchiveCore(Stream input,Manifest m,bool migration,CancellationToken ct){
+        if(m.Purpose!=(migration?"f5-legacy-station-transition":"f5-updater-transition"))throw new InvalidDataException("Transition purpose mismatch");
+        string[] parts=migration?["agent","service","updater"]:["agent","updater"];
         if(!input.CanSeek||input.Position!=0||input.Length!=m.Size)throw new InvalidDataException("Transition archive size");
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);var buffer=new byte[131072];int read;
         while((read=input.Read(buffer))>0){ct.ThrowIfCancellationRequested();hash.AppendData(buffer,0,read);}
@@ -39,13 +47,13 @@ public static class UpdaterTransitionKit {
             if(z.Entries.Count is <=0 or >30000)throw new InvalidDataException("Transition entry count");
             foreach(var e in z.Entries){
                 ct.ThrowIfCancellationRequested();var n=e.FullName;var segments=n.Split('/');
-                if(segments.Length<2||segments[0] is not ("agent" or "updater")||segments.Any(s=>s.Length==0||s is "." or ".."||s.EndsWith('.')||s.EndsWith(' ')||s.Any(c=>c<32||"\\:*?\"<>|".Contains(c))||System.Text.RegularExpressions.Regex.IsMatch(s.Split('.')[0],@"\A(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])\z",System.Text.RegularExpressions.RegexOptions.IgnoreCase))||
+                if(segments.Length<2||!parts.Contains(segments[0],StringComparer.Ordinal)||segments.Any(s=>s.Length==0||s is "." or ".."||s.EndsWith('.')||s.EndsWith(' ')||s.Any(c=>c<32||"\\:*?\"<>|".Contains(c))||System.Text.RegularExpressions.Regex.IsMatch(s.Split('.')[0],@"\A(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])\z",System.Text.RegularExpressions.RegexOptions.IgnoreCase))||
                     !seen.Add(n)||((e.ExternalAttributes>>16)&0xF000)==0xA000||(e.ExternalAttributes&0x410)!=0)throw new InvalidDataException("Unsafe transition entry");
                 checked{total+=e.Length;}if(total>MaxExpanded)throw new InvalidDataException("Transition expanded size");
                 if(segments[0]=="updater")updater.Add((string.Join('/',segments.Skip(1)),e));
             }
-            foreach(var part in new[]{"agent","updater"}){
-                var name=part=="agent"?"F5.Agent":"F5.Updater";
+            foreach(var part in parts){
+                var name=part switch{"agent"=>"F5.Agent","service"=>"F5.Service",_=>"F5.Updater"};
                 foreach(var f in new[]{name+".exe",name+".dll",name+".deps.json",name+".runtimeconfig.json","F5.Shared.dll","coreclr.dll","hostfxr.dll","hostpolicy.dll"})
                     if(!seen.Contains(part+"/"+f))throw new InvalidDataException("Missing transition component");
             }
@@ -61,8 +69,11 @@ public static class UpdaterTransitionKit {
     // The verified ZIP is the only source of the executable handoff kit.
     // Reverify both the archive and every extracted byte; no extra DLLs are allowed.
     /// <summary>Сверяет распакованные компоненты с ранее проверенным манифестом.</summary>
-    public static void VerifyExtracted(Stream archive,Manifest manifest,string directory,CancellationToken ct=default){
-        VerifyArchive(archive,manifest,ct);
+    public static void VerifyExtracted(Stream archive,Manifest manifest,string directory,CancellationToken ct=default)=>VerifyExtractedCore(archive,manifest,directory,false,ct);
+    /// <summary>Сверяет распакованный трёхкомпонентный комплект с подписанным архивом.</summary>
+    public static void VerifyMigrationExtracted(Stream archive,Manifest manifest,string directory,CancellationToken ct=default)=>VerifyExtractedCore(archive,manifest,directory,true,ct);
+    static void VerifyExtractedCore(Stream archive,Manifest manifest,string directory,bool migration,CancellationToken ct){
+        VerifyArchiveCore(archive,manifest,migration,ct);
         var root=Path.GetFullPath(directory);
         void NoLink(string path){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("Linked transition kit");}
         NoLink(root);var actual=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -88,8 +99,11 @@ public static class UpdaterTransitionKit {
         archive.Position=0;
     }
     /// <summary>Извлекает проверенный комплект и контролирует результат на диске.</summary>
-    public static void ExtractVerified(Stream archive,Manifest manifest,string directory,CancellationToken ct=default){
-        VerifyArchive(archive,manifest,ct);
+    public static void ExtractVerified(Stream archive,Manifest manifest,string directory,CancellationToken ct=default)=>ExtractVerifiedCore(archive,manifest,directory,false,ct);
+    /// <summary>Извлекает проверенный полный комплект перехода, не допуская лишних файлов.</summary>
+    public static void ExtractMigrationVerified(Stream archive,Manifest manifest,string directory,CancellationToken ct=default)=>ExtractVerifiedCore(archive,manifest,directory,true,ct);
+    static void ExtractVerifiedCore(Stream archive,Manifest manifest,string directory,bool migration,CancellationToken ct){
+        VerifyArchiveCore(archive,manifest,migration,ct);
         if(Directory.Exists(directory)||File.Exists(directory))throw new IOException("Transition extraction target exists");
         Directory.CreateDirectory(directory);
         using(var z=new ZipArchive(archive,ZipArchiveMode.Read,true)){
@@ -104,7 +118,7 @@ public static class UpdaterTransitionKit {
                 output.Flush(true);
             }
         }
-        archive.Position=0;VerifyExtracted(archive,manifest,directory,ct);
+        archive.Position=0;VerifyExtractedCore(archive,manifest,directory,migration,ct);
     }
     /// <summary>Проверяет целостность комплекта и отказ при недопустимой структуре архива.</summary>
     public static void SelfTest(){
@@ -137,6 +151,22 @@ public static class UpdaterTransitionKit {
         }finally{if(Directory.Exists(extracted))Directory.Delete(extracted,true);}
         bool rejected=false;try{VerifyManifest(bytes,sig,rsa.ToXmlString(false),"2.0.0");}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("Wrong transition version accepted");
         input.Position=0;archive[0]^=1;rejected=false;try{VerifyArchive(input,m);}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("Tampered transition archive accepted");
+        using var all=new MemoryStream();
+        using(var z=new ZipArchive(all,ZipArchiveMode.Create,true)){
+            foreach(var part in new[]{"agent","service","updater"}){
+                var n=part switch{"agent"=>"F5.Agent","service"=>"F5.Service",_=>"F5.Updater"};
+                foreach(var name in new[]{n+".exe",n+".dll",n+".deps.json",n+".runtimeconfig.json","F5.Shared.dll","coreclr.dll","hostfxr.dll","hostpolicy.dll"}){
+                    var e=z.CreateEntry(part+"/"+name);e.ExternalAttributes=0;using var f=e.Open();f.WriteByte(42);
+                }
+            }
+        }
+        var allBytes=all.ToArray();var migration=m with{Purpose="f5-legacy-station-transition",Size=allBytes.Length,Sha256=Convert.ToHexString(SHA256.HashData(allBytes))};
+        var migrationBytes=JsonSerializer.SerializeToUtf8Bytes(migration,Json);var migrationSig=rsa.SignData(migrationBytes,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
+        using var allInput=new MemoryStream(allBytes);VerifyMigrationArchive(allInput,VerifyMigrationManifest(migrationBytes,migrationSig,rsa.ToXmlString(false),m.Version));
+        bool wrongPurpose=false;try{VerifyManifest(migrationBytes,migrationSig,rsa.ToXmlString(false),m.Version);}catch(InvalidDataException){wrongPurpose=true;}
+        if(!wrongPurpose)throw new Exception("Legacy package authorized ordinary updater distribution");
+        wrongPurpose=false;try{VerifyMigrationManifest(bytes,sig,rsa.ToXmlString(false),m.Version);}catch(InvalidDataException){wrongPurpose=true;}
+        if(!wrongPurpose)throw new Exception("Updater-only package authorized full station transition");
         Console.WriteLine("PASS: signed full updater transition kit, tree digest and tamper rejection");
     }
 }

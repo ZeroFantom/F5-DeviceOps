@@ -19,11 +19,11 @@ internal sealed class AutomaticStationSshProbe(Database db,Store store,Bootstrap
                         onlineIds.Contains(row.Id)&&
                         SshManagement.OnLink(row.Ip));
                     if(next!=null){
-                        var refresh=next.LastProbe.HasValue;
+                        var refresh=next.LastProbe.HasValue&&!next.AutoPending;
                         // No Store/database lock held during the fixed read-only pinned probe.
                         SshProfile? CurrentPolicy(){
                             var active=bootstrap.RemoteDefaults();
-                            return initializationGate.Ready&&active!=null&&(!refresh||active.AutoRefreshSshLogin)&&
+                            return initializationGate.Ready&&active!=null&&(!refresh&&!next.AutoRequiresPolicy||active.AutoRefreshSshLogin)&&
                                 SshManagement.OnLink(next.Ip)&&store.Views().Any(a=>a.Id==next.Id&&a.ServiceOnline&&a.Club.Equals(active.Club,StringComparison.OrdinalIgnoreCase))?active.Ssh:null;
                         }
                         using var cancellation=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);

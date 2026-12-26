@@ -106,6 +106,18 @@ static partial class SshUpdaterRelease
         throw new InvalidDataException("Transition archive size");
     }
 
+    // Separate installer-signed artifact; never exposed through ordinary updater download routes.
+    internal static Kit? OpenLegacy(string data,string version,string key){
+        if(version!=ReleaseVersion.Current||!ReleaseVersion.UpdateCompatible(version))return null;
+        var directory=Path.Combine(data,"legacy-station-transitions",version);
+        if(!DirectoryPresent(directory))return null;
+        var metadata=Read(directory,"transition.json",16384);var signature=Read(directory,"transition.sig",1024);
+        var manifest=UpdaterTransitionKit.VerifyMigrationManifest(metadata,signature,key,version);
+        VerifyInstallerOrigin(directory,version,metadata,key);
+        var archive=OpenBounded(Path.Combine(directory,"transition.zip"),UpdaterTransitionKit.MaxArchive);
+        if(archive.Length==manifest.Size)return new(true,metadata,signature,manifest,archive);
+        archive.Dispose();throw new InvalidDataException("Legacy transition archive size");
+    }
     // Cheap status check only: signature/metadata and size, not full ZIP hash.
     // An invalid explicit package is never replaced by the HTTPS fallback.
     internal static bool Available(string data, string version, string key)
