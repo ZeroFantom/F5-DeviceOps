@@ -1265,6 +1265,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('.fleet-tile').count()==1
             fleet_pc.click()
             page.get_by_role('option',name='Все ПК',exact=True).click()
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
             page.get_by_role('button',name='Группа или диапазон',exact=True).click()
             scope=page.get_by_role('dialog',name='Получатели')
             scope.get_by_role('combobox',name='До',exact=True).select_option(label='LAB-01')
@@ -1377,6 +1378,7 @@ with tempfile.TemporaryDirectory() as temp:
             sort_field.press('Escape')
             assert sort_field.get_attribute('aria-expanded')=='false'
             assert sort_field.evaluate('el=>document.activeElement===el')
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
             expect(page.get_by_role('button',name='План зала',exact=True)).to_have_count(0)
             nav.get_by_role('link',name='Действия на ПК',exact=True).click()
             picker=page.locator('.command-picker')
