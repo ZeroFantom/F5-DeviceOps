@@ -33,6 +33,7 @@ sealed class BootstrapEnrollment(Store store,Database database,string? configure
     internal string? EffectiveReleaseKey()=>ConfiguredReleaseKey()??LocalReleaseKey();
     bool Ready=>origin!=null&&defaults!=null&&EffectiveReleaseKey()!=null;
     // Release trust is independent of SSH client provisioning: updater authenticates with its existing registration.
+    internal bool? LegacyAutoChoice(){lock(gate)return defaults?.AutoLegacyMigration;}
     internal BootstrapDefaults? ReleaseDefaults(){lock(gate)return defaults!=null&&EffectiveReleaseKey() is {} key?defaults with{ReleasePublicKey=key}:null;}
     internal BootstrapDefaults? RemoteDefaults(){
         lock(gate){

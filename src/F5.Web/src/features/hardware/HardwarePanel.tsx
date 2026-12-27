@@ -380,11 +380,14 @@ export function LegacyTransitionStatus({id,readOnly,...props}: PageProps & {id:s
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState('');
   const transition = status.data;
-  if (!transition || ['not-required','disabled'].includes(transition.state)) return null;
+  if (!transition) return <div className="prep-access-bar legacy-transition-status" role="status">
+    <div><strong>Совместимый переход</strong><small>{status.loading?'Получаем состояние перехода…':'Состояние перехода недоступно.'}</small>
+    {status.error&&<p role="alert">{status.error}</p>}</div>
+  </div>;
   const labels: Record<LegacyTransition['state'],string> = {
-    waiting:'Ожидание безопасного окна', eligible:'Готов к переходу', preflight:'Проверка условий', running:'Переход выполняется',
+    waiting:'Ожидание безопасного окна', eligible:'Ожидается предварительная проверка', preflight:'Проверка условий', running:'Переход выполняется',
     failed:'Неудачная попытка перехода', review:'Нужно проверить результат', quarantined:'Требуется ручной переход через ZIP',
-    completed:'Переход подтверждён', 'not-required':'Не требуется', disabled:'Отключено'
+    completed:'Переход подтверждён', 'not-required':'Отдельный совместимый переход не требуется', disabled:'Автоматический совместимый переход отключён'
   };
   async function reset() {
     if(resetting || !(await askConfirm('Разрешить повторное рассмотрение перехода после проверки станции? Обновление не запускается немедленно.'))) return;
@@ -393,14 +396,15 @@ export function LegacyTransitionStatus({id,readOnly,...props}: PageProps & {id:s
     catch(e){setError(messageOf(e));}
     finally{setResetting(false);}
   }
-  return <div className="prep-access-bar">
-    <div><strong>{labels[transition.state]}</strong><small>Целевая версия {transition.target} · подтверждённых неудач {transition.failures}/3</small>
+  return <div className="prep-access-bar legacy-transition-status" role="status">
+    <div><strong>{labels[transition.state] || 'Неизвестное состояние перехода'}</strong><small>Целевая версия {transition.target} · подтверждённых неудач {transition.failures}/3</small>
+    {status.error && <p role="alert">Не удалось обновить состояние: {status.error}. Показан последний отчёт.</p>}
     {transition.detail && <p>{transition.detail}</p>}
     {transition.updatedAt && <small>{date(transition.updatedAt)}</small>}
     {error && <p role="alert">{error}</p>}</div>
     {['review','quarantined'].includes(transition.state) && <div className="prep-links">
       <a href="#deployment">Ручной подписанный ZIP</a>
-      {!readOnly && transition.canReset === true && <button className="secondary" disabled={resetting} onClick={()=>void reset()}>После проверки разрешить повтор</button>}
+      {!readOnly && !status.error && transition.canReset === true && <button className="secondary" disabled={resetting} onClick={()=>void reset()}>После проверки разрешить повтор</button>}
     </div>}
   </div>;
 }
@@ -943,7 +947,7 @@ function SshCandidatePanel(props: PageProps & { stationId: string }) {
   return (
     <div className="prep-access">
       {!result.error && r?.maintenance && (
-        <MaintenanceState check={r.maintenance} conflict={r.state === 'conflict'} />
+        <MaintenanceState evidence={r} />
       )}
       <div className="prep-access-bar">
         <div>

@@ -21,29 +21,27 @@ type Catalog = {
   missingStations: number;
   rows: { id: string; station: string; club: string; at: string; fresh: boolean; serviceOnline: boolean; game: Game }[];
 };
-export function FleetGamesLookup(props: PageProps & { openStation: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
+export function FleetGamesLookup(props: PageProps & { openStation: (id: string) => void; active: boolean }) {
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const size = 25;
   const path = '/software/games?' + new URLSearchParams({ query: query.trim(), page: String(page), size: String(size) });
-  const result = useResource<Catalog>(open ? path : null, props, 60000);
-  const data = result.error ? null : result.data;
+  const result = useResource<Catalog>(props.active && query.trim() ? path : null, props, 60000);
+  const data = !props.active || !query.trim() || result.error ? null : result.data;
   return (
-    <details className="software-fold" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>Найти игру на ПК</summary>
-      <div className="monitor-stack">
+    <div className="monitor-stack fleet-game-lookup">
         <p>Поиск по названию, известным сокращениям и ID лаунчера. Это опись, не проверка лицензии или целостности.</p>
         <div className="toolbar">
           <input aria-label="Поиск игры по парку" placeholder="Например, CS2 или 730" value={query} maxLength={120}
             onChange={(e) => { setQuery(e.target.value); setPage(0); }} />
-          <button type="button" className="secondary" onClick={result.refresh}>Обновить список</button>
+          <button type="button" className="secondary" disabled={!query.trim()} onClick={result.refresh}>Обновить список</button>
         </div>
-        {result.error && <p role="alert">{result.error}</p>}
-        {result.loading && !data && !result.error && <p role="status">Загрузка описи...</p>}
+        {!query.trim() && <p role="status">Введите название игры или ID для поиска по парку.</p>}
+        {query.trim() && result.error && <p role="alert">{result.error}</p>}
+        {query.trim() && result.loading && !data && !result.error && <p role="status">Загрузка описи...</p>}
         {data && <>
           <p role="status">Совпадения · {data.total} записей на {data.matchingStations} ПК. Свежих снимков · {data.freshStations}, устаревших · {data.staleStations}, без отчёта · {data.missingStations}.</p>
-          <DataTable paged pageKey={[query, page].join('|')} emptyLabel="Нет совпадений в доступных снимках. Это не доказывает отсутствие игры."
+          <DataTable listOnly paged pageKey={[query, page].join('|')} emptyLabel="Нет совпадений в доступных снимках. Это не доказывает отсутствие игры."
             columns={['ПК', 'Игра', 'Источник', 'Признаки', 'Диск', 'Сборка', 'Снимок']}>
             {data.rows.map((row, i) => <tr key={row.id + ':' + i}>
               <td><button type="button" className="secondary" onClick={() => props.openStation(row.id)}>{row.station}</button>
@@ -57,6 +55,5 @@ export function FleetGamesLookup(props: PageProps & { openStation: (id: string) 
           <Pagination total={data.total} page={page} size={size} onPage={setPage} label="Страницы поиска игр" />
         </>}
       </div>
-    </details>
   );
 }

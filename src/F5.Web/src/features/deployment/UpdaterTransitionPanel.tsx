@@ -7,7 +7,8 @@ import { askConfirm } from '../../shared/ui/ActionDialog';
 import { DataTable } from '../../shared/ui/DataTable';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, messageOf, readAdmin, writeAdmin } from '../../shared/api/api';
-import { Metrics, date } from '../../shared/stations/TelemetryUi';
+import { date } from '../../shared/stations/TelemetryUi';
+import './updater-transition.css';
 import { StationPicker, BlockReason } from '../../shared/ui/AdminUi';
 
 interface Status {
@@ -99,7 +100,8 @@ export function UpdaterTransitionPanel({
     [rows, setRows] = useState<Row[]>([]),
     [phase, setPhase] = useState<'idle' | 'check' | 'apply'>('idle'),
     [approval, setApproval] = useState(false),
-    [notice, setNotice] = useState('');
+    [notice, setNotice] = useState(''),
+    [pickerExpanded, setPickerExpanded] = useState(true);
   const stop = useRef(false),
     mounted = useRef(true),
     running = useRef(false);
@@ -115,6 +117,9 @@ export function UpdaterTransitionPanel({
   const eligible = stations.filter(
     (s) => s.serviceOnline && s.club.toLowerCase() === config?.club?.toLowerCase() && !activeIds.includes(s.id),
   );
+  const clubStations = stations.filter(s => s.club.toLowerCase() === config?.club?.toLowerCase());
+  const serviceOffline = clubStations.filter(s => !s.serviceOnline).length;
+  const activeAssignments = clubStations.filter(s => s.serviceOnline && activeIds.includes(s.id)).length;
   const chosen = eligible.filter((s) => selected.includes(s.id));
   const complete = chosen.length > 0 && chosen.length === selected.length;
   const ready =
@@ -153,7 +158,9 @@ export function UpdaterTransitionPanel({
               ? 'Нет подходящего подписанного комплекта перехода. Проверьте подготовку Server или явно размещённый SSH-комплект.'
               : !config.sshReady
                 ? 'SSH сервера не готов.'
-                : !chosen.length
+                : !eligible.length
+                  ? 'Нет станций для предварительной проверки.'
+                  : !chosen.length
                   ? 'Выберите доступные ПК.'
                   : null;
   const applyReason =
@@ -266,10 +273,12 @@ export function UpdaterTransitionPanel({
           update(row.id, { state: 'blocked', detail: failure(e) });
         }
       }
-      if (mounted.current)
+      if (mounted.current) {
+        setPickerExpanded(false);
         setNotice(
           'Проверка завершена. Наличие файлов на сервере не подтверждает их подпись. Перед заменой Server повторит проверки.',
         );
+      }
     } finally {
       finish();
     }
@@ -336,9 +345,7 @@ export function UpdaterTransitionPanel({
       <div className="section-heading">
         <div>
           <h2>Переход Updater через SSH</h2>
-          <p>
-            Одноразовая замена на существующих ПК без регистрации. Только личная учётная запись владельца.
-          </p>
+          <p>Ручная замена только Updater без повторной регистрации.</p>
         </div>
         <button
           type="button"
@@ -352,31 +359,27 @@ export function UpdaterTransitionPanel({
           Проверить предпосылки
         </button>
       </div>
-      <Metrics
-        items={[
-          { label: 'Целевая версия', value: config?.version || '—' },
-          { label: 'Комплект перехода', value: config?.filesPresent ? 'Манифест проверен' : 'Не подтверждён' },
-          { label: 'SSH сервера', value: config?.sshReady ? 'Настроен' : 'Не готов' },
-          {
-            label: 'Проверено / заменено',
-            value:
-              rows.filter((r) => r.state === 'ready' || r.state === 'current' || r.state === 'replaced')
-                .length +
-              ' / ' +
-              rows.filter((r) => r.state === 'replaced').length,
-          },
-        ]}
-      />
-      <p>
-        Клуб: {config?.club || '—'} · отпечаток ключа выпуска:{' '}
-        <code className="break-code">{config?.releaseFingerprint || 'Не настроен'}</code>
-      </p>
+      <dl className="transition-summary">
+        <div><dt>Целевая версия</dt><dd>{config?.version || '—'}</dd></div>
+        <div><dt>Комплект</dt><dd data-state={config?.filesPresent?'ready':'unknown'}>{config?.filesPresent?'Манифест проверен':'Не подтверждён'}</dd></div>
+        <div><dt>SSH сервера</dt><dd data-state={config?.sshReady?'ready':'unknown'}>{config?.sshReady?'Настроен':'Не готов'}</dd></div>
+        <div><dt>Проверено / заменено</dt><dd>{rows.filter(r=>r.state==='ready'||r.state==='current'||r.state==='replaced').length} / {rows.filter(r=>r.state==='replaced').length}</dd></div>
+      </dl>
+      <div className="transition-body">
       {status.error && <p role="alert">{status.error}</p>}
-      <p>
-        Доступны станции с работающим Service и без активного назначения. Свежий SSH и отсутствие
-        интерактивного входа проверяются отдельно. Полный архив проверяется перед каждой передачей; наличие подписанного манифеста не подтверждает доставку. Не закрывайте страницу до завершения; при переходе из
-        раздела дальнейшие операции не начнутся.
-      </p>
+      <details className="transition-help">
+        <summary>Условия и сведения о комплекте</summary>
+        <p>Клуб: {config?.club || '—'} · отпечаток ключа выпуска: <code className="break-code">{config?.releaseFingerprint || 'Не настроен'}</code></p>
+        <p>Только личная учётная запись владельца. Доступны станции с работающим Service и без активного назначения. Свежий SSH и отсутствие интерактивного входа проверяются отдельно. Полный архив проверяется перед каждой передачей; наличие подписанного манифеста не подтверждает доставку. Не закрывайте страницу до завершения; при переходе из раздела дальнейшие операции не начнутся.</p>
+      </details>
+      {!eligible.length && !rows.length && phase==='idle' && <div className="transition-empty" role="status">
+        <strong>{status.loading&&!config?'Чтение предпосылок…':'Нет станций для предварительной проверки'}</strong>
+        {config?.club && <p>ПК клуба: {clubStations.length} · Service не в сети: {serviceOffline} · есть активное назначение: {activeAssignments}.</p>}
+        <p>{!ready?readinessReason:clubStations.length?'Дождитесь связи Service и окончания активных назначений.':'Нет зарегистрированных ПК для настроенного клуба.'}</p>
+      </div>}
+      {(eligible.length>0 || selected.length>0 || rows.length>0 || phase!=='idle') && <>
+      <details className="transition-stations" open={pickerExpanded} onToggle={e=>setPickerExpanded(e.currentTarget.open)}>
+      <summary>Выбор станций · {selected.length} выбрано / {eligible.length} доступно</summary>
       <StationPicker
         stations={eligible}
         selected={selected}
@@ -384,12 +387,14 @@ export function UpdaterTransitionPanel({
         disabled={!ready || phase !== 'idle'}
         onChange={(ids) => {
           setSelected(ids);
+          setPickerExpanded(true);
           setRows([]);
           reviewed.current = null;
           setApproval(false);
           setNotice('');
         }}
       />
+      </details>
       {selected.length===1 && <LegacyTransitionStatus {...props} id={selected[0]} readOnly/>}
       {phase === 'idle' && <BlockReason reason={readinessReason} />}
       <div className="toolbar">
@@ -410,7 +415,7 @@ export function UpdaterTransitionPanel({
         )}
       </div>
       {rows.length > 0 && (
-        <DataTable columns={['ПК', 'Updater', 'Состояние', 'Подробности']}>
+        <DataTable listOnly columns={['ПК', 'Updater', 'Состояние', 'Подробности']}>
           {rows.map((r) => (
             <tr key={r.id}>
               <td>{r.name}</td>
@@ -430,14 +435,19 @@ export function UpdaterTransitionPanel({
           проверьте снова, если есть недоступные ПК.
         </p>
       )}
-      <label>
+      {rows.length>0 && candidates.length===0 && phase==='idle' && <BlockReason reason={applyReason===readinessReason?null:applyReason} />}
+      </>}
+      {notice && <p role="status">{notice}</p>}
+      </div>
+      {(rows.length>0 && candidates.length>0 || phase==='apply') && <div className="transition-apply">
+      <label className="check-label transition-consent">
         <input
           type="checkbox"
           checked={approval}
           disabled={!canApply || phase !== 'idle'}
           onChange={(e) => setApproval(e.target.checked)}
-        />{' '}
-        Подтверждаю замену только Updater в свободное окно обслуживания.
+        />
+        <span>Подтверждаю замену только Updater в свободное окно обслуживания.</span>
       </label>
       {phase === 'idle' && <BlockReason reason={applyReason === readinessReason ? null : applyReason} />}
       <button
@@ -447,7 +457,7 @@ export function UpdaterTransitionPanel({
       >
         Запустить последовательную замену
       </button>
-      {notice && <p role="status">{notice}</p>}
+      </div>}
     </section>
   );
 }

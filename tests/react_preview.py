@@ -45,11 +45,11 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.4.2','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.4.3','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['policyRgbReady']=True
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.2','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.3','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory() as temp:
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','buildVersion':'123456','evidence':'manifest'}},
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','evidence':'partial'}}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
-                'admin/agents/'+pcid+'/legacy-transition':{'state':'not-required','target':'1.4.2','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False},
+                'admin/agents/'+pcid+'/legacy-transition':{'state':'not-required','target':'1.4.3','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False},
                 'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
                 'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'reason':'review','sessionState':'unknown','reviewPending':True},
                 'admin/agents/'+pcid+'/game-recovery-jobs':[{'id':'a'*32,'kind':'game-recovery-pubg','created':now,'state':'completed','result':'FlaUI: наблюдение индикатора проверки Steam — 42%. Это снимок, не подтверждение завершения.','gameDeliveredAt':now}],
@@ -192,7 +192,18 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={'openapi':'3.0.3','info':{'title':'F5 Fixture','version':'1.1.0'},'paths':{}})
                 path = url.split('/api/v1/', 1)[1]
                 method = route.request.method
-                if path == 'admin/software/games' and state.get('seat_picker_test'):
+                if path == 'admin/software/games' and state.get('fleet_lookup_test'):
+                    args=parse_qs(urlparse(route.request.url).query)
+                    query=args.get('query',[''])[0]
+                    assert query, 'Opening search must not request all installed games'
+                    if query=='many':
+                        base=fixtures[path]['rows'][0]
+                        n=int(args.get('page',['0'])[0])
+                        size=int(args.get('size',['25'])[0])
+                        return route.fulfill(json=dict(total=6775, page=n, size=size, matchingStations=45,freshStations=45,staleStations=0,missingStations=0,rows=[{**base,'station':f'LAB-{i:02}'} for i in range(1,26)]))
+                    if query=='none':
+                        return route.fulfill(json=dict(total=0,page=0,size=25,matchingStations=0,freshStations=45,staleStations=0,missingStations=0,rows=[]))
+                if path == 'admin/software/games' and state.get('seat_picker_test') and 'size=100' in route.request.url:
                     assert method=='GET'
                     assert 'size=100' in route.request.url
                     base=fixtures[path]['rows'][0]
@@ -678,7 +689,7 @@ with tempfile.TemporaryDirectory() as temp:
                 if method == 'GET' and re.fullmatch(r'admin/agents/[a-f0-9]{32}/legacy-transition',path):
                     station_id=path.split('/')[2]
                     assert any(a['id']==station_id for a in fixtures['admin/agents']),path
-                    return route.fulfill(json={'state':'not-required','target':'1.4.2','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False})
+                    return route.fulfill(json={'state':'not-required','target':'1.4.3','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False})
 
                 unexpected.append(method+' '+path)
                 return route.fulfill(status=404)
@@ -732,6 +743,25 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button', name='Войти').click()
             page.get_by_role('button',name='LAB-01 · открыть компьютер',exact=True).wait_for()
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
+            # The sidebar brand, active fill, accent and geometry must be route invariant.
+            sidebar=page.locator('.sidebar')
+            nav_link=sidebar.get_by_role('link',name='Рабочие станции',exact=True)
+            active_style=lambda link:link.evaluate('''el=>{const s=getComputedStyle(el),b=getComputedStyle(el,'::before'),r=el.getBoundingClientRect(),icon=el.querySelector('svg').getBoundingClientRect();return [s.backgroundColor,s.color,s.boxShadow,s.borderInlineStartColor,s.backgroundImage,s.backgroundSize,s.backgroundPosition,r.width,r.height,Math.abs(r.top+r.height/2-icon.top-icon.height/2)]}''')
+            brand_color=lambda:sidebar.locator('.brand>b').evaluate('el=>getComputedStyle(el).backgroundColor')
+            baseline_nav=active_style(nav_link)
+            assert baseline_nav[2]=='none' and baseline_nav[5]=='2px 18px' and baseline_nav[6]=='3px 50%' and baseline_nav[-1]<=1
+            base_brand=brand_color()
+            sidebar.screenshot(path=str(root/'react-ux-sidebar-fleet.png'),animations='disabled')
+            action_link=sidebar.get_by_role('link',name='Действия на ПК',exact=True)
+            action_link.click()
+            expect(action_link).to_have_attribute('aria-current','page')
+            expect(action_link).to_have_css('background-color',baseline_nav[0])
+            expect(action_link).to_have_css('color',baseline_nav[1])
+            actual_nav=active_style(action_link)
+            assert actual_nav==baseline_nav and brand_color()==base_brand, (baseline_nav,actual_nav,base_brand,brand_color())
+            sidebar.screenshot(path=str(root/'react-ux-sidebar-actions.png'),animations='disabled')
+            nav_link.click()
+            expect(nav_link).to_have_attribute('aria-current','page')
             # Three station surfaces use the same set of recipients. Choosing a
             # design, inspecting a seat or pressing Escape must never dispatch a job.
             def design(advanced,quick):
@@ -918,6 +948,28 @@ with tempfile.TemporaryDirectory() as temp:
             expect(command_line).to_have_value(ssh_line)
             expect(page.locator('.ssh-maintenance')).to_contain_text('Вход проверяется отдельно.')
             expect(page.locator('.ssh-maintenance')).to_contain_text('1 из 3')
+            # An old scheduled check is history, not a live warning after newer valid evidence.
+            historical=(checked-timedelta(hours=4)).isoformat()
+            old_maintenance={**observation['maintenance'],'at':historical}
+            fixtures[ssh_path]={**observation,'maintenance':old_maintenance}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            history=page.locator('.ssh-maintenance')
+            expect(history).to_have_count(0)
+            expect(page.get_by_text('Отчёт устарел. Следующая проверка пройдёт при доступном рабочем столе.',exact=True)).to_have_count(0)
+            expect(command_line).to_have_value(ssh_line)
+            fixtures[ssh_path]={**observation,'maintenance':old_maintenance,'lastProbe':historical,'console':None}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(history).to_contain_text('Отчёт устарел.')
+            expect(console).to_contain_text('Проверка входа устарела')
+            fixtures[ssh_path]={**observation,'maintenance':old_maintenance,'state':'conflict','console':None}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(history).to_contain_text('Нужно сверить привязку станции.')
+            fixtures[ssh_path]={**observation,'maintenance':old_maintenance,'probeState':'denied','console':None}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(history).to_contain_text('Отчёт устарел.')
+            fixtures[ssh_path]=observation
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(command_line).to_have_value(ssh_line)
             assert not command_line.is_editable()
             page.evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.savedSSH=text}}})")
             copy_ssh=console.get_by_role('button',name='Копировать команду SSH')
@@ -1171,6 +1223,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.fleet-tile .network-tag')).to_have_text(['Zapret','Fixnet'])
             network_filters.get_by_role('button',name='Zapret',exact=True).click()
             expect(page.locator('.fleet-tile')).to_have_count(3)
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
             # A Linux station needs no Windows service. GUI and terminal modes have different capabilities.
             release=page.locator('html').get_attribute('data-release')
             linux_pc={**station,'online':True,'serviceOnline':False,'serviceVersion':'old','jobs':[],
@@ -1253,6 +1306,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('.fleet-tile').count()==1
             fleet_pc.click()
             page.get_by_role('option',name='Все ПК',exact=True).click()
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
             page.get_by_role('button',name='Группа или диапазон',exact=True).click()
             scope=page.get_by_role('dialog',name='Получатели')
             scope.get_by_role('combobox',name='До',exact=True).select_option(label='LAB-01')
@@ -1365,6 +1419,7 @@ with tempfile.TemporaryDirectory() as temp:
             sort_field.press('Escape')
             assert sort_field.get_attribute('aria-expanded')=='false'
             assert sort_field.evaluate('el=>document.activeElement===el')
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
             expect(page.get_by_role('button',name='План зала',exact=True)).to_have_count(0)
             nav.get_by_role('link',name='Действия на ПК',exact=True).click()
             picker=page.locator('.command-picker')
@@ -1381,7 +1436,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.4.2'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.4.3'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -2308,21 +2363,99 @@ with tempfile.TemporaryDirectory() as temp:
             nav.get_by_role('link',name='Рабочие станции',exact=True).click()
             # Fleet search distinguishes a registered copy from a partial copy.
             before_search=len(commands)
-            lookup=page.locator('details').filter(has=page.get_by_text('Найти игру на ПК',exact=True))
-            lookup.locator('summary').click()
-            expect(lookup.get_by_text('Неполная установка',exact=True)).to_be_visible()
-            expect(lookup.get_by_text('Манифест и папка',exact=True)).to_be_visible()
-            with page.expect_response(lambda r:'/software/games?' in r.url and 'query=CS2' in r.url):
-                lookup.get_by_role('textbox',name='Поиск игры по парку').fill('CS2')
-            expect(lookup.get_by_text('Совпадения · 2 записей на 1 ПК.',exact=False)).to_be_visible()
+            state['fleet_lookup_test']=True
+            # The fleet stays physically still when a tool opens, switches or closes.
+            fleet_metrics=lambda:page.evaluate("""() => {
+                const b=document.querySelector('.fleet-body').getBoundingClientRect();
+                return [document.documentElement.scrollHeight,document.documentElement.scrollWidth,b.top,b.height,b.width];
+            }""")
+            tools=page.get_by_role('group',name='Поиск по парку')
+            game_button=tools.get_by_role('button',name='Найти игру на ПК')
+            lookup=page.locator('.fleet-lookup-dialog')
+            for width,height in ((1440,900),(1024,768),(992,600),(992,450),(390,844)):
+                page.set_viewport_size({'width':width,'height':height})
+                game_button.scroll_into_view_if_needed()
+                baseline=fleet_metrics()
+                assert baseline[0]<=height+2, (width,height,baseline)
+                if width==992:
+                    expect(page.locator('.fleet-columns')).to_be_visible()
+                    assert page.locator('.compact-fleet .fleet-tile').first.bounding_box()['height']<100
+                    headers=page.locator('.fleet-column-labels>span').evaluate_all('nodes=>nodes.map(n=>n.getBoundingClientRect().left)')
+                    cells=page.locator('.compact-fleet .fleet-tile').first.evaluate('el=>[".fleet-identity",".fleet-connection",".fleet-versions",".fleet-health",".fleet-tile-bottom"].map(s=>el.querySelector(s).getBoundingClientRect().left)')
+                    assert all(abs(a-b)<3 for a,b in zip(headers,cells)), (width,headers,cells)
+                    assert page.locator('.compact-fleet .fleet-tile').first.evaluate('el=>el.scrollWidth<=el.clientWidth+2')
+
+                page.screenshot(path=str(root/f'react-ux-search-closed-{width}-{height}.png'))
+                with page.expect_response(lambda r:'/software/games?' in r.url and 'query=CS2' in r.url):
+                    game_button.click()
+                    expect(lookup.get_by_text('Введите название игры или ID для поиска по парку.')).to_be_visible()
+                    expect(lookup.locator('table')).to_have_count(0)
+                    lookup.get_by_role('textbox',name='Поиск игры по парку').fill('CS2')
+                expect(lookup.get_by_text('Неполная установка',exact=True)).to_be_visible()
+                expect(lookup.get_by_text('Манифест и папка',exact=True)).to_be_visible()
+                expect(lookup.get_by_text('Совпадения · 2 записей на 1 ПК.',exact=False)).to_be_visible()
+                assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics())), (width,height,baseline,fleet_metrics())
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+                page.screenshot(path=str(root/f'react-ux-search-open-{width}-{height}.png'))
+                page.keyboard.press('Escape')
+                expect(lookup).to_be_hidden()
+                expect(game_button).to_be_focused()
+                assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics()))
+                filter_toggle=page.locator('.fleet-list .toggle-filters')
+                filter_toggle.click()
+                group=page.locator('.fleet-filter-fields').get_by_role('combobox',name='Группа')
+                group.click()
+                page.get_by_role('option',name='Без группы',exact=True).click()
+                expect(filter_toggle).to_contain_text('1')
+                assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics())), (width,height,'group selected',baseline,fleet_metrics())
+                group.click()
+                page.get_by_role('option',name='Все группы',exact=True).click()
+                page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
+                assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics()))
+                game_button.click()
+                expect(lookup.get_by_role('textbox',name='Поиск игры по парку')).to_have_value('CS2')
+                lookup.get_by_role('textbox',name='Поиск игры по парку').fill('')
+                expect(lookup.locator('table')).to_have_count(0)
+                lookup.get_by_role('button',name='Закрыть поиск').click()
+            page.set_viewport_size({'width':992,'height':600})
+            baseline=fleet_metrics()
+            toggle=page.locator('.fleet-list .toggle-filters')
+            toggle.click()
+            expect(toggle).to_have_attribute('aria-expanded','true')
+            expect(page.locator('.fleet-filter-fields')).to_be_visible()
+            assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics()))
+            group=page.locator('.fleet-filter-fields').get_by_role('combobox',name='Группа')
+            group.click()
+            page.get_by_role('option',name='Без группы',exact=True).click()
+            assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics()))
+            group.click()
+            page.get_by_role('option',name='Все группы',exact=True).click()
+            assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics()))
+            page.screenshot(path=str(root/'react-ux-fleet-filters-992.png'))
+            page.keyboard.press('Escape')
+            expect(toggle).to_have_attribute('aria-expanded','false')
+            assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics()))
+            game_button.click()
+            lookup.get_by_role('textbox',name='Поиск игры по парку').fill('many')
+            expect(lookup.get_by_text('Совпадения · 6775 записей на 45 ПК.',exact=False)).to_be_visible()
+            assert lookup.locator('tbody tr').count()==25
+            lookup.get_by_role('group',name='Страницы поиска игр').get_by_role('button',name='Следующая страница').click()
+            expect(lookup.get_by_role('group',name='Страницы поиска игр')).to_contain_text('2 / 271')
+            assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics()))
+            page.screenshot(path=str(root/'react-ux-search-many-992.png'))
+            lookup.get_by_role('textbox',name='Поиск игры по парку').fill('none')
+            expect(lookup.get_by_text('Нет совпадений в доступных снимках.',exact=False)).to_be_visible()
+            assert all(abs(a-b)<3 for a,b in zip(baseline,fleet_metrics()))
+            lookup.get_by_role('button',name='Закрыть поиск').click()
+            state.pop('fleet_lookup_test',None)
+            page.set_viewport_size({'width':1440,'height':850})
             assert len(commands)==before_search
-            lookup.locator('summary').click()
             # Combined picker must read all bounded pages, retain unknowns and never issue a command.
             state['seat_picker_test']=True
             second_id='e'*32
             fixtures['admin/hardware/seat-preferences']=[dict(id=pcid,name='LAB-01',club='Fixture',online=True,modeAt=now,width=1920,height=1080,hertz=144,detailAt=now,model='Synthetic panel',code='TEST',widthCm=54,heightCm=30,approxClass='24',passport=None,ramBytes=16*1024**3,gpus=[],lookups=[]),dict(id=second_id,name='LAB-UNKNOWN',club='Fixture',online=True,modeAt=None,width=None,height=None,hertz=None,detailAt=None,model=None,code=None,widthCm=None,heightCm=None,approxClass=None,passport=None,ramBytes=None,gpus=None,lookups=None)]
-            picker=page.get_by_role('region',name='Подбор места')
-            picker.get_by_role('button',name='Подобрать ПК').click()
+            tools.get_by_role('button',name='Подбор места').click()
+            picker=lookup.get_by_role('region',name='Подбор места')
             expect(picker.get_by_text('Кандидаты: 2 по заданным параметрам',exact=False)).to_be_visible()
             expect(picker.get_by_text('Вероятно простаивает',exact=True)).to_be_visible()
             expect(picker.get_by_text('Активность неизвестна',exact=True)).to_be_visible()
@@ -2366,9 +2499,13 @@ with tempfile.TemporaryDirectory() as temp:
                     return {rows:el.querySelectorAll('tbody tr').length,errors};
                 }''')
                 assert geometry['rows']==2 and not geometry['errors'], (width,geometry)
-                picker.screenshot(path=str(root/f'react-ux-seat-picker-{width}.png'))
+                lookup.screenshot(path=str(root/f'react-ux-seat-picker-{width}.png'))
             assert len(commands)==before_search
-            picker.get_by_role('button',name='Свернуть').click()
+            lookup.get_by_role('button',name='Найти игру на ПК').click()
+            expect(lookup.locator('.seat-picker')).to_be_hidden()
+            lookup.get_by_role('button',name='Подбор места').click()
+            expect(picker.get_by_label('Количество мест')).to_have_value('2')
+            lookup.get_by_role('button',name='Закрыть поиск').click()
             state.pop('seat_picker_test',None)
             assert activity_hint_reads
             activity_hint_reads.clear()
@@ -2424,6 +2561,7 @@ with tempfile.TemporaryDirectory() as temp:
             for width in (360,768,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert inventory.locator('.record-table').evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+                inventory.locator('.record-table').screenshot(path=str(root/f'react-ux-table-inventory-{width}.png'),animations='disabled')
             page.get_by_text('Сверка версий',exact=True).click()
             expect(page.get_by_role('combobox',name='Лаунчер',exact=True)).to_be_visible()
             page.get_by_text('Сверка версий',exact=True).click()
@@ -2726,6 +2864,14 @@ with tempfile.TemporaryDirectory() as temp:
                     label=tile.locator('.fleet-identity .fleet-tile-name strong').first.bounding_box()
                     assert model and label and model['x']+model['width']+2<=label['x'], ('station identity not side by side',width,model,label)
                     assert min(model['y']+model['height'],label['y']+label['height'])>max(model['y'],label['y']), ('station identity stacked',width,model,label)
+                # Measure the actual warning glyph, its badge and version stack,
+                # not just the parent card. The icon cannot drift at narrow widths.
+                badge=recent_tile.locator('.fleet-version-alert')
+                centers=badge.evaluate('''el=>{const a=el.getBoundingClientRect(),b=el.querySelector('svg').getBoundingClientRect(),c=el.previousElementSibling.getBoundingClientRect();return [Math.abs(a.x+a.width/2-b.x-b.width/2),Math.abs(a.y+a.height/2-b.y-b.height/2),Math.abs(a.y+a.height/2-c.y-c.height/2)]}''')
+                assert max(centers)<=1.5, (width,centers)
+                action=pending_tile.get_by_role('button',name='Отменить задание на LAB-ACTIVE',exact=True)
+                assert action.evaluate('''el=>{const a=el.getBoundingClientRect(),b=el.querySelector('svg').getBoundingClientRect();return Math.abs(a.y+a.height/2-b.y-b.height/2)<=2}'''),width
+                recent_tile.locator('.fleet-versions').screenshot(path=str(root/f'react-ux-version-icon-{width}.png'),animations='disabled')
                 if width==1440:
                     header=page.locator('.fleet-column-labels > span').evaluate_all('nodes=>nodes.map(n=>n.getBoundingClientRect().left)')
                     assert len(header)==5
@@ -2764,7 +2910,7 @@ with tempfile.TemporaryDirectory() as temp:
                     held.fulfill(json=fixtures['admin/agents'])
                 held_fleet.clear()
             expect(recent_tile.locator('.fleet-version-alert')).to_have_attribute('title',re.compile('Версия Updater отличается'))
-            for width in (320,390,1440):
+            for width in (320,390,992,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'), width
                 assert_fleet_layout(width)
@@ -2788,6 +2934,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('.fleet-tile').evaluate_all("""nodes=>{const rows=new Map();for(const n of nodes){const top=Math.round(n.getBoundingClientRect().top);const y=n.querySelector('.fleet-tile-bottom').getBoundingClientRect().top;if(rows.has(top)&&Math.abs(rows.get(top)-y)>2)return false;rows.set(top,y);}return true;}""")
             reveal_fleet_filters()
             assert page.locator('.fleet-filters').evaluate("""el=>{const items=el.querySelectorAll('[role=combobox]');return items.length===4&&Array.from(items).every(n=>Math.abs(n.getBoundingClientRect().bottom-items[0].getBoundingClientRect().bottom)<2)}""")
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
             page.get_by_role('button',name=re.compile('^Все станции')).click()
             pager.get_by_text('1–12 из 13',exact=True).wait_for()
             relative_fleet_pager=lambda: pager.evaluate("e=>e.getBoundingClientRect().top-e.closest('.fleet-list').getBoundingClientRect().top")
@@ -3303,6 +3450,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':390,'height':845})
             assert page.evaluate('() => document.documentElement.scrollWidth <= innerWidth')
             page.set_viewport_size({'width':1440,'height':850})
+            hint_panel.locator('.station-activity-table').screenshot(path=str(root/'react-ux-table-activity-1440.png'),animations='disabled')
             hint_panel.locator('summary').click()
             assert activity_hint_reads and len(commands)==before_hints
             graph=page.get_by_role('slider',name=re.compile('Динамика по дням'))
@@ -3658,20 +3806,130 @@ with tempfile.TemporaryDirectory() as temp:
             assert menu.evaluate('el=>document.activeElement===el')
             page.set_viewport_size({'width':1440,'height':850})
             fixtures['admin/accounts/me']={'personal':True,'owner':True}
+            # Manual Updater-only and recovery keep the actual guards; screenshots
+            # exercise the compact empty state, selectable station and wrap-safe label.
+            old_remote,old_agents,old_releases=fixtures['admin/deployment/remote'],fixtures['admin/agents'],fixtures['admin/releases']
+            ssh_path='admin/agents/'+pcid+'/ssh-candidate'
+            policy_path='admin/station-compatibility/'+pcid+'/policy'
+            old_ssh,old_policy=fixtures.get(ssh_path),fixtures.get(policy_path)
+            fixtures['admin/deployment/remote']={**old_remote,'updaterTransition':{'version':'1.1.3','club':'Fixture','releaseFingerprint':'A'*64,'filesPresent':True,'sshReady':True}}
+            fixtures['admin/releases']={'versions':['1.4.3'],'targets':[]}
+            fixtures['admin/agents']=[{**station,'online':False,'serviceOnline':False}]
+            page.set_viewport_size({'width':1002,'height':778})
+            page.evaluate("location.hash='releases'")
+            page.get_by_role('tab',name='Переход Updater').click()
+            transition=page.locator('.updater-transition')
+            expect(transition.get_by_text('Нет станций для предварительной проверки',exact=True)).to_be_visible()
+            expect(transition.get_by_text('Service не в сети: 1',exact=False)).to_be_visible()
+            expect(transition.locator('.station-picker')).to_have_count(0)
+            expect(transition.get_by_role('button',name='Запустить последовательную замену')).to_have_count(0)
+            transition.get_by_text('Условия и сведения о комплекте').click()
+            expect(transition.get_by_text('отпечаток ключа выпуска',exact=False)).to_be_visible()
+            transition.get_by_text('Условия и сведения о комплекте').click()
+            page.screenshot(path=str(root/'react-ux-updater-empty-1002.png'),animations='disabled')
+            # Fresh synthetic binding, signed kit metadata and ordinary storage policy.
+            stamp=datetime.now(timezone.utc).isoformat()
+            fixtures[ssh_path]={'state':'candidate','fingerprint':'SHA256:fixture','at':stamp,'probeState':'verified','lastProbe':stamp}
+            fixtures[policy_path]={'persistence':{'decision':{'state':'ordinary-declared','allowed':True,'reason':'Подтверждён обычный диск'}}}
+            fixtures['admin/agents']=[{**station,'online':True,'serviceOnline':True}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(transition.locator('.station-picker')).to_be_visible(timeout=9000)
+            check=transition.get_by_role('button',name='Проверить выбранные ПК')
+            expect(check).to_be_disabled()
+            transition.locator('.station-option').get_by_role('checkbox').check()
+            expect(check).to_be_enabled()
+            check.click()
+            expect(transition.get_by_text('Готов к подтверждению',exact=True)).to_be_visible()
+            consent=transition.get_by_role('checkbox',name='Подтверждаю замену только Updater в свободное окно обслуживания.')
+            apply=transition.get_by_role('button',name='Запустить последовательную замену')
+            expect(apply).to_be_disabled()
+            for width,height in ((1002,778),(992,450),(390,844)):
+                page.set_viewport_size({'width':width,'height':height})
+                consent.scroll_into_view_if_needed()
+                expect(consent).to_be_enabled()
+                label=consent.locator('xpath=..')
+                assert label.evaluate("""el=>{const box=el.querySelector('input').getBoundingClientRect(),text=el.querySelector('span').getBoundingClientRect();return box.right<=text.left&&Math.abs(box.top-text.top)<8}""")
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
+                if width==992:
+                    assert page.evaluate('document.documentElement.scrollHeight<=innerHeight+2')
+                    assert transition.locator('.transition-body').evaluate('el=>el.clientHeight>0')
+                    apply.scroll_into_view_if_needed()
+                    assert apply.evaluate('el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1}')
+                page.screenshot(path=str(root/f'react-ux-updater-consent-{width}.png'),animations='disabled')
+            consent.focus()
+            consent.press('Space')
+            expect(consent).to_be_checked()
+            expect(apply).to_be_enabled()
+            before_manual=len(commands)
+            page.evaluate('window.reviewAction=true')
+            apply.click()
+            confirmation=page.get_by_role('dialog')
+            expect(confirmation).to_contain_text('Заменить Updater на 1 ПК последовательно')
+            confirmation.get_by_role('button',name='Отмена').click()
+            page.evaluate('window.reviewAction=false')
+            assert len(commands)==before_manual
+            # Open from the other deployment tab at the short viewport directly,
+            # then recheck and navigate to the action by keyboard.
+            page.set_viewport_size({'width':992,'height':450})
+            page.get_by_role('tab',name='Восстановление',exact=True).click()
+            page.get_by_role('tab',name='Переход Updater',exact=True).click()
+            transition.locator('.station-option').get_by_role('checkbox').check()
+            transition.get_by_role('button',name='Проверить выбранные ПК').click()
+            expect(transition.get_by_text('Готов к подтверждению',exact=True)).to_be_visible()
+            assert transition.locator('.transition-body').evaluate('el=>el.clientHeight>0')
+            evidence_row=transition.get_by_role('row').filter(has_text='Готов к подтверждению')
+            evidence_row.scroll_into_view_if_needed()
+            assert evidence_row.evaluate('el=>{const r=el.getBoundingClientRect(),p=el.closest(".updater-transition").getBoundingClientRect();return r.top>=p.top-1&&r.bottom<=p.bottom+1}')
+            page.screenshot(path=str(root/'react-ux-updater-proof-992-450.png'),animations='disabled')
+            consent=transition.get_by_role('checkbox',name='Подтверждаю замену только Updater в свободное окно обслуживания.')
+            apply=transition.get_by_role('button',name='Запустить последовательную замену')
+            consent.focus()
+            consent.press('Space')
+            expect(apply).to_be_enabled()
+            consent.press('Tab')
+            expect(apply).to_be_focused()
+            assert apply.evaluate('el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight+1}')
+            assert page.evaluate('document.documentElement.scrollHeight<=innerHeight+2')
+            page.screenshot(path=str(root/'react-ux-updater-direct-992-450.png'),animations='disabled')
+            assert len(commands)==before_manual
+            page.get_by_role('tab',name='Восстановление',exact=True).click()
+            repair=page.locator('.release-workspace .settings-form')
+            accept=repair.get_by_role('checkbox',name='Принимаю, что при откате могут вернуться повреждённые исходные файлы.')
+            expect(accept).to_be_disabled()
+            for width,height in ((997,580),(390,844)):
+                page.set_viewport_size({'width':width,'height':height})
+                accept.scroll_into_view_if_needed()
+                label=accept.locator('xpath=..')
+                assert label.evaluate("""el=>{const box=el.querySelector('input').getBoundingClientRect();const r=document.createRange();r.selectNodeContents(el);const fragments=[...r.getClientRects()].filter(x=>x.width>20);return fragments.some(x=>x.left>=box.right&&Math.abs(x.top-box.top)<10)}""")
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
+                if width>850:
+                    assert page.evaluate('document.documentElement.scrollHeight<=innerHeight+2')
+                    action=repair.get_by_role('button',name='Назначить восстановление')
+                    assert action.evaluate('e=>e.getBoundingClientRect().bottom<=innerHeight+1')
+                    assert repair.get_by_role('heading').evaluate('e=>e.getBoundingClientRect().top>=0')
+                page.screenshot(path=str(root/f'react-ux-recovery-consent-{width}.png'),animations='disabled')
+            fixtures['admin/deployment/remote'],fixtures['admin/agents'],fixtures['admin/releases']=old_remote,old_agents,old_releases
+            if old_ssh is None: fixtures.pop(ssh_path,None)
+            else: fixtures[ssh_path]=old_ssh
+            if old_policy is None: fixtures.pop(policy_path,None)
+            else: fixtures[policy_path]=old_policy
+            page.set_viewport_size({'width':1440,'height':850})
+            page.evaluate("location.hash='stations'")
             # Actual admin deployment route, not a component left unreachable behind an alias.
             previous_agents,previous_releases=fixtures['admin/agents'],fixtures['admin/releases']
             stamp=datetime.now(timezone.utc);finished=(stamp-timedelta(seconds=10)).isoformat();fresh_stamp=stamp.isoformat()
             rollout_ids=[f'{n:032x}' for n in range(181,185)]
-            confirmed={**station,'id':rollout_ids[0],'name':'LAB-OK','online':True,'serviceOnline':True,'lastSeen':fresh_stamp,'serviceLastSeen':fresh_stamp,'snapshot':{**station['snapshot'],'agentVersion':'1.4.2'},'serviceVersion':'1.4.2','jobs':[]}
+            confirmed={**station,'id':rollout_ids[0],'name':'LAB-OK','online':True,'serviceOnline':True,'lastSeen':fresh_stamp,'serviceLastSeen':fresh_stamp,'snapshot':{**station['snapshot'],'agentVersion':'1.4.3'},'serviceVersion':'1.4.3','jobs':[]}
             fixtures['admin/agents']=[confirmed,{**confirmed,'id':rollout_ids[1],'name':'LAB-WAIT','lastSeen':finished},{**confirmed,'id':rollout_ids[2],'name':'LAB-FAIL','serviceVersion':'1.4.1'},{**confirmed,'id':rollout_ids[3],'name':'LAB-OLD','serviceVersion':'1.4.1'}]
             idle_id='f'*32
             fixtures['admin/agents'].append({**confirmed,'id':idle_id,'name':'LAB-NO-TARGET'})
             fixtures['admin/station-compatibility/'+idle_id+'/policy']={'persistence':{'decision':{'state':'service-history-unsupported','allowed':False,'reason':'Для этой станции требуется обновление Service.'}}}
+            fixtures['admin/agents/'+idle_id+'/legacy-transition']={'state':'disabled','target':'1.4.3','failures':0,'updatedAt':None,'detail':'Автоматический переход отключён политикой.','automatic':False,'canReset':False}
             def rollout_target(i,status,attempt=True):
-                return dict(id=rollout_ids[i],version='1.4.2',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
-            fixtures['admin/releases']={'versions':['1.4.2'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
+                return dict(id=rollout_ids[i],version='1.4.3',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
+            fixtures['admin/releases']={'versions':['1.4.3'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
             safety_path='admin/station-compatibility/'+rollout_ids[2]+'/policy'
-            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.2','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
+            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.3','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
             state['rollout_fixture']=True
             before_rollout=len(commands)
             page.evaluate("location.hash='releases'")
@@ -3686,6 +3944,9 @@ with tempfile.TemporaryDirectory() as temp:
             selector.click()
             page.get_by_role('option',name='LAB-NO-TARGET',exact=False).click()
             expect(rollout.get_by_text('Для этой станции требуется обновление Service.')).to_be_visible()
+            expect(rollout.get_by_text('Автоматический совместимый переход отключён',exact=True)).to_be_visible()
+            expect(rollout.get_by_text('Автоматический переход отключён политикой.',exact=True)).to_be_visible()
+            page.screenshot(path=str(root/'react-ux-rollout-legacy-disabled-1440.png'),full_page=True)
             expect(rollout.get_by_text('Для этого ПК назначения нет.',exact=False)).to_be_visible()
             selector.click()
             page.get_by_role('option',name='Все ПК',exact=True).click()
@@ -3775,7 +4036,14 @@ with tempfile.TemporaryDirectory() as temp:
                 'gpus':[],'disks':[],'volumes':[],'warnings':[],'preparationSupported':True,'preparationAutomatic':True,
                 'preparationRecheck':{'stationId':pcid,'at':prep_at,'sshService':'running','sshPolicy':'unknown',
                     'board':'Fixture board','bios':'Fixture BIOS','wakeOnLan':'unknown','windowsWakeAdapters':[]}}},'history':[]}
-            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.2','failures':3,
+            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'not-required','target':'1.4.3','failures':0,'updatedAt':None,'detail':'Отдельный переход не требуется.','automatic':True,'canReset':False}
+            page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
+            prep=page.locator('.preparation-overview')
+            expect(prep.get_by_text('Отдельный совместимый переход не требуется',exact=True)).to_be_visible(timeout=15000)
+            expect(prep.get_by_text('Отдельный переход не требуется.',exact=True)).to_be_visible()
+            page.evaluate("location.hash='releases'")
+            expect(page.get_by_role('tab',name='Обновления F5',exact=True)).to_be_visible()
+            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.3','failures':3,
                 'updatedAt':prep_at,'detail':'Три подтверждённые неудачи перехода','automatic':True,'canReset':True}
             page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
             prep=page.locator('.preparation-overview')
@@ -3790,6 +4058,19 @@ with tempfile.TemporaryDirectory() as temp:
                 assert prep.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
                 page.screenshot(path=str(root/f'react-ux-preparation-auto-{width}.png'),full_page=True)
             page.set_viewport_size({'width':1440,'height':850})
+            # Both station detail and preparation use the same supersession rule.
+            fresh_prep=datetime.now(timezone.utc)
+            observed_prep={**observation,'at':fresh_prep.isoformat(),'lastProbe':fresh_prep.isoformat(),
+                'maintenance':{**old_maintenance},'console':None}
+            fixtures[ssh_path]=observed_prep
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            prep_access=prep.locator('.prep-access')
+            expect(prep_access).to_contain_text('Вход, GUID и права администратора подтверждены')
+            expect(prep_access.locator('.ssh-maintenance')).to_have_count(0)
+            fixtures[ssh_path]={**observed_prep,'probeState':'denied'}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(prep_access.locator('.ssh-maintenance')).to_contain_text('Отчёт устарел.')
+            fixtures[ssh_path]=old_ssh
             prep.get_by_text('Дополнительно · ручная перепроверка',exact=True).click()
             expect(prep.get_by_role('button',name='Перепроверить конфигурацию',exact=True)).to_be_enabled()
             page.get_by_role('button',name='Меню профиля').click()
