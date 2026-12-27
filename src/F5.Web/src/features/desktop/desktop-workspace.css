@@ -83,3 +83,18 @@ body:has(.group-editor[open]){overflow:hidden}
  .simple-seat .seat-select[aria-pressed=true] svg{animation:seat-checked .22s var(--f5-ease)}
  @keyframes seat-checked{from{transform:scale(.62);opacity:.2}}
 }
+
+.station-groups .group-identity{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.station-groups .group-identity small,.station-groups .group-more summary{color:var(--muted);font-size:12px}
+.station-groups .group-seats{gap:4px;max-height:120px}
+.station-groups .group-seats span{font-size:12px;padding:2px 6px;border-radius:4px}
+.station-groups .group-more summary{cursor:pointer;margin-top:3px}
+.station-groups .group-more .group-seats{margin-top:5px}
+.station-groups .group-row-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;min-width:0}
+.station-groups .group-row-actions button{white-space:normal;overflow-wrap:anywhere;font-size:12px;padding:5px 7px;min-height:32px}
+.station-groups .record-table:not(.record-grid) table{min-width:590px;table-layout:fixed}
+.station-groups .record-table:not(.record-grid) th:nth-child(1){width:20%}
+.station-groups .record-table:not(.record-grid) th:nth-child(2){width:13%}
+.station-groups .record-table:not(.record-grid) th:nth-child(3){width:30%}
+.station-groups .record-table:not(.record-grid) th:nth-child(4){width:37%}
+.station-groups .record-table:not(.record-grid) td{vertical-align:middle;overflow-wrap:anywhere}

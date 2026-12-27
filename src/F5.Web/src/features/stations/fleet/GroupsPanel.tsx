@@ -5,6 +5,7 @@ import { askConfirm } from '../../../shared/ui/ActionDialog';
 import { useState, useLayoutEffect, useRef } from 'react';
 import { writeAdmin } from '../../../shared/api/api';
 import { StationPicker, Feedback, BlockReason } from '../../../shared/ui/AdminUi';
+import { DataTable } from '../../../shared/ui/DataTable';
 import type { Group, Groups } from '../../../shared/stations/types';
 interface Club {
   name: string | null;
@@ -40,10 +41,10 @@ export function GroupsPanel(props: Props) {
     return () => dialog.close();
   }, [open]);
   const filtered = rows.filter((g) =>
-    [g.name, g.tariffZone, ...stations.filter((s) => g.agentIds.includes(s.id)).map((s) => s.name)].some(
+    [g.name, g.tariffZone, ...stations.filter((s) => s.club === g.club && g.agentIds.includes(s.id)).map((s) => s.name)].some(
       (v) => v?.toLowerCase().includes(query.trim().toLowerCase()),
     ),
-  );
+  ).sort((a,b) => a.name.localeCompare(b.name, 'ru', { numeric: true }) || a.id.localeCompare(b.id));
   const allowed = !!name && !club.data?.conflict && !!state.data && !state.error && !club.error;
   function edit(g?: Group) {
     if (!allowed || !state.data || !name) return;
@@ -117,67 +118,34 @@ export function GroupsPanel(props: Props) {
                     : null
         }
       />
-      <div className="group-cards">
+      <DataTable columns={['Группа','Связь','Станции','Действия']} pageKey={query} loading={state.loading && !state.data}
+        emptyLabel={rows.length ? 'Группа или ПК не найдены.' : 'Группы пока не созданы.'}>
         {filtered.map((g) => {
           const members = stations
             .filter((s) => s.club === g.club && g.agentIds.includes(s.id))
             .sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
           const availableIds = members.filter((s) => props.canSelect(s.id)).map((s) => s.id);
           const disabled = m.busy || !!state.error;
+          const memberChip = (s: Station) => <span key={s.id} data-online={s.online || s.serviceOnline}>{s.name}</span>;
           return (
-            <article className="settings-card group-card" key={g.id}>
-              <div className="section-heading">
-                <h3>{g.name}</h3>
-                <button
-                  className="secondary"
-                  disabled={!allowed || disabled || g.club !== name}
-                  onClick={() => edit(g)}
-                >
-                  Изменить
-                </button>
-              </div>
-              <div className="group-status">
-                <span>{g.tariffZone?.toUpperCase() || 'Без тарифа'}</span>
-                <strong>
-                  {members.filter((s) => s.online || s.serviceOnline).length} из {g.agentIds.length} на связи
-                </strong>
-              </div>
-              <div className="group-seats">
-                {members.map((s) => (
-                  <span key={s.id} data-online={s.online || s.serviceOnline}>
-                    {s.name}
-                  </span>
-                ))}
-              </div>
-              <div className="toolbar">
-                <button
-                  disabled={disabled || !availableIds.length}
-                  onClick={() => props.onSelect(availableIds, 'commands')}
-                >
-                  К командам · {availableIds.length}
-                </button>
-                <button
-                  className="secondary"
-                  disabled={disabled || !members.length}
-                  onClick={() =>
-                    props.onSelect(
-                      members.map((s) => s.id),
-                      'rollout',
-                    )
-                  }
-                >
-                  Назначить политики
-                </button>
-                <button className="secondary" disabled={disabled} onClick={() => props.onShow(g.id)}>
-                  На станциях
-                </button>
-              </div>
-            </article>
+            <tr key={g.id}>
+              <td><div className="group-identity"><strong>{g.name}</strong><small>{g.tariffZone?.toUpperCase() || 'Без тарифа'}</small></div></td>
+              <td><div className="group-identity"><strong>{members.filter(s => s.online || s.serviceOnline).length} / {g.agentIds.length}</strong><small>На связи</small></div></td>
+              <td><div className="group-seats">{members.slice(0,6).map(memberChip)}</div>
+                {members.length > 6 && <details className="group-more"><summary>Ещё {members.length - 6}</summary><div className="group-seats">{members.slice(6).map(memberChip)}</div></details>}
+                {!members.length && <small>Нет данных о ПК</small>}
+                {members.length < g.agentIds.length && <small>Не в текущей описи · {g.agentIds.length - members.length}</small>}
+              </td>
+              <td><div className="group-row-actions">
+                <button className="secondary" disabled={!allowed || disabled || g.club !== name} onClick={() => edit(g)}>Изменить</button>
+                <button disabled={disabled || !availableIds.length} onClick={() => props.onSelect(availableIds, 'commands')}>К командам · {availableIds.length}</button>
+                <button className="secondary" disabled={disabled || !members.length} onClick={() => props.onSelect(members.map(s => s.id), 'rollout')}>Назначить политики</button>
+                <button className="secondary" disabled={disabled} onClick={() => props.onShow(g.id)}>На станциях</button>
+              </div></td>
+            </tr>
           );
         })}
-      </div>
-      {!!rows.length && !filtered.length && <p>Группа или ПК не найдены.</p>}
-      {!rows.length && !state.loading && <p>Группы пока не созданы.</p>}
+      </DataTable>
       {draft && (
         <dialog
           className="group-editor"

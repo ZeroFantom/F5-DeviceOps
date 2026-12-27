@@ -1318,6 +1318,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     const job = currentJob(p),
       failure = recentById.get(p.id),
       state = connection(p);
+    const group = !groups.error && groups.data?.groups.find((g) => g.club === p.club && g.agentIds.includes(p.id));
     return {
       id: p.id,
       name: p.name,
@@ -1328,11 +1329,8 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       score: fresh ? validScore(p) : null,
       missing: missingLabel(links(p, fresh)),
       status: !fresh ? 'Нет данных' : state === 'full' ? 'На связи' : connectionLabels[state],
-      group:
-        groups.data?.groups
-          .filter((g) => g.agentIds.includes(p.id))
-          .map((g) => g.name)
-          .join(' · ') || '',
+      group: group ? group.name : '',
+      groupId: group ? group.id : null,
       job: fresh && job ? jobStatus(job) + ' · ' + jobTitle(job) : '',
       failed: failure ? 'Недавняя ошибка · ' + jobTitle(failure) : '',
       version: p.snapshot?.agentVersion || '—',
@@ -1715,6 +1713,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   {...props}
                   simple={simple}
                   seats={visible.map(describeSeat)}
+                  groupLayout={!groups.error && !!groups.data?.groups.length}
                   disabled={m.busy}
                   open={openDetail}
                   toggle={toggleStation}
