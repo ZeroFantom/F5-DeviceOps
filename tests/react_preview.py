@@ -948,6 +948,28 @@ with tempfile.TemporaryDirectory() as temp:
             expect(command_line).to_have_value(ssh_line)
             expect(page.locator('.ssh-maintenance')).to_contain_text('Вход проверяется отдельно.')
             expect(page.locator('.ssh-maintenance')).to_contain_text('1 из 3')
+            # An old scheduled check is history, not a live warning after newer valid evidence.
+            historical=(checked-timedelta(hours=4)).isoformat()
+            old_maintenance={**observation['maintenance'],'at':historical}
+            fixtures[ssh_path]={**observation,'maintenance':old_maintenance}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            history=page.locator('.ssh-maintenance')
+            expect(history).to_have_count(0)
+            expect(page.get_by_text('Отчёт устарел. Следующая проверка пройдёт при доступном рабочем столе.',exact=True)).to_have_count(0)
+            expect(command_line).to_have_value(ssh_line)
+            fixtures[ssh_path]={**observation,'maintenance':old_maintenance,'lastProbe':historical,'console':None}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(history).to_contain_text('Отчёт устарел.')
+            expect(console).to_contain_text('Проверка входа устарела')
+            fixtures[ssh_path]={**observation,'maintenance':old_maintenance,'state':'conflict','console':None}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(history).to_contain_text('Нужно сверить привязку станции.')
+            fixtures[ssh_path]={**observation,'maintenance':old_maintenance,'probeState':'denied','console':None}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(history).to_contain_text('Отчёт устарел.')
+            fixtures[ssh_path]=observation
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(command_line).to_have_value(ssh_line)
             assert not command_line.is_editable()
             page.evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.savedSSH=text}}})")
             copy_ssh=console.get_by_role('button',name='Копировать команду SSH')
@@ -4036,6 +4058,19 @@ with tempfile.TemporaryDirectory() as temp:
                 assert prep.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
                 page.screenshot(path=str(root/f'react-ux-preparation-auto-{width}.png'),full_page=True)
             page.set_viewport_size({'width':1440,'height':850})
+            # Both station detail and preparation use the same supersession rule.
+            fresh_prep=datetime.now(timezone.utc)
+            observed_prep={**observation,'at':fresh_prep.isoformat(),'lastProbe':fresh_prep.isoformat(),
+                'maintenance':{**old_maintenance},'console':None}
+            fixtures[ssh_path]=observed_prep
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            prep_access=prep.locator('.prep-access')
+            expect(prep_access).to_contain_text('Вход, GUID и права администратора подтверждены')
+            expect(prep_access.locator('.ssh-maintenance')).to_have_count(0)
+            fixtures[ssh_path]={**observed_prep,'probeState':'denied'}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(prep_access.locator('.ssh-maintenance')).to_contain_text('Отчёт устарел.')
+            fixtures[ssh_path]=old_ssh
             prep.get_by_text('Дополнительно · ручная перепроверка',exact=True).click()
             expect(prep.get_by_role('button',name='Перепроверить конфигурацию',exact=True)).to_be_enabled()
             page.get_by_role('button',name='Меню профиля').click()

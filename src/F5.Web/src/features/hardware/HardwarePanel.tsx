@@ -947,7 +947,7 @@ function SshCandidatePanel(props: PageProps & { stationId: string }) {
   return (
     <div className="prep-access">
       {!result.error && r?.maintenance && (
-        <MaintenanceState check={r.maintenance} conflict={r.state === 'conflict'} />
+        <MaintenanceState evidence={r} />
       )}
       <div className="prep-access-bar">
         <div>
