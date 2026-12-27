@@ -3,11 +3,12 @@ import '../stations/station-jobs.css';
 export { Pagination };
 import { stationAvailable } from '../stations/TelemetryUi';
 import { linuxLabel } from '../stations/LinuxStation';
-import { useId, useRef, useState, type PointerEvent } from 'react';
+import { useId, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { CircleCheck, CircleAlert } from 'lucide-react';
 import * as Checkbox from '@radix-ui/react-checkbox';
 import type { Station } from '../stations/types';
 import { limits } from '../../config/runtime';
+import './recipient-picker.css';
 export function Feedback({ error, notice }: { error?: string; notice?: string }) {
   return (
     <>
@@ -33,6 +34,31 @@ export function BlockReason({ reason }: { reason?: string | null }) {
     </p>
   ) : null;
 }
+type StationPickerProps<T extends Station> = {
+  stations: T[];
+  selected: string[];
+  onChange: (ids: string[]) => void;
+  disabled?: boolean;
+  max?: number;
+  available?: (pc: T) => boolean;
+  busyState?: (pc: T) => 'queued' | 'delivered' | undefined;
+  blockedReason?: (pc: T) => string | null;
+};
+
+/** Local selection controls; scope choices only change the recipients, never run an action. */
+export function RecipientPicker<T extends Station>({scope,summary='Выбор ПК',summaryDetail,expanded,onExpandedChange,...props}:
+    StationPickerProps<T> & {scope?: ReactNode; summary?: string; summaryDetail?: string; expanded?: boolean; onExpandedChange?: (open:boolean)=>void}) {
+  return (
+    <div className="recipient-picker" data-has-scope={!!scope}>
+      <details className="compact-station-picker" open={expanded} onToggle={(e)=>onExpandedChange?.(e.currentTarget.open)}>
+        <summary><span>{summary}</span><small>{summaryDetail ?? (props.selected.length ? props.selected.length + ' выбрано' : 'Выберите станции')}</small></summary>
+        <StationPicker {...props} />
+      </details>
+      {scope && <div className="recipient-scope-action">{scope}</div>}
+    </div>
+  );
+}
+
 export function StationPicker<T extends Station>({
   stations,
   selected,
@@ -42,16 +68,7 @@ export function StationPicker<T extends Station>({
   available = stationAvailable,
   busyState,
   blockedReason,
-}: {
-  stations: T[];
-  selected: string[];
-  onChange: (ids: string[]) => void;
-  disabled?: boolean;
-  max?: number;
-  available?: (pc: T) => boolean;
-  busyState?: (pc: T) => 'queued' | 'delivered' | undefined;
-  blockedReason?: (pc: T) => string | null;
-}) {
+}: StationPickerProps<T>) {
   const prefix = useId(),
     [page, setPage] = useState(0),
     size = limits.stationPage;

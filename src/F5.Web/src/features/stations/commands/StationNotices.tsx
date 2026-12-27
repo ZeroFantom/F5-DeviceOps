@@ -1,7 +1,7 @@
 import { type useMutation } from '../../../shared/hooks/useMutation';
 import { type Station } from '../../../shared/stations/types';
 import { minimum, supportsVersion } from '../../../config/compatibility';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Check, LockKeyhole, RotateCcw, Send, X } from 'lucide-react';
 import { writeAdmin, type Session } from '../../../shared/api/api';
 import { linuxIssue } from '../../../shared/stations/LinuxStation';
@@ -21,6 +21,7 @@ interface Props {
   change: (mode: NoticeKind | null) => void;
   session: Session;
   targets: Recipient[];
+  recipients: ReactNode;
   fresh: boolean;
   missing: number;
   action: ReturnType<typeof useMutation>;
@@ -137,6 +138,7 @@ function NoticeComposer({
   mode,
   change,
   targets,
+  recipients: recipientPicker,
   fresh,
   missing,
   session,
@@ -279,6 +281,10 @@ function NoticeComposer({
               с
             </label>
           </div>
+        </div>
+        <NoticePreview mode={mode} seconds={seconds} text={text} />
+        <div className="notice-recipients">
+          {recipientPicker}
           <div className="notice-audience">
             <strong>
               Получатели · {fresh ? ready.length : '—'} из {targets.length}
@@ -321,7 +327,6 @@ function NoticeComposer({
             </button>
           </div>
         </div>
-        <NoticePreview mode={mode} seconds={seconds} text={text} />
       </div>
       {report && (
         <section aria-label="Результат уведомления" className="notice-report">
