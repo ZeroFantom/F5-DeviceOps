@@ -760,6 +760,21 @@ with tempfile.TemporaryDirectory() as temp:
             actual_nav=active_style(action_link)
             assert actual_nav==baseline_nav and brand_color()==base_brand, (baseline_nav,actual_nav,base_brand,brand_color())
             sidebar.screenshot(path=str(root/'react-ux-sidebar-actions.png'),animations='disabled')
+            # Both navigation hubs align to the full shared page container, not a short left column.
+            for hub,label in [('club','Настройки клуба'),('admin','Администрирование')]:
+                page.set_viewport_size({'width':1616,'height':610})
+                sidebar.get_by_role('link',name=label,exact=True).click()
+                directory=page.locator('.task-directory')
+                expect(directory).to_be_visible()
+                for width in (1616,992,390):
+                    page.set_viewport_size({'width':width,'height':610 if width==1616 else 825})
+                    page.screenshot(path=str(root/f'react-ux-settings-{hub}-{width}.png'),animations='disabled')
+                    actual=directory.bounding_box(); content=page.locator('.page-content').bounding_box()
+                    assert abs(actual['x']-content['x'])<2 and abs(actual['width']-content['width'])<3,(hub,width,actual,content)
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),(hub,width)
+                    assert directory.evaluate('''d=>Array.from(d.querySelectorAll('a')).every(a=>{const r=a.getBoundingClientRect(),icon=a.querySelector(':scope>span').getBoundingClientRect(),text=a.querySelector(':scope>div').getBoundingClientRect(),arrow=a.querySelector(':scope>svg').getBoundingClientRect();return icon.right<=text.left+1&&text.right<=arrow.left+1&&arrow.right<=r.right+1&&r.height<=110&&a.scrollWidth<=a.clientWidth+1;})'''),(hub,width)
+                page.set_viewport_size({'width':1616,'height':610})
+            page.set_viewport_size({'width':1440,'height':850})
             nav_link.click()
             expect(nav_link).to_have_attribute('aria-current','page')
             # Three station surfaces use the same set of recipients. Choosing a

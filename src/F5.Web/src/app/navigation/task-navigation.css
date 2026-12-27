@@ -1,13 +1,19 @@
-.task-directory{display:grid;max-width:980px;gap:0;border:1px solid var(--line);border-radius:16px;background:var(--panel);overflow:hidden}
-.task-directory a{display:flex;align-items:center;text-decoration:none;gap:18px;padding:20px 24px;color:inherit}
+.task-directory{display:grid;width:100%;min-width:0;gap:0;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
+.task-directory a{display:grid;grid-template-columns:40px minmax(0,1fr) 18px;align-items:center;min-height:70px;text-decoration:none;gap:14px;padding:12px 16px;color:inherit;min-width:0}
 .task-directory a+a{border-top:1px solid var(--line)}
-.task-directory a>span{display:grid;place-items:center;width:44px;height:44px;border-radius:13px;background:var(--tint);color:var(--accent)}
-.task-directory a>svg{margin-left:auto;color:var(--muted)}
-.task-directory a div{display:grid;gap:6px;flex:1}
-.task-directory strong{font-size:16px}
+.task-directory a>span{display:grid;place-items:center;width:40px;height:40px;border-radius:8px;background:var(--tint);color:var(--accent)}
+.task-directory a>svg{justify-self:end;color:var(--muted)}
+.task-directory a div{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.task-directory strong{font-size:15px;line-height:1.35}
 .task-directory small,.scope-dialog small,.adapter-map small{color:var(--muted);font-size:13px}
 .task-directory a:hover,.load-row:hover,.adapter-branch:hover{background:var(--raised)}
 .task-directory a:focus-visible{outline-offset:-3px}
+@media(max-width:600px){
+ .task-directory a{grid-template-columns:34px minmax(0,1fr) 18px;gap:10px;padding:10px;min-height:68px}
+ .task-directory a>span{width:34px;height:34px}
+ .task-directory strong{font-size:14px}
+ .task-directory a small{font-size:12px;line-height:1.4}
+}
 .task-back,.task-reports>a{display:inline-flex;align-items:center;gap:6px;width:fit-content;color:var(--accent);font-weight:600;text-decoration:none}
 .task-reports{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
 .task-reports>a{order:1}
