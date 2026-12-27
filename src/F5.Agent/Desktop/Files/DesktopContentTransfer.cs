@@ -157,7 +157,7 @@ internal static partial class DesktopContentTransfer {
     /// <summary>Добавляет недостающие ярлыки и применяет правки, не перемещая остальные объекты в резерв.</summary>
     internal static DesktopTransferResult Apply(DesktopTask job,string folder){
         var grid=job.Grid!;
-        if(!DesktopLayout.ShortcutsOnly(grid)||job.Content!=null&&!DesktopContentRules.Valid(job.Content))throw new InvalidDataException();
+        if(job.AlignToGrid.HasValue||!DesktopLayout.ShortcutsOnly(grid)||job.Content!=null&&!DesktopContentRules.Valid(job.Content))throw new InvalidDataException();
         int created=0,changed=0;
         var skipped=new List<string>();
         var root=Desktop();

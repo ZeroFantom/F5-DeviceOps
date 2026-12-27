@@ -86,7 +86,9 @@ public static class LocalTransport {
     /// <summary>Путь опроса заданий рабочего стола с поддержкой фонов, точной раскладки и папок.</summary>
     const string DesktopFoldersWorkPath=DesktopImagesWorkPath+"&exact=1&folders=1";
     /// <summary>Объявляет поддержку слайдшоу, чтобы старый агент не применил только первый кадр.</summary>
-    public const string DesktopWorkPath=DesktopFoldersWorkPath+"&slides=1";
+    const string DesktopSlidesWorkPath=DesktopFoldersWorkPath+"&slides=1";
+    /// <summary>Объявляет поддержку явного выбора выравнивания при точном переносе; старые маршруты остаются допустимыми.</summary>
+    public const string DesktopWorkPath=DesktopSlidesWorkPath+"&placement=1";
     /// <summary>Максимальный размер результата задания рабочего стола в байтах.</summary>
     public const int DesktopResultLimit=8*1024*1024;
     static readonly JsonSerializerOptions Wire=new(){Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
@@ -112,7 +114,7 @@ public static class LocalTransport {
         (r.WorkerStart==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable==true&&r.WorkerDeclined==null&&r.WorkerStart.Valid())&&
         (r.GameStatus==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable!=null&&r.AppResult==null&&r.GameStatus.Valid())&&
         (r.GuestToken==null||RequiresGuestSession(r.Path)&&ValidGuestToken(r.GuestToken))&&(r.Method switch {
-        "GET"=>(r.Path is "gaming-profile/gta6/status" or "guest-club" or "download-rules" or "software" or "guest-knowledge" or "desktop/work" or "desktop/work?shortcuts=1" or DesktopImagesWorkPath or DesktopFoldersWorkPath or DesktopWorkPath or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "game-rooms/lobby" or "guest-friends" or "guest-scenario-library" or "guest-graph-library"||ChatPath(r.Path))&&r.Body==null,
+        "GET"=>(r.Path is "gaming-profile/gta6/status" or "guest-club" or "download-rules" or "software" or "guest-knowledge" or "desktop/work" or "desktop/work?shortcuts=1" or DesktopImagesWorkPath or DesktopFoldersWorkPath or DesktopSlidesWorkPath or DesktopWorkPath or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "game-rooms/lobby" or "guest-friends" or "guest-scenario-library" or "guest-graph-library"||ChatPath(r.Path))&&r.Body==null,
         "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
         "POST"=>r.Body!=null&&r.Body.Length<=(r.Path=="desktop/result"?DesktopResultLimit:512*1024)&&(r.Path is "download-alert" or "device-use/record" or "guest-club" or "guest-faceit" or "guest-network" or "guest-pool/submit" or "guest-pool/read" or "guest-pool/cancel" or "pool-worker/poll" or "pool-worker/result" or "pool-worker/minecraft" or "game-rooms/minecraft-host" or "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "guest-browser-request/claim" or "guest-browser-request/decision" or "guest-ticket" or "guest-account/register" or "guest-account/login" or "guest-account/renew" or "guest-account/logout" or "guest-ideas" or "guest-bonus-estimate" or "game-rooms/open" or "game-rooms/launch" or "game-rooms/extend" or "game-rooms/close" or "game-rooms/invite" or "game-rooms/invite-peers" or "game-rooms/invite-friend" or "guest-friends/request" or "guest-friends/decision" or "game-rooms/join" or "game-rooms/attendance" or "gaming-profile/issue" or "gaming-profile/redeem" or "ai-download/claim" or "ai-download/finish" or "admin-pin/local-operation" or "admin-pin/verify" or "admin-pin/logout" or "admin-pin/software" or "admin-pin/peripheral-report" or "recording/play" or "desktop/result" or "desktop/archive/upload" or "desktop/archive/read" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)||GamePermitPath(r.Path)|| InvitationPath(r.Path)||ChatPath(r.Path)),
         _=>false});

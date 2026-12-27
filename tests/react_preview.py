@@ -488,9 +488,14 @@ with tempfile.TemporaryDirectory() as temp:
                     body=route.request.post_data_json
                     assert body['agentIds']==['d'*32] and body['sourceId']==pcid
                     if body.get('exact'):
-                        expected={'sourceId':pcid,'capturedAt':now,'agentIds':['d'*32],
-                                  'includeContent':True,'exact':True,'confirm':True}
-                        if state.get('desktop_exact'):
+                        expected={'sourceId':pcid,'capturedAt':fixtures['admin/desktop/layouts']['profiles'][0]['capturedAt'],'agentIds':['d'*32],
+                                  'includeContent':True,'exact':True,'confirm':True,
+                                  'alignToGrid':False if state.get('desktop_exact') and not body.get('background') else True}
+                        if body.get('background'):
+                            assert body['background']['target']=='both' and body['background']['jpeg'].startswith('/9j/')
+                            expected['background']=body['background']
+                            state['desktop_sent']=True
+                        elif state.get('desktop_exact'):
                             expected['profileBackgrounds']='both'
                             state['desktop_exact_repeat']=True
                         assert body==expected,body
@@ -504,7 +509,7 @@ with tempfile.TemporaryDirectory() as temp:
                     assert body['confirm'] and not body['applySource'] and not body['quarantineMissing']
                     if body.get('profileBackgrounds'):
                         assert not body.get('background') and 'waitForAgent' not in body
-                        assert body['profileBackgrounds']=='lock' and body['skipGrid'] and 'excludeIcons' not in body
+                        assert body['profileBackgrounds']=='lock' and body['skipGrid'] and 'excludeIcons' not in body and 'alignToGrid' not in body
                         state['saved_images_sent']=True
                         return route.fulfill(status=204)
                     assert body['background']['target']=='both' and body['background']['jpeg'].startswith('/9j/')
@@ -2260,10 +2265,14 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('option',name=re.compile('^LAB-01')).click()
             policy.get_by_role('img',name=re.compile('^Сетка ярлыков')).wait_for()
             # A legacy capture may carry a list of links but cannot prove that it is complete.
-            expect(policy.locator('.desktop-sync-choice')).to_have_count(0)
-            policy.get_by_role('combobox',name='Перенос ярлыков').click()
-            expect(policy.get_by_role('option',name=re.compile('^Точная синхронизация'))).to_have_attribute('aria-disabled','true')
-            page.keyboard.press('Escape')
+            expect(policy.get_by_role('combobox',name='Перенос ярлыков')).to_have_count(0)
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('Точная синхронизация')
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('снимите полный эталон заново')
+            legacy_align=policy.get_by_role('switch',name='Выровнять по сетке')
+            expect(legacy_align).to_have_attribute('aria-checked','true')
+            expect(legacy_align).to_be_disabled()
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('Свободное размещение доступно после нового полного снимка')
+            expect(policy.get_by_role('button',name='Проверить назначение')).to_be_disabled()
             template.click()
             policy.get_by_role('listbox',name='Эталон рабочего стола').get_by_role('option',name='Не менять',exact=True).click()
             policy.get_by_label('Файл обоев',exact=True).set_input_files({
@@ -2412,7 +2421,7 @@ with tempfile.TemporaryDirectory() as temp:
             preview_free=desktop.locator('.desk-mini [title="Apex.lnk"]')
             assert preview_free.evaluate("e=>Math.abs(parseFloat(e.style.left)*19.2-169)<0.01&&Math.abs(parseFloat(e.style.top)*10.32-267)<0.01")
             expect(desktop).to_contain_text('Без значка в эталоне · 2')
-            expect(desktop).to_contain_text('3 из 3 ярлыков')
+            expect(desktop).to_contain_text('ярлыков 3')
             expect(desktop.locator('.desk-mini [data-system="recycleBin"] canvas')).to_have_count(1)
             expect(desktop.locator('.desk-mini [data-system="computer"] svg')).to_have_count(1)
             capture=page.get_by_role('button',name='Обновить значки и пути')
@@ -2425,6 +2434,7 @@ with tempfile.TemporaryDirectory() as temp:
                 assert control.evaluate('''b=>{let track=b.getBoundingClientRect(),thumb=b.firstElementChild.getBoundingClientRect();
                   return track.width===40&&track.height===24&&thumb.width===16&&thumb.left>track.left&&thumb.right<track.right}''')
             page.get_by_role('button',name='Редактировать сетку').click()
+            expect(desktop.get_by_role('switch',name='Применить к ПК')).to_have_count(0)
             stage=page.locator('.desktop-scroll')
             last=page.get_by_role('button',name='CS2.url',exact=True)
             for width in (1440,1024,390,1440):
@@ -2478,17 +2488,39 @@ with tempfile.TemporaryDirectory() as temp:
                     'snapshot':{**station['snapshot'],'agentVersion':page.locator('html').get_attribute('data-release')}}
             fixtures['admin/agents']=[station,target,{**target,'id':'e'*32,'name':'LAB-05','online':False}]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            # Exact mode is opt-in. It includes every link, with neither a preceding repair nor a self-target.
-            transfer=desktop.get_by_role('combobox',name='Перенос ярлыков')
-            expect(transfer).to_contain_text('Ярлыки и сетка')
-            desktop.get_by_role('switch',name='Ремонт',exact=True).click()
-            desktop.get_by_role('button',name=re.compile('^Точная синхронизация по эталону')).click()
+            # Exact is the only current transfer mode. It includes every link, without self-target or a preceding repair.
+            transfer=desktop.locator('.desktop-sync-mode')
+            expect(desktop.get_by_role('combobox',name='Перенос ярлыков')).to_have_count(0)
             expect(transfer).to_contain_text('Точная синхронизация')
+            expect(desktop.get_by_role('switch',name='Применить к ПК')).to_have_count(0)
+            # After the default complete reference is pinned, a new revision requires an explicit review.
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_enabled()
+            align=desktop.get_by_role('switch',name='Выровнять по сетке')
+            expect(align).to_have_attribute('aria-checked','true')
+            expect(align).to_be_disabled()
+            profile['canSync']=False
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(transfer).to_contain_text('снимите полный эталон заново',timeout=15000)
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_disabled()
+            profile['canSync']=True
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_enabled(timeout=15000)
+            profile['capturedAt']=datetime.now(timezone.utc).isoformat()
+            profile['grid']['rawCoordinates']=True
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            rebind=desktop.get_by_role('button',name='Подтвердить актуальный эталон',exact=True)
+            expect(rebind).to_be_visible(timeout=15000)
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_disabled()
+            rebind.click()
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_enabled()
+            expect(align).to_be_enabled()
+            expect(align).to_have_attribute('aria-checked','true')
             expect(desktop.get_by_role('switch',name='Ремонт',exact=True)).to_be_disabled()
             expect(desktop).to_contain_text('Лишние .lnk и .url')
             for size in (390,1440):
                 page.set_viewport_size({'width':size,'height':850})
                 assert desktop.evaluate("p=>p.scrollWidth<=p.clientWidth+1")
+                page.screenshot(path=str(root/f'react-ux-desktop-exact-{size}.png'),animations='disabled')
             desktop.get_by_role('button',name='К получателям').click()
             expect(desktop.get_by_role('button',name=re.compile('^Только на эталон'))).to_have_count(0)
             send_exact=desktop.get_by_role('button',name='Все доступные ПК · 1',exact=True)
@@ -2496,7 +2528,7 @@ with tempfile.TemporaryDirectory() as temp:
             send_exact.click()
             approval.get_by_role('button',name='Отмена').click()
             assert not state.get('desktop_exact')
-            review_action(send_exact.click,'Точная синхронизация','LAB-01','LAB-04','в резервную папку','ячейка останется пустой',
+            review_action(send_exact.click,'Точная синхронизация','LAB-01','LAB-04','в резервную папку','ярлык не создаётся','По сетке',
                           'папки с вложенными файлами','одноимённых папок','файлов 12','Файлы не запустятся')
             expect(desktop.get_by_role('row').filter(has_text='test-sync-result')).to_contain_text('Точная синхронизация')
             partial=desktop.get_by_role('row').filter(has_text='test-copy-partial')
@@ -2510,6 +2542,10 @@ with tempfile.TemporaryDirectory() as temp:
             grid_toggle.click()
             grid_toggle.click()
             expect(transfer).to_contain_text('Точная синхронизация')
+            align.click()
+            expect(align).to_have_attribute('aria-checked','false')
+            expect(transfer).to_contain_text('Свободное размещение')
+            expect(transfer).to_contain_text('отключите в Проводнике')
             desktop.get_by_role('button',name='Добавить фоны из эталона').click()
             expect(desktop.locator('.desk-photos')).to_contain_text('слайд-шоу целиком')
             desktop.get_by_role('button',name='К получателям').click()
@@ -2519,7 +2555,7 @@ with tempfile.TemporaryDirectory() as temp:
             target_option=desktop.locator('.station-option').filter(has_text='LAB-04')
             if target_option.get_attribute('data-selected')!='true':target_option.click()
             send_selected=desktop.get_by_role('button',name='Отправить выбранным · 1',exact=True)
-            review_action(send_selected.click,'Точная синхронизация','в резервную папку','кадров — 7','кадров — 13')
+            review_action(send_selected.click,'Точная синхронизация','Свободные позиции','пропорционально масштабируются','в резервную папку','кадров — 7','кадров — 13')
             desktop.get_by_role('button',name='Новое задание',exact=True).click()
             assert state['desktop_exact_repeat']
             desktop.get_by_role('button',name='Обои',exact=True).click()
@@ -2537,15 +2573,17 @@ with tempfile.TemporaryDirectory() as temp:
             assert state['saved_images_sent']
             page.get_by_role('button',name='Вместе',exact=True).click()
             expect(transfer).to_contain_text('Точная синхронизация')
-            transfer.click()
-            desktop.get_by_role('option',name=re.compile('^Ярлыки и сетка')).click()
-            expect(transfer).to_contain_text('оставить лишние')
+            expect(align).to_have_attribute('aria-checked','false')
+            align.click()
+            expect(align).to_have_attribute('aria-checked','true')
+            expect(desktop.get_by_role('combobox',name='Перенос ярлыков')).to_have_count(0)
+            expect(transfer).to_contain_text('Точная синхронизация')
             desktop.get_by_role('button',name='Свой файл',exact=True).click()
             page.get_by_label('Изображение',exact=True).set_input_files({'name':'test.png','mimeType':'image/png','buffer':page.screenshot()})
             page.get_by_text('test.png',exact=True).wait_for()
             page.get_by_role('combobox',name='Куда установить').select_option('both')
             page.get_by_role('button',name='К получателям').click()
-            page.get_by_role('button',name='Все доступные ПК · 1',exact=True).click()
+            review_action(page.get_by_role('button',name='Все доступные ПК · 1',exact=True).click,'Точная синхронизация','в резервную папку','LAB-04','Обои')
             page.get_by_text('Назначено на 1 из 1 ПК.',exact=True).wait_for()
             assert state['desktop_sent']
             # The policy path uses the same exact flags. Hiding the grid keeps the mode for the next send.
@@ -2557,7 +2595,12 @@ with tempfile.TemporaryDirectory() as temp:
             policy.get_by_role('combobox',name='Эталон рабочего стола').click()
             policy.get_by_role('option',name=re.compile('^LAB-01')).click()
             expect(policy.locator('.policy-shortcut-map circle')).to_have_count(2)
-            policy.locator('.desktop-sync-choice').click()
+            expect(policy.get_by_role('combobox',name='Перенос ярлыков')).to_have_count(0)
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('Точная синхронизация')
+            policy_align=policy.get_by_role('switch',name='Выровнять по сетке')
+            expect(policy_align).to_have_attribute('aria-checked','true')
+            policy_align.click()
+            expect(policy_align).to_have_attribute('aria-checked','false')
             policy.get_by_role('combobox',name='Фоны из эталона').click()
             policy.get_by_role('option',name=re.compile('кадров — 7.*кадров — 13')).click()
             policy_grid=policy.get_by_role('switch',name='Перенести сетку')
@@ -2565,10 +2608,12 @@ with tempfile.TemporaryDirectory() as temp:
             policy_review=policy.get_by_role('button',name='Проверить назначение')
             expect(policy_review).to_be_enabled()
             policy_grid.click()
-            expect(policy.get_by_role('combobox',name='Перенос ярлыков')).to_contain_text('Точная синхронизация')
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('Точная синхронизация')
             policy_review.click()
             policy_dialog=page.get_by_role('dialog',name='Проверка назначения')
             expect(policy_dialog).to_contain_text('кадров — 13')
+            expect(policy_dialog).to_contain_text('Свободные позиции')
+            expect(policy_dialog).to_contain_text('пропорционально масштабируются')
             with page.expect_response(lambda r:r.url.endswith('/desktop/rollout') and r.request.method=='POST'):
                 policy_dialog.get_by_role('button',name='Применить с точной синхронизацией').click()
             policy_dialog.wait_for(state='hidden')

@@ -15,6 +15,7 @@ internal static partial class DesktopContentTransfer {
         if(job.Kind is not ("apply-content-exact" or "apply-content-exact-edited")||
            !Guid.TryParseExact(job.Id,"N",out _)||job.Background!=null||job.CaptureBackgrounds!=null||
            job.Grid is not {Icons.Length:>0,Programs:null} grid||!DesktopLayout.ShortcutsOnly(grid)||
+           job.AlignToGrid==false&&grid.RawCoordinates!=true||
            !DesktopLayout.ValidRenames(grid,job.Renames)||!DesktopContentRules.Valid(job.Content)||
            job.Archive!=null&&!job.Archive.Valid(grid))return false;
         var icons=grid.Icons.ToDictionary(i=>i.Key,LinkNames);
@@ -183,6 +184,8 @@ internal static partial class DesktopContentTransfer {
                 throw new DesktopReadError("Истекло время проверки ярлыков.");
         }
         Check();
+        // Strict mode must prove native placement before any duplicate reservation can touch files.
+        if(job.AlignToGrid==false)DesktopShell.RequireManualLayout(false);
         var duplicateRoots=Desktops();
         var duplicates=DuplicateShortcuts(duplicateRoots,job,Check);
         var duplicateCount=duplicates.Length;
@@ -193,7 +196,7 @@ internal static partial class DesktopContentTransfer {
             duplicateReserve=ReserveDuplicateShortcuts(folder,duplicateRoots,beforeCleanup,duplicates,Check);
             Thread.Sleep(1500);
         }
-        try{DesktopShell.RequireManualLayout();}
+        try{DesktopShell.RequireManualLayout(job.AlignToGrid);}
         catch(InvalidOperationException){throw new DesktopReadError("Отключите автоматическое упорядочивание значков в Проводнике.");}
         var original=DesktopShell.Capture(out var skipped);
         var originalFolders=folders==null?null:DesktopShell.CaptureFolders(original);
@@ -347,6 +350,7 @@ internal static partial class DesktopContentTransfer {
                 tx.Plan(path,originalDigests[key],null);removed++;
             }
             Check();
+            if(job.AlignToGrid==false)DesktopShell.RequireManualLayout(false);
             folderCommit=folders!=null;
             folders?.Commit();
             tx.Commit(original,Check);
@@ -368,7 +372,7 @@ internal static partial class DesktopContentTransfer {
             Verify();
             if(tx.Modified||folderCommit)Thread.Sleep(1500);
             Check();
-            var result=DesktopShell.Arrange(grid,folder,job.Id,exact:true,folders:job.Archive?.Folders);
+            var result=DesktopShell.Arrange(grid,folder,job.Id,exact:true,folders:job.Archive?.Folders,alignToGrid:job.AlignToGrid);
             placed=true;
             Verify();
             var unverified=names.Where(k=>!targets.ContainsKey(k)&&!launches.ContainsKey(k)).ToArray();

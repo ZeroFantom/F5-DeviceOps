@@ -603,7 +603,7 @@ try{
  console.log('PASS: immediate PIN-free capture, opt-in backgrounds, isolated summaries, revisions, partial and combined rollout');
  // Two independent streams, including one crossing a chunk boundary, with a stale revision in flight.
  {
-  const agentJob=(pc,code=200)=>call('agent/'+pc.id+'/desktop/work?shortcuts=1&backgrounds=1&exact=1&folders=1&slides=1','GET',pc.token,undefined,code);
+  const agentJob=(pc,code=200,placement=false)=>call('agent/'+pc.id+'/desktop/work?shortcuts=1&backgrounds=1&exact=1&folders=1&slides=1'+(placement?'&placement=1':''),'GET',pc.token,undefined,code);
   const chunk=(pc,action,body,code)=>call('agent/'+pc.id+'/desktop/archive/'+action,'POST',pc.token,body,code);
   const block=256*1024;
   const frame2=Buffer.from(backdrops.lock,'base64');
@@ -613,9 +613,9 @@ try{
     id,sha256:createHash('sha256').update(Buffer.concat(frames)).digest('hex'),
     lengths:frames.map(f=>f.length),intervalMs,shuffle,position
   });
-  const start=async()=>{
+  const start=async(placement=false)=>{
     await call(captureUrl,'POST',key,grab,204);
-    return (await agentJob(remote)).id;
+    return (await agentJob(remote,200,placement)).id;
   };
   const id=await start();
   const desktopSlides=album(id,shots,60000,true,4),lockSlides=album(id,[frame2,jpeg],0,false,0);
@@ -631,7 +631,7 @@ try{
   for (const bad of [{id:remote.id},{sha256:'0'.repeat(64)},{lengths:[1,desktop.length-1]},{position:6},{intervalMs:-1}]){
     await result(remote,{...captured,id,backdrops:{...both,desktopSlides:{...desktopSlides,...bad}}},400);
   }
-  const exactGrid={width:2560,height:1392,stepX:75,stepY:98,
+  const exactGrid={width:2560,height:1392,stepX:75,stepY:98,rawCoordinates:true,
     icons:[{key:'Discord.lnk',x:679,y:792},{key:'Звук.lnk',x:360,y:798}],
     systemIcons:[{key:'recycleBin',x:2160,y:113}]};
   const exactContent={entries:[{path:'Discord.lnk',kind:'shortcut',recipe:'discord'},{path:'Звук.lnk',kind:'shortcut',recipe:'windows-sound'}]};
@@ -644,6 +644,17 @@ try{
   assert.equal(reference.lockSlideCount,2);
   assert.deepEqual(reference.backdrops,backdrops);
   assert.equal(reference.grid.systemIcons[0].key,'recycleBin');
+  assert.notEqual(reference.grid.rawCoordinates,true,'Legacy poll cannot attest raw positions');
+  const placementRequest={agentIds:[b.id],confirm:true,sourceId:remote.id,capturedAt:reference.capturedAt,includeContent:true,exact:true};
+  await call('admin/desktop/rollout','POST',key,{...placementRequest,alignToGrid:false},409);
+  await call('admin/desktop/rollout','POST',key,{...placementRequest,exact:false,alignToGrid:true},400);
+  await rollout({...placementRequest,alignToGrid:true});
+  await agentJob(b,204); // A prerelease Agent with the same version but no capability receives nothing.
+  await rollout({...placementRequest,alignToGrid:true});
+  const aligned=await agentJob(b,200,true);
+  assert.equal(aligned.alignToGrid,true);
+  assert.equal(aligned.kind,'apply-content-exact');
+  await result(b,{id:aligned.id,success:true,summary:'aligned synthetic'});
   await call('admin/desktop/rollout','POST',key,{agentIds:[b.id],confirm:true,
     background:{target:'desktop',jpeg:backdrops.desktop,slideshow:desktopSlides}},400);
   const batch={...sendPhotos,capturedAt:reference.capturedAt};
@@ -654,9 +665,11 @@ try{
   assert.deepEqual(sync.grid.icons.map(i=>i.y),[792,798]);
   await result(b,{id:sync.id,success:true,partial:true,summary:'partial'});
   assert.equal((await call('admin/desktop/layouts')).tasks.find(t=>t.id===sync.id).state,'partial');
-  const replacement=await start();
-  await result(remote,{...captured,id:replacement});
-  assert.equal((await detailImages()).desktopSlideCount,0);
+  const replacement=await start(true);
+  await result(remote,{...captured,id:replacement,grid:exactGrid,content:exactContent,incompleteGrid:false});
+  const rawReference=await detailImages();
+  assert.equal(rawReference.desktopSlideCount,0);
+  assert.equal(rawReference.grid.rawCoordinates,true);
   for(const [screen,bytes,expected] of [['desktop',desktop,desktopSlides],['lock',lock,lockSlides]]){
    const task=await agentJob(b);
    assert.equal(task.kind,'wallpaper-'+screen);
@@ -674,6 +687,14 @@ try{
    await result(b,{id:task.id,success:true,summary:'ok'});
    await chunk(b,'read',request,404);
   }
+  await rollout({...placementRequest,capturedAt:rawReference.capturedAt,alignToGrid:false});
+  const free=await agentJob(b,200,true);
+  assert.equal(free.alignToGrid,false);
+  assert.equal(free.grid.rawCoordinates,true);
+  assert.deepEqual(free.grid.icons.map(i=>i.y),[792,798]);
+  await result(b,{id:free.id,success:true,summary:'free synthetic'});
+  await agentJob(b,204,true);
+  console.log('PASS: explicit grid/free placement capability, old client non-delivery and raw proof');
   console.log('PASS: exact coordinates, local shortcut recipes, native icons, partial status, both slideshows, integrity, blocks and in-flight reference isolation');
  }
  const studio='admin/agents/'+a.id+'/process-view',leaseId='f'.repeat(32);
