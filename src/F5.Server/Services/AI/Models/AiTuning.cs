@@ -10,7 +10,7 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
     static AiTuningState Commercial(AiTuningState s)=>s.Profile.Key=="balanced"?s with{Profile=AiResourceProfiles.Standard}:s;
     AiTuningState Read(string id){using var c=database.Open();return Commercial(EquipmentHistory.Read<AiTuningState>(c,null,Key(id))??Default());}
     internal sealed record Station(string Id,string Name,string Club,bool Online,bool Enabled,bool Automatic,bool AutoDownload,
-        AiResourceProfile Profile,string? Runtime,string? RuntimeProfile,string? SetupStage);
+        AiResourceProfile Profile,string? Runtime,string? RuntimeProfile,string? SetupStage,AiModelProgress? Progress,DateTimeOffset? RuntimeAt,bool? Prepared,bool? Paused);
     internal Station[] Stations(IEnumerable<AgentView> stations,Func<string,bool> enabled){
         using var c=database.Open();
         var now=DateTimeOffset.UtcNow;
@@ -18,7 +18,7 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
             var state=Commercial(EquipmentHistory.Read<AiTuningState>(c,null,Key(pc.Id))??Default());
             var runtime=Runtime(pc,now);
             return new Station(pc.Id,pc.Name,pc.Club,pc.Online,enabled(pc.Id),state.Automatic,state.AutoDownload,
-                state.Profile,runtime?.State,runtime?.Profile,runtime?.SetupStage);
+                state.Profile,runtime?.State,runtime?.Profile,runtime?.SetupStage,runtime?.Progress,runtime?.At,runtime?.Prepared,runtime?.Paused);
         }).ToArray();
     }
     internal AiResourceProfile Current(string id)=>Read(id).Profile;
@@ -93,6 +93,12 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
         var slow=Enumerable.Range(1,5).Select(i=>new AiInference(now.AddMinutes(-i),"enhanced",500,64,10000)).ToArray();var candidate=Recommend(view,true,now);
         if(Adjust(candidate,slow,now).Profile!=AiResourceProfiles.Standard||Adjust(candidate,slow.Take(4).ToArray(),now).Profile!=AiResourceProfiles.Enhanced||Adjust(candidate,slow.Select(x=>x with{Profile="gaming"}).ToArray(),now).Profile!=AiResourceProfiles.Enhanced)throw new Exception("AI performance guard failed");var runtime=new AiRuntime(now,"loaded","standard",inference);
         if(!AiRuntimePolicy.Valid(runtime,now)||AiRuntimePolicy.Valid(runtime with{Profile="arbitrary"},now)||AiRuntimePolicy.Valid(runtime with{State="unloaded"},now)||AiRuntimePolicy.Valid(runtime with{Last=inference with{CompletionTokens=-1}},now))throw new Exception("AI runtime validation failed");
+        var active=new AiRuntime(now,"busy",Progress:new("runtime-download",now.AddSeconds(-5),20,100));
+        if(!AiRuntimePolicy.Valid(active,now)||AiRuntimePolicy.Valid(active with{State="unloaded"},now)||AiRuntimePolicy.Valid(active with{Paused=true},now)||
+            AiRuntimePolicy.Valid(active with{Progress=active.Progress! with{BytesReceived=101}},now)||
+            AiRuntimePolicy.Valid(active with{Progress=active.Progress! with{Phase="loading"}},now)||
+            AiRuntimePolicy.Valid(active with{Progress=active.Progress! with{StartedAt=now.AddSeconds(1)}},now)||
+            !AiRuntimePolicy.Valid(active with{Progress=new("loading",now.AddSeconds(-10))},now))throw new Exception("AI active progress bounds");
         if(!AiRuntimePolicy.Valid(runtime with{SetupStage="installing"},now)||
             AiRuntimePolicy.Valid(runtime with{SetupStage="arbitrary"},now))
             throw new Exception("Local model setup stage validation failed");

@@ -398,7 +398,8 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'admin/guest-support/ai-stations' and method == 'GET':
                     active=fixtures['admin/guest-support/'+pcid]['enabled']
                     ai_row={'id':pcid,'name':'LAB-01','online':True,'enabled':active,**fixtures['admin/guest-support/'+pcid+'/ai-profile']['state']}
-                    return route.fulfill(json=[{**ai_row,'runtime':'loaded','runtimeProfile':'standard'},
+                    current=fixtures['admin/guest-support/'+pcid+'/ai-profile']['runtime'] or {}
+                    return route.fulfill(json=[{**ai_row,'runtime':current.get('state','loaded'),'runtimeProfile':'standard','runtimeAt':current.get('at'),'progress':current.get('progress'),'prepared':current.get('prepared'),'paused':current.get('paused')},
                        {**ai_row,'id':'c'*32,'name':'LAB-03','online':False,'enabled':False}])
                 if path == 'admin/guest-support/'+pcid+'/ai-profile' and method == 'POST':
                     assert route.request.post_data_json=={'profile':'economy','automatic':False,'confirm':True}
@@ -3242,12 +3243,37 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(page.locator('.ai-runtime')).to_contain_text('Устанавливаем LM Studio',timeout=8000)
             expect(page.locator('.ai-runtime')).to_have_attribute('data-state','pending')
+            progress_now=datetime.now(timezone.utc)
+            observed=progress_now.isoformat(); started=(progress_now-timedelta(seconds=12)).isoformat()
+            runtime_fixture=fixtures['admin/guest-support/'+pcid+'/ai-profile']
+            runtime_fixture['runtime']={'at':observed,'state':'busy','setupStage':'installing','progress':{'phase':'runtime-download','startedAt':started,'bytesReceived':25*1024**2,'totalBytes':100*1024**2}}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ai-runtime')).to_contain_text('Скачиваем LM Studio',timeout=8000)
+            expect(page.get_by_role('progressbar',name='Скачиваем LM Studio')).to_have_attribute('value','25')
+            expect(page.locator('.ai-model-progress')).to_contain_text('25 / 100 МиБ')
+            expect(page.locator('.ai-model-progress')).to_contain_text('12 с')
+            for width in (1440,390,320):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+                page.locator('.ai-profile-card').screenshot(path=str(root/f'react-ux-ai-progress-{width}.png'),animations='disabled')
+            page.set_viewport_size({'width':1440,'height':850})
+            runtime_fixture['runtime']={'at':observed,'state':'busy','progress':{'phase':'loading','startedAt':started}}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ai-runtime')).to_contain_text('Загружаем модель в память',timeout=8000)
+            expect(page.locator('.ai-model-progress')).to_contain_text('точное оставшееся время неизвестно')
+            expect(page.locator('.ai-model-progress progress')).to_have_count(0)
+            runtime_fixture['runtime']={'at':observed,'state':'unloaded','prepared':True}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ai-runtime')).to_contain_text('Модель на диске · загрузится при вопросе',timeout=8000)
+            expect(page.locator('.ai-model-progress')).to_have_count(0)
+            runtime_fixture['runtime']={'at':observed,'state':'busy','progress':{'phase':'runtime-download','startedAt':started,'bytesReceived':25*1024**2,'totalBytes':100*1024**2}}
             expect(page.get_by_role('switch',name='Автоподбор профиля')).to_be_checked()
             expect(page.get_by_role('switch',name='Автозагрузка расширенной модели',exact=True)).not_to_be_checked()
             expect(page.get_by_role('switch',name='Автозагрузка модели',exact=True)).to_have_count(0)
             station['jobs']=[]
             nav.get_by_role('link',name='Помощник ИИ',exact=True).click()
             page.get_by_role('tab',name='Гостевой AI').click()
+            expect(page.get_by_role('row').filter(has_text='LAB-01').get_by_role('progressbar',name='Скачиваем LM Studio')).to_have_attribute('value','25')
             assert page.locator('.page-content a:not(.destination)').count()==0
             expect(page.get_by_role('combobox',name='Модель на LAB-03')).to_be_disabled()
             expect(page.get_by_role('switch',name='Гостевой AI на LAB-03')).to_be_disabled()

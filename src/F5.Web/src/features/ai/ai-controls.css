@@ -35,3 +35,12 @@
  .ai-fleet td a.action{padding-inline:7px;white-space:nowrap;min-width:max-content}
  .ai-fleet td a svg{display:none}
 }
+.ai-model-progress{display:grid;gap:6px;min-width:0;max-width:100%;padding-block:3px}
+.ai-model-progress-values{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.ai-model-progress>progress{width:100%;height:7px;appearance:none;border:0;border-radius:4px;overflow:hidden;background:var(--inset);color:var(--accent);accent-color:var(--accent)}
+.ai-model-progress>small{font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+.ai-fleet .ai-status{white-space:normal;line-height:1.35}
+
+.ai-model-progress>progress::-webkit-progress-bar{background:var(--inset)}
+.ai-model-progress>progress::-webkit-progress-value{background:var(--accent);border-radius:4px}
+.ai-model-progress>progress::-moz-progress-bar{background:var(--accent);border-radius:4px}

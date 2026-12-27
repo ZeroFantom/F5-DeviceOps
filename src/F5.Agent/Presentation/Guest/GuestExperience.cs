@@ -36,7 +36,7 @@ internal sealed partial class GuestExperience {
     internal bool GuestEntryAvailable=>GuestLeaseAvailable&&!adminMode&&canAct();
     internal Action? OpenAdministrator {get;set;}
     internal bool LanAvailable=>GuestEntryAvailable&&GuestSignedIn;
-    internal Task<AiRuntime> ObserveRuntime(CancellationToken ct)=>model.Observe(enabled&&!poolEnabled,working||preparing||unloading,ct);
+    internal Task<AiRuntime> ObserveRuntime(CancellationToken ct)=>model.Observe(enabled&&!poolEnabled,working||preparing||unloading,ct,ReportModelProgress,manualPaused);
     readonly DispatcherTimer desktopTimer=new(){Interval=AgentDefaults.Timing.GuestDesktopRefresh};
     readonly GuestTimerViewModel guestTimer = new(TimeProvider.System); bool noticeCentral;
     readonly string cache;

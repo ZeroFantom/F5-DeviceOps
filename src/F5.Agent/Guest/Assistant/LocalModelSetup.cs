@@ -42,7 +42,7 @@ internal static class LocalModelSetup {
             throw new InvalidDataException("Пакет LM Studio не прошёл проверку.");
         file.Position=0;
     }
-    internal static async Task Install(Action<string> stage,Func<string,CancellationToken,Task> bootstrap,CancellationToken ct){
+    internal static async Task Install(Action<string> stage,Action<string,long?,long?> progress,Func<string,CancellationToken,Task> bootstrap,CancellationToken ct){
         if(!OperatingSystem.IsWindows()||!Environment.Is64BitOperatingSystem||!GuestUiAutomation.GuestDesktop())
             throw new UnauthorizedAccessException("Нужен обычный профиль Windows.");
         var temp=Directory.CreateTempSubdirectory("F5-LM-");
@@ -52,7 +52,7 @@ internal static class LocalModelSetup {
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromMinutes(25));
             var token=timeout.Token;
-            stage("installing");
+            stage("installing");progress("runtime-download",0,Length);
             using var response=await Download.GetAsync(Package,HttpCompletionOption.ResponseHeadersRead,token);
             response.EnsureSuccessStatusCode();
             if(response.Content.Headers.ContentLength is long n&&n!=Length)throw new InvalidDataException();
@@ -63,15 +63,18 @@ internal static class LocalModelSetup {
                 while((read=await input.ReadAsync(buffer,token))!=0){
                     if(file.Position+read>Length)throw new InvalidDataException();
                     await file.WriteAsync(buffer.AsMemory(0,read),token);
+                    progress("runtime-download",file.Position,Length);
                 }
+                progress("verifying",null,null);
                 await Verify(file,Length,Digest,token);
                 // Only unpack the authenticated stream. Keep the UI thread and heartbeats live.
+                progress("extracting",null,null);
                 await Task.Run(()=>ZipFile.ExtractToDirectory(file,folder),token);
             }
             token.ThrowIfCancellationRequested();
             if(!GuestUiAutomation.GuestDesktop())throw new UnauthorizedAccessException();
             if(Cli()==null){
-                stage("starting");
+                stage("starting");progress("bootstrap",null,null);
                 await bootstrap(Path.Combine(folder,"llmster.exe"),token);
             }
             if(Cli()==null)throw new IOException("LM Studio не создала lms.exe.");

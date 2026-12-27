@@ -100,7 +100,11 @@ internal sealed partial class LocalWindow {
         if(rgbProbe==null&&(refreshRgb||DateTimeOffset.UtcNow>=nextRgbProbe&&
             (rgbWatch==null||DateTimeOffset.UtcNow-rgbWatch.At>=TimeSpan.FromSeconds(30))))StartRgbProbe();
         if(aiProbe is {IsCompleted:true}){if(aiProbe.IsCompletedSuccessfully)aiRuntime=aiProbe.Result;else _=aiProbe.Exception;aiProbe=null;}
-        if(aiProbe==null&&(DateTimeOffset.UtcNow>=nextAiProbe||aiRuntime?.SetupStage!=guest.SetupStage)){nextAiProbe=DateTimeOffset.UtcNow.AddSeconds(30);aiProbe=guest.ObserveRuntime(lifetime.Token);}
+        // The existing heartbeat carries in-memory active progress; Observe returns busy without invoking LMS.
+        var modelProgress=guest.ModelProgress;
+        if(aiProbe==null&&(DateTimeOffset.UtcNow>=nextAiProbe||aiRuntime?.SetupStage!=guest.SetupStage||aiRuntime?.Progress?.Phase!=modelProgress?.Phase)){
+            nextAiProbe=DateTimeOffset.UtcNow.AddSeconds(modelProgress!=null?5:30);aiProbe=guest.ObserveRuntime(lifetime.Token);
+        }
         UsageSample? usage=null;if(usageProbe is {IsCompleted:true}){try{usage=await usageProbe;if(Unlocked&&IsVisible){usageChart.Record(usage);usageLabel.Text=usage==null?"Нет свежих замеров игр и лаунчеров":usage.Resources is {Length:>0} r?"Наблюдаемые приложения: "+r.Length+" · "+DateTime.Now.ToString("HH:mm:ss"):"Нет наблюдаемых игр или лаунчеров";}else{usageChart.Record(null);usageLabel.Text="Нет свежих замеров игр и лаунчеров";}}catch(Exception e){usageChart.Record(null);usageLabel.Text="Замеры недоступны";WriteLog("Usage: "+e.GetType().Name);}finally{usageProbe=null;}}if(usageProbe==null)usageProbe=Task.Run(usageCollector.Collect);AudioEndpointReport? audioReport=null;if(audioStatusProbe is {IsCompleted:true}){try{var sample=await audioStatusProbe;if(audioStatusEnabled)audioReport=sample;}catch(Exception e){WriteLog("Audio status: "+e.GetType().Name);}finally{audioStatusProbe=null;}}if(audioStatusEnabled&&audioStatusProbe==null)audioStatusProbe=ReadEndpointStatus();var heartbeatSession=adminSession;var heartbeatRgb=rgbWatch;
         // A slow WMI inventory should not hold back the first RGB and AI reports.
         var current=snapshot??(heartbeatRgb!=null?new Snapshot(Environment.MachineName,Environment.OSVersion.VersionString,[],"Идёт проверка устройств."):null);

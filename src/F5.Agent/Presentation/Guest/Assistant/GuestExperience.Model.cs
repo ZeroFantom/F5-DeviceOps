@@ -17,7 +17,7 @@ internal sealed partial class GuestExperience {
     // Обновление знаний, приостановка и восстановление модели.
     DateTimeOffset retryPreparation;
     int preparationFailures;
-    internal string? SetupStage=>enabled&&!poolEnabled?model.SetupStage:null;
+    internal string? SetupStage=>model.ReportedSetupStage(enabled&&!poolEnabled,ReportModelProgress);
     async Task PrepareExtra(){
         if(extraPreparing||!LanAvailable)return;extraPreparing=true;preparing=true;extraCancel=new();UpdateButtons();
         try{if(!await model.PrepareExtra(profile,ClaimDownload,FinishDownload,receiveModelPart,extraCancel.Token))nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}catch(OperationCanceledException){nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}finally{extraCancel.Dispose();extraCancel=null;extraPreparing=false;preparing=false;UpdateButtons();}

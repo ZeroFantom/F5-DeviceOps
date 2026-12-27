@@ -3,7 +3,8 @@ import { type Station } from '../../shared/stations/types';
 import { useMutation } from '../../shared/hooks/useMutation';
 import { timing } from '../../config/runtime';
 import { askConfirm } from '../../shared/ui/ActionDialog';
-import { setupActive, setupLabel } from '../ai/LocalAi';
+import { modelProgressView, setupActive, setupLabel, type AiModelProgress as Progress } from '../ai/LocalAi';
+import { AiModelProgress } from '../ai/AiModelProgress';
 import {
   Bot,
   Users,
@@ -285,7 +286,11 @@ interface Profile {
 }
 function runtimeLabel(runtime: AiView['runtime']) {
   if (!runtime) return 'Нет свежего отчёта AI';
+  if (runtime.paused) return 'AI на паузе';
+  if (runtime.state === 'busy') { const current = modelProgressView(runtime.progress, runtime.at); if (current) return current.label; }
   if (setupLabel(runtime.setupStage)) return setupLabel(runtime.setupStage);
+  if (runtime.state === 'unloaded' && runtime.prepared === true) return 'Модель на диске · загрузится при вопросе';
+  if (runtime.state === 'unloaded' && runtime.prepared === false) return 'Базовая модель на диске не подтверждена';
   const states: Record<string, string> = {
     loaded: 'Модель загружена',
     unloaded: 'Модель не загружена',
@@ -313,6 +318,9 @@ interface AiView {
     state: string;
     probeIssue?: string;
     setupStage?: string;
+    progress?: Progress | null;
+    prepared?: boolean | null;
+    paused?: boolean | null;
     profile?: string;
     last?: { durationMs: number; completionTokens: number | null };
   } | null;
@@ -574,7 +582,8 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
                         role="status"
                         className="ai-runtime"
                         data-state={
-                          setupActive(a.runtime?.setupStage)
+                          !g.enabled ? 'disabled' : !pc.online ? 'unknown' : a.runtime?.paused ? 'waiting' :
+                          (a.runtime?.state === 'busy' && modelProgressView(a.runtime.progress, a.runtime.at)) || setupActive(a.runtime?.setupStage)
                             ? 'pending'
                             : a.runtime?.setupStage
                               ? 'warning'
@@ -583,9 +592,10 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
                                 : a.runtime?.state
                         }
                       >
-                        {runtimeLabel(a.runtime)}
+                        {!g.enabled ? 'AI выключен на станции' : !pc.online ? 'Нет связи' : runtimeLabel(a.runtime)}
                       </span>
                     </div>
+                    {g.enabled && pc.online && !a.runtime?.paused && a.runtime?.state === 'busy' && <AiModelProgress progress={a.runtime.progress} at={a.runtime.at}/>}
                     <Metrics
                       items={[
                         { label: 'Контекст', value: String(a.state.profile.context) },

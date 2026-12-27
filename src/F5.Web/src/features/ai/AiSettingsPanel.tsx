@@ -2,7 +2,8 @@ import { useResource, type PageProps } from '../../shared/hooks/useResource';
 import { useMutation } from '../../shared/hooks/useMutation';
 import { timing } from '../../config/runtime';
 import { askConfirm } from '../../shared/ui/ActionDialog';
-import { setupLabel } from './LocalAi';
+import { modelProgressView, setupLabel, type AiModelProgress as Progress } from './LocalAi';
+import { AiModelProgress } from './AiModelProgress';
 import { useState } from 'react';
 import { Bot, MessagesSquare, Play, Square } from 'lucide-react';
 import { AdminAiChat } from './AdminAiPanel';
@@ -174,6 +175,10 @@ interface GuestStation {
   runtime?: string | null;
   runtimeProfile?: string | null;
   setupStage?: string;
+  progress?: Progress | null;
+  runtimeAt?: string | null;
+  prepared?: boolean | null;
+  paused?: boolean | null;
 }
 const profiles = choices([
   ['auto', 'Автоподбор'],
@@ -191,7 +196,11 @@ const runtimeLabels: Record<string, string> = {
 function modelState(pc: GuestStation) {
   if (!pc.online) return 'Нет связи';
   if (!pc.enabled) return 'Выключена';
+  if (pc.paused) return 'На паузе';
+  if (pc.runtime === 'busy') { const current = modelProgressView(pc.progress, pc.runtimeAt); if (current) return current.label; }
   if (setupLabel(pc.setupStage)) return setupLabel(pc.setupStage);
+  if (pc.runtime === 'unloaded' && pc.prepared === true) return 'На диске · загрузится при вопросе';
+  if (pc.runtime === 'unloaded' && pc.prepared === false) return 'Базовая модель не подтверждена';
   if (pc.runtime === 'loaded' && pc.runtimeProfile === 'gaming') return 'Игровой режим';
   if (pc.runtime === 'loaded' && pc.runtimeProfile && pc.runtimeProfile !== pc.profile.key)
     return 'Другой профиль';
@@ -310,6 +319,7 @@ export function GuestAiStations(props: PageProps) {
               <span className="ai-status" data-on={pc.online && pc.enabled && pc.runtime === 'loaded'}>
                 {modelState(pc)}
               </span>
+              {pc.online && pc.enabled && !pc.paused && pc.runtime === 'busy' && <AiModelProgress progress={pc.progress} at={pc.runtimeAt}/>}
             </td>
             <td>
               <FeatureSwitch
