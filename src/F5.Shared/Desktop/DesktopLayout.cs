@@ -299,11 +299,11 @@ public static class DesktopLayout {
         if(!Plan(manual,moved,true).SequenceEqual(manual.Icons.OrderBy(i=>i.X))||Verified(manual,moved,true)||
             !Verified(manual,manual,true)||Verified(manual,manual with{Icons=[..manual.Icons,new("Extra.lnk",1,1)]},true)||
             Verified(manual,manual with{Width=1600},true))throw new Exception("Explorer free placement or exact readback");
-        var raw=manual with{RawCoordinates=true};
+        var rawGrid=manual with{RawCoordinates=true};
         var rawTarget=moved with{RawCoordinates=true};
-        if(!Plan(raw,rawTarget,true,alignToGrid:false).SequenceEqual(manual.Icons.OrderBy(i=>i.X)))
+        if(!Plan(rawGrid,rawTarget,true,alignToGrid:false).SequenceEqual(manual.Icons.OrderBy(i=>i.X)))
             throw new Exception("Free placement changed same-area pixel coordinates");
-        var rawScaled=Plan(raw,rawTarget with{Width=3840,Height=2064},true,alignToGrid:false);
+        var rawScaled=Plan(rawGrid,rawTarget with{Width=3840,Height=2064},true,alignToGrid:false);
         if(rawScaled.Single(i=>i.Key=="A.lnk") is not {X:346,Y:376})throw new Exception("Free placement proportional projection");
         var edge=new DesktopGrid(1920,1080,80,80,[new("A.lnk",1919,1079)],RawCoordinates:true);
         var small=new DesktopGrid(800,600,80,80,[new("A.lnk",0,0)],RawCoordinates:true);
@@ -314,8 +314,8 @@ public static class DesktopLayout {
             throw new Exception("Unsafe free placement accepted");
         }
         Denied(()=>Plan(manual,rawTarget,true,alignToGrid:false));
-        Denied(()=>Plan(raw,moved,true,alignToGrid:false));
-        Denied(()=>Plan(raw,rawTarget with{Icons=[..rawTarget.Icons,new("#local",173,188)]},true,alignToGrid:false));
+        Denied(()=>Plan(rawGrid,moved,true,alignToGrid:false));
+        Denied(()=>Plan(rawGrid,rawTarget with{Icons=[..rawTarget.Icons,new("#local",173,188)]},true,alignToGrid:false));
         var aligned=Plan(manual,moved with{Icons=[..moved.Icons,new("#local",152,200)]},true,alignToGrid:true);
         if(aligned.Length!=manual.Icons.Length||aligned.Any(i=>i.X%76!=0||i.Y%100!=0||
             i.X==152&&i.Y==200)||aligned.Select(i=>(i.X,i.Y)).Distinct().Count()!=aligned.Length)
