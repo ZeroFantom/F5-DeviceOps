@@ -7,6 +7,8 @@ import { RoomChoice } from './RoomArtwork';
 import { Sections } from '../../shared/charts/Timeline';
 import { gameLabel } from './GameLabels';
 import { useState } from 'react';
+import { Lock, LockOpen, CircleHelp } from 'lucide-react';
+import './room-catalog.css';
 import { writeAdmin } from '../../shared/api/api';
 import { date } from '../../shared/stations/TelemetryUi';
 import { Feedback, StationPicker } from '../../shared/ui/AdminUi';
@@ -55,6 +57,8 @@ interface Room {
   hostName: string;
   game: Game | 'gta6';
   name: string;
+  locked?: boolean | null;
+  club?: string | null;
   expires: string;
   members?: { station: string; state: string }[];
   teams?: { stationId: string; station: string; team: string }[];
@@ -80,6 +84,14 @@ interface Control {
   preparations: { plan: Plan; state: string; invited: number; launchState?: string }[];
 }
 const games: Record<Game, string> = { cs2: 'Counter-Strike 2', minecraft: 'Minecraft Java', dota2: 'Dota 2' };
+type RoomAccess = 'all' | 'open' | 'private' | 'unknown';
+const catalogGames = { ...games, gta6: 'GTA 6 · Vice Link' };
+const accessLabels: Record<RoomAccess, string> = {
+  all: 'Все', open: 'Открытые', private: 'Приватные', unknown: 'Неизвестно',
+};
+const accessLabel = { open: 'Открытая', private: 'Приватная', unknown: 'Доступ не подтверждён' };
+const roomAccess = (r: Room) => r.locked === true ? 'private' : r.locked === false ? 'open' : 'unknown';
+const memberLabel = (state: string) => state === 'reported' ? 'Подтвердил вход' : state === 'address-issued' ? 'Адрес получен' : 'Нет подтверждения';
 const modes: Record<string, string> = {
   pending: 'Ожидает хост',
   published: 'Опубликована',
@@ -484,14 +496,25 @@ export function GameRoomsPanel(props: PageProps) {
       m.setNotice('Приглашения отправлены.');
     });
   }
-  const [part, setPart] = useState('Создать комнату');
+  const [part, setPart] = useState('Каталог комнат');
+  const [catalogGame,setCatalogGame] = useState<'all' | Room['game']>('all');
+  const [catalogAccess,setCatalogAccess] = useState<RoomAccess>('all');
+  const gameRooms = rooms.filter(r => catalogGame === 'all' || r.game === catalogGame);
+  const visibleRooms = gameRooms.filter(r => catalogAccess === 'all' || roomAccess(r) === catalogAccess);
+  const roomClub = (r: Room) => r.club?.trim() || stations.find(s => s.id === r.hostId)?.club || '';
+  const clubNames = [...new Set(rooms.map(roomClub))];
+  const roomGroups = new Map<string, Room[]>();
+  visibleRooms.forEach(r => {
+    const key = roomClub(r);
+    roomGroups.set(key,[...(roomGroups.get(key) || []),r]);
+  });
   const [stage, setStage] = useState('Основное');
   return (
-    <div className="settings-stack">
+    <div className="settings-stack game-room-workspace">
       <div className="section-heading">
         <Sections
           label="Игровые комнаты"
-          items={['Создать комнату', 'Подготовка', 'Открытые комнаты']}
+          items={['Каталог комнат', 'Создать комнату', 'Подготовка']}
           value={part}
           onChange={setPart}
         />
@@ -927,20 +950,51 @@ export function GameRoomsPanel(props: PageProps) {
           )}
         </section>
       )}
-      {part === 'Открытые комнаты' && (
-        <section className="panel">
-          <h2>Открытые комнаты</h2>
-          {rooms.length === 0 ? (
+      {part === 'Каталог комнат' && (
+        <section className="panel room-catalog" aria-label="Каталог игровых комнат">
+          <div className="room-catalog-heading">
+            <div><h2>Игровые комнаты</h2><small>Показано {visibleRooms.length} из {rooms.length} · адреса подключений не отображаются</small></div>
+            <label>Игра
+              <select aria-label="Игра в каталоге" value={catalogGame} onChange={(e) => setCatalogGame(e.target.value as typeof catalogGame)}>
+                <option value="all">Все игры</option>
+                {Object.entries(catalogGames).map(([id,title]) => <option key={id} value={id}>{title}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="room-access-filters" role="group" aria-label="Доступ к комнате">
+            {(Object.keys(accessLabels) as RoomAccess[]).map(access => (
+              <button type="button" className="secondary" key={access} aria-pressed={catalogAccess === access}
+                onClick={() => setCatalogAccess(access)}>
+                {accessLabels[access]} <span>{access === 'all' ? gameRooms.length : gameRooms.filter(r=>roomAccess(r)===access).length}</span>
+              </button>
+            ))}
+          </div>
+          {!data && !control.error ? <p role="status">Чтение каталога…</p> : control.error ? <p>Каталог не удалось обновить.</p> : rooms.length === 0 ? (
             <p>Нет опубликованных комнат.</p>
-          ) : (
-            rooms.map((r) => (
-              <article className="settings-card" key={r.hostId}>
-                <h3>
-                  {r.name} · {r.game === 'gta6' ? 'GTA 6 · Vice Link' : games[r.game]}
-                </h3>
-                <p>
-                  {r.hostName} · до {date(r.expires)}
-                </p>
+          ) : !visibleRooms.length ? <p>Нет комнат по выбранным фильтрам.</p> : (
+            <div className="room-catalog-list">
+            {[...roomGroups].map(([club,items]) => (
+              <section key={club} className="room-catalog-group" aria-label={club || 'Клуб не указан'}>
+                {clubNames.length > 1 && <h3>{club || 'Клуб не указан'} <small>{items.length}</small></h3>}
+                {items.map((r) => {
+                  const access=roomAccess(r), AccessIcon=access==='private'?Lock:access==='open'?LockOpen:CircleHelp;
+                  const reports=r.members || [], reported=reports.filter(m=>m.state==='reported').length, issued=reports.filter(m=>m.state==='address-issued').length;
+                  return (
+              <article className="room-catalog-item" key={r.hostId} data-access={access} data-game={r.game}>
+                <div className="room-catalog-row">
+                  <div className="room-catalog-name"><strong>{r.name || 'Без названия'}</strong><small>{catalogGames[r.game] || r.game}</small></div>
+                  <span className="room-access-badge"><AccessIcon size={15} aria-hidden="true" />{accessLabel[access]}</span>
+                  <div className="room-catalog-host"><strong>{r.hostName}</strong><small>До {date(r.expires)}</small></div>
+                  <small className="room-reports" title="Отчёты F5 об адресах и подтверждении входа, не счётчик игроков в игре">
+                    {reports.length ? <>Вход подтверждён: {reported}<br/>Адрес выдан: {issued}{reports.length>reported+issued && <><br/>Другие отчёты: {reports.length-reported-issued}</>}</> : 'Нет отчётов участников'}
+                  </small>
+                  <div className="room-catalog-actions">
+                    <button className="secondary" disabled={busy}
+                      onClick={() => {setInviteHost(inviteHost===r.hostId?'':r.hostId);setInviteIds([]);}}
+                      aria-expanded={inviteHost===r.hostId}>Добавить участников</button>
+                    <button className="secondary" disabled={busy} onClick={() => void action(r.hostId,'close')}>Закрыть в каталоге</button>
+                  </div>
+                </div>
                 {r.game === 'cs2' &&
                   data?.matchControls
                     ?.filter((c) => c.hostId === r.hostId)
@@ -954,6 +1008,8 @@ export function GameRoomsPanel(props: PageProps) {
                         disabled={busy}
                       />
                     ))}
+                {(reports.length > 0 || !!r.teams?.length) && <details className="room-member-details">
+                  <summary>Отчёты участников и команды</summary>
                 {r.teams && r.teams.length > 0 && (
                   <div className="room-team-grid">
                     {['a', 'b'].map((t) => (
@@ -970,27 +1026,10 @@ export function GameRoomsPanel(props: PageProps) {
                 )}
                 {r.members?.map((v, i) => (
                   <p key={i}>
-                    {v.station} · {v.state === 'reported' ? 'Подтвердил вход' : 'Адрес получен'}
+                    {v.station} · {memberLabel(v.state)}
                   </p>
                 ))}
-                <div className="toolbar">
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      setInviteHost(r.hostId);
-                      setInviteIds([]);
-                    }}
-                  >
-                    Добавить участников
-                  </button>
-                  <button
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => void action(r.hostId, 'close')}
-                  >
-                    Закрыть в каталоге
-                  </button>
-                </div>
+                </details>}
                 {inviteHost === r.hostId && (
                   <>
                     <StationPicker
@@ -1008,7 +1047,11 @@ export function GameRoomsPanel(props: PageProps) {
                   </>
                 )}
               </article>
-            ))
+                  );
+                })}
+              </section>
+            ))}
+            </div>
           )}
         </section>
       )}
