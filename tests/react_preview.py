@@ -3926,35 +3926,48 @@ with tempfile.TemporaryDirectory() as temp:
                 {'hostId':pcid,'hostName':'LAB-01','game':'cs2','name':'Матч F5','expires':now,'locked':False,'members':[{'station':'LAB-02','state':'reported'},{'station':'LAB-03','state':'address-issued'}]},
                 {'hostId':'b'*32,'hostName':'LAB-02','game':'gta6','name':'Закрытая гонка','expires':now,'locked':True,'ip':'192.0.2.77','port':7777,'password':'fixture-not-for-display'},
                 {'hostId':'c'*32,'hostName':'LAB-03','game':'minecraft','name':'Длинное название мира Minecraft для проверки переноса','expires':now,'locked':False,'club':'Другой клуб'},
-                {'hostId':'d'*32,'hostName':'LAB-04','game':'dota2','name':'Старое лобби','expires':now}]
+                {'hostId':'d'*32,'hostName':'LAB-04','game':'dota2','name':'Старое лобби','expires':now},
+                {'hostId':'1'*32,'hostName':'LAB-05','game':'gta6','name':'Открытая гонка','expires':now,'locked':True,'openToClub':True,'roomInstance':'e'*32},
+                {'hostId':'2'*32,'hostName':'LAB-06','game':'gta6','name':'Нет защиты GTA','expires':now,'locked':False,'openToClub':True,'roomInstance':'a'*32},
+                {'hostId':'3'*32,'hostName':'LAB-07','game':'gta6','name':'Некорректный экземпляр GTA','expires':now,'locked':True,'openToClub':True,'roomInstance':'0'*32},
+                {'hostId':'4'*32,'hostName':'LAB-08','game':'gta6','name':'Строковый флаг GTA','expires':now,'locked':True,'openToClub':'true','roomInstance':'b'*32}]
             fixtures['admin/game-rooms/control']['matchControls']=[{'hostId':pcid,'instance':'e'*32,'busy':False}]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             page.get_by_role("button",name="Каталог комнат",exact=True).click()
             room_catalog=page.get_by_role('region',name='Каталог игровых комнат')
             room_rows=room_catalog.locator('.room-catalog-item')
-            expect(room_rows).to_have_count(4)
+            expect(room_rows).to_have_count(8)
             expect(room_rows.filter(has_text='Старое лобби')).to_have_attribute('data-access','unknown')
             expect(room_rows.filter(has_text='Закрытая гонка')).to_have_attribute('data-access','private')
+            expect(room_rows.filter(has_text='Открытая гонка')).to_have_attribute('data-access','open')
+            expect(room_rows.filter(has_text='Нет защиты GTA')).to_have_attribute('data-access','unknown')
+            expect(room_rows.filter(has_text='Некорректный экземпляр GTA')).to_have_attribute('data-access','private')
+            expect(room_rows.filter(has_text='Строковый флаг GTA')).to_have_attribute('data-access','private')
+            expect(room_catalog).not_to_contain_text('e'*32)
             expect(room_rows.filter(has_text='Матч F5')).to_contain_text('Вход подтверждён: 1')
             expect(room_catalog).not_to_contain_text('192.0.2.77')
             expect(room_catalog).not_to_contain_text('fixture-not-for-display')
             expect(room_catalog).not_to_contain_text('7777')
             filters=room_catalog.get_by_role('group',name='Доступ к комнате')
             filters.get_by_role('button',name=re.compile('^Приватные')).click()
-            expect(room_rows).to_have_count(1)
-            expect(room_rows.first).to_contain_text('Закрытая гонка')
+            expect(room_rows).to_have_count(3)
+            expect(room_rows.filter(has_text='Закрытая гонка')).to_be_visible()
             filters.get_by_role('button',name=re.compile('^Открытые')).click()
-            expect(room_rows).to_have_count(2)
+            expect(room_rows).to_have_count(3)
             room_catalog.get_by_role('combobox',name='Игра в каталоге').select_option('gta6')
-            expect(room_catalog.get_by_text('Нет комнат по выбранным фильтрам.')).to_be_visible()
-            filters.get_by_role('button',name=re.compile('^Приватные')).click()
             expect(room_rows).to_have_count(1)
+            expect(room_rows.first).to_contain_text('Открытая гонка')
+            room_catalog.get_by_role('combobox',name='Игра в каталоге').select_option('dota2')
+            expect(room_catalog.get_by_text('Нет комнат по выбранным фильтрам.')).to_be_visible()
+            room_catalog.get_by_role('combobox',name='Игра в каталоге').select_option('gta6')
+            filters.get_by_role('button',name=re.compile('^Приватные')).click()
+            expect(room_rows).to_have_count(3)
             room_catalog.get_by_role('combobox',name='Игра в каталоге').select_option('all')
             filters.get_by_role('button',name=re.compile('^Неизвестно')).click()
-            expect(room_rows).to_have_count(1)
-            expect(room_rows.first).to_contain_text('Старое лобби')
+            expect(room_rows).to_have_count(2)
+            expect(room_rows.filter(has_text='Старое лобби')).to_be_visible()
             filters.get_by_role('button',name=re.compile('^Все')).click()
-            expect(room_rows).to_have_count(4)
+            expect(room_rows).to_have_count(8)
             expect(room_catalog.get_by_role('heading',name=re.compile('^'+long_club))).to_be_visible()
             for width,height in [(1393,547),(1440,845),(390,845),(320,845)]:
                 page.set_viewport_size({'width':width,'height':height})
@@ -3984,7 +3997,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Выполнить в матче',exact=True).click()
             page.get_by_text('Ответ RCON получен: Тестовый ответ',exact=True).wait_for()
             review_action(active_room.get_by_role('button',name='Закрыть в каталоге').click,'Закрыть комнату','Игра останется запущенной')
-            expect(room_rows).to_have_count(3)
+            expect(room_rows).to_have_count(7)
             assert len(room_actions)==2 and room_actions[-1][0]=='close'
             fixtures['admin/game-rooms/control']['stations']=original_room_stations
 

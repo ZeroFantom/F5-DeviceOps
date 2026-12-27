@@ -58,6 +58,8 @@ interface Room {
   game: Game | 'gta6';
   name: string;
   locked?: boolean | null;
+  openToClub?: boolean;
+  roomInstance?: string | null;
   club?: string | null;
   expires: string;
   members?: { station: string; state: string }[];
@@ -90,7 +92,15 @@ const accessLabels: Record<RoomAccess, string> = {
   all: 'Все', open: 'Открытые', private: 'Приватные', unknown: 'Неизвестно',
 };
 const accessLabel = { open: 'Открытая', private: 'Приватная', unknown: 'Доступ не подтверждён' };
-const roomAccess = (r: Room) => r.locked === true ? 'private' : r.locked === false ? 'open' : 'unknown';
+// Mirror GuestLanGames.OpenAdmission. Vice Link keeps its protected transport even for a club-open room.
+const roomAccess = (r: Room) => {
+  if (r.game === 'gta6') {
+    if (r.locked !== true) return 'unknown';
+    const instance=r.roomInstance;
+    return r.openToClub===true && typeof instance==='string' && /^[a-f0-9]{32}$/i.test(instance) && !/^0{32}$/.test(instance) ? 'open' : 'private';
+  }
+  return r.locked===true?'private':r.locked===false?'open':'unknown';
+};
 const memberLabel = (state: string) => state === 'reported' ? 'Подтвердил вход' : state === 'address-issued' ? 'Адрес получен' : 'Нет подтверждения';
 const modes: Record<string, string> = {
   pending: 'Ожидает хост',
