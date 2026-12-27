@@ -10,17 +10,21 @@ internal sealed class AiTuning(Database database,HardwareStore hardware){
     static AiTuningState Commercial(AiTuningState s)=>s.Profile.Key=="balanced"?s with{Profile=AiResourceProfiles.Standard}:s;
     AiTuningState Read(string id){using var c=database.Open();return Commercial(EquipmentHistory.Read<AiTuningState>(c,null,Key(id))??Default());}
     internal sealed record Station(string Id,string Name,string Club,bool Online,bool Enabled,bool Automatic,bool AutoDownload,
-        AiResourceProfile Profile,string? Runtime,string? RuntimeProfile,string? SetupStage,AiModelProgress? Progress,DateTimeOffset? RuntimeAt,bool? Prepared,bool? Paused);
-    internal Station[] Stations(IEnumerable<AgentView> stations,Func<string,bool> enabled){
+        AiResourceProfile Profile,string? Runtime,string? RuntimeProfile,string? SetupStage,AiModelProgress? Progress,DateTimeOffset? RuntimeAt,bool? Prepared,bool? Paused, bool AccountsEnabled, bool? GuestModeSupported);
+    internal Station[] Stations(IEnumerable<AgentView> stations,Func<string,bool> enabled,Func<string,bool> accountsEnabled){
         using var c=database.Open();
         var now=DateTimeOffset.UtcNow;
         return stations.Select(pc=>{
             var state=Commercial(EquipmentHistory.Read<AiTuningState>(c,null,Key(pc.Id))??Default());
             var runtime=Runtime(pc,now);
             return new Station(pc.Id,pc.Name,pc.Club,pc.Online,enabled(pc.Id),state.Automatic,state.AutoDownload,
-                state.Profile,runtime?.State,runtime?.Profile,runtime?.SetupStage,runtime?.Progress,runtime?.At,runtime?.Prepared,runtime?.Paused);
+                state.Profile,runtime?.State,runtime?.Profile,runtime?.SetupStage,runtime?.Progress,runtime?.At,runtime?.Prepared,runtime?.Paused,accountsEnabled(pc.Id),GuestModeSupported(pc.Snapshot?.Os));
         }).ToArray();
     }
+    // The existing per-station guest mode is Windows-only. Unknown OS is not treated as Windows.
+    internal static bool? GuestModeSupported(string? os)=>string.IsNullOrWhiteSpace(os)?null:
+        os.StartsWith("Microsoft Windows",StringComparison.OrdinalIgnoreCase)||os.StartsWith("Windows",StringComparison.OrdinalIgnoreCase)?true:
+        os.Contains(" · Linux ",StringComparison.Ordinal)?false:null;
     internal AiResourceProfile Current(string id)=>Read(id).Profile;
     internal GuestState Policy(string id,GuestState guest){var state=Read(id);return guest with{AiProfile=state.Profile,AiAutoDownload=guest.Enabled&&state.AutoDownload};}
     static AiRuntime? Runtime(AgentView pc,DateTimeOffset now)=>pc.Online&&pc.Snapshot?.Ai is {} r&&r.At<=now.AddMinutes(1)&&now-r.At<=TimeSpan.FromSeconds(90)&&AiRuntimePolicy.Valid(r,now)?r:null;

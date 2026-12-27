@@ -4,9 +4,14 @@ using System.Net;
 using System.Security.Cryptography;
 
 sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary library,GuestAccounts accounts,GuestFriends friends){
-    sealed record Room(string Host,string Club,string Game,string Address,int Port,DateTimeOffset Expires,string Name,GuestGamePreset Preset,byte[]? Salt,byte[]? Hash,string Instance="",GuestLanTeamAssignment[]? Teams=null);
+    sealed record Room(string Host,string Club,string Game,string Address,int Port,DateTimeOffset Expires,string Name,GuestGamePreset Preset,byte[]? Salt,byte[]? Hash,string Instance="",GuestLanTeamAssignment[]? Teams=null,OpenRoomGrant? OpenGrant=null);
     // Only the confirmed friend route can mint a grant. The key and invitations live in memory only.
     readonly IDataProtector invitePasswords=new EphemeralDataProtectionProvider().CreateProtector("F5.ViceLink.Friend.v1");
+    // Distinct from recipient-specific friend invitations. This opt-in room
+    // secret lives only in the ephemeral room record; removal ends new access.
+    readonly IDataProtector openPasswords=new EphemeralDataProtectionProvider().CreateProtector("F5.ViceLink.OpenRoom.v1");
+    sealed record OpenRoomGrant(string HostGeneration,string ProtectedPassword);
+    IDataProtector OpenProtector(string club,string instance,string generation)=>openPasswords.CreateProtector(club,instance,generation);
     sealed record FriendGrant(string Room,string From,string To,string HostSession,string TargetSession,string ProtectedPassword);
     sealed record Invitation(string Id,string Host,string Target,DateTimeOffset Expires,
         [property:System.Text.Json.Serialization.JsonIgnore] FriendGrant? Grant=null);
@@ -56,7 +61,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         attendance.Prune(now,(host,target)=>rooms.TryGetValue(host,out var r)&&Ready(target,r.Club));}
     void RemoveHost(string host){matchResults.Remove(host);if(rooms.Remove(host)&&preparations.TryGetValue(host,out var plan)&&plan.State=="published")preparations[host]=plan with{State="closed"};chat.Remove(host);inviteHistory.RemoveHost(host);attendance.RemoveHost(host);foreach(var id in invites.Where(x=>x.Value.Host==host).Select(x=>x.Key).ToArray())invites.Remove(id);}
     internal IResult Open(string host,string? observed,GuestLanOpen req,bool verified=false){
-        if(req.VerifyServer!=verified)return Results.BadRequest();
+        if(req.VerifyServer!=verified||req.OpenToClub&&req.Game!="gta6")return Results.BadRequest();
         var club=store.ClubOf(host);
         if(!req.Confirmed||club==null||!GuestLanGames.ValidDuration(req.DurationMinutes)||!GuestLanGames.Valid(req.Game,req.Port)||!GuestLanGames.PrivateIPv4(observed)||req.LocalAddresses==null||req.LocalAddresses.Length>16||!req.LocalAddresses.Contains(observed!,StringComparer.Ordinal)||!Ready(host,club))return Results.BadRequest(new{error="Требуется активный ПК в локальной сети и совпадение его адреса с прямым подключением к серверу."});
         if(req.Game=="gta6"&&!GuestLanGames.ValidGtaPassword(req.Password))return Results.BadRequest();
@@ -75,7 +80,14 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
                     return Results.Conflict(new{error="Параметры задания администратора изменились или срок подготовки истёк."});
             }
             var salt=req.Password==null?null:RandomNumberGenerator.GetBytes(32);var hash=salt==null?null:PasswordHash(req.Password!,salt);
-            RemoveHost(host);rooms[host]=new(host,club,req.Game,observed!,req.Port,now.AddMinutes(req.DurationMinutes),name,preset,salt,hash,Guid.NewGuid().ToString("N"),pending?.State=="pending"?pending.Plan.Teams:null);
+            var instance=Guid.NewGuid().ToString("N");OpenRoomGrant? openGrant=null;
+            if(req.OpenToClub){
+                // The modern host must opt in under its actual request-scoped lease.
+                if(accounts.RequestProfile(host)==null||accounts.BrowserRequestSession(host) is not {} generation||!Ready(host,club))return Results.NotFound();
+                try{openGrant=new(generation,OpenProtector(club,instance,generation).Protect(req.Password!));}
+                catch(CryptographicException){return Results.StatusCode(503);}
+            }
+            RemoveHost(host);rooms[host]=new(host,club,req.Game,observed!,req.Port,now.AddMinutes(req.DurationMinutes),name,preset,salt,hash,instance,pending?.State=="pending"?pending.Plan.Teams:null,openGrant);
             if(pending?.State=="pending"){
                 int count=0;
                 foreach(var target in pending.Plan.TargetIds.Where(x=>Ready(x,club))){
@@ -112,7 +124,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
     }
     internal GuestLanRoomView[] List(string? club){
         lock(gate){Prune(DateTimeOffset.UtcNow);var names=store.Views().ToDictionary(x=>x.Id,x=>x.Name);
-            return rooms.Values.Where(r=>club==null||Eq(r.Club,club)).Select(r=>new GuestLanRoomView(r.Host,accounts.Display(r.Host,names.GetValueOrDefault(r.Host,"ПК")),r.Game,r.Expires,r.Name,r.Hash!=null,r.Preset,attendance.For(r.Host).Select(m=>new GuestLanMember(accounts.Display(m.Target,names.GetValueOrDefault(m.Target,"ПК")),m.Reported?"reported":"address-issued")).ToArray(),(r.Teams??[]).Where(t=>names.ContainsKey(t.StationId)).Select(t=>new GuestLanTeamView(t.StationId,accounts.Display(t.StationId,names[t.StationId]),t.Team)).ToArray())).ToArray();}
+            return rooms.Values.Where(r=>club==null||Eq(r.Club,club)).Select(r=>new GuestLanRoomView(r.Host,accounts.Display(r.Host,names.GetValueOrDefault(r.Host,"ПК")),r.Game,r.Expires,r.Name,r.Hash!=null,r.Preset,attendance.For(r.Host).Select(m=>new GuestLanMember(accounts.Display(m.Target,names.GetValueOrDefault(m.Target,"ПК")),m.Reported?"reported":"address-issued")).ToArray(),(r.Teams??[]).Where(t=>names.ContainsKey(t.StationId)).Select(t=>new GuestLanTeamView(t.StationId,accounts.Display(t.StationId,names[t.StationId]),t.Team)).ToArray(),r.OpenGrant!=null,r.Instance)).ToArray();}
     }
     internal IResult Invite(GuestLanInviteRequest req,string? scope=null)=>IssueInvitations(req,scope,null);
     IResult IssueInvitations(GuestLanInviteRequest req,string? scope,FriendGrant? grant){
@@ -300,19 +312,50 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         }
     }
     IResult Join(string target,GuestLanJoinRequest req){
-        if(!req.Confirmed||!Guid.TryParseExact(req.HostId,"N",out _)||!PasswordValid(req.Password))return Results.BadRequest();
+        if(!req.Confirmed||!Guid.TryParseExact(req.HostId,"N",out _)||!PasswordValid(req.Password)||
+           (req.OpenToClub?(req.Password!=null||!Guid.TryParseExact(req.RoomInstance,"N",out var expected)||expected==Guid.Empty):req.RoomInstance!=null))return Results.BadRequest();
         lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);
             if(!rooms.TryGetValue(req.HostId,out var room)||target==room.Host||!Ready(target,room.Club))return Results.NotFound();
-            if(room.Hash!=null){var prior=attempts.GetValueOrDefault(target,(Since:now,Count:0));if(prior.Count>=5)return Results.StatusCode(429);attempts[target]=(prior.Since,prior.Count+1);if(!PasswordMatches(room,req.Password))return Results.StatusCode(403);}
-            var result=Issue(room,target,now);
-            if(result is IStatusCodeHttpResult{StatusCode:200})
-                foreach(var invite in invites.Values.Where(i=>i.Host==room.Host&&i.Target==target).ToArray())invites.Remove(invite.Id);
-            return result;}
+            if(room.Hash!=null){
+                var prior=attempts.GetValueOrDefault(target,(Since:now,Count:0));if(prior.Count>=5)return Results.StatusCode(429);attempts[target]=(prior.Since,prior.Count+1);
+                if(req.OpenToClub)return OpenJoin(room,target,req.RoomInstance!);
+                if(!PasswordMatches(room,req.Password))return Results.StatusCode(403);
+            }else if(req.OpenToClub)return Results.NotFound();
+            return CompleteJoin(room,target,now);
+        }
     }
-    IResult Issue(Room room,string target,DateTimeOffset now,string? friendPassword=null){var receipt=attendance.Issue(room.Host,target,now);if(receipt==null)return Results.StatusCode(429);inviteHistory.Clear(room.Host,target);return Results.Ok(new GuestLanJoin(room.Game,room.Address,room.Port,receipt,friendPassword));}
+    IResult OpenJoin(Room room,string target,string instance){
+        if(room.Game!="gta6"||room.Hash==null||room.OpenGrant is not {} grant||room.Instance!=instance||
+           accounts.BrowserRequestSession(target) is not {} recipient)return Results.NotFound();
+        // Room gate is held by Join. This additionally serializes guest lease
+        // changes through admission, so a stale request cannot receive a grant.
+        return accounts.WithOpenLanAdmission(room.Host,grant.HostGeneration,target,recipient,()=>{
+            if(!ViceLink||!rooms.TryGetValue(room.Host,out var current)||current.Instance!=instance||
+               current.OpenGrant!=grant||current.Expires<=DateTimeOffset.UtcNow||!Ready(room.Host,room.Club)||!Ready(target,room.Club))return Results.NotFound();
+            string password;
+            try{password=OpenProtector(room.Club,instance,grant.HostGeneration).Unprotect(grant.ProtectedPassword);}
+            catch(CryptographicException){return Results.Conflict();}
+            if(!GuestLanGames.ValidGtaPassword(password))return Results.Conflict();
+            var now=DateTimeOffset.UtcNow;
+            if(current.Expires<=now||!Ready(room.Host,room.Club)||!Ready(target,room.Club))return Results.NotFound();
+            return CompleteJoin(current,target,now,password);
+        });
+    }
+    IResult CompleteJoin(Room room,string target,DateTimeOffset now,string? openPassword=null){
+        var result=Issue(room,target,now,openPassword:openPassword);
+        if(result is IStatusCodeHttpResult{StatusCode:200})
+            foreach(var invite in invites.Values.Where(i=>i.Host==room.Host&&i.Target==target).ToArray())invites.Remove(invite.Id);
+        return result;
+    }
+    IResult Issue(Room room,string target,DateTimeOffset now,string? friendPassword=null,string? openPassword=null){
+        if(friendPassword!=null&&openPassword!=null)return Results.Conflict();
+        var receipt=attendance.Issue(room.Host,target,now);if(receipt==null)return Results.StatusCode(429);
+        inviteHistory.Clear(room.Host,target);
+        return Results.Ok(new GuestLanJoin(room.Game,room.Address,room.Port,receipt,friendPassword,openPassword,room.Game=="gta6"?room.Instance:null));
+    }
     IResult Attendance(string target,GuestLanAttendanceUpdate req){if(!req.Confirmed||!Guid.TryParseExact(req.Receipt,"N",out _))return Results.BadRequest();lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);return attendance.Update(target,req.Receipt,req.Joined,now)?Results.NoContent():Results.NotFound();}}
     // HTTP smoke tests use loopback, which must never be treated as a private LAN peer.
-    internal static void GtaSelfTest(Database db,string root,GuestAccounts accounts,Action<string,string> register){
+    internal static void GtaSelfTest(Database db,string root,GuestAccounts accounts,Func<string,string,GuestAccountGrant> register){
         var store=new Store(db);store.ConfigureClub("TEST");
         var pcs=store.CreateBatch([new("PC01","PC01","TEST"),new("PC02","PC02","TEST")]);
         var host=pcs[0].Id;var peer=pcs[1].Id;
@@ -325,14 +368,14 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         var join=new GuestLanJoinRequest(host,password,true);
         static int? Code(IResult r)=>(r as IStatusCodeHttpResult)?.StatusCode;
         if(Code(api.Open(host,address,open))!=400)throw new InvalidOperationException("Anonymous GTA host");
-        register(host,"RoomHost");
+        var hostGrant=register(host,"RoomHost");
         if(Code(api.Open(host,address,open))!=403)throw new InvalidOperationException("GTA hosting enabled by default");
         api.SetViceLink(true);
         if(Code(api.Open(host,address,open with{Password=null}))!=400||Code(api.Open(host,address,open with{Password="weak"}))!=400||
            Code(api.Open(host,address,open with{Port=27461}))!=400||Code(api.Open(host,"192.168.10.12",open))!=400||
            Code(api.Open(host,address,open))!=204||Code(api.Join(peer,join))!=404)
             throw new InvalidOperationException("GTA room publication or anonymous join");
-        register(peer,"RoomPeer");
+        var peerGrant=register(peer,"RoomPeer");
         var source=accounts.Current(host)!;var target=accounts.Current(peer)!;
         var direct=new GuestFriendInvite(target.Id,true,password);
         var accept=new GuestLanDecision(true,true);
@@ -356,18 +399,80 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         if(!invite.ViceLinkFriend||!invite.Locked||Database.Json(api.Control()).Contains(password)||
            Database.Json(api.Lobby(peer,"TEST")).Contains(password)||Database.Json(api.Lobby(host,"TEST")).Contains(password)||
            Code(api.Decide(host,invite.Id,accept))!=404||Code(api.Decide(peer,invite.Id,new(true,false)))!=400||
-           api.Decide(peer,invite.Id,accept) is not IValueHttpResult{Value:GuestLanJoin{ViceLinkPassword:password}}||
+           api.Decide(peer,invite.Id,accept) is not IValueHttpResult{Value:GuestLanJoin{ViceLinkPassword:password,RoomInstance:var friendInstance}}||friendInstance!=api.rooms[host].Instance||
            Code(api.Decide(peer,invite.Id,accept))!=404)throw new InvalidOperationException("GTA friend invite disclosure or replay");
         var listed=api.List("TEST");
         if(listed is not [{Game:"gta6",Name:"GTA 6 Vice Link",Locked:true}]||api.List("OTHER").Length!=0||
            Database.Json(listed).Contains(password)||Database.Json(listed).Contains(address)||
            Code(api.Join(peer,join with{Password=null}))!=403||Code(api.Join(peer,join with{Password="WrongRoom-12"}))!=403||
-           api.Join(peer,join) is not IValueHttpResult{Value:GuestLanJoin{Game:"gta6",Address:address,Port:27460,Receipt:not null,ViceLinkPassword:null}})
+           api.Join(peer,join) is not IValueHttpResult{Value:GuestLanJoin{Game:"gta6",Address:address,Port:27460,Receipt:not null,ViceLinkPassword:null,RoomInstance:var privateInstance}}||privateInstance!=listed[0].RoomInstance)
             throw new InvalidOperationException("GTA room isolation or join");
         api.SetViceLink(false);
         if(Code(api.Join(peer,join))!=404||Code(api.Open(host,address,open))!=403)throw new InvalidOperationException("Disabled GTA room");
         api.SetViceLink(true);
         if(Code(api.Open(host,address,open))!=204)throw new InvalidOperationException("GTA hosting not restored");
+        IResult Scoped(string station,GuestAccountGrant grant,Func<IResult> action)=>(IResult)accounts.WithGuestSession(station,grant.Token,
+            ()=>ValueTask.FromResult<object?>(action())).AsTask().GetAwaiter().GetResult()!;
+        var modern=open with{OpenToClub=true};
+        if(Code(api.Open(host,address,modern))!=404||Code(Scoped(host,hostGrant,()=>api.Open(host,address,modern with{Password="weak"})))!=400)
+            throw new InvalidOperationException("Open GTA requires current host profile and strong transport password");
+        GuestLanRoomView Publish(){
+            if(Code(Scoped(host,hostGrant,()=>api.Open(host,address,modern)))!=204)throw new InvalidOperationException("Explicit modern GTA room publication");
+            var view=api.List("TEST").Single();
+            if(!GuestLanGames.OpenGtaRoom(view)||!view.Locked||!view.OpenToClub||view.RoomInstance is not {Length:32})
+                throw new InvalidOperationException("Open GTA needs distinct metadata and transport lock");
+            return view;
+        }
+        var modernView=Publish();
+        var modernJoin=new GuestLanJoinRequest(host,null,true,true,modernView.RoomInstance);
+        IResult Modern(GuestLanJoinRequest? request=null)=>Scoped(peer,peerGrant,()=>api.Join(peer,request??modernJoin));
+        void ResetAttempts()=>api.attempts.Clear(); // isolates independent synthetic cases, never called on a live server
+        ResetAttempts();
+        if(Code(api.Join(peer,modernJoin))!=404||Code(Scoped(host,hostGrant,()=>api.Join(peer,modernJoin)))!=404||
+           Code(Modern(modernJoin with{RoomInstance=Guid.NewGuid().ToString("N")}))!=404||
+           Code(Modern(modernJoin with{Password=password}))!=400||Code(Modern(modernJoin with{RoomInstance=null}))!=400)
+            throw new InvalidOperationException("Open GTA scope, explicit request, exact instance");
+        ResetAttempts();
+        if(Code(api.Join(peer,join with{Password=null}))!=403||Code(api.Join(peer,join with{Password="WrongRoom-12"}))!=403||
+           api.Join(peer,join) is not IValueHttpResult{Value:GuestLanJoin{OpenTransportPassword:null,ViceLinkPassword:null}})
+            throw new InvalidOperationException("Open room changed legacy password requirements");
+        ResetAttempts();
+        if(Code(api.Invite(new(host,[peer],true)))!=204)throw new InvalidOperationException("Open room invite setup");
+        var visible=Database.Json(api.List("TEST"))+Database.Json(api.Control())+Database.Json(api.Lobby(peer,"TEST"))+Database.Json(api.Pending(peer));
+        if(visible.Contains(password)||visible.Contains(address)||visible.Contains("ProtectedPassword")||visible.Contains("OpenTransportPassword")||api.List("OTHER").Length!=0)
+            throw new InvalidOperationException("Open GTA directory leaked connection material");
+        if(Modern() is not IValueHttpResult{Value:GuestLanJoin{OpenTransportPassword:password,ViceLinkPassword:null,RoomInstance:var admitted,Receipt:not null}}||admitted!=modernView.RoomInstance)
+            throw new InvalidOperationException("Authorized open GTA admission");
+        api.attempts[peer]=(DateTimeOffset.UtcNow,5);
+        if(Code(Modern())!=429)throw new InvalidOperationException("Open GTA bypassed attempt budget");
+        ResetAttempts();
+        var newView=Publish();
+        if(newView.RoomInstance==modernView.RoomInstance||Code(Modern())!=404)throw new InvalidOperationException("Old GTA instance replay");
+        modernJoin=modernJoin with{RoomInstance=newView.RoomInstance};
+        // Force a corrupt protected value in the synthetic in-memory room; no grant/attendance may be issued.
+        var current=api.rooms[host];
+        api.rooms[host]=current with{OpenGrant=current.OpenGrant! with{ProtectedPassword="fixture-corrupt"}};
+        if(Code(Modern())!=409||api.attendance.For(host).Length!=0)throw new InvalidOperationException("Corrupt open GTA grant disclosed or issued attendance");
+        api.rooms[host]=current with{OpenGrant=current.OpenGrant! with{HostGeneration=Guid.NewGuid().ToString("N")}};
+        if(Code(Modern())!=404)throw new InvalidOperationException("Wrong host generation accepted");
+        api.rooms[host]=current;
+        // Exercise the same admission/Issue path with a full synthetic room ledger; avoid Prune removing the synthetic station rows.
+        for(int i=0;i<100;i++)api.attendance.Issue(host,"fixture-"+i,DateTimeOffset.UtcNow);
+        if(Code(Scoped(peer,peerGrant,()=>{lock(api.gate)return api.OpenJoin(current,peer,current.Instance);}))!=429)
+            throw new InvalidOperationException("Open GTA returned secret when attendance was full");
+        api.attendance.RemoveHost(host);ResetAttempts();
+        api.rooms[host]=current with{Club="OTHER"};
+        if(Code(Modern())!=404)throw new InvalidOperationException("Cross-club GTA admission");
+        modernJoin=modernJoin with{RoomInstance=Publish().RoomInstance};
+        api.rooms[host]=api.rooms[host] with{Expires=DateTimeOffset.UtcNow.AddSeconds(-1)};
+        if(Code(Modern())!=404)throw new InvalidOperationException("Expired GTA admission");
+        modernJoin=modernJoin with{RoomInstance=Publish().RoomInstance};
+        var stale=Scoped(peer,peerGrant,()=>{register(peer,"RoomPeerReplacement");return api.Join(peer,modernJoin);});
+        if(Code(stale)!=404||Code(Modern())!=403)throw new InvalidOperationException("Recipient changed under earlier GTA request");
+        // Open publication is tied to the host generation; replacing host profile invalidates every future grant.
+        register(host,"RoomHostReplacement");
+        if(api.List("TEST").Length!=0)throw new InvalidOperationException("Open GTA host generation retained after logout/replacement");
+        Console.WriteLine("PASS: open GTA explicit scoped admission, legacy lock, instance, generation, isolation, rate, attendance and protected secret failure");
         accounts.ApplySupportPolicy([host],false,()=>{});
         if(Code(api.Join(peer,join))!=404)throw new InvalidOperationException("Revoked GTA host");
         Console.WriteLine("PASS: guest-only Vice Link host, password, club isolation, join and revocation");

@@ -57,6 +57,11 @@ sealed class GuestSupport {
     }
     void Ack(string id,string notice){lock(gate){Prune();if(queues.TryGetValue(id,out var q))q.RemoveAll(x=>x.Id==notice);}}
     static string[] Targets(string[]? ids,Store store){if(ids==null||ids.Length is <1 or >100||ids.Any(id=>id==null||!Guid.TryParseExact(id,"N",out _)||!store.Exists(id)))throw new InvalidDataException("Выберите от 1 до 100 зарегистрированных ПК.");return ids.Distinct().ToArray();}
+    static void CheckClubTargets(string[] ids,Store store){
+        var club=store.RequireClub();
+        if(ids.Any(id=>!string.Equals(store.ClubOf(id),club,StringComparison.Ordinal)))
+            throw new InvalidDataException("Выберите зарегистрированные ПК текущего клуба.");
+    }
     public void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,RealtimeSignals signals,Func<HttpContext,string> bearer,GuestAccounts accounts){
         browserRequests.Map(admin,agent,store,accounts,Enabled,bearer);
         admin.MapGet("/guest-support/enabled-stations",()=>{
@@ -77,10 +82,10 @@ sealed class GuestSupport {
         });
         admin.MapPost("/guest-support/config",(HttpContext ctx,Config req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
-            try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Подтвердите изменение режима поддержки."});
+            try{var ids=Targets(req.AgentIds,store);CheckClubTargets(ids,store);if(!req.Confirmed)return Results.BadRequest(new{error="Подтвердите изменение режима поддержки."});
                 accounts.ApplySupportPolicy(ids,true,()=>{
                     // AI policy changes must not revoke account leases.
-                    if(ids.Any(id=>!store.Exists(id)))throw new InvalidDataException("Станция удалена. Обновите список.");
+                    CheckClubTargets(ids,store);
                     lock(gate){var next=new HashSet<string>(enabled);foreach(var id in ids){if(req.Enabled)next.Add(id);else next.Remove(id);}Save(configPath,next.ToArray());enabled.Clear();enabled.UnionWith(next);}
                 });
                 foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
@@ -89,10 +94,10 @@ sealed class GuestSupport {
         admin.MapPost("/guest-support/accounts",(HttpContext ctx,Config req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
             try{
-                var ids=Targets(req.AgentIds,store);
+                var ids=Targets(req.AgentIds,store);CheckClubTargets(ids,store);
                 if(!req.Confirmed)return Results.BadRequest(new{error="Подтвердите изменение доступа к гостевым аккаунтам."});
                 accounts.ApplySupportPolicy(ids,req.Enabled,()=>{
-                    if(ids.Any(id=>!store.Exists(id)))throw new InvalidDataException("Станция удалена. Обновите список.");
+                    CheckClubTargets(ids,store);
                     lock(gate){
                         var next=new HashSet<string>(accountsEnabled,StringComparer.Ordinal);
                         foreach(var id in ids){if(req.Enabled)next.Add(id);else next.Remove(id);}

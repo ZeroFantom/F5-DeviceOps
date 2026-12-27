@@ -223,7 +223,7 @@ internal sealed partial class GuestLanWindow {
         counts.Text=allRooms.Length==0?"Пока нет комнат":"В каталоге · "+allRooms.Length;
         homeRoom.Text=own?.Name??"Создать комнату";
         homeCommunity.Text=inviteRows.Length==0?"Нет новых":"Получено · "+inviteRows.Length;
-        var visible=allRooms.Where(x=>x.HostId!=selfId&&!x.Locked).Take(3).ToArray();
+        var visible=allRooms.Where(x=>x.HostId!=selfId&&GuestLanGames.OpenAdmission(x)).Take(3).ToArray();
         var rows=visible.Select(r=>(r.HostId,r.Name,r.HostName,r.Game)).ToArray();
         if(homeRows.SequenceEqual(rows))return;
         homeRows=rows;homeList.Children.Clear();

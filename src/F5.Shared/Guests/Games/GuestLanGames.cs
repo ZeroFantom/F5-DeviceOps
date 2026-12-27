@@ -16,6 +16,11 @@ public static class GuestLanGames {
     static string ViceLinkJoin(string endpoint)=>
         $"В GTA 6 нажмите F11 и укажите ник в Settings → Player Name.\nОткройте Online → Join by Link. Вставьте {endpoint} в Link or Address (Ctrl+V). Введите пароль комнаты в Password. Нажмите Connect.";
 
+    /// <summary>Открытый каталог GTA не снимает защиту транспорта: нужен явный современный признак и точный экземпляр комнаты.</summary>
+    public static bool OpenGtaRoom(GuestLanRoomView room)=>room.Game=="gta6"&&room.Locked&&room.OpenToClub&&Guid.TryParseExact(room.RoomInstance,"N",out var instance)&&instance!=Guid.Empty;
+    /// <summary>Разделяет видимость комнаты для гостей клуба и пароль транспорта Vice Link.</summary>
+    public static bool OpenAdmission(GuestLanRoomView room)=>room.Game=="gta6"?OpenGtaRoom(room):!room.Locked;
+
     /// <summary>Проверяет длину пароля Vice Link, допустимые символы и наличие трёх групп символов.</summary>
     public static bool ValidGtaPassword(string? password){
         if(password is not {Length:>=12 and <=32}||password.Trim()!=password||
@@ -60,16 +65,16 @@ public static class GuestLanGames {
         if(!PrivateIPv4("192.168.1.20")||PrivateIPv4("127.0.0.1")||PrivateIPv4("8.8.8.8")||PrivateIPv4("192.168.1.1;quit")||Instruction("cs2","192.168.1.20",27015)!="Откройте консоль CS2 и введите: connect 192.168.1.20:27015"||Instruction("minecraft","192.168.1.20",22)!=null||ConnectText("dota2","192.168.1.20",27015)!="connect 192.168.1.20:27015"||ConnectText("dota2","8.8.8.8",27015)!=null||ValidDuration(121))throw new InvalidOperationException("Guest LAN address contract failed");
     }
 }
-/// <summary>Запрос ведущего на открытие комнаты с локальными адресами и выбранными параметрами игры.</summary>
-public sealed record GuestLanOpen(string Game,int Port,string[] LocalAddresses,bool Confirmed,string? Name=null,string? Password=null,GuestGamePreset? Preset=null,int DurationMinutes=15,string? PlanId=null,bool VerifyServer=false);
+/// <summary>Запрос ведущего на открытие комнаты; явный OpenToClub для GTA сохраняет пароль транспорта и разрешает активным гостям клуба запросить его.</summary>
+public sealed record GuestLanOpen(string Game,int Port,string[] LocalAddresses,bool Confirmed,string? Name=null,string? Password=null,GuestGamePreset? Preset=null,int DurationMinutes=15,string? PlanId=null,bool VerifyServer=false,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool OpenToClub=false);
 /// <summary>Запрос на отправку приглашений выбранным участникам от имени ведущего комнаты.</summary>
 public sealed record GuestLanInviteRequest(string HostId,string[] TargetIds,bool Confirmed);
 /// <summary>Список имён для адресации приглашений с признаком подтверждения отправки.</summary>
 public sealed record GuestLanNames(string[] Names,bool Confirmed);
 /// <summary>Ответ гостя на приглашение с отдельным признаком подтверждения решения.</summary>
 public sealed record GuestLanDecision(bool Accept,bool Confirmed);
-/// <summary>Карточка комнаты для списка доступных игр. Вместо пароля передаётся признак защиты.</summary>
-public sealed record GuestLanRoomView(string HostId,string HostName,string Game,DateTimeOffset Expires,string Name="",bool Locked=false,GuestGamePreset? Preset=null,GuestLanMember[]? Members=null,GuestLanTeamView[]? Teams=null);
+/// <summary>Карточка комнаты без адресов и паролей; Locked описывает защиту, OpenToClub — явный допуск, RoomInstance — непрозрачный идентификатор объявления.</summary>
+public sealed record GuestLanRoomView(string HostId,string HostName,string Game,DateTimeOffset Expires,string Name="",bool Locked=false,GuestGamePreset? Preset=null,GuestLanMember[]? Members=null,GuestLanTeamView[]? Teams=null,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool OpenToClub=false,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? RoomInstance=null);
 /// <summary>Отображаемое имя станции и её статус участия в комнате.</summary>
 public sealed record GuestLanMember(string Station,string State);
 /// <summary>Подтверждение входа или выхода гостя по квитанции подключения.</summary>
@@ -94,12 +99,14 @@ public sealed record GuestLanChatMessage(string Id,string Station,string Text,Da
 public sealed record GuestLanChatSend(string Text);
 /// <summary>Подтверждённый выбор адресатов приглашения в игровую комнату.</summary>
 public sealed record GuestLanPeerInvite(string[] TargetIds,bool Confirmed);
-/// <summary>Реквизиты подключения для допущенного гостя с необязательной квитанцией и паролем Vice Link.</summary>
+/// <summary>Реквизиты только допущенному гостю; личный пароль приглашения и пароль открытого GTA с экземпляром комнаты — разные необязательные ответы, не записывать в журнал.</summary>
 public sealed record GuestLanJoin(string Game,string Address,int Port,string? Receipt=null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ViceLinkPassword=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ViceLinkPassword=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? OpenTransportPassword=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? RoomInstance=null);
 
 /// <summary>Запрос гостя на вход в комнату конкретного ведущего с паролем для закрытой игры.</summary>
-public sealed record GuestLanJoinRequest(string HostId,string? Password,bool Confirmed);
+public sealed record GuestLanJoinRequest(string HostId,string? Password,bool Confirmed,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool OpenToClub=false,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? RoomInstance=null);
 
 /// <summary>Запрос на продление времени доступности комнаты.</summary>
 public sealed record GuestLanExtend(int DurationMinutes,bool Confirmed);

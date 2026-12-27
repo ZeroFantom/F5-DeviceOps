@@ -18,7 +18,7 @@ import { ScenarioStudio } from '../../features/studio/ScenarioStudio';
 import { DeploymentPanel, RemoteInstall } from '../../features/deployment/DeploymentPanel';
 import { ReleasesPanel } from '../../features/deployment/ReleasesPanel';
 import { ApiPanel } from '../../features/docs/ApiPanel';
-import { AiSettingsPanel, GuestAiStations } from '../../features/ai/AiSettingsPanel';
+import { AiSettingsPanel, GuestAiStations, GuestModeStations } from '../../features/ai/AiSettingsPanel';
 
 import { StationsPanel } from '../../features/stations/StationsPanel';
 import { OperationsPanel } from '../../features/diagnostics/OperationsPanel';
@@ -53,5 +53,6 @@ export const pages: Record<string, ComponentType<PageProps>> = {
   staff: StaffPanel,
   ai: AiSettingsPanel,
   guestai: GuestAiStations,
+  guestmode: GuestModeStations,
   api: ApiPanel,
 };
