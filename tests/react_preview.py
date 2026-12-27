@@ -1259,7 +1259,8 @@ with tempfile.TemporaryDirectory() as temp:
                 return lighting.get_by_role('button',name='Изменить цвет '+name,exact=True)
             expect(zone('памяти')).to_be_enabled()  # FURY CTRL is handled on the station.
             page.get_by_text('Ожидает загрузки',exact=True).wait_for()
-            page.get_by_role('button',name='G HUB · настройки по умолчанию',exact=True).click()
+            review_action(page.get_by_role('button',name='G HUB · настройки по умолчанию',exact=True).click,
+                          'динамическое освещение Windows', 'Если кнопки нет', 'снимет постоянный профиль')
             page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
             defaults=commands.pop()
             assert defaults['kind']=='rgb-setup-ghub' and defaults['color'] is None

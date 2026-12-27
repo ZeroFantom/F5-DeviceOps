@@ -125,6 +125,7 @@ import {
   colorJob,
   rgbIssue,
   mouseHelp,
+  ghubSetupHelp,
   msiHelp,
   keyboardHelp,
   afterGameIssue,
@@ -2126,10 +2127,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                         </div>
                       )}
                       {kind === commandId.RgbSetupGhub && (
-                        <p className="command-help">
-                          Агент откроет G HUB, включит игровую подсветку и выберет «Нет» для постоянного
-                          профиля. Окно может выйти на передний план.
-                        </p>
+                        <p className="command-help">{ghubSetupHelp}</p>
                       )}
                       {colorJob(kind) && (
                         <p className="command-help">

@@ -268,12 +268,7 @@ export function StationLighting({
           className="secondary"
           aria-label="G HUB · настройки по умолчанию"
           disabled={locked || !watch?.setupAvailable}
-          onClick={() =>
-            void send(
-              commandId.RgbSetupGhub,
-              'Открыть G HUB, разрешить игровую подсветку и поставить постоянный профиль «Нет»',
-            )
-          }
+          onClick={() => void send(commandId.RgbSetupGhub, 'Настроить подсветку G HUB')}
         >
           Настройки по умолчанию
         </button>

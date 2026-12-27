@@ -5,7 +5,7 @@ using System.Text;
 
 namespace F5.AgentInternal;
 
-/// <summary>Two fixed G HUB options, restricted to an unlocked interactive station and a verified Logitech window.</summary>
+/// <summary>Configures mouse lighting and the persistent profile in a verified Logitech window on the unlocked desktop.</summary>
 internal static partial class GHubSettings
 {
     internal sealed record Result(bool Ok, string Code, string Message);
@@ -14,6 +14,7 @@ internal static partial class GHubSettings
         "applied" => new(true, code, "Управление подсветкой включено. Постоянный профиль отключён."),
         "navigation" => new(false, code, "Окно G HUB найдено. Не удалось перейти в общие настройки."),
         "lighting-missing" => new(false, code, "В общих настройках G HUB не найден переключатель игровой подсветки."),
+        "wdl-uncertain" => new(false, code, "Не удалось подтвердить отключение динамического освещения Windows. Откройте «Устройства» в G HUB, уберите курсор с кнопки на карточке мыши и проверьте её состояние."),
         "lighting-disabled" => new(false, code, "G HUB заблокировал переключатель игровой подсветки. Проверьте «Динамическое освещение для Windows» на карточке мыши в G HUB."),
         "profile-missing" => new(false, code, "G HUB не показал однозначный список постоянных профилей."),
         "lighting-uncertain" => new(false, code, "G HUB не подтвердил включение игровой подсветки."),

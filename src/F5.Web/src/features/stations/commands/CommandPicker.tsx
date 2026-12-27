@@ -91,7 +91,7 @@ export function commandDescription(key: string) {
   if (key === commandId.FixFaceitAc)
     return '«Не удалось найти указанный файл» после обновления. Закройте CS2 и античит.';
   if (key === commandId.PreparationRecheck) return 'Только чтение · SSH, BIOS и Wake-on-LAN';
-  if (key === commandId.RgbSetupGhub) return 'Игровая подсветка включена, постоянный профиль «Нет»';
+  if (key === commandId.RgbSetupGhub) return 'Отключить динамическое освещение мыши в G HUB, разрешить управление подсветкой приложениям';
   if (key === commandId.RgbMsiBoard) return 'Материнская плата и синхронизированные вентиляторы';
   if (key === commandId.RgbMsiDram) return 'Только модули оперативной памяти';
   if (key === commandId.RgbKeyboardPersist) return 'Redragon UCAL PRO и PRO-MAX по USB';
