@@ -120,7 +120,7 @@ internal sealed partial class GuestExperience {
         activity.Foreground=NeonUi.Cyan;
         info.Children.Add(activity);
         info.VerticalAlignment=VerticalAlignment.Center;
-        status.Foreground=Violet;
+        status.Foreground=stageProblem==null?Violet:Brush.Parse("#FFBC91");
         Grid.SetRow(info,1);body.Children.Add(info);
         var log=new ChatLog(floating);
         history=log;
@@ -187,9 +187,7 @@ internal sealed partial class GuestExperience {
         var tools=new Grid{ColumnDefinitions=new("Auto,*,Auto"),ColumnSpacing=10,Children={shortcuts,help,power}};
         Grid.SetColumn(help,1);
         updateChatState=decision=>{
-            activity.Text=!enabled?"Помощник отключён в клубе":unloading?"Освобождаем память для игры…":
-                decision?"Проверьте действие и подтвердите или отмените его":
-                preparing?"Готовим помощника…":working&&!poolEnabled?"Обрабатываем запрос…":"";
+            activity.Text=ChatActivity(decision);
             activity.IsVisible=activity.Text.Length>0;
             currentStatus.IsVisible=!activity.IsVisible;
             var hint=manualPaused?"Включите помощника, чтобы снова задавать вопросы.":PauseHint;
@@ -232,6 +230,7 @@ internal sealed partial class GuestExperience {
             shortcuts.Content=log.Scroll.IsVisible?(small?"Действия":"Быстрые действия"):"К чату";
         };
         progress=new ProgressBar{IsIndeterminate=true,IsVisible=working||preparing||unloading,Height=3};
+        progress.Foreground=NeonUi.Cyan;
         Grid.SetRow(progress,6);body.Children.Add(progress);
         Dispatcher.UIThread.Post(()=>{if(input.IsEffectivelyVisible&&ReferenceEquals(question,input))input.Focus();},DispatcherPriority.Loaded);
         UpdateButtons();

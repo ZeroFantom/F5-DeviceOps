@@ -106,6 +106,7 @@ internal sealed partial class GuestExperience {
         chat.Click+=(_,_)=>OpenClub();faceit.Click+=(_,_)=>OpenClub(true);
         var hub=GuestLauncher.Link("Game Hub","Игры");
         var assistant=GuestLauncher.Link("ИИ-помощник","Помощник");
+        var assistantTitle=(TextBlock)((Grid)assistant.Content!).Children[1];
         var logout=GuestLauncher.Link("Выйти","Выход");
         rooms.Click+=(_,_)=>OpenLan();
         hub.Click+=async(_,_)=>{if(TopLevel.GetTopLevel(hub) is Window window)await OpenGameHub(window);};
@@ -135,7 +136,10 @@ internal sealed partial class GuestExperience {
             refreshNetwork();
             foreach(var link in links)link.IsEnabled=LanAvailable;
             assistant.IsEnabled=LanAvailable&&enabled;
-            ToolTip.SetTip(assistant,enabled?"ИИ-помощник":"ИИ-помощник отключён в клубе");
+            var loading=enabled&&!manualPaused&&ActiveStep()!=null;
+            assistantTitle.Text=loading?"ИИ · подготовка":
+                enabled&&manualPaused?"ИИ · выключен":enabled&&stageProblem!=null?"ИИ · ошибка":"ИИ-помощник";
+            ToolTip.SetTip(assistant,loading?ChatActivity(false):InitialChatStatus());
             game.IsEnabled=LanAvailable;
             logout.IsEnabled=!accountBusy;
         };

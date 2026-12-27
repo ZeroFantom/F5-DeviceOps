@@ -114,6 +114,7 @@ internal sealed partial class GuestExperience {
         }
         SyncActivityNotice();
         CheckGuestAccount();
+        if(stageClock.IsRunning)updateChatState?.Invoke(confirmAction?.IsVisible==true);
         if(gameHub!=null){HideDesktopChat();if(!LanAvailable)CloseGameHub();return;}
         if(AdminChatOpen&&!AdminChatActive){CloseAdminChat();return;}
         if(adminMode&&!AdminChatOpen)return;
@@ -231,8 +232,11 @@ internal sealed partial class GuestExperience {
     const string PauseHint="Выключите помощника, чтобы освободить память для игры. Его можно включить снова.";
     string InitialChatStatus()=>!enabled?"Помощник отключён в клубе":unloading?"Выключаем помощника…":
         manualPaused?"Помощник выключен. Его можно включить снова.":preparing?"Готовим помощника…":
-        poolEnabled&&!AdminChatOpen?"На вопросы отвечает компьютер клуба":"Можно задать вопрос";
+        poolEnabled&&!AdminChatOpen?"На вопросы отвечает компьютер клуба":stageProblem??
+        (model.Prepared&&!model.MayBeLoaded?"Файлы готовы. Первый ответ может занять больше времени.":"Можно задать вопрос");
     void Set(string value){
+        ObserveStage(value);
+        updateChatState?.Invoke(confirmAction?.IsVisible==true);
         if(value.Contains("Подбираем действие"))activityStage="Анализируем запрос";
         else if(value.Contains("Выгружаем"))activityStage="Освобождаем ресурсы";
         else if(value.Contains("Подготов"))activityStage="Подготавливаем помощника";
@@ -240,6 +244,7 @@ internal sealed partial class GuestExperience {
         if(status==null)return;
         status.Foreground=Violet;
         status.Text=value switch {
+            "Модель готова к первому запросу"=>"Файлы готовы. Первый ответ может занять больше времени.",
             var s when s.Contains("Выгрузка не подтверждена")=>"Не удалось проверить, освободилась ли память. Позовите администратора.",
             var s when s.Contains("Пауза")&&manualPaused=>"Помощник выключен. Его можно включить снова.",
             var s when s.StartsWith("Не удалось")||s.StartsWith("Нет разрешения")||s.StartsWith("Недостаточно")||s.StartsWith("Пакет установки")=>"Не удалось подготовить помощника. Позовите администратора.",
@@ -269,7 +274,8 @@ internal sealed partial class GuestExperience {
         }
         if(ask!=null)ask.IsEnabled=ChatAvailable&&expanded&&(!AdminChatOpen&&GuestTimer.Parse(question?.Text)!=null||
             !manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null);
-        if(progress!=null)progress.IsVisible=working||preparing||unloading;
+        if(!working&&!preparing&&stageCaption!=null){stageCaption=null;stageClock.Reset();}
+        if(progress!=null)progress.IsVisible=(working||preparing||unloading)&&!decision;
         updateChatState?.Invoke(decision);
     }
     public async Task Stop(){stopping=true;hostLoop?.Cancel();_=LeaveGuestAccount();CloseLanSurfaces();animationEpoch++;chatAnimating=false;SyncActivityNotice();desktopTimer.Stop();noticeInbox.Clear();guestTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Close();displayNotice?.Close();await Suspend();}

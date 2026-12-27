@@ -98,7 +98,11 @@ internal sealed partial class GuestExperience {
                 while(working&&DateTime.UtcNow<until)await Task.Delay(100);
             }
             // A successful no-op (for example no CLI) does not prove memory was freed.
-            var checkedModel=await model.Pause(Set);
+            bool checkedModel=false;
+            await model.Pause(message=>{
+                if(message=="Выгружаем модель…")checkedModel=true;
+                Set(message);
+            });
             if(manualPaused&&status!=null){
                 if(model.MayBeLoaded)Set("Выгрузка не подтверждена");
                 else if(checkedModel)status.Text="Помощник выключен. Его модель больше не занимает память.";
