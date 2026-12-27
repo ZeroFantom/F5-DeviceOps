@@ -117,13 +117,26 @@ internal sealed partial class LocalWindow {
             var personal=owner!=null?await client.Load(owner,stop):null;
             if(owner!=null&&!await Current())throw new OperationCanceledException();
             if(start.Environment["LARP_DATA_DIR"] is not {} data)throw new InvalidDataException();
-            slots=new GtaSaveSlots(baseline?.Bytes??GtaProgressClient.Starter(),GtaSaveSlots.SaveDirectory(data));
-            slots.Prepare(personal?.Bytes);
+            var starter=baseline?.Bytes??GtaProgressClient.Starter();
+            var choice=GtaSaveChoice.Merge;
+            if(owner!=null&&GtaSaveSlots.HasClubCollision(starter,personal?.Bytes)){
+                var selected=await Dispatcher.UIThread.InvokeAsync(()=>guest.ChooseGtaSaveCollision(owner,()=>Available()&&Job()));
+                if(selected==null||!await Current()||!await Dispatcher.UIThread.InvokeAsync(Job))throw new OperationCanceledException();
+                choice=selected.Value;
+            }
+            // No slot lease or live directory is acquired before a conflict choice.
             if(!await Dispatcher.UIThread.InvokeAsync(Job)||owner!=null&&!await Current())throw new OperationCanceledException();
-            Notice(personal==null?"Клубный слот готов. В меню игры выберите «Игра → Загрузить игру → Конец пути».":
-                "Ваши сохранения восстановлены. После выхода из игры можно будет обновить их в профиле.");
+            slots=new GtaSaveSlots(starter,GtaSaveSlots.SaveDirectory(data));
+            slots.Prepare(personal?.Bytes,choice);
+            if(!await Dispatcher.UIThread.InvokeAsync(Job)||owner!=null&&!await Current())throw new OperationCanceledException();
+            Notice(choice switch {
+                GtaSaveChoice.Club=>"Клубный слот готов. Этот запуск не изменит личные сохранения профиля.",
+                GtaSaveChoice.Personal=>"Выбран личный слот. Клубная версия того же слота не подменена.",
+                _ when personal!=null=>"Клубная история и ваши сохранения доступны в меню «Загрузить игру».",
+                _=>"Клубный слот готов. В меню игры выберите «Игра → Загрузить игру → Конец пути»."
+            });
             async Task Save(byte[] snapshot){
-                if(owner==null)return;
+                if(owner==null||choice==GtaSaveChoice.Club)return;
                 for(int attempt=0;attempt<2;attempt++){
                     async Task<bool> Ask()=>await Dispatcher.UIThread.InvokeAsync(()=>guest.GtaConsent(owner,Available,attempt>0));
                     try{
