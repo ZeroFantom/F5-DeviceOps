@@ -37,7 +37,9 @@ internal sealed class AgentHeartbeatEndpoints(
         if(req==null||!Guid.TryParseExact(req.Attempt,"N",out _))return Results.BadRequest();
         var header=ctx.Request.Headers[LocalTransport.GuestSessionHeader];
         if(header.Count>1)return Results.StatusCode(403);
-        var conflict=releases.Target(id)?.State=="applying"||recordings.Busy(id)||live.Busy(id);
+        // An important blocking notice must not wait behind up to an hour of shader preparation.
+        // Observe its presence only; the normal heartbeat remains the sole delivery path.
+        var conflict=releases.Target(id)?.State=="applying"||recordings.Busy(id)||live.Busy(id)||guestSupport.State(id).Notices.Any(n=>n.Kind=="center");
         var result="conflict";string? session=null;
         // Serialize guest revocation with liveness publication. Never hold the store gate while acquiring the guest gate.
         var observed=guestAccounts.ObserveWarmupSession(id,header.Count==1?header[0]:null,header.Count==1,activeSession=>{
@@ -48,9 +50,10 @@ internal sealed class AgentHeartbeatEndpoints(
         });
         if(observed is not IStatusCodeHttpResult{StatusCode:200})return observed;
         // Read the full policy outside the guest/store locks; reconfirm before returning, never expose the session ID.
-        var policy=GuestPolicy(id) with{Notices=[]};
+        var policy=GuestPolicy(id);
         if(policy.AccountsEnabled!=true||!guestSupport.AccountsEnabled(id)||session!=null&&guestAccounts.WarmupSessionId(id,header[0])!=session)return Results.StatusCode(403);
-        return Results.Ok(new GuestWarmupStatus(policy,result=="conflict"));
+        // Recheck the latest snapshot in case a notice was queued during this request; never forward its payload here.
+        return Results.Ok(new GuestWarmupStatus(policy with{Notices=[]},result=="conflict"||policy.Notices.Any(n=>n.Kind=="center")));
     }
 
     /// <summary>Heartbeat, инвентаризация, получение задания.</summary>

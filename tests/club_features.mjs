@@ -1011,15 +1011,26 @@ try{
     await call('admin/agents/'+newPc.id+'/jobs/inventory','POST',key);
     for(let i=0;i<3;i++)assert.equal((await call(warmupPath,'POST',newPc.token,warmup,200,overlayGuest.token)).conflict,false);
     assert.equal((await call('admin/agents')).find(pc=>pc.id===newPc.id).jobs.find(j=>j.kind==='inventory').state,'queued');
+    assert.deepEqual(await sendNotice({agentIds:[newPc.id],kind:'toast',text:'Warmup ordinary fixture'}),[{id:newPc.id,status:'queued'}]);
+    const ordinaryWarmup=await call(warmupPath,'POST',newPc.token,warmup,200,overlayGuest.token);
+    assert.equal(ordinaryWarmup.conflict,false);assert.deepEqual(ordinaryWarmup.guest.notices,[]);
+    assert.deepEqual(await sendNotice({agentIds:[newPc.id],kind:'center',text:'Warmup urgent fixture'}),[{id:newPc.id,status:'queued'}]);
+    for(let i=0;i<2;i++){
+        const urgentWarmup=await call(warmupPath,'POST',newPc.token,warmup,200,overlayGuest.token);
+        assert.equal(urgentWarmup.conflict,true);assert.deepEqual(urgentWarmup.guest.notices,[]);
+    }
     const afterWarmup=await call(stationGuestPath);
     assert.equal(afterWarmup.profile.sessionId,original.profile.sessionId);
     assert.equal(afterWarmup.profile.expires,original.profile.expires); // status only never renews the guest token
     const guestPoll=await agent(newPc,{pinProtection:true});
     assert.equal(guestPoll.job.kind,'inventory');
+    assert.deepEqual(guestPoll.guest.notices.map(n=>[n.kind,n.text]),[['center','Warmup urgent fixture'],['toast','Warmup ordinary fixture']]);
+    for(const n of guestPoll.guest.notices)await ackNotice(newPc,n.id);
     assert.equal((await call(warmupPath,'POST',newPc.token,{attempt:uuid()},200,overlayGuest.token)).conflict,true);
     assert.equal((await call('admin/agents')).find(pc=>pc.id===newPc.id).jobs.find(j=>j.id===guestPoll.job.id).state,'delivered');
     await call('agent/'+newPc.id+'/jobs/'+guestPoll.job.id+'/result','POST',newPc.token,{state:'completed',summary:'Fixture inventory'});
-    console.log('PASS: authenticated warmup status retains guest session and defers queue to normal heartbeat');
+    assert.deepEqual(await pending(newPc),[]);
+    console.log('PASS: authenticated warmup status retains guest session, defers jobs/toast and interrupts for important notice without ACK');
     const oldGrant=await call(pinPath(b),'POST',b.token,{pin:'654321'});
     const newGrant=await call(pinPath(newPc),'POST',newPc.token,{pin:'654321'});
     await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:oldGrant.session},403);
