@@ -67,6 +67,37 @@ internal sealed partial class DesktopShell:IDisposable {
         [PreserveSig]int GetAutoArrange();[PreserveSig]int SelectItem(int index,uint flags);
         [PreserveSig]int SelectAndPositionItems(uint count,[MarshalAs(UnmanagedType.LPArray,SizeParamIndex=0)]IntPtr[] items,[MarshalAs(UnmanagedType.LPArray,SizeParamIndex=0)]Point[] positions,uint flags);
     }
+    // IFolderView2 extends the fourteen IFolderView methods. Slots through
+    // GetCurrentFolderFlags follow Microsoft Windows SDK ShObjIdl_core.h.
+    // The setter slots are never called; Explorer's persistent settings stay untouched.
+    [ComImport,Guid("1AF3A467-214F-4298-908E-06B03E0B39F9"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface FolderView2 {
+        [PreserveSig]int GetCurrentViewMode(out uint mode);[PreserveSig]int SetCurrentViewMode(uint mode);
+        [PreserveSig]int GetFolder(ref Guid iid,out IntPtr folder);[PreserveSig]int Item(int index,out IntPtr item);[PreserveSig]int ItemCount(uint flags,out int count);
+        [PreserveSig]int Items(uint flags,ref Guid iid,out IntPtr items);[PreserveSig]int GetSelectionMarkedItem(out int index);[PreserveSig]int GetFocusedItem(out int index);
+        [PreserveSig]int GetItemPosition(IntPtr item,out Point position);[PreserveSig]int GetSpacing(out Point spacing);[PreserveSig]int GetDefaultSpacing(out Point spacing);
+        [PreserveSig]int GetAutoArrange();[PreserveSig]int SelectItem(int index,uint flags);
+        [PreserveSig]int SelectAndPositionItems(uint count,IntPtr items,IntPtr positions,uint flags);
+        [PreserveSig]int SetGroupBy(IntPtr key,int ascending);
+        [PreserveSig]int GetGroupBy(IntPtr key,IntPtr ascending);
+        [PreserveSig]int SetViewProperty(IntPtr item,IntPtr key,IntPtr value);
+        [PreserveSig]int GetViewProperty(IntPtr item,IntPtr key,IntPtr value);
+        [PreserveSig]int SetTileViewProperties(IntPtr item,IntPtr properties);
+        [PreserveSig]int SetExtendedTileViewProperties(IntPtr item,IntPtr properties);
+        [PreserveSig]int SetText(int type,IntPtr text);
+        [PreserveSig]int SetCurrentFolderFlags(uint mask,uint flags);
+        [PreserveSig]int GetCurrentFolderFlags(out uint flags);
+    }
+    const uint AutoArrangeFlag=0x1,SnapToGridFlag=0x4;
+    internal static bool ManualFolderFlags(int hr,uint flags)=>hr==0&&(flags&(AutoArrangeFlag|SnapToGridFlag))==0;
+    void RequireFreeLayout(){
+        if(view.GetAutoArrange()!=1||grid.RawCoordinates!=true)
+            throw new DesktopReadError("Свободное размещение требует отключённого автоматического упорядочивания и точной рабочей области без обрезанных координат.");
+        try{
+            if(view is FolderView2 extended&&ManualFolderFlags(extended.GetCurrentFolderFlags(out var flags),flags))return;
+        }catch(Exception e)when(e is COMException or InvalidCastException){ }
+        throw new DesktopReadError("Для свободного размещения отключите привязку значков к сетке Explorer. Не удалось подтвердить, что она отключена; настройки не менялись.");
+    }
     readonly List<object> com=[];readonly List<IntPtr> pidls=[];readonly Dictionary<string,IntPtr> itemIds=new(StringComparer.OrdinalIgnoreCase);
     FolderView view=null!;Point origin;DesktopGrid grid=null!;
     static void Check(int hr)=>Marshal.ThrowExceptionForHR(hr);
@@ -129,6 +160,7 @@ internal sealed partial class DesktopShell:IDisposable {
             Check(view.GetFolder(ref folderId,out var folder));
             if(folder==IntPtr.Zero)throw new DesktopReadError("Папка рабочего стола пока недоступна. Дождитесь запуска Проводника.");
             var rows=new List<(DesktopIcon Icon,IntPtr Id)>();
+            bool rawCoordinates=true;
             try{
                 for(int i=0;i<count;i++){
                     try{
@@ -141,7 +173,10 @@ internal sealed partial class DesktopShell:IDisposable {
                         if(view.GetItemPosition(pidl,out var p)!=0)continue;
                         var x=DesktopRead.Coordinate(p.X,origin.X,width,spacing.X);
                         var y=DesktopRead.Coordinate(p.Y,origin.Y,height,spacing.Y);
-                        if(x!=null&&y!=null)rows.Add((new(key,x.Value,y.Value),pidl));
+                        if(x!=null&&y!=null){
+                            rawCoordinates&=DesktopRead.Unclamped(p.X,origin.X,width)&&DesktopRead.Unclamped(p.Y,origin.Y,height);
+                            rows.Add((new(key,x.Value,y.Value),pidl));
+                        }
                     }catch(Exception e) when(capture&&e is COMException or IOException or UnauthorizedAccessException){ }
                 }
             }finally{Marshal.Release(folder);}
@@ -150,7 +185,7 @@ internal sealed partial class DesktopShell:IDisposable {
             if(skipped>0&&(!capture||unique.Length==0))
                 throw new DesktopReadError("Не удалось однозначно определить значки. Проверьте одинаковые имена на общем и личном рабочих столах и положение значков на экране.");
             foreach(var row in unique)itemIds.Add(row.Icon.Key,row.Id);
-            grid=new(width,height,spacing.X,spacing.Y,unique.Select(x=>x.Icon).ToArray());
+            grid=new(width,height,spacing.X,spacing.Y,unique.Select(x=>x.Icon).ToArray(),RawCoordinates:rawCoordinates&&skipped==0);
             if(!DesktopLayout.Valid(grid))throw new DesktopReadError("Сетка Проводника не соответствует ограничениям эталона.");
         }catch{Dispose();throw;}
     }
@@ -171,7 +206,7 @@ internal sealed partial class DesktopShell:IDisposable {
     }
     internal static DesktopIcon[] CaptureFolders(DesktopGrid shortcuts){
         using var shell=new DesktopShell(includeFolders:true);
-        if(!CommandReady()||!DesktopLayout.Verified(shortcuts,shell.grid,true,inventoryOnly:true))
+        if(!CommandReady()||shortcuts.RawCoordinates==true&&shell.grid.RawCoordinates!=true||!DesktopLayout.Verified(shortcuts,shell.grid,true,inventoryOnly:true))
             throw new DesktopReadError("Пока снимался эталон, состав или позиции рабочего стола изменились.");
         return shell.grid.Icons.Where(i=>i.Key.StartsWith(DesktopLayout.FolderPrefix,StringComparison.Ordinal))
             .Select(i=>i with{Key=i.Key[DesktopLayout.FolderPrefix.Length..]}).ToArray();
@@ -181,18 +216,20 @@ internal sealed partial class DesktopShell:IDisposable {
         var ids=items.Select(i=>itemIds[i.Key]).ToArray();var points=items.Select(i=>new Point(i.X+origin.X,i.Y+origin.Y)).ToArray();
         Check(view.SelectAndPositionItems((uint)ids.Length,ids,points,0x80));
     }
-    internal static void RequireManualLayout(){
+    internal static void RequireManualLayout(bool? alignToGrid=null){
         using var s=new DesktopShell();
         int auto=s.view.GetAutoArrange();Check(auto);
         if(auto==0)throw new InvalidOperationException("Отключите автоматическое упорядочивание значков Explorer.");
+        if(alignToGrid==false)s.RequireFreeLayout();
     }
-    static void CheckPlacement(DesktopGrid expected,bool exact){
+    static void CheckPlacement(DesktopGrid expected,bool exact,bool? alignToGrid=null){
         // Windows may accept a move and subsequently snap items back. Read from
         // a newly acquired view twice instead of trusting the setter or a half-cell tolerance.
         foreach(int delay in new[]{300,650}){
             Thread.Sleep(delay);
             if(!CommandReady())throw new DesktopReadError("Сеанс изменился во время проверки позиций.");
             using var again=new DesktopShell(includeFolders:expected.Icons.Any(i=>i.Key.StartsWith(DesktopLayout.FolderPrefix,StringComparison.Ordinal)));
+            if(alignToGrid==false)again.RequireFreeLayout();
             if(!DesktopLayout.Verified(expected,again.grid,exact))
                 throw new DesktopReadError("Проводник изменил позиции или состав ярлыков. Проверьте привязку к сетке и автоматическое упорядочивание.");
         }
@@ -211,11 +248,12 @@ internal sealed partial class DesktopShell:IDisposable {
         CheckPlacement(original,true);
     }
     /// <summary>Отдельно считает ярлыки, папки и системные значки после повторной проверки Проводника.</summary>
-    internal static DesktopTransferResult Arrange(DesktopGrid source,string folder,string jobId,bool exact=false,DesktopIcon[]? folders=null){
+    internal static DesktopTransferResult Arrange(DesktopGrid source,string folder,string jobId,bool exact=false,DesktopIcon[]? folders=null,bool? alignToGrid=null){
         using var s=new DesktopShell(includeFolders:folders!=null);
         int auto=s.view.GetAutoArrange();Check(auto);if(auto==0)throw new InvalidOperationException("Отключите автоматическое упорядочивание значков Explorer; настройки не менялись.");
+        if(alignToGrid==false)s.RequireFreeLayout();
         DesktopIcon[] planned;
-        try{planned=DesktopLayout.Plan(source,s.grid,exact,folders);}
+        try{planned=DesktopLayout.Plan(source,s.grid,exact,folders,alignToGrid);}
         catch(InvalidOperationException e){throw new DesktopReadError(e.Message);}
         if(planned.Length==0)throw new DesktopReadError("Нет совпадающих значков.");
         var backup=Path.Combine(folder,"desktop-backups");Directory.CreateDirectory(backup);var file=Path.Combine(backup,jobId+".json");
@@ -225,7 +263,7 @@ internal sealed partial class DesktopShell:IDisposable {
         try{
             if(!CommandReady())throw new DesktopReadError("Сеанс изменился.");
             s.Position(planned);
-            CheckPlacement(s.grid with{Icons=planned},exact);
+            CheckPlacement(s.grid with{Icons=planned},exact,alignToGrid);
         }catch{
             try{
                 if(!CommandReady())throw new IOException();
