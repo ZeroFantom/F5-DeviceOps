@@ -520,7 +520,7 @@ with tempfile.TemporaryDirectory() as temp:
                     assert payload=={'sourceId':pcid,'capturedAt':profile['capturedAt'],'confirm':True}
                     state['desktop_delete_calls']=state.get('desktop_delete_calls',0)+1
                     if state.get('desktop_delete_conflict'):
-                        return route.fulfill(status=409,json={'error':'Эталон изменился. Обновите список.'})
+                        return route.fulfill(status=409,json={'error':'Эталон изменился или снимается. Обновите список перед удалением.'})
                     fixtures['admin/desktop/layouts']['profiles']=[p for p in fixtures['admin/desktop/layouts']['profiles'] if p['sourceId']!=payload['sourceId']]
                     return route.fulfill(status=204)
                 if path == 'admin/desktop/capture' and method=='POST':
@@ -2660,6 +2660,13 @@ with tempfile.TemporaryDirectory() as temp:
             desktop.get_by_role('combobox',name='Эталон',exact=True).select_option(pcid)
             remove_reference=desktop.get_by_role('button',name='Удалить эталон',exact=True)
             expect(remove_reference).to_be_enabled()
+            capture_task={'id':'f'*32,'agentId':pcid,'kind':'capture-content','state':'delivered','createdAt':now}
+            fixtures['admin/desktop/layouts']['tasks'].append(capture_task)
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(remove_reference).to_be_disabled(timeout=15000)
+            fixtures['admin/desktop/layouts']['tasks'].remove(capture_task)
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(remove_reference).to_be_enabled(timeout=15000)
             for width in (320,390,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 remove_reference.scroll_into_view_if_needed()
@@ -2677,7 +2684,7 @@ with tempfile.TemporaryDirectory() as temp:
             state['desktop_delete_conflict']=True
             remove_reference.click()
             approval.get_by_role('button',name='Подтвердить').click()
-            expect(desktop).to_contain_text('Эталон изменился. Обновите список.')
+            expect(desktop).to_contain_text('Эталон изменился или снимается. Обновите список перед удалением.')
             assert state['desktop_delete_calls']==1
             expect(remove_reference).to_be_enabled()
             state['desktop_delete_conflict']=False
