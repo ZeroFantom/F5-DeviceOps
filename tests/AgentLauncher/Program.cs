@@ -28,13 +28,19 @@ foreach(var phase in new[]{"checking","verifying","extracting","bootstrap","star
 Require(!Detail("runtime-download",null,null).Contains('%')&&!Detail("runtime-download",120,100).Contains('%'),"Invalid download measurement");
 var grant=new GuestAccountGrant(new("fixture","NightFox"),new string('a',64),DateTimeOffset.UtcNow.AddHours(1));
 var unexpected=new List<string>();
+var now=DateTimeOffset.UtcNow;
+ClubMessage[] clubMessages=[];
+ClubPlayer[] players=[new("fixture","NightFox","ПК 01",null,null),new("other","Pixel","ПК 02",null,"friend")];
+GuestLanChatMessage[] roomMessages=[new("1","Pixel","Встречаемся у входа?",now),new("2","NightFox","Иду!",now){FromThisStation=true}];
 Task<HttpResponseMessage> Send(HttpMethod method,string path,object? body,string? token){
     if(path=="gaming-profile/gta6/status"&&method==HttpMethod.Get)
         return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new{saved=false})});
     if(path=="guest-club"&&method==HttpMethod.Get)
-        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestClubView("Test","fixture",[],[],new(false,null,false)))});
+        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestClubView("Арена","fixture",players,clubMessages,new(false,null,false)))});
     if(path=="game-rooms/lobby"&&method==HttpMethod.Get)
-        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestLanLobby("fixture",[],[],[]))});
+        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestLanLobby("fixture",[],[],[],[new("fixture","Игра с друзьями")]))});
+    if(path=="game-rooms/chat/fixture"&&method==HttpMethod.Get)
+        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(roomMessages)});
     unexpected.Add(path);
     throw new InvalidOperationException(path);
 }
@@ -127,6 +133,8 @@ Frame("network");
 Open("‹   Назад");
 Open("Чат клуба");
 Frame("club");
+Require(!Find("Отправить").IsEnabled,"Blank club message");
+Visible<TextBox>().Single(t=>t.MaxLength==300).Text="Привет!";Dispatcher.UIThread.RunJobs();
 CheckHit("Отправить");
 Open("‹   Назад");
 Open("Мой FACEIT");
@@ -244,7 +252,9 @@ window.Width=768;window.Height=364;
 Frame("chat-resize");
 // Drive visual states directly, never load a model or run a command.
 foreach(string state in new[]{"manualPaused","working","preparing","unloading"}){
-    Set(state,true);Call("UpdateButtons");
+    Set(state,true);
+    if(state=="manualPaused")Call("Set","Пауза · модель не загружена");
+    Call("UpdateButtons");
     Open("Быстрые действия");
     Frame("shortcuts-"+state);
     Require(!Find("Узнать тариф").IsEffectivelyEnabled,"AI request available while "+state);
@@ -256,7 +266,9 @@ foreach(string state in new[]{"manualPaused","working","preparing","unloading"})
     CheckHit("Правила F5");CheckHit("Сайт LANGAME");
     Open("В клубе");Open("Поставить таймер");
     Require(Input().Text=="Поставь таймер на ","Timer draft lost while "+state);
-    Input().Text="";Set(state,false);Call("UpdateButtons");
+    Input().Text="";Set(state,false);
+    if(state=="manualPaused")Call("Set","Готов к вопросам");
+    Call("UpdateButtons");
 }
 Set("manualPaused",true);Set("unloading",true);Call("UpdateButtons");
 Frame("waiting");
@@ -267,8 +279,41 @@ CheckHit("Включить помощника");
 Require(Visible<TextBlock>().Any(t=>t.Text?.Contains("Не удалось проверить")==true),"Missing unload failure");
 Set("manualPaused",false);
 Open("Назад");
+void CheckConversation(string title,string first,string second){
+    var lines=Visible<SelectableTextBlock>().ToArray();
+    var left=lines.Single(t=>t.Text==first);var right=lines.Single(t=>t.Text==second);
+    Require(left.TranslatePoint(default,host)!.Value.X<right.TranslatePoint(default,host)!.Value.X,title+" author alignment");
+    Require(AutomationProperties.GetName(right)!.StartsWith(title=="club"?"Вы · ":"С этого ПК · ")&&AutomationProperties.GetName(left)!.StartsWith("Игрок · "),title+" author source");
+    var input=Visible<TextBox>().Single(t=>t.MaxLength==300);
+    var timeline=Visible<ScrollViewer>().Single(v=>AutomationProperties.GetName(v)==(title=="club"?"Чат клуба":"Чат комнаты"));
+    Require(timeline.Viewport.Height>=24&&timeline.Extent.Width<=timeline.Viewport.Width+1,title+" clipped messages "+timeline.Viewport);
+    Require(!Find("Отправить").IsEnabled,title+" blank message");
+    input.Text="Черновик";Dispatcher.UIThread.RunJobs();
+    Require(Find("Отправить").IsEnabled,title+" draft");
+    CheckHit("Отправить");
+    input.Text="";Dispatcher.UIThread.RunJobs();
+    Require(input.Focus(NavigationMethod.Tab)&&input.TranslatePoint(new Point(0,input.Bounds.Height),host)!.Value.Y<=host.Bounds.Height,title+" composer");
+}
+window.Width=814;window.Height=389;
+Open("Чат клуба");Frame("club-empty");
+Require(Visible<TextBlock>().Any(t=>t.Text=="Кто сыграет вместе?"),"Club welcome");
+Open("‹   Назад");
+clubMessages=[new("1","other","Pixel","Вы: Кто хочет сыграть?",now,"friend"),new("2","fixture","NightFox","Я с вами!",now)];
+Open("Чат клуба");
+foreach(var (w,h) in new[]{(814,389),(1280,575),(490,300),(410,159)}){
+    window.Width=w;window.Height=h;Frame("club-"+w);
+    CheckConversation("club",clubMessages[0].Text,clubMessages[1].Text);
+}
+Open("‹   Назад");
+window.Width=782;window.Height=375;
 Open("Комнаты");
 Frame("rooms");
+Open("Чат комнаты");
+foreach(var (w,h) in new[]{(782,375),(1280,575),(490,300),(410,159)}){
+    window.Width=w;window.Height=h;Frame("room-"+w);
+    CheckConversation("room",roomMessages[0].Text,roomMessages[1].Text);
+}
+window.Width=768;window.Height=364;Frame("room-resize");
 Open("Мой профиль");
 Frame("returned");
 CheckHit("ИИ-помощник");

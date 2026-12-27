@@ -266,7 +266,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
     bool ChatMember(Room room,string id)=>Ready(id,room.Club)&&(room.Host==id||attendance.For(room.Host).Any(x=>x.Target==id));
     IResult ReadChat(string id,string host){
         if(!Guid.TryParseExact(host,"N",out _))return Results.BadRequest();
-        lock(gate){Prune(DateTimeOffset.UtcNow);return rooms.TryGetValue(host,out var room)&&ChatMember(room,id)?Results.Ok(chat.Read(host)):Results.NotFound();}
+        lock(gate){Prune(DateTimeOffset.UtcNow);return rooms.TryGetValue(host,out var room)&&ChatMember(room,id)?Results.Ok(chat.Read(host,id)):Results.NotFound();}
     }
     IResult SendChat(string id,string host,GuestLanChatSend req){
         var text=GuestLanChat.Normalize(req?.Text);

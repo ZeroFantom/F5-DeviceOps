@@ -53,7 +53,8 @@ internal sealed partial class GuestLanWindow : UserControl {
     Button inviteButton=null!,chatSendButton=null!;
     readonly ComboBox chatPicker=new(){HorizontalAlignment=HorizontalAlignment.Stretch};
     readonly StackPanel chatFeed=new(){Spacing=8};
-    readonly ScrollViewer chatScroll=new(){MinHeight=180,MaxHeight=360};
+    readonly ScrollViewer chatScroll=new();
+    readonly Control chatWelcome=GuestConversation.Empty("Все на связи?","Договоритесь с командой, когда начать игру.");
     readonly TextBox chatInput=new(){Watermark="Напишите друзьям…",MaxLength=300};
     readonly TextBlock chatHint=Hint("История исчезнет после закрытия комнаты.");
     GuestLanChatRoom[] chatRooms=[];GuestLanChatMessage[] chatMessages=[];
@@ -196,9 +197,9 @@ internal sealed partial class GuestLanWindow : UserControl {
         if(chatSendButton!=null)chatSendButton.IsEnabled=!busy&&!closed&&allowed()&&lobbyFresh&&SelectedChat()!=null&&!string.IsNullOrWhiteSpace(chatInput.Text);
     }
     string? SelectedChat()=>chatPicker.SelectedIndex>=0&&chatPicker.SelectedIndex<chatRooms.Length?chatRooms[chatPicker.SelectedIndex].HostId:null;
-    void ClearChat(){displayedChat=null;chatMessages=[];chatFeed.Children.Clear();}
+    void ClearChat(){chatWelcome.IsVisible=false;displayedChat=null;chatMessages=[];chatFeed.Children.Clear();}
     void UpdateChatRooms(GuestLanChatRoom[] next){
-        chatEmpty.IsVisible=next.Length==0;chatPanel.IsVisible=next.Length!=0;
+        chatEmpty.IsVisible=next.Length==0;chatPanel.IsVisible=next.Length!=0;FitChat();
         if(chatRooms.SequenceEqual(next))return;
         var selected=SelectedChat();switchingChat=true;
         try{chatRooms=next;chatPicker.ItemsSource=next.Select(x=>x.Name).ToArray();
@@ -215,13 +216,12 @@ internal sealed partial class GuestLanWindow : UserControl {
         var rows=await r.Content.ReadFromJsonAsync<GuestLanChatMessage[]>()??[];
         if(closed||SelectedChat()!=host)return;
         if(displayedChat==host&&chatMessages.SequenceEqual(rows))return;
+        bool follow=displayedChat!=host||chatScroll.Extent.Height-chatScroll.Viewport.Height-chatScroll.Offset.Y<64;
         displayedChat=host;chatMessages=rows;chatFeed.Children.Clear();
-        foreach(var message in rows){
-            var header=Label(message.Station+" · "+message.At.ToLocalTime().ToString("HH:mm"),11);header.Foreground=Brush.Parse("#BCAEFF");
-            chatFeed.Children.Add(new Border{Background=Raised,HorizontalAlignment=HorizontalAlignment.Left,CornerRadius=new CornerRadius(10),Padding=new Thickness(12,9),Child=new StackPanel{Spacing=4,Children={header,Label(message.Text,14)}}});
-        }
-        if(rows.Length==0)chatFeed.Children.Add(Label("Пока нет сообщений. Поздоровайтесь!"));
-        Dispatcher.UIThread.Post(()=>{if(!closed&&SelectedChat()==host)chatScroll.ScrollToEnd();});
+        chatWelcome.IsVisible=rows.Length==0;
+        foreach(var message in rows)
+            chatFeed.Children.Add(GuestConversation.Bubble(chatScroll,message.FromThisStation,message.Station,message.At,message.Text,station:true));
+        if(follow)Dispatcher.UIThread.Post(()=>{if(!closed&&SelectedChat()==host)chatScroll.ScrollToEnd();},DispatcherPriority.Loaded);
     }
     async Task SendChat(){
         var host=SelectedChat();var text=(chatInput.Text??"").Trim();

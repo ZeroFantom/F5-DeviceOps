@@ -80,6 +80,8 @@ internal sealed partial class GuestLanWindow {
         ToolTip.SetTip(b,title);
         return b;
     }
+    void FitChat()=>viewport.VerticalScrollBarVisibility=current==Chat&&chatPanel.IsVisible?
+        ScrollBarVisibility.Disabled:ScrollBarVisibility.Auto;
     void Navigate(int index){
         if(closed||current==index)return;
         current=index;
@@ -94,7 +96,7 @@ internal sealed partial class GuestLanWindow {
         }
         pageTitle.Text=pages[index].Title;
         status.Text="";
-        viewport.Content=pages[index].Content;
+        FitChat();viewport.Content=pages[index].Content;
         viewport.ScrollToHome();
         if(index is Chat or Friends && !busy)_=RefreshLive();
     }
@@ -160,7 +162,8 @@ internal sealed partial class GuestLanWindow {
             guestIdentity.MaxWidth=width<560?64:width<940?106:180;
             pageTitle.FontSize=width<560?17:width<940?22:28;
             body.Margin=compact||shortPage?new Thickness(16,6,16,12):new Thickness(28,14,24,20);
-            header.Margin=new Thickness(0,0,0,compact||shortPage?10:20);
+            header.Margin=new Thickness(0,0,0,height<250?2:compact||shortPage?10:20);
+            if(height<250)body.Margin=new Thickness(6,0);
         }
         Adapt(1178,712);root.SizeChanged+=(_,_)=>Adapt(root.Bounds.Width,root.Bounds.Height);
         Navigate(Home);

@@ -78,7 +78,10 @@ public sealed record GuestLanInviteStatus(string TargetId,string Station,string 
 /// <summary>Комната чата, связанная с ведущим локальной игры.</summary>
 public sealed record GuestLanChatRoom(string HostId,string Name);
 /// <summary>Сообщение чата комнаты с идентификатором, станцией отправителя и временем отправки.</summary>
-public sealed record GuestLanChatMessage(string Id,string Station,string Text,DateTimeOffset At);
+public sealed record GuestLanChatMessage(string Id,string Station,string Text,DateTimeOffset At){
+    /// <summary>Сервер сопоставил отправителя с запрашивающей станцией. Старые серверы не подтверждают авторство.</summary>
+    public bool FromThisStation {get;init;}
+}
 /// <summary>Текст, который участник отправляет в чат своей комнаты.</summary>
 public sealed record GuestLanChatSend(string Text);
 /// <summary>Подтверждённый выбор адресатов приглашения в игровую комнату.</summary>
