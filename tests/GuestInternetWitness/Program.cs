@@ -42,6 +42,14 @@ witness.Stop();Require(witness.Issue(Read)==null&&!witness.Consume(beforeStop,Re
 witness.Start();Require(!witness.Consume(beforeStop,Read),"Service restart revived permit");
 var invalid=new GuestDesktopStamp(0,0,0,0,0,0,"");
 Require(witness.Issue(()=>invalid)==null,"Invalid proof accepted");
+// Layout and eligibility are synthetic; the native WTS query still requires physical acceptance.
+var now=TimeSpan.FromHours(2).Ticks;
+var wts=new GuestInternetDesktopObservation{Level=1,Session=1,State=0,Flags=1,Logon=1,Connected=2,LastInput=now,Current=now};
+Require(System.Runtime.InteropServices.Marshal.SizeOf<GuestInternetDesktopObservation>()==232,"Expected WTSInfoEx x64 size");
+Require(wts.Eligible(1,now,true),"Valid unlocked console denied");
+Require(!wts.Eligible(2,now,true)&&!wts.Eligible(1,now,false),"Non-console or legacy OS accepted");
+foreach(var denied in new[]{wts with{Level=2},wts with{Flags=0},wts with{Flags=-1},wts with{State=4},wts with{Session=0},wts with{Logon=0},wts with{Disconnected=3},wts with{Current=now-TimeSpan.FromSeconds(11).Ticks},wts with{Current=now+TimeSpan.FromSeconds(3).Ticks}})
+    Require(!denied.Eligible(1,now,true),"Unknown/locked/remote/stale WTS proof accepted");
 Console.WriteLine("PASS: independent session generation, fail-closed proof, event races, one-shot/replay, expiry and restart (synthetic only)");
 sealed class FixtureClock:TimeProvider {
     long ticks;
