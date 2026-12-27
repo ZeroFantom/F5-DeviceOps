@@ -118,6 +118,7 @@ internal static class LocalGameLaunch {
         var running=Process.GetProcessesByName(name);
         try{return running.Length!=0;}finally{foreach(var item in running)item.Dispose();}
     }
+    internal static bool UsesLan(bool advanced,bool? explicitMultiplayer)=>explicitMultiplayer??advanced;
     internal static async Task<string> Open(string kind,Func<bool> guard,CancellationToken ct,Action<GameProgress>? gameProgress=null,
         GtaLaunchHooks? hooks=null){
         bool advanced=kind==DesktopApps.Gta6Plus;
@@ -147,7 +148,13 @@ internal static class LocalGameLaunch {
             if(hooks==null)return "game-setup";
             try{
                 if(await hooks.Begin() is {} blocked)return blocked;
-                if(advanced&&(lan=await hooks.Lan()))await ViceLinkPackage.Ensure(app,Allowed,ct);
+                // Legacy administrative jobs retain their existing behaviour. The guest
+                // portal explicitly separates solo from multiplayer, independent of save mode.
+                if(UsesLan(advanced,hooks.Multiplayer)){
+                    lan=await hooks.Lan();
+                    if(hooks.Multiplayer==true&&!lan)return "game-lan";
+                    if(lan)await ViceLinkPackage.Ensure(app,Allowed,ct);
+                }
             }catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
             catch(Exception e) when(e is not OutOfMemoryException){return "game-lan";}
         }
@@ -177,7 +184,16 @@ internal static class LocalGameLaunch {
         if(!Ready()||!Idle())return "declined";
         ct.ThrowIfCancellationRequested();
         if(play&&!VodkaProfile.Confirmed(app,start,lan))return "game-profile";
-        if(lan)ViceLinkPackage.Verify(ViceLinkPackage.Root(app));
+        if(lan){
+            // A room launch may never quietly fall back to solo after a late policy change.
+            if(hooks?.Multiplayer==true){
+                try{if(!await hooks.Lan())return "game-lan";}
+                catch(Exception e) when(e is not OutOfMemoryException){return "game-lan";}
+                ct.ThrowIfCancellationRequested();
+                if(!Ready()||!Idle()||Verify(true)!=null)return "declined";
+            }
+            ViceLinkPackage.Verify(ViceLinkPackage.Root(app));
+        }
         var child=Process.Start(start);
         if(child==null)return "failed";
         // Once started, never repeat a launcher invocation or touch slots while the engine runs.
@@ -191,14 +207,12 @@ internal static class LocalGameLaunch {
                 return child.HasExited?"game-exited":"opened";
             }
         }
-        if(advanced){
-            using var launcher=child;
-            child=await LocalGameWindow.Runner(launcher,app.Engine,ct);
-            if(child==null)return "game-window-unconfirmed";
-        }
+        // Observe the verified installation from the actual root process for both launch modes.
+        // A launcher/engine exit alone is not proof that its game descendant has stopped.
+        var observation=new LocalGameWindow.Observation(child,app,advanced);
         bool observed=false;
         try{
-            if(await LocalGameWindow.Wait(child,ct) is {} observation)return observation;
+            if(!await observation.Wait(ct))return "game-window-unconfirmed";
             observed=true;
             try{
                 bool first=LocalGameCache.MarkRunning(files.Digest);
@@ -206,11 +220,13 @@ internal static class LocalGameLaunch {
             }
             catch(Exception e) when(e is not OutOfMemoryException){return "game-no-record";}
         }finally{
-            if(session==null)child.Dispose();
-            else session.Follow(child,observed);
+            if(session==null)observation.Dispose();
+            else session.Follow(observation,observed);
         }
     }
     internal static void SelfTest(){
+        if(UsesLan(true,false)||UsesLan(false,false)||!UsesLan(true,true)||!UsesLan(false,true)||
+            !UsesLan(true,null)||UsesLan(false,null))throw new Exception("Solo, multiplayer and legacy route isolation");
         GtaSaveSlots.SelfTest();
         GtaProgressClient.SelfTest().GetAwaiter().GetResult();
         VodkaProfile.SelfTest();

@@ -228,7 +228,7 @@ internal sealed partial class GuestLanWindow {
         if(homeRows.SequenceEqual(rows))return;
         homeRows=rows;homeList.Children.Clear();
         if(visible.Length==0)return;
-        homeList.Children.Add(Row("*,Auto",Heading("Открытые комнаты"),Local("Все без пароля",()=>{ResetFilters();publicOnly.IsChecked=true;Navigate(Rooms);})));
+        homeList.Children.Add(Row("*,Auto",Heading("Открытые комнаты"),Local("Все без пароля",()=>{ResetFilters();access.SelectedIndex=1;Navigate(Rooms);})));
         foreach(var room in visible){
             var b=Local("Открыть · "+room.Name,()=>{
                 ResetFilters();Navigate(Rooms);

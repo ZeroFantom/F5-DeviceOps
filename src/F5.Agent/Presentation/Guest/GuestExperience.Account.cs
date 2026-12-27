@@ -21,7 +21,7 @@ internal sealed partial class GuestExperience {
     bool GuestSignedIn=>guestAccount is {} current&&current.Expires>DateTimeOffset.UtcNow;
     string AccountLabel()=>GuestSignedIn?guestAccount!.Profile.Nick:"Гость";
     void CheckGuestAccount(){
-        refreshAccount?.Invoke();
+        refreshAccount?.Invoke();refreshGtaAvailability?.Invoke();
         if(guestAccount is not {} grant)return;
         if(grant.Expires<=DateTimeOffset.UtcNow){ExpireAccount();return;}
         if(accountBusy||DateTimeOffset.UtcNow<nextAccountRenew||!GuestLeaseAvailable)return;
@@ -121,7 +121,7 @@ internal sealed partial class GuestExperience {
             try{await logoutTask;}finally{accountBusy=false;refreshAccount?.Invoke();}
         };
         var network=GuestLauncher.Link("Подключения","Сеть");
-        var gta=Portal.Button("Создать комнату по сети");
+        var gta=Portal.Button("Мультиплеер");
         gta.Click+=(_,_)=>OpenGtaLan();
         Button[] links=[hub,rooms,chat,faceit,assistant,network];
         var game=GtaActions(gta);

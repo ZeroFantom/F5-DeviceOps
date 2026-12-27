@@ -102,7 +102,7 @@ internal sealed class GuestGtaSaves(ClubStorage storage,GuestLanRooms rooms){
                 var save=await storage.GtaProgress(club,profile,ctx.RequestAborted);
                 if(!status)return await Download(ctx,save?.Bytes,Authorized);
                 if(!Authorized())return Results.StatusCode(403);
-                return Results.Ok(new{saved=save!=null,updatedAt=save?.UpdatedAt,bytes=save?.Bytes.LongLength??0,slots=save?.Slots??0});
+                return Results.Ok(new{saved=save!=null,updatedAt=save?.UpdatedAt,bytes=save?.Bytes.LongLength??0,slots=save?.Slots??0,viceLink=rooms.ViceLink});
             });
         }
         agent.MapGet("/gaming-profile/gta6",(HttpContext ctx,string id)=>Progress(ctx,id,false));

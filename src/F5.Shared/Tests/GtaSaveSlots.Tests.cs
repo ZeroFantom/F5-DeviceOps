@@ -101,8 +101,43 @@ public sealed partial class GtaSaveSlots {
                     throw new InvalidOperationException("Wrong save version");
                 session.Reset();
             }
+            // The starter and a different personal slot must coexist without rewriting either.
+            var distinct=Read(updated).Where(pair=>pair.Key.StartsWith(other+"/",StringComparison.Ordinal))
+                .ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal);
+            using(var merged=new GtaSaveSlots(baseline,live)){
+                merged.Prepare(Pack(distinct));
+                if(CountSlots(merged.Snapshot())!=2||!File.Exists(blob)||merged.SnapshotIfChanged()!=null)
+                    throw new InvalidOperationException("Starter and personal slots did not coexist");
+            }
+            using(var projected=new GtaSaveSlots(baseline,live)){
+                projected.Prepare(Pack(distinct));
+                string personalBlob=Path.Combine(live,other,"v1","0");
+                File.WriteAllBytes(personalBlob,[44]);
+                var result=Read(projected.SnapshotIfChanged()??throw new InvalidOperationException("Personal edit missing"));
+                if(CountSlots(Pack(result))!=1||result[other+"/v1/0"][0]!=44)
+                    throw new InvalidOperationException("Unchanged club slot was included");
+                Directory.Delete(Path.Combine(live,other),true);
+                File.WriteAllBytes(blob,[55]);
+                result=Read(projected.SnapshotIfChanged()??throw new InvalidOperationException("Changed starter missing"));
+                if(result[other+"/v1/0"][0]!=8||result[prefix+"0"][0]!=55)
+                    throw new InvalidOperationException("Prior personal slot lost or changed starter excluded");
+            }
+            using(var equal=new GtaSaveSlots(baseline,live)){
+                equal.Prepare(baseline);
+                if(CountSlots(equal.Snapshot())!=1||equal.SnapshotIfChanged()!=null||HasClubCollision(baseline,baseline))
+                    throw new InvalidOperationException("Identical starter not deduplicated");
+            }
+            using(var club=new GtaSaveSlots(baseline,live)){
+                club.Prepare(updated,GtaSaveChoice.Club);
+                if(!Same(original,Read(club.Snapshot())))throw new InvalidOperationException("Club-only choice exposed personal slots");
+                File.WriteAllBytes(blob,[66]);
+                if(club.SnapshotIfChanged()!=null)throw new InvalidOperationException("Club-only progress could replace personal archive");
+            }
             using(var returning=new GtaSaveSlots(baseline,live)){
-                returning.Prepare(updated);
+                if(!HasClubCollision(baseline,updated))throw new InvalidOperationException("Collision not detected");
+                Reject(()=>returning.Prepare(updated));
+                if(!File.Exists(blob)||File.ReadAllBytes(blob)[0]!=1)throw new InvalidOperationException("Collision modified saves before choice");
+                returning.Prepare(updated,GtaSaveChoice.Personal);
                 if(returning.HasChanges()||File.Exists(blob)||!Same(Read(updated),Read(returning.Snapshot())))
                     throw new InvalidOperationException("Personal restore");
             }

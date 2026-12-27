@@ -5,6 +5,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using F5.Shared;
@@ -26,19 +27,35 @@ Require(Detail("runtime-download",25,100)=="25%  ·  до конца скачи�
 foreach(var phase in new[]{"checking","verifying","extracting","bootstrap","starting","model-download","model-check","loading","inference","extra-model-download","cache-transfer"})
     Require(Detail(phase,25,100)=="прошло 00:10","Unmeasured estimate for "+phase);
 Require(!Detail("runtime-download",null,null).Contains('%')&&!Detail("runtime-download",120,100).Contains('%'),"Invalid download measurement");
+// A player can choose either category without learning network addresses.
+var roomSteps=typeof(GuestLanGames).GetMethod("PlayerSteps",BindingFlags.Public|BindingFlags.Static);
+Require(roomSteps!=null,"Room instructions need address-free player steps");
+foreach(var game in new[]{"cs2","minecraft","dota2","gta6"}){
+    var steps=roomSteps!.Invoke(null,[game]) as string;
+    Require(!string.IsNullOrWhiteSpace(steps)&&!steps.Contains("192.168.")&&!steps.Contains("127.0.0.1"),"Room steps absent or address shown: "+game);
+}
+Require((roomSteps!.Invoke(null,["gta6"]) as string)!.Contains("F11"),"Vice Link steps missing");
+Require((roomSteps.Invoke(null,["dota2"]) as string)!.Contains("лобби"),"Dota lobby fallback missing");
 var grant=new GuestAccountGrant(new("fixture","NightFox"),new string('a',64),DateTimeOffset.UtcNow.AddHours(1));
 var unexpected=new List<string>();
+var playModes=new List<(bool Personal,bool Multi)>();
+bool? viceLinkPolicy=true;
 var now=DateTimeOffset.UtcNow;
 ClubMessage[] clubMessages=[];
 ClubPlayer[] players=[new("fixture","NightFox","ПК 01",null,null),new("other","Pixel","ПК 02",null,"friend")];
+GuestLanRoomView[] roomDirectory=[new("host-cs","Pixel","cs2",now.AddHours(1),"Вечерний матч"),
+    new("host-mc","Steve","minecraft",now.AddHours(1),"Мир друзей",true),
+    new("host-dota","Echo","dota2",now.AddHours(1),"Лобби"),
+    new("host-gta","Night","gta6",now.AddHours(1),"Vice Link",true),
+    new("expired","Old","cs2",now.AddSeconds(-1),"Закрыта")];
 GuestLanChatMessage[] roomMessages=[new("1","Pixel","Встречаемся у входа?",now),new("2","NightFox","Иду!",now){FromThisStation=true}];
 Task<HttpResponseMessage> Send(HttpMethod method,string path,object? body,string? token){
     if(path=="gaming-profile/gta6/status"&&method==HttpMethod.Get)
-        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new{saved=false})});
+        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new{saved=false,viceLink=viceLinkPolicy})});
     if(path=="guest-club"&&method==HttpMethod.Get)
         return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestClubView("Арена","fixture",players,clubMessages,new(false,null,false)))});
     if(path=="game-rooms/lobby"&&method==HttpMethod.Get)
-        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestLanLobby("fixture",[],[],[],[new("fixture","Игра с друзьями")]))});
+        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestLanLobby("fixture",roomDirectory,[],[],[new("fixture","Игра с друзьями")],ViceLinkEnabled:viceLinkPolicy))});
     if(path=="game-rooms/chat/fixture"&&method==HttpMethod.Get)
         return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(roomMessages)});
     unexpected.Add(path);
@@ -53,6 +70,7 @@ Set("policyAt",DateTimeOffset.UtcNow);
 Set("accountsEnabled",true);
 Set("networkTools",true);
 Set("enabled",true);
+type.GetProperty("PlayGtaMode",flags)!.SetValue(guest,(Func<bool,bool,Task>)((personal,multi)=>{playModes.Add((personal,multi));return Task.CompletedTask;}));
 var host=(Grid)type.GetProperty("GuestHost",flags)!.GetValue(guest)!;
 if(args.Length>0)Directory.CreateDirectory(args[0]);
 var window=new Window{Content=host,Width=768,Height=364};
@@ -97,11 +115,13 @@ void Matrix(string state){
         if(state=="home"){CheckHit("Выйти");CheckHit("ИИ-помощник");}
         if(width>=620&&height>=319){
             Require(scrolls==0,$"Unexpected scroll at {name}");
-            CheckHit("Расширенный запуск");CheckHit("Обычный");
+            CheckHit("Играть");
+            Require(Find("Мультиплеер").IsEnabled==(state=="home"),"Multiplayer must depend on fresh current guest access");
+            if(state=="home")CheckHit("Мультиплеер");
             if(state=="home"){
-                foreach(var label in new[]{"ИИ-помощник","Комнаты","Чат клуба","Мой FACEIT","Game Hub","Подключения","Выйти","Создать комнату по сети"})CheckHit(label);
+                foreach(var label in new[]{"ИИ-помощник","Комнаты","Чат клуба","Мой FACEIT","Game Hub","Подключения","Выйти"})CheckHit(label);
                 var left=Find("Game Hub").TranslatePoint(default,host)!.Value.X;
-                var right=Find("Расширенный запуск").TranslatePoint(new Point(Find("Расширенный запуск").Bounds.Width,0),host)!.Value.X;
+                var right=Find("Мультиплеер").TranslatePoint(new Point(Find("Мультиплеер").Bounds.Width,0),host)!.Value.X;
                 Require(right-left>width*.8,"Launcher confined to a central column");
             }else{CheckHit("Войти");CheckHit("Создать профиль");}
         }
@@ -118,7 +138,11 @@ void Open(string label){
 }
 Call("OpenProfile",false);
 window.Show();
+Frame("initial-gta-actions");
+Require(Visible<Button>().Any(b=>AutomationProperties.GetName(b)=="Играть"||b.Content as string=="Играть"),"Single solo GTA action missing");
+Require(Visible<Button>().Any(b=>(AutomationProperties.GetName(b)=="Мультиплеер"||b.Content as string=="Мультиплеер")&&!b.IsEnabled),"Multiplayer must be visible but disabled without current access");
 Matrix("login");
+Open("Играть");Require(playModes.SequenceEqual(new[]{(false,false)}),"Anonymous solo must use club save and no multiplayer");
 var nick=Visible<TextBox>().First();
 nick.Focus();KeyStroke(PhysicalKey.Tab);
 Require(Visible<TextBox>().Last().IsFocused,"Tab must reach password");
@@ -128,6 +152,23 @@ Call("CloseAccount");
 Set("guestAccount",grant);
 Call("OpenProfile",false);
 Matrix("home");
+Open("Играть");Require(playModes.SequenceEqual(new[]{(false,false),(true,false)}),"Signed-in solo must use personal save without multiplayer");
+void RefreshPolicy(bool? policy){
+    viceLinkPolicy=policy;Call("RefreshGtaStatus");Dispatcher.UIThread.RunJobs();Frame("gta-policy-"+(policy?.ToString()??"unknown"));
+}
+RefreshPolicy(false);Require(!Find("Мультиплеер").IsEnabled&&Visible<TextBlock>().Any(x=>x.Text?.Contains("Сеть отключена в клубе.")==true),"Disabled setting exposed multiplayer or reason absent");
+RefreshPolicy(null);Require(!Find("Мультиплеер").IsEnabled&&Visible<TextBlock>().Any(x=>x.Text?.Contains("Сеть не подтверждена.")==true),"Old/unknown setting exposed multiplayer or reason absent");
+RefreshPolicy(true);Require(Find("Мультиплеер").IsEnabled,"Enabled setting hidden");
+Set("gtaNetworkAt",DateTimeOffset.UtcNow.AddSeconds(-16));((Action)type.GetField("refreshGtaAvailability",flags)!.GetValue(guest)!)();
+Require(!Find("Мультиплеер").IsEnabled,"Stale setting exposed multiplayer");
+RefreshPolicy(true);
+Open("Мультиплеер");Frame("gta-multiplayer-catalog");
+var gtaLan=type.GetField("lanWindow",flags)!.GetValue(guest)!;
+Require((int)gtaLan.GetType().GetField("current",flags)!.GetValue(gtaLan)! == 1,"Multiplayer did not open room catalog");
+Require(((ComboBox)gtaLan.GetType().GetField("filter",flags)!.GetValue(gtaLan)!).SelectedItem as string==GuestLanGames.Label("gta6"),"Multiplayer catalog not filtered to GTA");
+Require(playModes.Count==2,"Opening multiplayer catalog launched a game");
+Require(!Visible<Button>().Any(b=>AutomationProperties.GetName(b)=="Найти мир Minecraft Java"||b.Content as string=="Найти мир Minecraft Java"),"Minecraft action leaked into GTA catalog");
+Open("Мой профиль");
 Open("Подключения");
 Frame("network");
 Open("‹   Назад");
@@ -308,7 +349,43 @@ Open("‹   Назад");
 window.Width=782;window.Height=375;
 Open("Комнаты");
 Frame("rooms");
-Open("Чат комнаты");
+var lan=type.GetField("lanWindow",flags)!.GetValue(guest)!;
+var lanType=lan.GetType();
+object LanField(string name)=>lanType.GetField(name,flags)!.GetValue(lan)!;
+void LanCall(string name,params object[] values)=>lanType.GetMethod(name,flags)!.Invoke(lan,values);
+LanCall("Navigate",1);LanCall("ResetFilters");Frame("room-catalog-all");
+var access=(ComboBox)LanField("access");
+var directory=(ListBox)LanField("rooms");
+GuestLanRoomView[] CurrentRooms()=>(GuestLanRoomView[])LanField("roomRows");
+Require(CurrentRooms().Length==4,"Expired room shown or current room absent");
+access.SelectedIndex=1;Frame("room-catalog-open");
+Require(CurrentRooms().Length==2&&CurrentRooms().All(r=>!r.Locked),"Open filter mismatch");
+access.SelectedIndex=2;Frame("room-catalog-private");
+Require(CurrentRooms().Length==2&&CurrentRooms().All(r=>r.Locked),"Private filter mismatch");
+// A synthetic accepted reply supplies a private endpoint only to the client;
+// the normal guide does not show it and no clipboard mutation occurs.
+access.SelectedIndex=0;directory.SelectedIndex=0;
+var clipboard=window.Clipboard??throw new InvalidOperationException("Headless clipboard missing");
+clipboard.SetTextAsync("fixture-sentinel").GetAwaiter().GetResult();
+using(var reply=new HttpResponseMessage{Content=JsonContent.Create(new GuestLanJoin("cs2","192.168.10.11",27015,"fixture-receipt"))}){
+    var show=(Task)lanType.GetMethod("ShowJoin",flags)!.Invoke(lan,[reply,"host-cs",false])!;
+    for(int tries=0;!show.IsCompleted&&tries<100;tries++){Dispatcher.UIThread.RunJobs();Thread.Sleep(1);}
+    Require(show.IsCompleted,"Join presentation did not complete");show.GetAwaiter().GetResult();
+    var guide=(TextBox)LanField("guide");
+    Require(guide.Text?.Contains("192.168.")==false&&guide.Text.Contains("Steam"),"Endpoint exposed in guide or Steam instructions missing");
+    Require((bool)lanType.GetMethod("CanCopyJoin",flags)!.Invoke(lan,null)!,"Fresh admitted connection not copyable");
+    LanCall("RefreshPeerSelection");
+    Frame("room-catalog-join");
+    Require(clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Join unexpectedly changed clipboard");
+    Require(Find("Запустить CS2 и подключиться").IsEnabled,"CS2 launch action absent for fresh admitted join");
+    Find("Скопировать для входа").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+    Dispatcher.UIThread.RunJobs();
+    Require(clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="connect 192.168.10.11:27015","Explicit copy did not produce validated command");
+    LanCall("MarkLobbyStale");
+    Require(string.IsNullOrEmpty(guide.Text)&&!(bool)lanType.GetMethod("CanCopyJoin",flags)!.Invoke(lan,null)!,"Stale join remained copyable");
+}
+LanCall("Navigate",4);
+
 foreach(var (w,h) in new[]{(782,375),(1280,575),(490,300),(410,159)}){
     window.Width=w;window.Height=h;Frame("room-"+w);
     CheckConversation("room",roomMessages[0].Text,roomMessages[1].Text);
