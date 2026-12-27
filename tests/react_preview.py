@@ -793,6 +793,94 @@ with tempfile.TemporaryDirectory() as temp:
             expect(pulse.get_by_role('img')).to_have_attribute('aria-label',re.compile('Полная связь: 12'))
             assert pulse.locator('svg rect[data-segment=full]').get_attribute('width')=='1000'
 
+            # Sorting by live status is an explicit snapshot; later telemetry updates the row, not its position.
+            stable_previous=fixtures['admin/agents']
+            id1,id2,id3=(f'{i:032x}' for i in (1,2,3))
+            def set_offline(offline):
+                fixtures['admin/agents']=[{**r,'online':r['id']!=offline,'serviceOnline':r['id']!=offline} for r in stable_previous]
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(page.locator(f'.fleet-tile[data-pick-id="{offline}"]')).to_have_attribute('data-connection','offline')
+            set_offline(id1)
+            toggle=page.locator('.fleet-list .toggle-filters')
+            toggle.click()
+            sort_control=page.locator('.fleet-filter-fields').get_by_role('combobox',name='Сортировка',exact=True)
+            sort_control.click()
+            page.get_by_role('option',name='Проблемы связи',exact=True).click()
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',id1)
+            row_order=lambda:page.locator('.fleet-tile').evaluate_all('rows=>rows.map(r=>r.dataset.pickId)')
+            original_order=row_order()
+            resort=page.get_by_role('button',name='Обновить порядок',exact=True)
+            expect(resort).to_be_disabled()
+            chosen=page.locator(f'.fleet-tile[data-pick-id="{id3}"] .fleet-tile-main')
+            chosen.focus()
+            chosen.press('Space')
+            expect(chosen).to_have_attribute('aria-pressed','true')
+            set_offline(id2)
+            expect(page.locator(f'.fleet-tile[data-pick-id="{id1}"]')).to_have_attribute('data-connection','full')
+            assert row_order()==original_order,('poll reordered rows',original_order,row_order())
+            expect(chosen).to_have_attribute('aria-pressed','true')
+            expect(chosen).to_be_focused()
+            expect(resort).to_be_enabled()
+            resort.click()
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',id2)
+            expect(resort).to_be_disabled()
+            expect(chosen).to_have_attribute('aria-pressed','true')
+            # Discovery appends, rather than inserting a newly offline station ahead of the operator.
+            new_id='f'*32
+            fixtures['admin/agents']=[*fixtures['admin/agents'],{**stable_previous[0],'id':new_id,'name':'LAB-00','online':False,'serviceOnline':False}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            pager=page.get_by_role('button',name='Следующая страница',exact=True)
+            expect(pager).to_be_enabled()
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',id2)
+            grid=page.locator('.fleet-list>.fleet-body')
+            before_scroll=grid.evaluate('e=>{e.scrollTop=100;return e.scrollTop}')
+            assert before_scroll>0,before_scroll
+            fixtures['admin/agents']=[{**r,'online':True,'serviceOnline':True} if r['id']==id2 else r for r in fixtures['admin/agents']]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator(f'.fleet-tile[data-pick-id="{id2}"]')).to_have_attribute('data-connection','full')
+            assert grid.evaluate('e=>e.scrollTop')==before_scroll
+            pager.click()
+            expect(page.locator('.fleet-tile')).to_have_count(1)
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',new_id)
+            fixtures['admin/agents']=[{**r,'online':True,'serviceOnline':True} if r['id']==new_id else r for r in fixtures['admin/agents']]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-connection','full')
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',new_id)
+            # A genuinely missing last page clamps once and does not jump back when the station returns.
+            returning=fixtures['admin/agents'][-1]
+            fixtures['admin/agents']=fixtures['admin/agents'][:-1]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.fleet-tile')).to_have_count(12)
+            fixtures['admin/agents']=[*fixtures['admin/agents'],returning]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(pager).to_be_enabled()
+            expect(page.locator('.fleet-tile')).to_have_count(12)
+            expect(chosen).to_have_attribute('aria-pressed','true')
+            chosen.press('Escape')
+            fixtures['admin/agents']=[{**r,'health':{'score':10 if r['id']==id1 else 90}} for r in stable_previous]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator(f'.fleet-tile[data-pick-id="{id1}"] progress')).to_have_attribute('value','10')
+            toggle.click()
+            sort_control.click()
+            page.get_by_role('option',name='Здоровье · низкое первым',exact=True).click()
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
+            health_order=row_order()
+            fixtures['admin/agents']=[{**r,'health':{'score':10 if r['id']==id2 else 90}} for r in stable_previous]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator(f'.fleet-tile[data-pick-id="{id2}"] progress')).to_have_attribute('value','10')
+            assert row_order()==health_order
+            expect(resort).to_be_enabled()
+            resort.click()
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',id2)
+            toggle.click()
+            sort_control.click()
+            page.get_by_role('option',name='По имени',exact=True).click()
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
+            fixtures['admin/agents']=stable_previous
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator(f'.fleet-tile[data-pick-id="{id2}"]')).to_have_attribute('data-connection','full')
+
             expect(page.locator('.fleet-list').get_by_text('Снять выбор',exact=True)).to_have_count(0)
             expect(page.locator('.fleet-list').get_by_text('Выбрать',exact=True)).to_have_count(0)
             sweep(station_buttons.first,station_buttons.nth(4))
