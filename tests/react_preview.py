@@ -611,6 +611,13 @@ with tempfile.TemporaryDirectory() as temp:
                         _,target,mode=payload['kind'].split('-')
                         station['browserModes']=[{**b,'state':('forced' if mode=='force' else 'normal') if target in ('all',b['key']) else b['state']} for b in station['browserModes']]
                     commands.append(payload)
+                    # Only the queue/terminal scenario opts into an explicit, stable job lifetime.
+                    # Other fixtures (including immediate refusal and later cancellation) stay unchanged.
+                    if payload['kind']=='app-open-gta6' and (queued:=state.pop('launcher_queue_fixture',None)) is not None:
+                        assert queued['kind']==payload['kind'] and queued['state']=='queued'
+                        assert re.fullmatch(r'[a-f0-9]{32}',queued['id'])
+                        station['jobs']=[queued]
+                        return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':queued['id']}])
                     job='b'*32 if len(commands)==1 else f'{len(commands):032x}'
                     if payload['kind']=='update-software-scan':
                         fixtures['admin/agents/'+pcid+'/software']['sample']['scanJobId']=job
@@ -3000,9 +3007,33 @@ with tempfile.TemporaryDirectory() as temp:
             for label,kind in [('VODKA','app-open-vodka'),('GTA 6 через VODKA','app-open-gta6')]:
                 button=local.get_by_role('button',name='Открыть '+label,exact=True)
                 expect(button).to_be_enabled()
-                review_action(button.click,'Нужна локальная проверка SHA-256.', 'Поддерживается только обычный сеанс Windows.')
-                page.get_by_text('Открыть · '+label+' · команда поставлена в очередь.',exact=False).wait_for()
+                # This scenario checks the queue acknowledgment separately from the terminal result.
+                queued_fixture=None
+                if kind=='app-open-gta6':
+                    queued_fixture=dict(id='f5a1c0de000000000000000000000001',kind=kind,state='queued',created=datetime.now(timezone.utc).isoformat())
+                    assert all(j['id']!=queued_fixture['id'] for j in station['jobs'])
+                    state['launcher_queue_fixture']=queued_fixture
+                with page.expect_response(lambda r:r.url.endswith('/jobs/batch') and r.request.method=='POST') as launch_response:
+                    review_action(button.click,'Нужна локальная проверка SHA-256.', 'Поддерживается только обычный сеанс Windows.')
+                if queued_fixture is not None:
+                    assert launch_response.value.json()==[{'id':pcid,'status':'queued','jobId':queued_fixture['id']}], 'Queue fixture returned a reused or unrelated job ID'
+                    assert station['jobs']==[queued_fixture] and queued_fixture['state']=='queued', 'Queue fixture published a terminal result before acknowledgment'
+                    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                    queued_card=page.get_by_role('region',name='Запуск GTA 6 через VODKA')
+                    expect(queued_card).to_contain_text('В очереди')
+                    expect(local.locator('button:disabled')).to_have_count(2)
+                queue_notice=page.get_by_text('Открыть · '+label+' · команда поставлена в очередь.',exact=False)
+                expect(queue_notice).to_be_visible()
                 assert commands.pop()['kind']==kind
+                if queued_fixture is not None:
+                    queued_fixture.update(state='completed',result='Синтетическое завершение запуска.')
+                    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                    expect(queued_card).to_have_count(0)
+                    expect(local).to_contain_text('GTA 6 · Запуск завершён')
+                    expect(local).to_contain_text('Синтетическое завершение запуска.')
+                    expect(local).to_contain_text('Задание '+queued_fixture['id'][:8])
+                    expect(queue_notice).to_have_count(0)
+                    expect(local.locator('button:enabled')).to_have_count(2)
             # LocalGameLaunch requires a single client, even if only one copy includes the game.
             installed_games=fixtures['admin/agents/'+pcid+'/software']['sample']['games']
             installed_games.append(dict(name='VODKA',launcher='Локальная папка (кандидат)',drive='C:'))
