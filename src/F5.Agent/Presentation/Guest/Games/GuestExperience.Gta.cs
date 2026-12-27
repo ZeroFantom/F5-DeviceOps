@@ -17,23 +17,24 @@ internal sealed partial class GuestExperience {
     sealed record GtaSaveInfo(bool Saved,DateTimeOffset? UpdatedAt,long Bytes,int Slots);
     Action? refreshGta;
     internal void RefreshGtaStatus()=>refreshGta?.Invoke();
-    Control GtaActions(){
-        var basic=Portal.Button("▶  Обычный");
+    Control GtaActions(Button? lan=null){
+        var basic=Portal.Button("Обычный");
         var plus=Portal.Button("Расширенный запуск",primary:true);
         basic.Click+=async(_,_)=>{if(PlayGta!=null&&GuestEntryAvailable&&!accountBusy)await PlayGta(false);};
         plus.Click+=async(_,_)=>{if(PlayGta!=null&&GuestEntryAvailable&&!accountBusy)await PlayGta(true);};
         var row=new Grid{ColumnDefinitions=new("Auto,*"),ColumnSpacing=7,Children={basic,plus}};
         Grid.SetColumn(plus,1);
         var mint=Brush.Parse("#71E0C4");
-        var heading=Portal.Text("СОХРАНЕНИЯ",13,mint,true);
+        var heading=Portal.Text(GuestSignedIn?"СОХРАНЕНИЯ":"БЫСТРЫЙ СТАРТ",13,mint,true);
         heading.VerticalAlignment=VerticalAlignment.Center;
         var check=Portal.Button("Обновить",quiet:true);
         check.MinHeight=26;check.Padding=new(4,2);check.FontSize=13;
         var header=new Grid{ColumnDefinitions=new("*,Auto"),Children={heading,check}};
         Grid.SetColumn(check,1);
         var status=Portal.Text("Войдите для личных сохранений и игры с друзьями.",13,Portal.Muted);
-        var hint=Portal.Text("Обычный — «Конец пути» · 65 %. Расширенный — личный прогресс и комнаты друзей.",13,Portal.Muted);
-        var details=new StackPanel{Spacing=8,Margin=new(14,10,14,14),Children={header,status,row,hint}};
+        var hint=Portal.Text("Обычный — «Конец пути» (65 %). Расширенный — свой прогресс и комнаты.",13,Portal.Muted);
+        var details=new StackPanel{Spacing=8,Children={header,status,hint,row}};
+        if(lan!=null)details.Children.Add(lan);
         check.IsVisible=GuestSignedIn;
         if(GuestSignedIn&&guestAccount is {} owner){
             int revision=0;
@@ -51,7 +52,7 @@ internal sealed partial class GuestExperience {
                     status.Foreground=Portal.Ink;
                     status.Text=info.Saved&&info.UpdatedAt is {} date
                         ?$"Сохранено {date.ToLocalTime():dd.MM в HH:mm}  ·  Слотов {info.Slots}  ·  {info.Bytes/1048576d:0.##} МиБ"
-                        :"Личных сохранений пока нет. После игры выберите «Сохранить в профиль».";
+                        :"Первую игру можно сохранить в профиль после выхода.";
                 }catch(Exception e) when(e is not OutOfMemoryException){
                     if(!Current())return;
                     status.Foreground=Brush.Parse("#FFC387");
@@ -62,7 +63,29 @@ internal sealed partial class GuestExperience {
             check.Click+=(_,_)=>RefreshGtaStatus();
             RefreshGtaStatus();
         }
-        return new Border{Child=new StackPanel{Children={GtaCover.Banner(),details}},CornerRadius=new(14),
+        var cover=GtaCover.Banner();
+        cover.Height=double.NaN;
+        cover.MinHeight=72;
+        var layout=new Grid{RowDefinitions=new("*,Auto"),Children={cover,details}};
+        Grid.SetRow(details,1);
+        layout.SizeChanged+=(_,e)=>{
+            bool compact=e.NewSize.Height<460,narrow=e.NewSize.Width<306;
+            details.Margin=compact?new(12,7,12,11):new(22,16,22,20);
+            details.Spacing=compact?5:10;
+            hint.FontSize=compact?12:14;
+            status.FontSize=compact?13:15;
+            row.ColumnDefinitions=new(narrow?"*":"2*,3*");
+            row.RowDefinitions=new(narrow?"Auto,Auto":"Auto");
+            row.RowSpacing=5;
+            Grid.SetRow(plus,narrow?1:0);Grid.SetColumn(plus,narrow?0:1);
+            foreach(var button in new[]{basic,plus,lan}){
+                if(button==null)continue;
+                button.MinHeight=compact?34:46;
+                button.Padding=new(compact?8:16,compact?5:9);
+                button.FontSize=compact?13:15;
+            }
+        };
+        return new Border{Child=layout,CornerRadius=new(14),ClipToBounds=true,
             Background=NeonUi.Gradient("#232D3D","#282538")};
     }
 

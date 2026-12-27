@@ -91,7 +91,7 @@ internal sealed partial class GuestExperience {
 
     bool OfferNavigation(string q){
         if(GuestCapabilityInventory.IsHelp(q)){
-            if(history!=null)history.Text+="\n\n"+NavigationHelp();
+            if(history!=null)history.Add(NavigationHelp());
             return AdminChatOpen;
         }
         var request=AssistantNavigation.Parse(q);
@@ -101,7 +101,7 @@ internal sealed partial class GuestExperience {
             &&GuestMcp.Interpret(q).Action is {Name:ToolIds.Search or ToolIds.Page})return false;
         var action=request.Offer(q);
         if(CanExecute(action))Offer(action);
-        else if(history!=null)history.Text+="\n\nF5 · "+NavigationHelp();
+        else if(history!=null)history.Add(NavigationHelp());
         return true;
     }
     string NavigationHelp(){

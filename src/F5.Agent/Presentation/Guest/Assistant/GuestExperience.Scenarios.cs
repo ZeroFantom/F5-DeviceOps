@@ -16,36 +16,35 @@ namespace F5.AgentInternal;
 internal sealed partial class GuestExperience {
     // Подписанные графы и линейные сценарии: проверка, выбор и выполнение.
     async Task ListSignedGraphs(){
-        if(!windowExploration||!CanPlan()){if(history!=null)history.Text+="\n\nГрафы отключены на этом ПК.";return;}
-        var trusted=GuestScenarioClient.ReadTrust();if(trusted==null){if(history!=null)history.Text+="\n\nДоверенный ключ графов не настроен.";return;}
+        if(!windowExploration||!CanPlan()){if(history!=null)history.Add("Графы отключены на этом ПК.");return;}
+        var trusted=GuestScenarioClient.ReadTrust();if(trusted==null){if(history!=null)history.Add("Доверенный ключ графов не настроен.");return;}
         var chat=CaptureChat();
         working=true;active=new();UpdateButtons();
         try{
             var entries=await GuestScenarioClient.FetchGraphs(send,trusted,active.Token);
             if(!SameChat(chat)||!windowExploration||!CanPlan()||trusted!=GuestScenarioClient.ReadTrust())return;
             if(history!=null){
-                history.Text+="\n\nF5 · Проверенные графы v2 для этого ПК: "+entries.Length;
-                foreach(var e in entries.Take(20))history.Text+="\n• "+e.Graph.Name+" ("+e.Graph.Id+") · "+e.Graph.Nodes.Length+" узлов";
-                if(entries.Length>20)history.Text+="\nПоказаны первые 20.";
-                history.Text+="\nДля запуска введите «Граф: ID». Открытие окна и каждое действие требуют подтверждения.";
-                if(history.Text.Length>8000)history.Text=history.Text[^8000..];
+                var summary="Проверенные графы v2 для этого ПК: "+entries.Length;
+                foreach(var e in entries.Take(20))summary+="\n• "+e.Graph.Name+" ("+e.Graph.Id+") · "+e.Graph.Nodes.Length+" узлов";
+                if(entries.Length>20)summary+="\nПоказаны первые 20.";
+                summary+="\nДля запуска введите «Граф: ID». Открытие окна и каждое действие требуют подтверждения.";history.Add(summary);
             }
-        }catch(OperationCanceledException){}catch{if(SameChat(chat)&&history!=null)history.Text+="\n\nНе удалось подтвердить графовый каталог.";}
+        }catch(OperationCanceledException){}catch{if(SameChat(chat)&&history!=null)history.Add("Не удалось подтвердить графовый каталог.");}
         finally{working=false;active.Dispose();active=null;UpdateButtons();}
     }
     async Task PrepareSignedGraph(string id){
         if(!windowExploration||!CanPlan())return;
-        var trusted=GuestScenarioClient.ReadTrust();if(trusted==null){if(history!=null)history.Text+="\n\nДоверенный ключ графов отсутствует.";return;}
+        var trusted=GuestScenarioClient.ReadTrust();if(trusted==null){if(history!=null)history.Add("Доверенный ключ графов отсутствует.");return;}
         var chat=CaptureChat();
         working=true;active=new();UpdateButtons();
         try{
             var entries=await GuestScenarioClient.FetchGraphs(send,trusted,active.Token);
             var entry=GuestScenarioClient.MatchGraph(entries,id);
             if(!SameChat(chat)||!windowExploration||!CanPlan()||trusted!=GuestScenarioClient.ReadTrust())return;
-            if(entry==null){if(history!=null)history.Text+="\n\nГраф не назначен или отозван.";return;}
+            if(entry==null){if(history!=null)history.Add("Граф не назначен или отозван.");return;}
             var g=entry.Graph;
             Offer(new(GuestScenarioClient.GraphPlaybackAction,g.Id+":"+entry.Signature,"Открыть разрешённое окно для графа «"+g.Name+"» ("+g.Nodes.Length+" узлов). Каждое нажатие требует отдельного подтверждения"));
-        }catch(OperationCanceledException){}catch{if(SameChat(chat)&&history!=null)history.Text+="\n\nНе удалось подтвердить граф.";}
+        }catch(OperationCanceledException){}catch{if(SameChat(chat)&&history!=null)history.Add("Не удалось подтвердить граф.");}
         finally{working=false;active.Dispose();active=null;UpdateButtons();}
     }
     async Task<GuestActionResult> RunSignedGraph(GuestAction action,CancellationToken ct){
@@ -71,7 +70,7 @@ internal sealed partial class GuestExperience {
             bool OnUi()=>!ct.IsCancellationRequested&&SameChat(chat)&&UiHandoffAllowed(pid)&&trusted==GuestScenarioClient.ReadTrust()&&expiry>DateTimeOffset.UtcNow&&overall.Elapsed<TimeSpan.FromMinutes(3);
             bool Allowed()=>CheckUiOnDispatcher(pid,ct)&&trusted==GuestScenarioClient.ReadTrust()&&expiry>DateTimeOffset.UtcNow&&overall.Elapsed<TimeSpan.FromMinutes(3);
             GuestActionResult Stop(string reason)=>new(false,reason+" Подтверждено действий: "+completed+". Повторных нажатий не было.");
-            if(history!=null)history.Text+="\n\nЕсли системное окно не активно, щёлкните по нему. Граф проверяет только разрешённую навигацию.";
+            if(history!=null)history.Add("Если системное окно не активно, щёлкните по нему. Граф проверяет только разрешённую навигацию.");
             for(int i=0;i<GuestScenarioGraph.MaxNodes;i++){
                 ct.ThrowIfCancellationRequested();
                 if(!OnUi()||await Fresh()==null||!OnUi())return Stop("Граф остановлен: окно, политика или назначение недоступны.");
@@ -100,7 +99,7 @@ internal sealed partial class GuestExperience {
                 }else{
                     var candidate=GuestWindowExplorer.SignedChoice(node.Element!,snap!);
                     if(candidate==null)return Stop("Элемент не найден однозначно.");
-                    if(history!=null)history.Text+="\n\nУзел "+node.Id+": "+(candidate.Selected?"Проверить вкладку":"Разрешить действие")+" «"+candidate.Name+"». После подтверждения вернитесь к системному окну.";
+                    if(history!=null)history.Add("Узел "+node.Id+": "+(candidate.Selected?"Проверить вкладку":"Разрешить действие")+" «"+candidate.Name+"». После подтверждения вернитесь к системному окну.");
                     activityStage="Ожидаем подтверждения";explorationConsent=new(TaskCreationOptions.RunContinuationsAsynchronously);
                     bool consent=false;try{UpdateButtons();consent=await explorationConsent.Task.WaitAsync(AgentDefaults.Timing.ExplorationConsent,ct);}catch(TimeoutException){}finally{explorationConsent=null;UpdateButtons();}
                     // Refusal and consent timeout are cancellation, never graph edges.
@@ -117,7 +116,7 @@ internal sealed partial class GuestExperience {
                     completed++;outcome="success";
                 }
                 observations.Add(new(node.Id,outcome!));
-                if(SameChat(chat)&&history!=null)history.Text+="\n\nПереход: "+node.Id+" → "+outcome+".";
+                if(SameChat(chat)&&history!=null)history.Add("Переход: "+node.Id+" → "+outcome+".");
             }
             return Stop("Превышено допустимое число узлов.");
         }catch(GuestUiaIsolation.UncertainException e){return new(false,e.Message+" Подтверждено действий: "+completed+".");}
@@ -126,23 +125,23 @@ internal sealed partial class GuestExperience {
         finally{explorationConsent=null;uiTargetPid=0;explorationRunning=false;window.Topmost=oldTop;UpdateButtons();}
     }
     async Task ListSignedScenarios(){
-        if(!windowExploration||!CanPlan()){if(history!=null)history.Text+="\n\nСценарии отключены или недоступны на этом ПК.";return;}
-        var trusted=GuestScenarioClient.ReadTrust();if(trusted==null){if(history!=null)history.Text+="\n\nДоверенный ключ сценариев не настроен. Обратитесь к администратору.";return;}
+        if(!windowExploration||!CanPlan()){if(history!=null)history.Add("Сценарии отключены или недоступны на этом ПК.");return;}
+        var trusted=GuestScenarioClient.ReadTrust();if(trusted==null){if(history!=null)history.Add("Доверенный ключ сценариев не настроен. Обратитесь к администратору.");return;}
         var chat=CaptureChat();
-        working=true;active=new();UpdateButtons();try{var entries=await GuestScenarioClient.Fetch(send,trusted,active.Token);if(!SameChat(chat)||!windowExploration||!CanPlan()||!string.Equals(trusted,GuestScenarioClient.ReadTrust(),StringComparison.Ordinal))return;if(history!=null){history.Text+="\n\nF5 · Проверенные сценарии для этого ПК: "+entries.Length;foreach(var entry in entries.Take(20)){var s=entry.Scenario;history.Text+="\n• "+s.Name+" ("+s.Id+") · "+string.Join(" → ",s.Steps.Select(x=>x.Name));}if(entries.Length>20)history.Text+="\nПоказаны первые 20 сценариев.";history.Text+="\nГрафы v2: введите «Графы помощи». Для запуска v1 введите «Сценарий: ID» из списка. Открытие окна и каждое нажатие требуют подтверждения.";if(history.Text.Length>8000)history.Text=history.Text[^8000..];}}catch(OperationCanceledException){}catch{if(SameChat(chat)&&history!=null)history.Text+="\n\nНе удалось подтвердить каталог или подписи. Сценарии недоступны.";}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
+        working=true;active=new();UpdateButtons();try{var entries=await GuestScenarioClient.Fetch(send,trusted,active.Token);if(!SameChat(chat)||!windowExploration||!CanPlan()||!string.Equals(trusted,GuestScenarioClient.ReadTrust(),StringComparison.Ordinal))return;if(history!=null){var summary="Проверенные сценарии для этого ПК: "+entries.Length;foreach(var entry in entries.Take(20)){var s=entry.Scenario;summary+="\n• "+s.Name+" ("+s.Id+") · "+string.Join(" → ",s.Steps.Select(x=>x.Name));}if(entries.Length>20)summary+="\nПоказаны первые 20 сценариев.";summary+="\nГрафы v2: введите «Графы помощи». Для запуска v1 введите «Сценарий: ID» из списка. Открытие окна и каждое нажатие требуют подтверждения.";history.Add(summary);}}catch(OperationCanceledException){}catch{if(SameChat(chat)&&history!=null)history.Add("Не удалось подтвердить каталог или подписи. Сценарии недоступны.");}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
     async Task PrepareSignedScenario(string id){
         if(!windowExploration||!CanPlan())return;
-        var key=GuestScenarioClient.ReadTrust();if(key==null){if(history!=null)history.Text+="\n\nДоверенный ключ отсутствует.";return;}
+        var key=GuestScenarioClient.ReadTrust();if(key==null){if(history!=null)history.Add("Доверенный ключ отсутствует.");return;}
         var chat=CaptureChat();
         working=true;active=new();UpdateButtons();
         try{
             var entries=await GuestScenarioClient.Fetch(send,key,active.Token);
             var entry=GuestScenarioClient.Match(entries,id);
             if(!SameChat(chat)||!windowExploration||!CanPlan()||key!=GuestScenarioClient.ReadTrust())return;
-            if(entry==null){if(history!=null)history.Text+="\n\nСценарий не назначен или отозван.";return;}
+            if(entry==null){if(history!=null)history.Add("Сценарий не назначен или отозван.");return;}
             var s=entry.Scenario;
             Offer(new(GuestScenarioClient.PlaybackAction,s.Id+":"+entry.Signature,"Открыть разрешённое окно для сценария «"+s.Name+"». Шаги: "+string.Join(" → ",s.Steps.Select(x=>x.Name))));
-        }catch(OperationCanceledException){}catch{if(SameChat(chat)&&history!=null)history.Text+="\n\nНе удалось подтвердить сценарий.";}
+        }catch(OperationCanceledException){}catch{if(SameChat(chat)&&history!=null)history.Add("Не удалось подтвердить сценарий.");}
         finally{working=false;active.Dispose();active=null;UpdateButtons();}
     }
     async Task<GuestActionResult> RunSignedScenario(GuestAction action,CancellationToken ct){
@@ -163,7 +162,7 @@ internal sealed partial class GuestExperience {
             using var target=GuestWindowExplorer.Start(scenario.Dialog);uiTargetPid=target.Id;var pid=uiTargetPid;
             var overall=Stopwatch.StartNew();
             bool Allowed()=>CheckUiOnDispatcher(pid,ct)&&key==GuestScenarioClient.ReadTrust()&&scenario.ExpiresAt>DateTimeOffset.UtcNow&&overall.Elapsed<TimeSpan.FromMinutes(3);
-            if(history!=null)history.Text+="\n\nЕсли системное окно не активировалось, щёлкните по нему. Сценарий не изменяет настройки автоматически.";
+            if(history!=null)history.Add("Если системное окно не активировалось, щёлкните по нему. Сценарий не изменяет настройки автоматически.");
             foreach(var step in scenario.Steps){
                 ct.ThrowIfCancellationRequested();
                 if(!UiHandoffAllowed(pid)||overall.Elapsed>=TimeSpan.FromMinutes(3))return new(false,"Сценарий остановлен. Шагов подтверждено: "+completed+".");
@@ -172,7 +171,7 @@ internal sealed partial class GuestExperience {
                 if(!SameChat(chat))return new(false,GuestMcp.Denied);
                 var candidate=snap==null?null:GuestWindowExplorer.SignedChoice(step,snap);
                 if(candidate==null)return new(false,"Элемент «"+step.Name+"» не найден однозначно. Шагов подтверждено: "+completed+".");
-                if(history!=null)history.Text+="\n\nШаг "+(completed+1)+"/"+scenario.Steps.Length+": "+(candidate.Selected?"Проверить уже выбранную вкладку":"Разрешить действие")+" «"+candidate.Name+"». После подтверждения вернитесь к системному окну.";
+                if(history!=null)history.Add("Шаг "+(completed+1)+"/"+scenario.Steps.Length+": "+(candidate.Selected?"Проверить уже выбранную вкладку":"Разрешить действие")+" «"+candidate.Name+"». После подтверждения вернитесь к системному окну.");
                 activityStage="Ожидаем подтверждения";explorationConsent=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 bool consent=false;try{UpdateButtons();consent=await explorationConsent.Task.WaitAsync(AgentDefaults.Timing.ExplorationConsent,ct);}catch(TimeoutException){}finally{explorationConsent=null;UpdateButtons();}
                 if(!consent||!UiHandoffAllowed(pid))return new(false,"Сценарий отменён. Шагов подтверждено: "+completed+".");

@@ -99,6 +99,7 @@ internal sealed partial class GuestExperience {
         if(!accountsEnabled){if(!AdminChatOpen)CloseGuestPages();guestTimer.Stop();CloseLanSurfaces();if(guestAccount!=null)_=LeaveGuestAccount();}
         if(enabled!=state.Enabled){enabled=state.Enabled;SyncActivityNotice();if(enabled){manualPaused=false;attempted=false;preparationFailures=0;retryPreparation=default;nextProfileCheck=DateTimeOffset.MinValue;desktopTimer.Start();DesktopTick();}else{preparation?.Cancel();extraCancel?.Cancel();widget?.Hide();expanded=false;manualPaused=true;await Suspend();}}
         if(enabled||accountsEnabled)desktopTimer.Start();else desktopTimer.Stop();
+        if(history!=null)UpdateButtons();
         GuestPolicyApplied?.Invoke();
         await PollBrowserRequest();
     }
@@ -226,13 +227,22 @@ internal sealed partial class GuestExperience {
         PlaceChat();
     }
     static void Open(string url){try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}catch{}}
+    Action<bool>? updateChatState;
+    const string PauseHint="Выключите помощника, чтобы освободить память для игры. Его можно включить снова.";
+    string InitialChatStatus()=>!enabled?"Помощник отключён в клубе":unloading?"Выключаем помощника…":
+        manualPaused?"Помощник выключен. Его можно включить снова.":preparing?"Готовим помощника…":
+        poolEnabled&&!AdminChatOpen?"На вопросы отвечает компьютер клуба":"Можно задать вопрос";
     void Set(string value){
         if(value.Contains("Подбираем действие"))activityStage="Анализируем запрос";
         else if(value.Contains("Выгружаем"))activityStage="Освобождаем ресурсы";
         else if(value.Contains("Подготов"))activityStage="Подготавливаем помощника";
         SyncActivityNotice();
         if(status==null)return;
+        status.Foreground=Violet;
         status.Text=value switch {
+            var s when s.Contains("Выгрузка не подтверждена")=>"Не удалось проверить, освободилась ли память. Позовите администратора.",
+            var s when s.Contains("Пауза")&&manualPaused=>"Помощник выключен. Его можно включить снова.",
+            var s when s.StartsWith("Не удалось")||s.StartsWith("Нет разрешения")||s.StartsWith("Недостаточно")||s.StartsWith("Пакет установки")=>"Не удалось подготовить помощника. Позовите администратора.",
             var s when s.Contains("не подтверждена")||s.Contains("недоступна")||s.Contains("не завершена")=>"Помощник временно недоступен. Пожалуйста, обратитесь к администратору.",
             var s when s.Contains("Мало RAM")=>"Помощник приостановлен для комфортной игры.",
             var s when s.Contains("Пауза")||s.Contains("приостановлена")=>"Помощник на паузе",
@@ -240,7 +250,27 @@ internal sealed partial class GuestExperience {
             var s when s.Contains("Готов")||s.Contains("на диске")||s.Contains("Режим")=>"Готов к Вашим вопросам",
             _=>"Подготавливаем помощника…"
         };
+        if(status.Text.StartsWith("Не удалось")||status.Text.Contains("недоступен"))status.Foreground=Brush.Parse("#FFBC91");
     }
-    void UpdateButtons(){SyncActivityNotice();if(confirmAction!=null){confirmAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;confirmAction.Content=displayConsent!=null?"Сохранить":explorationConsent!=null?"Разрешить нажатие":"Подтвердить";}if(cancelAction!=null){cancelAction.IsVisible=pendingAction!=null||displayConsent!=null||explorationConsent!=null;cancelAction.Content=displayConsent!=null?"Вернуть":"Отмена";}if(pause!=null){pause.Content=manualPaused?"Включить чат":"Пауза";pause.IsEnabled=!unloading;}if(ask!=null)ask.IsEnabled=ChatAvailable&&expanded&&(!AdminChatOpen&&GuestTimer.Parse(question?.Text)!=null||!manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null);if(progress!=null)progress.IsVisible=working||preparing||unloading;}
+    void UpdateButtons(){
+        SyncActivityNotice();
+        bool decision=pendingAction!=null||displayConsent!=null||explorationConsent!=null;
+        if(confirmAction!=null){
+            confirmAction.IsVisible=decision;
+            confirmAction.Content=displayConsent!=null?"Сохранить":explorationConsent!=null?"Разрешить нажатие":"Подтвердить";
+        }
+        if(cancelAction!=null){
+            cancelAction.IsVisible=decision;
+            cancelAction.Content=displayConsent!=null?"Вернуть":"Отмена";
+        }
+        if(pause!=null){
+            pause.Content=unloading?"Выключаем…":manualPaused?"Включить помощника":"Выключить помощника";
+            pause.IsEnabled=ChatAvailable&&expanded&&!unloading&&!(manualPaused&&(working||preparing));
+        }
+        if(ask!=null)ask.IsEnabled=ChatAvailable&&expanded&&(!AdminChatOpen&&GuestTimer.Parse(question?.Text)!=null||
+            !manualPaused&&!working&&!preparing&&!unloading&&pendingAction==null);
+        if(progress!=null)progress.IsVisible=working||preparing||unloading;
+        updateChatState?.Invoke(decision);
+    }
     public async Task Stop(){stopping=true;hostLoop?.Cancel();_=LeaveGuestAccount();CloseLanSurfaces();animationEpoch++;chatAnimating=false;SyncActivityNotice();desktopTimer.Stop();noticeInbox.Clear();guestTimer.Stop();preparation?.Cancel();extraCancel?.Cancel();widget?.Close();displayNotice?.Close();await Suspend();}
 }

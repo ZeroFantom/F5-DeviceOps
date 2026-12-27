@@ -251,11 +251,14 @@ internal sealed class GuestModel {
             status("Готов к вопросам · "+profile.Name);
         }finally{gate.Release();}
     }
-    public async Task Pause(Action<string> status){
+    /// <summary>Returns true only when the local runtime confirmed that the model is absent.</summary>
+    public async Task<bool> Pause(Action<string> status){
         using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(55));await gate.WaitAsync(ct.Token);try{
-            if(Cli()!=null&&(mayBeLoaded||prepared)){status("Выгружаем модель…");if(await Loaded(ct.Token))await Lms(["unload",Identifier],TimeSpan.FromSeconds(25),ct.Token);
+            bool check=Cli()!=null&&(mayBeLoaded||prepared);
+            if(check){status("Выгружаем модель…");if(await Loaded(ct.Token))await Lms(["unload",Identifier],TimeSpan.FromSeconds(25),ct.Token);
                 if(await Loaded(ct.Token))throw new IOException("Выгрузка не подтверждена.");mayBeLoaded=false;loadedProfile=null;}
             status("Пауза · модель не загружена");
+            return check;
         }finally{gate.Release();}
     }
     /// <summary>Принимает только завершённый текстовый ответ, не усечённый токен-бюджетом.</summary>

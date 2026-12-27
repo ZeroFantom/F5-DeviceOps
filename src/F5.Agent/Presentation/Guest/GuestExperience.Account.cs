@@ -46,7 +46,7 @@ internal sealed partial class GuestExperience {
         guestAccount=null;
         _=mcp.ReleaseKeyboard();
         CloseGuestPages();CloseLanSurfaces();guestTimer.Stop();active?.Cancel();preparation?.Cancel();extraCancel?.Cancel();explorationConsent?.TrySetResult(false);displayConsent?.TrySetResult(false);ClearAction();
-        lastUiResult=null;lastUiResultAt=default;if(history!=null)history.Text="";if(question!=null)question.Text="";
+        lastUiResult=null;lastUiResultAt=default;if(history!=null)history.Clear();if(question!=null)question.Text="";
         animationEpoch++;chatAnimating=false;if(widget!=null){Render(false);PlaceChat();}
         _=Suspend();
     }
@@ -100,18 +100,13 @@ internal sealed partial class GuestExperience {
     }
 
     Control BuildProfile(){
-        var heading=Portal.Text(AccountLabel(),25,strong:true);
-        var account=new StackPanel{Spacing=3,Children={Portal.Text("Мой профиль",13,Portal.Muted),heading}};
-        var rooms=Portal.Button("Игровые комнаты");
-        var chat=Portal.Button("Чат клуба",primary:true);
-        var faceit=Portal.Button("Мой FACEIT");
+        var rooms=GuestLauncher.Link("Комнаты","Друзья");
+        var chat=GuestLauncher.Link("Чат клуба","Комнаты");
+        var faceit=GuestLauncher.Link("Мой FACEIT","FACEIT");
         chat.Click+=(_,_)=>OpenClub();faceit.Click+=(_,_)=>OpenClub(true);
-        var social=new Grid{ColumnDefinitions=new("*,*"),ColumnSpacing=9,Children={chat,faceit}};
-        Grid.SetColumn(faceit,1);
-        var header=NeonUi.Panel(account,NeonUi.Gradient("#332945","#202631"),14);
-        var hub=Portal.Button("Game Hub");
-        var assistant=Portal.Button("ИИ-помощник");
-        var logout=Portal.Button("Выйти из профиля",quiet:true);
+        var hub=GuestLauncher.Link("Game Hub","Игры");
+        var assistant=GuestLauncher.Link("ИИ-помощник","Помощник");
+        var logout=GuestLauncher.Link("Выйти","Выход");
         rooms.Click+=(_,_)=>OpenLan();
         hub.Click+=async(_,_)=>{if(TopLevel.GetTopLevel(hub) is Window window)await OpenGameHub(window);};
         assistant.Click+=(_,_)=>OpenAssistant();
@@ -122,30 +117,29 @@ internal sealed partial class GuestExperience {
             if(GuestEntryAvailable)ShowAccount(Destination.Profile);
             try{await logoutTask;}finally{accountBusy=false;refreshAccount?.Invoke();}
         };
-        var network=Portal.Button("Сетевые подключения");
-        var gta=Portal.Button("GTA 6 · создать LAN-комнату");
+        var network=GuestLauncher.Link("Подключения","Сеть");
+        var gta=Portal.Button("Создать комнату по сети");
         gta.Click+=(_,_)=>OpenGtaLan();
-        var actions=new StackPanel{Spacing=9,Children={GtaActions(),gta,social,rooms,hub,assistant,network}};
-        var main=new StackPanel{Spacing=16,Children={header,actions,logout}};
+        Button[] links=[hub,rooms,chat,faceit,assistant,network];
+        var game=GtaActions(gta);
+        var main=GuestLauncher.Home(AccountLabel(),links,logout,game);
         var connections=GuestConnections(()=>{main.IsVisible=true;refreshAccount?.Invoke();},out var refreshNetwork);
         network.Click+=(_,_)=>{
             if(!LanAvailable||!networkTools)return;
             main.IsVisible=false;connections.IsVisible=true;refreshNetwork();
         };
-        var page=Portal.Center(new(){Spacing=0,Children={main,connections}},compact=>{
-            main.Spacing=compact?8:16;
-            actions.Spacing=compact?5:9;
-            chat.MinHeight=faceit.MinHeight=rooms.MinHeight=gta.MinHeight=hub.MinHeight=assistant.MinHeight=network.MinHeight=compact?36:44;
-        });
         refreshAccount=()=>{
             network.IsVisible=networkTools;
             if(!networkTools)main.IsVisible=true;
             connections.IsVisible=!main.IsVisible;
             refreshNetwork();
-            actions.IsEnabled=LanAvailable;
+            foreach(var link in links)link.IsEnabled=LanAvailable;
+            assistant.IsEnabled=LanAvailable&&enabled;
+            ToolTip.SetTip(assistant,enabled?"ИИ-помощник":"ИИ-помощник отключён в клубе");
+            game.IsEnabled=LanAvailable;
             logout.IsEnabled=!accountBusy;
         };
-        return page;
+        return new Grid{Children={main,connections}};
     }
 
     Control BuildSignIn(Func<bool>? gameValid=null,Action? signedIn=null){
@@ -180,18 +174,37 @@ internal sealed partial class GuestExperience {
             Grid.SetColumn(grid.Children[1],compact?1:0);Grid.SetRow(grid.Children[1],compact?0:1);
         }
         var content=new StackPanel{Spacing=17,Children={title,choices,fields,error,buttons}};
-        if(gameValid==null)content.Children.Add(GtaActions());
-        var page=Portal.Center(content,compact=>{
-            Arrange(buttons,compact,6);Arrange(fields,compact,14);
-            title.FontSize=compact?21:25;
-        });
+        Control page;
+        if(gameValid==null){
+            page=GuestLauncher.SignIn(content,choices,GtaActions(),(compact,stack)=>{
+                Arrange(buttons,stack,3);Arrange(fields,stack,compact?5:8);
+                title.FontSize=compact?20:25;
+                foreach(Button button in choices.Children)button.MinHeight=compact?27:36;
+                foreach(var field in new[]{userField,secretField}){
+                    field.Spacing=compact?3:7;
+                    var input=(TextBox)field.Children[1];
+                    input.MinHeight=compact?33:44;
+                    input.Padding=compact?new(9,5):new(14,10);
+                }
+                enter.MinHeight=compact?33:44;
+                toggle.MinHeight=compact?28:36;
+                toggle.Padding=compact?new(5,3):new(8,6);
+            });
+        }else{
+            page=Portal.Center(content,compact=>{
+                Arrange(buttons,compact,6);Arrange(fields,compact,14);
+                title.FontSize=compact?21:25;
+            });
+        }
         if(gameValid==null)clearCredentials=()=>{password.Text="";nick.Text="";};
         void Error(string text){error.Text=text;error.IsVisible=text.Length>0;}
         refresh=()=>{
+            if(!enabled&&afterLogin==Destination.Assistant)afterLogin=Destination.Profile;
             title.Text=creating?"Новый профиль":"Вход в F5";
             choices.IsEnabled=fields.IsEnabled=buttons.IsEnabled=!accountBusy&&Available();
             for(int i=0;i<destinations.Length;i++){
                 var button=(Button)choices.Children[i];
+                button.IsEnabled=destinations[i].Target!=Destination.Assistant||enabled;
                 bool selected=destinations[i].Target==afterLogin;
                 button.Background=selected?Portal.Field:Brushes.Transparent;
                 button.Foreground=selected?Portal.Accent:Portal.Muted;

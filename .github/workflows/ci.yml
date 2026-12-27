@@ -177,6 +177,8 @@ jobs:
           if ($test.ExitCode -ne 0) { throw "Local inspector test failed: $($test.ExitCode)" }
           $test = Start-Process ./out/agent/F5.Agent.exe -ArgumentList --download-self-test -Wait -PassThru
           if ($test.ExitCode -ne 0) { throw "Download alert test failed: $($test.ExitCode)" }
+      - name: Render native guest launcher and chat with synthetic data
+        run: dotnet run --project tests/AgentLauncher -c Release
       - name: Validate guest AI resource profiles
         shell: pwsh
         run: |
