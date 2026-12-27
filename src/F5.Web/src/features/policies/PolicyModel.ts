@@ -162,7 +162,7 @@ export function buildReview(targets: PolicyStation[], plans: Plan[], layouts: La
     });
   }
   if (source && !desk.skipGrid)
-    summary.push({ title: transferTitle[desk.transfer], detail: source.sourceName, count: count('layout') });
+    summary.push({ title: transferTitle[desk.transfer], detail: source.sourceName + ' · ' + (desk.alignToGrid ? 'По сетке' : 'Свободные позиции'), count: count('layout') });
   if (source && desk.profileBackgrounds)
     summary.push({
       title: 'Фоны из эталона',
@@ -280,7 +280,7 @@ export async function submitReview(review: Review, session: Session, report: (ro
           ...(layout || desk.profileBackgrounds
             ? { sourceId: desk.sourceId, capturedAt: desk.capturedAt }
             : {}),
-          ...(layout ? shortcutOptions(desk.transfer) : {}),
+          ...(layout ? {...shortcutOptions(desk.transfer),alignToGrid:desk.alignToGrid} : {}),
           ...(desk.profileBackgrounds
             ? { profileBackgrounds: desk.profileBackgrounds, ...(!layout ? { skipGrid: true } : {}) }
             : {}),

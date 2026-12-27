@@ -139,6 +139,10 @@ sealed partial class DesktopLayouts {
         var moved=archive.Edit(grid,[new("Tools",20,300)]);
         if(moved.Folders[0].Y!=300||archive.Folders[0].Y==300)throw new Exception("Folder edit");
         Expect(Schedule(new([target],true,source,saved.CapturedAt,true,Exact:true)),204);
+        Expect(DeleteReference(new(source,saved.CapturedAt,true)),204);
+        if(profiles.ContainsKey(source)||!ArchivePresent(archive))
+            throw new Exception("Reference deletion must retain a queued immutable archive");
+        Expect(Schedule(new([target],true,source,saved.CapturedAt,true,Exact:true)),404);
         if((Poll(target,true,true,true,true) as IValueHttpResult)?.Value is not DesktopTask {Archive:not null} apply)
             throw new Exception("Folder delivery missing");
         var read=new DesktopArchiveChunk(apply.Id,DesktopFolderArchive.ChunkBytes);
@@ -147,6 +151,9 @@ sealed partial class DesktopLayouts {
             throw new Exception("Folder download");
         Expect(Complete(target,new(apply.Id,true,"Verified")),204);
         Expect(ArchiveChunk(target,read,false),404);
+        if(ArchivePresent(archive))throw new Exception("Deleted reference archive was retained after its final job completed");
+        if(!store.Exists(source)||!store.Exists(target)||jobs[apply.Id].State!="completed")
+            throw new Exception("Reference deletion altered station registration or history");
         Console.WriteLine("PASS: desktop folders, per-station archive binding, chunks, revision edits and SHA-256");
     }
 }

@@ -45,11 +45,11 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.4.4','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.4.5','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['policyRgbReady']=True
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.4','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.5','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory() as temp:
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','buildVersion':'123456','evidence':'manifest'}},
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','evidence':'partial'}}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
-                'admin/agents/'+pcid+'/legacy-transition':{'state':'not-required','target':'1.4.4','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False},
+                'admin/agents/'+pcid+'/legacy-transition':{'state':'not-required','target':'1.4.5','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False},
                 'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
                 'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'reason':'review','sessionState':'unknown','reviewPending':True},
                 'admin/agents/'+pcid+'/game-recovery-jobs':[{'id':'a'*32,'kind':'game-recovery-pubg','created':now,'state':'completed','result':'FlaUI: наблюдение индикатора проверки Steam — 42%. Это снимок, не подтверждение завершения.','gameDeliveredAt':now}],
@@ -488,9 +488,14 @@ with tempfile.TemporaryDirectory() as temp:
                     body=route.request.post_data_json
                     assert body['agentIds']==['d'*32] and body['sourceId']==pcid
                     if body.get('exact'):
-                        expected={'sourceId':pcid,'capturedAt':now,'agentIds':['d'*32],
-                                  'includeContent':True,'exact':True,'confirm':True}
-                        if state.get('desktop_exact'):
+                        expected={'sourceId':pcid,'capturedAt':fixtures['admin/desktop/layouts']['profiles'][0]['capturedAt'],'agentIds':['d'*32],
+                                  'includeContent':True,'exact':True,'confirm':True,
+                                  'alignToGrid':False if state.get('desktop_exact') and not body.get('background') else True}
+                        if body.get('background'):
+                            assert body['background']['target']=='both' and body['background']['jpeg'].startswith('/9j/')
+                            expected['background']=body['background']
+                            state['desktop_sent']=True
+                        elif state.get('desktop_exact'):
                             expected['profileBackgrounds']='both'
                             state['desktop_exact_repeat']=True
                         assert body==expected,body
@@ -504,11 +509,19 @@ with tempfile.TemporaryDirectory() as temp:
                     assert body['confirm'] and not body['applySource'] and not body['quarantineMissing']
                     if body.get('profileBackgrounds'):
                         assert not body.get('background') and 'waitForAgent' not in body
-                        assert body['profileBackgrounds']=='lock' and body['skipGrid'] and 'excludeIcons' not in body
+                        assert body['profileBackgrounds']=='lock' and body['skipGrid'] and 'excludeIcons' not in body and 'alignToGrid' not in body
                         state['saved_images_sent']=True
                         return route.fulfill(status=204)
                     assert body['background']['target']=='both' and body['background']['jpeg'].startswith('/9j/')
                     state['desktop_sent']=True
+                    return route.fulfill(status=204)
+                if path == 'admin/desktop/layouts/delete' and method=='POST':
+                    payload=route.request.post_data_json
+                    assert payload=={'sourceId':pcid,'capturedAt':profile['capturedAt'],'confirm':True}
+                    state['desktop_delete_calls']=state.get('desktop_delete_calls',0)+1
+                    if state.get('desktop_delete_conflict'):
+                        return route.fulfill(status=409,json={'error':'Эталон изменился или снимается. Обновите список перед удалением.'})
+                    fixtures['admin/desktop/layouts']['profiles']=[p for p in fixtures['admin/desktop/layouts']['profiles'] if p['sourceId']!=payload['sourceId']]
                     return route.fulfill(status=204)
                 if path == 'admin/desktop/capture' and method=='POST':
                     if route.request.post_data_json.get('includeFolders'):
@@ -689,7 +702,7 @@ with tempfile.TemporaryDirectory() as temp:
                 if method == 'GET' and re.fullmatch(r'admin/agents/[a-f0-9]{32}/legacy-transition',path):
                     station_id=path.split('/')[2]
                     assert any(a['id']==station_id for a in fixtures['admin/agents']),path
-                    return route.fulfill(json={'state':'not-required','target':'1.4.4','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False})
+                    return route.fulfill(json={'state':'not-required','target':'1.4.5','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False})
 
                 unexpected.append(method+' '+path)
                 return route.fulfill(status=404)
@@ -1609,7 +1622,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.4.4'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.4.5'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -2260,10 +2273,14 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('option',name=re.compile('^LAB-01')).click()
             policy.get_by_role('img',name=re.compile('^Сетка ярлыков')).wait_for()
             # A legacy capture may carry a list of links but cannot prove that it is complete.
-            expect(policy.locator('.desktop-sync-choice')).to_have_count(0)
-            policy.get_by_role('combobox',name='Перенос ярлыков').click()
-            expect(policy.get_by_role('option',name=re.compile('^Точная синхронизация'))).to_have_attribute('aria-disabled','true')
-            page.keyboard.press('Escape')
+            expect(policy.get_by_role('combobox',name='Перенос ярлыков')).to_have_count(0)
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('Точная синхронизация')
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('снимите полный эталон заново')
+            legacy_align=policy.get_by_role('switch',name='Выровнять по сетке')
+            expect(legacy_align).to_have_attribute('aria-checked','true')
+            expect(legacy_align).to_be_disabled()
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('Свободное размещение доступно после нового полного снимка')
+            expect(policy.get_by_role('button',name='Проверить назначение')).to_be_disabled()
             template.click()
             policy.get_by_role('listbox',name='Эталон рабочего стола').get_by_role('option',name='Не менять',exact=True).click()
             policy.get_by_label('Файл обоев',exact=True).set_input_files({
@@ -2412,7 +2429,7 @@ with tempfile.TemporaryDirectory() as temp:
             preview_free=desktop.locator('.desk-mini [title="Apex.lnk"]')
             assert preview_free.evaluate("e=>Math.abs(parseFloat(e.style.left)*19.2-169)<0.01&&Math.abs(parseFloat(e.style.top)*10.32-267)<0.01")
             expect(desktop).to_contain_text('Без значка в эталоне · 2')
-            expect(desktop).to_contain_text('3 из 3 ярлыков')
+            expect(desktop).to_contain_text('ярлыков 3')
             expect(desktop.locator('.desk-mini [data-system="recycleBin"] canvas')).to_have_count(1)
             expect(desktop.locator('.desk-mini [data-system="computer"] svg')).to_have_count(1)
             capture=page.get_by_role('button',name='Обновить значки и пути')
@@ -2425,6 +2442,7 @@ with tempfile.TemporaryDirectory() as temp:
                 assert control.evaluate('''b=>{let track=b.getBoundingClientRect(),thumb=b.firstElementChild.getBoundingClientRect();
                   return track.width===40&&track.height===24&&thumb.width===16&&thumb.left>track.left&&thumb.right<track.right}''')
             page.get_by_role('button',name='Редактировать сетку').click()
+            expect(desktop.get_by_role('switch',name='Применить к ПК')).to_have_count(0)
             stage=page.locator('.desktop-scroll')
             last=page.get_by_role('button',name='CS2.url',exact=True)
             for width in (1440,1024,390,1440):
@@ -2478,17 +2496,43 @@ with tempfile.TemporaryDirectory() as temp:
                     'snapshot':{**station['snapshot'],'agentVersion':page.locator('html').get_attribute('data-release')}}
             fixtures['admin/agents']=[station,target,{**target,'id':'e'*32,'name':'LAB-05','online':False}]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            # Exact mode is opt-in. It includes every link, with neither a preceding repair nor a self-target.
-            transfer=desktop.get_by_role('combobox',name='Перенос ярлыков')
-            expect(transfer).to_contain_text('Ярлыки и сетка')
-            desktop.get_by_role('switch',name='Ремонт',exact=True).click()
-            desktop.get_by_role('button',name=re.compile('^Точная синхронизация по эталону')).click()
+            # Exact is the only current transfer mode. It includes every link, without self-target or a preceding repair.
+            transfer=desktop.locator('.desktop-sync-mode')
+            expect(desktop.get_by_role('combobox',name='Перенос ярлыков')).to_have_count(0)
             expect(transfer).to_contain_text('Точная синхронизация')
+            expect(desktop.get_by_role('switch',name='Применить к ПК')).to_have_count(0)
+            # After the default complete reference is pinned, a new revision requires an explicit review.
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_enabled()
+            align=desktop.get_by_role('switch',name='Выровнять по сетке')
+            expect(align).to_have_attribute('aria-checked','true')
+            expect(align).to_be_disabled()
+            # Contradictory metadata must not offer free positioning on an incomplete reference.
+            profile.update(canSync=False)
+            profile['grid']['rawCoordinates']=True
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(transfer).to_contain_text('снимите полный эталон заново',timeout=15000)
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_disabled()
+            expect(align).to_be_disabled()
+            profile['grid'].pop('rawCoordinates')
+            profile['canSync']=True
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_enabled(timeout=15000)
+            profile['capturedAt']=datetime.now(timezone.utc).isoformat()
+            profile['grid']['rawCoordinates']=True
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            rebind=desktop.get_by_role('button',name='Подтвердить актуальный эталон',exact=True)
+            expect(rebind).to_be_visible(timeout=15000)
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_disabled()
+            rebind.click()
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_enabled()
+            expect(align).to_be_enabled()
+            expect(align).to_have_attribute('aria-checked','true')
             expect(desktop.get_by_role('switch',name='Ремонт',exact=True)).to_be_disabled()
             expect(desktop).to_contain_text('Лишние .lnk и .url')
             for size in (390,1440):
                 page.set_viewport_size({'width':size,'height':850})
                 assert desktop.evaluate("p=>p.scrollWidth<=p.clientWidth+1")
+                page.screenshot(path=str(root/f'react-ux-desktop-exact-{size}.png'),animations='disabled')
             desktop.get_by_role('button',name='К получателям').click()
             expect(desktop.get_by_role('button',name=re.compile('^Только на эталон'))).to_have_count(0)
             send_exact=desktop.get_by_role('button',name='Все доступные ПК · 1',exact=True)
@@ -2496,7 +2540,7 @@ with tempfile.TemporaryDirectory() as temp:
             send_exact.click()
             approval.get_by_role('button',name='Отмена').click()
             assert not state.get('desktop_exact')
-            review_action(send_exact.click,'Точная синхронизация','LAB-01','LAB-04','в резервную папку','ячейка останется пустой',
+            review_action(send_exact.click,'Точная синхронизация','LAB-01','LAB-04','в резервную папку','ярлык не создаётся','По сетке',
                           'папки с вложенными файлами','одноимённых папок','файлов 12','Файлы не запустятся')
             expect(desktop.get_by_role('row').filter(has_text='test-sync-result')).to_contain_text('Точная синхронизация')
             partial=desktop.get_by_role('row').filter(has_text='test-copy-partial')
@@ -2510,6 +2554,25 @@ with tempfile.TemporaryDirectory() as temp:
             grid_toggle.click()
             grid_toggle.click()
             expect(transfer).to_contain_text('Точная синхронизация')
+            align.click()
+            expect(align).to_have_attribute('aria-checked','false')
+            expect(transfer).to_contain_text('Свободное размещение')
+            expect(transfer).to_contain_text('отключите в Проводнике')
+            # Loss of completeness after explicit OFF blocks sending but never changes the choice.
+            profile['canSync']=False
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(transfer).to_contain_text('снимите полный эталон заново',timeout=15000)
+            expect(align).to_have_attribute('aria-checked','false')
+            expect(align).to_be_enabled()
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_disabled()
+            align.click()
+            expect(align).to_have_attribute('aria-checked','true')
+            expect(align).to_be_disabled()
+            profile['canSync']=True
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(align).to_be_enabled(timeout=15000)
+            align.click()
+            expect(align).to_have_attribute('aria-checked','false')
             desktop.get_by_role('button',name='Добавить фоны из эталона').click()
             expect(desktop.locator('.desk-photos')).to_contain_text('слайд-шоу целиком')
             desktop.get_by_role('button',name='К получателям').click()
@@ -2519,7 +2582,7 @@ with tempfile.TemporaryDirectory() as temp:
             target_option=desktop.locator('.station-option').filter(has_text='LAB-04')
             if target_option.get_attribute('data-selected')!='true':target_option.click()
             send_selected=desktop.get_by_role('button',name='Отправить выбранным · 1',exact=True)
-            review_action(send_selected.click,'Точная синхронизация','в резервную папку','кадров — 7','кадров — 13')
+            review_action(send_selected.click,'Точная синхронизация','Свободные позиции','пропорционально масштабируются','в резервную папку','кадров — 7','кадров — 13')
             desktop.get_by_role('button',name='Новое задание',exact=True).click()
             assert state['desktop_exact_repeat']
             desktop.get_by_role('button',name='Обои',exact=True).click()
@@ -2537,15 +2600,17 @@ with tempfile.TemporaryDirectory() as temp:
             assert state['saved_images_sent']
             page.get_by_role('button',name='Вместе',exact=True).click()
             expect(transfer).to_contain_text('Точная синхронизация')
-            transfer.click()
-            desktop.get_by_role('option',name=re.compile('^Ярлыки и сетка')).click()
-            expect(transfer).to_contain_text('оставить лишние')
+            expect(align).to_have_attribute('aria-checked','false')
+            align.click()
+            expect(align).to_have_attribute('aria-checked','true')
+            expect(desktop.get_by_role('combobox',name='Перенос ярлыков')).to_have_count(0)
+            expect(transfer).to_contain_text('Точная синхронизация')
             desktop.get_by_role('button',name='Свой файл',exact=True).click()
             page.get_by_label('Изображение',exact=True).set_input_files({'name':'test.png','mimeType':'image/png','buffer':page.screenshot()})
             page.get_by_text('test.png',exact=True).wait_for()
             page.get_by_role('combobox',name='Куда установить').select_option('both')
             page.get_by_role('button',name='К получателям').click()
-            page.get_by_role('button',name='Все доступные ПК · 1',exact=True).click()
+            review_action(page.get_by_role('button',name='Все доступные ПК · 1',exact=True).click,'Точная синхронизация','в резервную папку','LAB-04','Обои')
             page.get_by_text('Назначено на 1 из 1 ПК.',exact=True).wait_for()
             assert state['desktop_sent']
             # The policy path uses the same exact flags. Hiding the grid keeps the mode for the next send.
@@ -2557,7 +2622,20 @@ with tempfile.TemporaryDirectory() as temp:
             policy.get_by_role('combobox',name='Эталон рабочего стола').click()
             policy.get_by_role('option',name=re.compile('^LAB-01')).click()
             expect(policy.locator('.policy-shortcut-map circle')).to_have_count(2)
-            policy.locator('.desktop-sync-choice').click()
+            expect(policy.get_by_role('combobox',name='Перенос ярлыков')).to_have_count(0)
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('Точная синхронизация')
+            policy_align=policy.get_by_role('switch',name='Выровнять по сетке')
+            expect(policy_align).to_have_attribute('aria-checked','true')
+            profile['canSync']=False
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('снимите полный эталон заново',timeout=15000)
+            expect(policy_align).to_be_disabled()
+            expect(policy.get_by_role('button',name='Проверить назначение')).to_be_disabled()
+            profile['canSync']=True
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(policy_align).to_be_enabled(timeout=15000)
+            policy_align.click()
+            expect(policy_align).to_have_attribute('aria-checked','false')
             policy.get_by_role('combobox',name='Фоны из эталона').click()
             policy.get_by_role('option',name=re.compile('кадров — 7.*кадров — 13')).click()
             policy_grid=policy.get_by_role('switch',name='Перенести сетку')
@@ -2565,13 +2643,60 @@ with tempfile.TemporaryDirectory() as temp:
             policy_review=policy.get_by_role('button',name='Проверить назначение')
             expect(policy_review).to_be_enabled()
             policy_grid.click()
-            expect(policy.get_by_role('combobox',name='Перенос ярлыков')).to_contain_text('Точная синхронизация')
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('Точная синхронизация')
             policy_review.click()
             policy_dialog=page.get_by_role('dialog',name='Проверка назначения')
             expect(policy_dialog).to_contain_text('кадров — 13')
+            expect(policy_dialog).to_contain_text('Свободные позиции')
+            expect(policy_dialog).to_contain_text('пропорционально масштабируются')
             with page.expect_response(lambda r:r.url.endswith('/desktop/rollout') and r.request.method=='POST'):
                 policy_dialog.get_by_role('button',name='Применить с точной синхронизацией').click()
             policy_dialog.wait_for(state='hidden')
+            # Removing a saved reference is a separate, revision-bound server operation.
+            other_profile={**profile, 'sourceId':target['id'], 'sourceName':target['name']}
+            fixtures['admin/desktop/layouts']['profiles'].append(other_profile)
+            page.get_by_role('tab',name='Рабочий стол',exact=True).click()
+            desktop=page.locator('.desk-panel')
+            desktop.get_by_role('combobox',name='Эталон',exact=True).select_option(pcid)
+            remove_reference=desktop.get_by_role('button',name='Удалить эталон',exact=True)
+            expect(remove_reference).to_be_enabled()
+            capture_task={'id':'f'*32,'agentId':pcid,'kind':'capture-content','state':'delivered','createdAt':now}
+            fixtures['admin/desktop/layouts']['tasks'].append(capture_task)
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(remove_reference).to_be_disabled(timeout=15000)
+            fixtures['admin/desktop/layouts']['tasks'].remove(capture_task)
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(remove_reference).to_be_enabled(timeout=15000)
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                remove_reference.scroll_into_view_if_needed()
+                assert desktop.evaluate('el=>el.scrollWidth<=el.clientWidth+2'),width
+                page.screenshot(path=str(root/f'react-ux-desktop-delete-{width}.png'),animations='disabled')
+            page.evaluate('window.reviewAction=true')
+            remove_reference.click()
+            expect(approval).to_contain_text('LAB-01')
+            expect(approval).to_contain_text('Только сохранённый эталон')
+            expect(approval).to_contain_text('На самом ПК ничего не изменится')
+            expect(approval).to_contain_text('Уже назначенные задания')
+            approval.get_by_role('button',name='Отмена').click()
+            expect(approval).to_have_count(0)
+            assert not state.get('desktop_delete_calls')
+            state['desktop_delete_conflict']=True
+            remove_reference.click()
+            approval.get_by_role('button',name='Подтвердить').click()
+            expect(desktop).to_contain_text('Эталон изменился или снимается. Обновите список перед удалением.')
+            assert state['desktop_delete_calls']==1
+            expect(remove_reference).to_be_enabled()
+            state['desktop_delete_conflict']=False
+            remove_reference.click()
+            approval.get_by_role('button',name='Подтвердить').click()
+            expect(desktop).to_contain_text('Эталон LAB-01 удалён.')
+            assert state['desktop_delete_calls']==2
+            expect(desktop.get_by_role('combobox',name='Эталон',exact=True).locator('option[value="'+pcid+'"]')).not_to_contain_text('сохранён')
+            expect(desktop.get_by_role('combobox',name='Эталон',exact=True).locator('option[value="'+target['id']+'"]')).to_contain_text('сохранён')
+            assert fixtures['admin/desktop/layouts']['profiles']==[other_profile]
+            assert fixtures['admin/desktop/layouts']['tasks']
+            page.evaluate('window.reviewAction=false')
             fixtures['admin/agents/'+pcid+'/software']['sample']['games'].extend([
                 dict(name='VODKA',launcher='Локальная папка (кандидат)',drive='D:'),
                 dict(name='Grand Theft Auto VI (VODKA)',launcher='VODKA',drive='D:')
@@ -2980,8 +3105,10 @@ with tempfile.TemporaryDirectory() as temp:
             ai_switch=page.get_by_role('switch',name='Гостевой AI',exact=True)
             ai_switch.wait_for()
             assert ai_switch.get_attribute('aria-checked')=='false'
+            fixtures['admin/guest-support/'+pcid]['accountsEnabled']=False
             ai_switch.click()
             page.get_by_role('switch',name='Гостевой AI',checked=True).wait_for()
+            assert fixtures['admin/guest-support/'+pcid]['accountsEnabled'] is False
             widget=page.get_by_role('switch',name='Виджет на рабочем столе',exact=True)
             expect(widget).to_be_checked()
             widget.click()
@@ -2997,9 +3124,12 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures['admin/guest-support/'+pcid+'/ai-profile']['runtime']={'at':now,'state':'unknown','probeIssue':'cli-missing'}
             page.get_by_role('tab',name='Модель и ресурсы').click()
             page.get_by_text('Не найден lms.exe',exact=False).wait_for()
+            expect(page.locator('.ai-runtime')).to_contain_text('Ожидается безопасное окно подготовки')
+            expect(page.locator('.ai-runtime')).to_have_attribute('data-state','waiting')
             fixtures['admin/guest-support/'+pcid+'/ai-profile']['runtime']={'at':now,'state':'busy','setupStage':'installing'}
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(page.locator('.ai-runtime')).to_contain_text('Устанавливаем LM Studio',timeout=8000)
+            expect(page.locator('.ai-runtime')).to_have_attribute('data-state','pending')
             expect(page.get_by_role('switch',name='Автоподбор профиля')).to_be_checked()
             station['jobs']=[]
             nav.get_by_role('link',name='Помощник ИИ',exact=True).click()
@@ -4030,7 +4160,7 @@ with tempfile.TemporaryDirectory() as temp:
             policy_path='admin/station-compatibility/'+pcid+'/policy'
             old_ssh,old_policy=fixtures.get(ssh_path),fixtures.get(policy_path)
             fixtures['admin/deployment/remote']={**old_remote,'updaterTransition':{'version':'1.1.3','club':'Fixture','releaseFingerprint':'A'*64,'filesPresent':True,'sshReady':True}}
-            fixtures['admin/releases']={'versions':['1.4.4'],'targets':[]}
+            fixtures['admin/releases']={'versions':['1.4.5'],'targets':[]}
             fixtures['admin/agents']=[{**station,'online':False,'serviceOnline':False}]
             page.set_viewport_size({'width':1002,'height':778})
             page.evaluate("location.hash='releases'")
@@ -4136,17 +4266,17 @@ with tempfile.TemporaryDirectory() as temp:
             previous_agents,previous_releases=fixtures['admin/agents'],fixtures['admin/releases']
             stamp=datetime.now(timezone.utc);finished=(stamp-timedelta(seconds=10)).isoformat();fresh_stamp=stamp.isoformat()
             rollout_ids=[f'{n:032x}' for n in range(181,185)]
-            confirmed={**station,'id':rollout_ids[0],'name':'LAB-OK','online':True,'serviceOnline':True,'lastSeen':fresh_stamp,'serviceLastSeen':fresh_stamp,'snapshot':{**station['snapshot'],'agentVersion':'1.4.4'},'serviceVersion':'1.4.4','jobs':[]}
+            confirmed={**station,'id':rollout_ids[0],'name':'LAB-OK','online':True,'serviceOnline':True,'lastSeen':fresh_stamp,'serviceLastSeen':fresh_stamp,'snapshot':{**station['snapshot'],'agentVersion':'1.4.5'},'serviceVersion':'1.4.5','jobs':[]}
             fixtures['admin/agents']=[confirmed,{**confirmed,'id':rollout_ids[1],'name':'LAB-WAIT','lastSeen':finished},{**confirmed,'id':rollout_ids[2],'name':'LAB-FAIL','serviceVersion':'1.4.1'},{**confirmed,'id':rollout_ids[3],'name':'LAB-OLD','serviceVersion':'1.4.1'}]
             idle_id='f'*32
             fixtures['admin/agents'].append({**confirmed,'id':idle_id,'name':'LAB-NO-TARGET'})
             fixtures['admin/station-compatibility/'+idle_id+'/policy']={'persistence':{'decision':{'state':'service-history-unsupported','allowed':False,'reason':'Для этой станции требуется обновление Service.'}}}
-            fixtures['admin/agents/'+idle_id+'/legacy-transition']={'state':'disabled','target':'1.4.4','failures':0,'updatedAt':None,'detail':'Автоматический переход отключён политикой.','automatic':False,'canReset':False}
+            fixtures['admin/agents/'+idle_id+'/legacy-transition']={'state':'disabled','target':'1.4.5','failures':0,'updatedAt':None,'detail':'Автоматический переход отключён политикой.','automatic':False,'canReset':False}
             def rollout_target(i,status,attempt=True):
-                return dict(id=rollout_ids[i],version='1.4.4',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
-            fixtures['admin/releases']={'versions':['1.4.4'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
+                return dict(id=rollout_ids[i],version='1.4.5',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
+            fixtures['admin/releases']={'versions':['1.4.5'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
             safety_path='admin/station-compatibility/'+rollout_ids[2]+'/policy'
-            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.4','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
+            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.5','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
             state['rollout_fixture']=True
             before_rollout=len(commands)
             page.evaluate("location.hash='releases'")
@@ -4253,14 +4383,14 @@ with tempfile.TemporaryDirectory() as temp:
                 'gpus':[],'disks':[],'volumes':[],'warnings':[],'preparationSupported':True,'preparationAutomatic':True,
                 'preparationRecheck':{'stationId':pcid,'at':prep_at,'sshService':'running','sshPolicy':'unknown',
                     'board':'Fixture board','bios':'Fixture BIOS','wakeOnLan':'unknown','windowsWakeAdapters':[]}}},'history':[]}
-            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'not-required','target':'1.4.4','failures':0,'updatedAt':None,'detail':'Отдельный переход не требуется.','automatic':True,'canReset':False}
+            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'not-required','target':'1.4.5','failures':0,'updatedAt':None,'detail':'Отдельный переход не требуется.','automatic':True,'canReset':False}
             page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
             prep=page.locator('.preparation-overview')
             expect(prep.get_by_text('Отдельный совместимый переход не требуется',exact=True)).to_be_visible(timeout=15000)
             expect(prep.get_by_text('Отдельный переход не требуется.',exact=True)).to_be_visible()
             page.evaluate("location.hash='releases'")
             expect(page.get_by_role('tab',name='Обновления F5',exact=True)).to_be_visible()
-            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.4','failures':3,
+            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.5','failures':3,
                 'updatedAt':prep_at,'detail':'Три подтверждённые неудачи перехода','automatic':True,'canReset':True}
             page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
             prep=page.locator('.preparation-overview')

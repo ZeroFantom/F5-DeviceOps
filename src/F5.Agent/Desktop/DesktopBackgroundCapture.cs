@@ -150,6 +150,8 @@ internal static class DesktopBackgroundCapture {
     internal static void SelfTest(){
         var request=new LocalAgentRequest(Guid.NewGuid().ToString("N"),new string('b',64),"GET",LocalTransport.DesktopWorkPath,null);
         if(!LocalTransport.Valid(request)||!LocalTransport.Valid(request with{Path="desktop/work?shortcuts=1"})||
+            !LocalTransport.Valid(request with{Path="desktop/work?shortcuts=1&backgrounds=1&exact=1&folders=1&slides=1"})||
+            LocalTransport.Valid(request with{Path="desktop/work?shortcuts=1&backgrounds=1&exact=1&folders=1&slides=1&placement=0"})||
             LocalTransport.Valid(request with{Path=request.Path+"&path=x"})||LocalTransport.Valid(request with{Path="desktop/work?shortcuts=0"})||
             LocalTransport.Valid(request with{Method="POST",Body="{}"}))throw new Exception("Desktop relay contract");
         SlideAlbumTests.Run();

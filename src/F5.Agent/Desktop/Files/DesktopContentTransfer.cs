@@ -80,6 +80,7 @@ internal static partial class DesktopContentTransfer {
         }
     }
     internal static void CaptureSelfTest(){
+        IconCandidateSelfTest();
         int calls=0;
         if(Retry(()=>++calls<3?throw new IOException("PRIVATE",unchecked((int)0x80070020)):calls,()=>{})!=3)
             throw new Exception("Desktop retry");
@@ -96,6 +97,7 @@ internal static partial class DesktopContentTransfer {
             if(!DesktopAppearance.ValidIcon(ReadIcon(",0",exe))||
                !DesktopAppearance.ValidIcon(ReadIcon(@"C:\missing-f5-icon-62b2f6d2.ico,0",exe))||
                ReadIcon(@"\\server\icon.ico",null)!=null)throw new Exception("Local shortcut icon fallback");
+            IconNativeSelfTest();
         }
     }
     // Inputs are the top-level shortcut names supplied by Explorer. Never enumerate subdirectories.
@@ -111,6 +113,7 @@ internal static partial class DesktopContentTransfer {
                 try{path=LocalLink(icon.Key);}catch(Exception e)when(e is IOException or UnauthorizedAccessException){continue;}
                 if(path==null)continue;
                 string? target=null,location=null,iconFallback=null,knownIcon=null;
+                bool recipeWrapper=false;
                 byte[]? png=null;
                 try{
                     Retry(()=>{
@@ -129,6 +132,7 @@ internal static partial class DesktopContentTransfer {
                                 var recipe=DesktopLocalLaunch.Recognize(full,args,Environment.SystemDirectory,DiscordInstallation.Root);
                                 if(recipe!=null){
                                     entries.Add(new(icon.Key,"shortcut",Recipe:recipe));
+                                    recipeWrapper=!string.IsNullOrWhiteSpace(args);
                                     knownIcon=DesktopLocalLaunch.IconSource(recipe);
                                 }else if(DesktopAppearance.ValidTarget(icon.Key,full)&&DesktopShortcutRepair.Local(full)&&string.IsNullOrWhiteSpace(args)){
                                     target=full;
@@ -141,7 +145,7 @@ internal static partial class DesktopContentTransfer {
                 }catch(Exception e)when(e is IOException or UnauthorizedAccessException or ExternalException or ArgumentException){ }
                 // An EXE with arguments is still a valid *icon* source, never a transferable command.
                 if(available>0){
-                    var image=ReadIcon(location,iconFallback,knownIcon)??CachedShellIcon(path)??ReadIcon(null,ControlIcon(icon.Key));
+                    var image=ReadIcon(location,iconFallback,knownIcon,recipeWrapper)??CachedShellIcon(path)??ReadIcon(null,ControlIcon(icon.Key));
                     if(image!=null&&image.Length<=available){png=image;available-=image.Length;}
                 }
                 icons.Add(icon with{OriginalTarget=target,OriginalIconPng=png});
@@ -157,7 +161,7 @@ internal static partial class DesktopContentTransfer {
     /// <summary>Добавляет недостающие ярлыки и применяет правки, не перемещая остальные объекты в резерв.</summary>
     internal static DesktopTransferResult Apply(DesktopTask job,string folder){
         var grid=job.Grid!;
-        if(!DesktopLayout.ShortcutsOnly(grid)||job.Content!=null&&!DesktopContentRules.Valid(job.Content))throw new InvalidDataException();
+        if(job.AlignToGrid.HasValue||!DesktopLayout.ShortcutsOnly(grid)||job.Content!=null&&!DesktopContentRules.Valid(job.Content))throw new InvalidDataException();
         int created=0,changed=0;
         var skipped=new List<string>();
         var root=Desktop();

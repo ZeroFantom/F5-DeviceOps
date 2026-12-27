@@ -11,7 +11,8 @@
 .desk-modes{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;border:1px solid var(--line);padding:4px;background:var(--inset);border-radius:13px}
 .desk-modes button{color:#bbbccd;border:1px solid transparent;background:none}
 .desk-modes button[aria-pressed=true],.desk-modes button:hover{color:#ede8ff;border-color:#51436e;background:#b9a2ff25}
-.desk-source{grid-template-columns:minmax(0,1fr) auto auto;align-items:end}
+.desk-source{grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:end}
+.desk-source-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
 .desk-panel label:not(.check-label){display:grid;gap:6px;min-width:0}
 .desk-panel input[type=file],.desk-panel select{min-width:0;width:100%}
 .desk-switch{font-size:13px;gap:7px}
@@ -37,9 +38,10 @@
 .desk-panel [data-folder=true] svg,.desk-panel .desk-folder{color:#ffce74;fill:#e8a94666}
 .desk-panel .desk-folder-warning{flex-basis:100%;font-size:13px;line-height:1.5;color:#ffce86}
 .desk-panel .desktop-sync-notice,.policy-workspace .desktop-sync-notice{white-space:pre-line;font-size:13px;line-height:1.55;color:#cdcede}
-:is(.desk-panel,.policy-workspace) button.desktop-sync-choice{display:flex;justify-content:flex-start;align-items:center;min-width:0;text-align:left;white-space:normal;overflow-wrap:anywhere;gap:10px;padding:10px 12px;border:1px solid #60528a;background:#b9a2ff12;color:#e1d6ff}
-.desktop-sync-choice svg{flex:none;color:#c4acff}
-.desktop-sync-choice small{display:block;font-weight:400;line-height:1.45;margin-top:2px}
+.desktop-sync-mode{display:grid;min-width:0;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--inset);overflow-wrap:anywhere}
+.desktop-sync-mode>strong{display:flex;align-items:center;gap:8px;font-size:14px}
+.desktop-sync-mode>strong svg{color:var(--accent);flex:none}
+.desktop-sync-mode>button{justify-self:start;white-space:normal;max-width:100%}
 .desk-mini span{display:flex;align-items:center;justify-content:center;aspect-ratio:auto}
 .desk-mini span :is(canvas,svg){max-height:85%;object-fit:contain}
 .desk-metadata,.desk-scale,.desk-tools,.desk-current,.desk-stage-footer{display:flex;align-items:center;gap:8px;min-width:0}

@@ -134,6 +134,9 @@ internal sealed partial class LocalWindow {
         }finally{desktopJobPending=false;}
     }
     async Task ExecuteDesktop(DesktopTask job){
+        if(job.AlignToGrid.HasValue&&job.Kind is not ("apply-content-exact" or "apply-content-exact-edited")){
+            desktopPending=new(job.Id,false,"Выбор выравнивания допустим только при точной синхронизации.");return;
+        }
         try{
             desktopPending=job.Kind switch{
                 "capture" or "capture-content"=>await CaptureDesktop(job),

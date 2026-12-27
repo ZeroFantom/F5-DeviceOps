@@ -26,7 +26,7 @@ try{
  const diagnose=(kind,color=null)=>call('admin/jobs/batch','POST',key,{agentIds:[c.id],kind,color},color?400:200);
  assert.equal((await diagnose('chrome-check'))[0].status,'old-agent');
  await diagnose('chrome-check','https://invalid.example/');
- const browserPoll=()=>call('agent/'+c.id+'/heartbeat','POST',c.token,{snapshot:{machine:'Layout-C',os:'Windows',devices:[],agentVersion:'1.4.4'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const browserPoll=()=>call('agent/'+c.id+'/heartbeat','POST',c.token,{snapshot:{machine:'Layout-C',os:'Windows',devices:[],agentVersion:'1.4.5'},pinProtection:true,stationTools:true,remoteCommands:true});
  await browserPoll();
  for(const kind of browserKinds){
    assert.equal((await diagnose(kind))[0].status,'queued');
@@ -35,7 +35,7 @@ try{
  }
  console.log('PASS: Chrome diagnostics on a current Agent, no URL or arbitrary input accepted');
  // Readiness is rechecked at dispatch. A stale service must never receive the queued installer.
- const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.4.4',...body});
+ const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.4.5',...body});
  const station=async p=>(await call('admin/agents')).find(row=>row.id===p.id);
  // Client preflight must not disclose raw digests to the dashboard or mask a local conflict.
  const network={combinedNetworkReady:true,clubNetworkInstallers:true,fixesReady:true,apexNetworkReady:true,warpFallbackReady:true};
@@ -158,7 +158,7 @@ try{
  assert.equal(apps.filter(app=>app.kind.startsWith('app-close-')).length,12);
  for(const kind of local)assert.equal(apps.filter(app=>app.kind===kind).length,1);
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
- await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:{machine:'Layout-D',os:'Windows',devices:[],agentVersion:'1.4.4'},pinProtection:true,stationTools:true,remoteCommands:true});
+ await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:{machine:'Layout-D',os:'Windows',devices:[],agentVersion:'1.4.5'},pinProtection:true,stationTools:true,remoteCommands:true});
  await serviceState(shell);
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
  await serviceState(ready);
@@ -258,7 +258,7 @@ try{
  // A different station receives the same approved plan. A web stop invalidates its next permit.
  const receiver=await create('Playback-E','LAB'),lease=randomBytes(16).toString('hex');
  const target='admin/agents/'+receiver.id+'/recording',rxPlay='agent/'+receiver.id+'/recording/play';
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.4.4',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.4.5',automationStatus:'on-demand'});
  const other=await call(target,'POST',key,{leaseId:lease,command:'play',key:save.key,revision:1});
  const waiting={...step,id:other.frame.id};
  const permit=await call(rxPlay,'POST',receiver.token,waiting);
@@ -290,7 +290,7 @@ try{
  const flow=await call(list,'POST',key,mixed);
  assert.equal(flow.target,'free');
  assert.deepEqual(flow.steps.map(x=>[x.application,x.windowIndex]),[['explorer',1],['Example',1],['Example',2]]);
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.4.4',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.4.5',automationStatus:'on-demand'});
  const multi=await call(target,'POST',key,{leaseId:lease,command:'play',key:mixed.key,revision:1});
  const multiPlay=state=>({id:multi.frame.id,state,completed:0});
  assert.deepEqual((await call(rxPlay,'POST',receiver.token,multiPlay('waiting'))).steps,flow.steps);
@@ -337,7 +337,7 @@ try{
  await hubSettings('waiting');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'waiting');
  await hubSettings('applied');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'applied');
  console.log('PASS: G HUB preference state, changed report without process scan, invalid and future state rejection');
- const pcReport=(mode='msi',pkg='ready',status=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.4.4',maintenanceAllowed:true,
+ const pcReport=(mode='msi',pkg='ready',status=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.4.5',maintenanceAllowed:true,
     rgb:{...rgb,setupAvailable:true,pcLighting:{mode,package:pkg}}},adminSession:a.session,pinProtection:true,stationTools:true},status);
  const openRgb={agentIds:[a.id],kind:'rgb-openrgb-pc',color:'#F58911'};
  const offerOpen=async payload=>(await call('admin/jobs/batch','POST',key,payload))[0].status;
@@ -371,7 +371,7 @@ try{
    assert.deepEqual([desired.pc,desired.dram],[kind.endsWith('dram')?'#00A0FF':specific.color,specific.color]);
  }
  console.log('PASS: managed OpenRGB capability, startup mode and independent board/DRAM persistence');
- const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.4.4',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
+ const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.4.5',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
  await lampReport(false);
  assert.equal((await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'rgb-setup-msi'}))[0].status,'old-agent');
  for(const kind of ['rgb-msi-board','rgb-msi-dram','rgb-msi-both']){
@@ -414,7 +414,7 @@ try{
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true,stationTools:true});
  // Disallow capture on versions that still send entire files and unfiltered previews.
  await call('admin/desktop/capture','POST',key,{sourceId:a.id},409);
- const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.4.4'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.4.5'},pinProtection:true,stationTools:true,remoteCommands:true});
  for(const p of [a,b,c])await modernDesktop(p);
  const unknown='0'.repeat(32);
  await call('admin/desktop/capture','POST',a.token,{sourceId:a.id},401);
@@ -603,7 +603,7 @@ try{
  console.log('PASS: immediate PIN-free capture, opt-in backgrounds, isolated summaries, revisions, partial and combined rollout');
  // Two independent streams, including one crossing a chunk boundary, with a stale revision in flight.
  {
-  const agentJob=(pc,code=200)=>call('agent/'+pc.id+'/desktop/work?shortcuts=1&backgrounds=1&exact=1&folders=1&slides=1','GET',pc.token,undefined,code);
+  const agentJob=(pc,code=200,placement=false)=>call('agent/'+pc.id+'/desktop/work?shortcuts=1&backgrounds=1&exact=1&folders=1&slides=1'+(placement?'&placement=1':''),'GET',pc.token,undefined,code);
   const chunk=(pc,action,body,code)=>call('agent/'+pc.id+'/desktop/archive/'+action,'POST',pc.token,body,code);
   const block=256*1024;
   const frame2=Buffer.from(backdrops.lock,'base64');
@@ -613,9 +613,9 @@ try{
     id,sha256:createHash('sha256').update(Buffer.concat(frames)).digest('hex'),
     lengths:frames.map(f=>f.length),intervalMs,shuffle,position
   });
-  const start=async()=>{
+  const start=async(placement=false)=>{
     await call(captureUrl,'POST',key,grab,204);
-    return (await agentJob(remote)).id;
+    return (await agentJob(remote,200,placement)).id;
   };
   const id=await start();
   const desktopSlides=album(id,shots,60000,true,4),lockSlides=album(id,[frame2,jpeg],0,false,0);
@@ -631,7 +631,7 @@ try{
   for (const bad of [{id:remote.id},{sha256:'0'.repeat(64)},{lengths:[1,desktop.length-1]},{position:6},{intervalMs:-1}]){
     await result(remote,{...captured,id,backdrops:{...both,desktopSlides:{...desktopSlides,...bad}}},400);
   }
-  const exactGrid={width:2560,height:1392,stepX:75,stepY:98,
+  const exactGrid={width:2560,height:1392,stepX:75,stepY:98,rawCoordinates:true,
     icons:[{key:'Discord.lnk',x:679,y:792},{key:'Звук.lnk',x:360,y:798}],
     systemIcons:[{key:'recycleBin',x:2160,y:113}]};
   const exactContent={entries:[{path:'Discord.lnk',kind:'shortcut',recipe:'discord'},{path:'Звук.lnk',kind:'shortcut',recipe:'windows-sound'}]};
@@ -644,6 +644,17 @@ try{
   assert.equal(reference.lockSlideCount,2);
   assert.deepEqual(reference.backdrops,backdrops);
   assert.equal(reference.grid.systemIcons[0].key,'recycleBin');
+  assert.notEqual(reference.grid.rawCoordinates,true,'Legacy poll cannot attest raw positions');
+  const placementRequest={agentIds:[b.id],confirm:true,sourceId:remote.id,capturedAt:reference.capturedAt,includeContent:true,exact:true};
+  await call('admin/desktop/rollout','POST',key,{...placementRequest,alignToGrid:false},409);
+  await call('admin/desktop/rollout','POST',key,{...placementRequest,exact:false,alignToGrid:true},400);
+  await rollout({...placementRequest,alignToGrid:true});
+  await agentJob(b,204); // A prerelease Agent with the same version but no capability receives nothing.
+  await rollout({...placementRequest,alignToGrid:true});
+  const aligned=await agentJob(b,200,true);
+  assert.equal(aligned.alignToGrid,true);
+  assert.equal(aligned.kind,'apply-content-exact');
+  await result(b,{id:aligned.id,success:true,summary:'aligned synthetic'});
   await call('admin/desktop/rollout','POST',key,{agentIds:[b.id],confirm:true,
     background:{target:'desktop',jpeg:backdrops.desktop,slideshow:desktopSlides}},400);
   const batch={...sendPhotos,capturedAt:reference.capturedAt};
@@ -654,9 +665,44 @@ try{
   assert.deepEqual(sync.grid.icons.map(i=>i.y),[792,798]);
   await result(b,{id:sync.id,success:true,partial:true,summary:'partial'});
   assert.equal((await call('admin/desktop/layouts')).tasks.find(t=>t.id===sync.id).state,'partial');
-  const replacement=await start();
-  await result(remote,{...captured,id:replacement});
-  assert.equal((await detailImages()).desktopSlideCount,0);
+  // Deletion is a revision-bound operation on the saved template only. In-flight slide jobs
+  // retain immutable content and remain readable after deletion of the source reference.
+  const deleteUrl='admin/desktop/layouts/delete';
+  const deletion={sourceId:remote.id,capturedAt:reference.capturedAt,confirm:true};
+  await call(deleteUrl,'POST',remote.token,deletion,401);
+  const crossOrigin=await fetch(base+'/api/v1/'+deleteUrl,{method:'POST',
+    headers:{Authorization:'Bearer '+key,Origin:'https://invalid.example','Content-Type':'application/json'},
+    body:JSON.stringify(deletion),redirect:'error'});
+  assert.equal(crossOrigin.status,401);
+  for(const bad of [{...deletion,confirm:false},{sourceId:remote.id,confirm:true},
+    {...deletion,sourceId:'invalid'},{...deletion,capturedAt:'invalid'}])
+    await call(deleteUrl,'POST',key,bad,400);
+  await call(deleteUrl,'POST',key,{...deletion,sourceId:unknown},404);
+  await call(deleteUrl,'POST',key,{...deletion,capturedAt:new Date(0).toISOString()},409);
+  await call(captureUrl,'POST',key,grab,204);
+  const queuedCapture=(await call('admin/desktop/layouts')).tasks.find(t=>t.agentId===remote.id&&t.state==='queued');
+  assert.ok(queuedCapture);
+  await call(deleteUrl,'POST',key,deletion,409);
+  await call('admin/desktop/tasks/'+queuedCapture.id+'/cancel','POST',key,{agentId:remote.id,confirm:true},204);
+  await call(captureUrl,'POST',key,{sourceId:remote.id,includeContent:true,confirm:true,refreshMetadata:true,capturedAt:reference.capturedAt},204);
+  const refreshPending=await agentJob(remote);
+  await call(deleteUrl,'POST',key,deletion,409);
+  await result(remote,{id:refreshPending.id,success:false,summary:'Cancel fixture refresh'});
+  const beforeDelete=await call('admin/desktop/layouts');
+  assert.ok(beforeDelete.profiles.some(p=>p.sourceId===a.id));
+  await call(deleteUrl,'POST',key,deletion,204);
+  await call(deleteUrl,'POST',key,deletion,404);
+  assert.equal(await detailImages(),undefined);
+  const afterDelete=await call('admin/desktop/layouts');
+  assert.deepEqual(afterDelete.profiles,beforeDelete.profiles.filter(p=>p.sourceId!==remote.id));
+  assert.deepEqual(afterDelete.tasks,beforeDelete.tasks);
+  assert.ok((await call('admin/agents')).some(p=>p.id===remote.id));
+  await call('admin/desktop/rollout','POST',key,placementRequest,404);
+  const replacement=await start(true);
+  await result(remote,{...captured,id:replacement,grid:exactGrid,content:exactContent,incompleteGrid:false});
+  const rawReference=await detailImages();
+  assert.equal(rawReference.desktopSlideCount,0);
+  assert.equal(rawReference.grid.rawCoordinates,true);
   for(const [screen,bytes,expected] of [['desktop',desktop,desktopSlides],['lock',lock,lockSlides]]){
    const task=await agentJob(b);
    assert.equal(task.kind,'wallpaper-'+screen);
@@ -674,7 +720,16 @@ try{
    await result(b,{id:task.id,success:true,summary:'ok'});
    await chunk(b,'read',request,404);
   }
+  await rollout({...placementRequest,capturedAt:rawReference.capturedAt,alignToGrid:false});
+  const free=await agentJob(b,200,true);
+  assert.equal(free.alignToGrid,false);
+  assert.equal(free.grid.rawCoordinates,true);
+  assert.deepEqual(free.grid.icons.map(i=>i.y),[792,798]);
+  await result(b,{id:free.id,success:true,summary:'free synthetic'});
+  await agentJob(b,204,true);
+  console.log('PASS: explicit grid/free placement capability, old client non-delivery and raw proof');
   console.log('PASS: exact coordinates, local shortcut recipes, native icons, partial status, both slideshows, integrity, blocks and in-flight reference isolation');
+  console.log('PASS: reference delete authorization, source revision, pending capture rejection, retained queued streams, history and station registration');
  }
  const studio='admin/agents/'+a.id+'/process-view',leaseId='f'.repeat(32);
  const startup={leaseId,startup:true};

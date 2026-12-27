@@ -60,7 +60,7 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
     }
 
     long sequence;
-    sealed record Entry(string AgentId,DesktopTask Task,long Order,DateTimeOffset CreatedAt,string Club,string State="queued",string? Summary=null,DateTimeOffset? RefreshVersion=null);
+    sealed record Entry(string AgentId,DesktopTask Task,long Order,DateTimeOffset CreatedAt,string Club,string State="queued",string? Summary=null,DateTimeOffset? RefreshVersion=null,bool PlacementSupported=false);
     readonly Dictionary<string,Entry> jobs=new(StringComparer.Ordinal);
     const int MaxJobs=500,MaxProfiles=100;
     // The wake is immediate. Allow one fallback heartbeat before reporting a missing Agent.
@@ -103,7 +103,7 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
     bool Busy(string id)=>jobs.Values.Any(j=>j.AgentId==id&&j.State is "queued" or "delivered");
     IResult Queue(string[] ids,string kind,DesktopGrid? grid=null,string? source=null,DesktopContent? content=null,
         DesktopRename[]? renames=null,DesktopBackground[]? images=null,bool applySource=false,string? repair=null,
-        DateTimeOffset? refreshVersion=null,string? captureBackgrounds=null,bool includeFolders=false,DesktopFolderArchive? archive=null){
+        DateTimeOffset? refreshVersion=null,string? captureBackgrounds=null,bool includeFolders=false,DesktopFolderArchive? archive=null,bool? alignToGrid=null){
         if(ids is not {Length:>=1 and <=100}||ids.Any(id=>!TransferPolicyId(id)))return Results.BadRequest();
         lock(gate){
             Prune();
@@ -129,7 +129,7 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
             var now=DateTimeOffset.UtcNow;
             void Add(string id,string action,DesktopGrid? icons=null,DesktopBackground? background=null){
                 var task=new DesktopTask(Guid.NewGuid().ToString("N"),action,icons,now+DeliveryWindow,
-                    icons==null?null:content,icons==null?null:renames,background,captureBackgrounds,includeFolders,icons==null?null:archive);
+                    icons==null?null:content,icons==null?null:renames,background,captureBackgrounds,includeFolders,icons==null?null:archive,icons==null?null:alignToGrid);
                 jobs.Add(task.Id,new(id,task,++sequence,now,fleet.First(a=>a.Id==id).Club,RefreshVersion:refreshVersion));
             }
             foreach(var id in unique){
@@ -158,9 +158,10 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
     }
     sealed record Rollout(string[] AgentIds,bool Confirm,string? SourceId=null,DateTimeOffset? CapturedAt=null,
         bool IncludeContent=false,string[]? ExcludeIcons=null,bool ApplySource=false,bool Repair=false,bool QuarantineMissing=false,
-        DesktopBackground? Background=null,string? ProfileBackgrounds=null,bool SkipGrid=false,bool Exact=false);
+        DesktopBackground? Background=null,string? ProfileBackgrounds=null,bool SkipGrid=false,bool Exact=false,bool? AlignToGrid=null);
     IResult Schedule(Rollout? r){
         if(r is not {Confirm:true}||r.Background?.Slideshow!=null||r.QuarantineMissing&&!r.Repair||r.Background!=null&&!DesktopAppearance.ValidBackground(r.Background)||
+            r.AlignToGrid!=null&&!r.Exact||
             r.Exact&&(r.SourceId==null||!r.IncludeContent||r.Repair||r.SkipGrid||r.ApplySource||r.ExcludeIcons is {Length:>0})||
             r.ProfileBackgrounds is not (null or "desktop" or "lock" or "both")||
             r.ProfileBackgrounds!=null&&(r.Background!=null||r.SourceId==null)||r.SkipGrid&&(r.ProfileBackgrounds==null||r.IncludeContent||r.ExcludeIcons!=null))
@@ -168,7 +169,7 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
         var repair=r.Repair?(r.QuarantineMissing?"repair":"repair-only"):null;
         if(r.SourceId!=null){
             if(r.CapturedAt==null)return Results.BadRequest();
-            return Apply(new(r.SourceId,r.AgentIds,true,r.IncludeContent,r.ExcludeIcons,r.CapturedAt,r.ApplySource,r.Exact),
+            return Apply(new(r.SourceId,r.AgentIds,true,r.IncludeContent,r.ExcludeIcons,r.CapturedAt,r.ApplySource,r.Exact,r.AlignToGrid),
                 repair,r.Background,r.ProfileBackgrounds,r.SkipGrid);
         }
         if(r.ApplySource||r.IncludeContent||r.CapturedAt!=null||r.ExcludeIcons!=null)return Results.BadRequest();
@@ -177,12 +178,13 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
     }
     static bool TransferPolicyId(string? id)=>Guid.TryParseExact(id,"N",out _);
     IResult Apply(DesktopApplyRequest r,string? repair=null,DesktopBackground? image=null,string? profileBackgrounds=null,bool skipGrid=false){
-        if(!r.Confirm||!TransferPolicyId(r.SourceId)||r.Exact&&(!r.IncludeContent||r.ApplySource||r.CapturedAt==null||
+        if(!r.Confirm||!TransferPolicyId(r.SourceId)||r.AlignToGrid!=null&&!r.Exact||r.Exact&&(!r.IncludeContent||r.ApplySource||r.CapturedAt==null||
             r.ExcludeIcons is {Length:>0}||skipGrid||repair!=null))return Results.BadRequest();
         lock(gate){
             Prune();
             if(!profiles.TryGetValue(r.SourceId,out var p))return Results.NotFound();
             if(r.Exact&&!p.CanSync)return Results.Conflict(new{error="Для точной синхронизации заново снимите полный эталон с ярлыками на обновлённом Agent."});
+            if(r.AlignToGrid==false&&p.Grid.RawCoordinates!=true)return Results.Conflict(new{error="Для свободного размещения снимите новый полный эталон с подтверждёнными координатами Проводника."});
             if(r.CapturedAt!=null&&p.CapturedAt!=r.CapturedAt)return Results.Conflict(new{error="Эталон изменился. Просмотрите его заново."});
             DesktopBackground[]? images=image==null?null:[image];
             if(profileBackgrounds!=null){
@@ -212,10 +214,10 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
             if(content!=null)content=new(content.Entries.Where(e=>!excluded.Contains(e.Path)).ToArray());
             if(r.Exact&&p.Archive!=null&&!ArchivePresent(p.Archive))return Results.Conflict(new{error="Архив папок недоступен. Заново снимите эталон."});
             return Queue(r.AgentIds,r.Exact?"apply-content-exact":r.IncludeContent?"apply-content":"apply",grid,r.SourceId,content,aliases,images,r.ApplySource,repair,
-                archive:r.Exact?p.Archive:null);
+                archive:r.Exact?p.Archive:null,alignToGrid:r.AlignToGrid);
         }
     }
-    IResult Poll(string id,bool supportsShortcuts,bool supportsImages=false,bool supportsExact=false,bool supportsFolders=false,bool supportsSlides=false){
+    IResult Poll(string id,bool supportsShortcuts,bool supportsImages=false,bool supportsExact=false,bool supportsFolders=false,bool supportsSlides=false,bool supportsPlacement=false){
         lock(gate){
             Prune();
             var agent=store.Views().FirstOrDefault(a=>a.Id==id);
@@ -238,13 +240,38 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
                 signals.Fleet();
                 return Results.NoContent();
             }
+            if(e.Task.AlignToGrid.HasValue&&!supportsPlacement){
+                jobs[e.Task.Id]=Finish(e,"failed","Agent не поддерживает выбор выравнивания. Обновите Agent и Service.");
+                signals.Fleet();
+                return Results.NoContent();
+            }
             if(e.State=="queued"){
-                jobs[e.Task.Id]=e with{State="delivered"};
+                jobs[e.Task.Id]=e with{State="delivered",PlacementSupported=supportsPlacement};
                 var transfer=e.Task.IncludeFolders||e.Task.Archive!=null||e.Task.CaptureBackgrounds!=null||e.Task.Background?.Slideshow!=null;
                 SetDeadline(id,DateTimeOffset.UtcNow+(transfer?TimeSpan.FromMinutes(15):ResultWindow));
                 signals.Fleet();
             }
             return Results.Ok(jobs[e.Task.Id].Task);
+        }
+    }
+    sealed record DeleteReferenceRequest(string? SourceId,DateTimeOffset? CapturedAt,bool Confirm=false);
+    IResult DeleteReference(DeleteReferenceRequest? request){
+        if(request is not {Confirm:true,CapturedAt:not null}||!TransferPolicyId(request.SourceId))
+            return Results.BadRequest(new{error="Проверьте идентификатор, версию эталона и подтверждение удаления."});
+        lock(gate){
+            Prune();
+            var id=request.SourceId!;
+            if(!profiles.TryGetValue(id,out var profile))return Results.NotFound();
+            if(profile.CapturedAt!=request.CapturedAt||jobs.Values.Any(e=>e.AgentId==id&&
+                e.State is ("queued" or "delivered")&&e.Task.Kind is ("capture" or "capture-content")))
+                return Results.Conflict(new{error="Эталон изменился или снимается. Обновите список перед удалением."});
+            // Only the saved reference is removed. SaveProfiles atomically removes its JPEGs,
+            // while PruneArchives retains archives/slides referenced by immutable active jobs.
+            var next=new Dictionary<string,DesktopLayoutProfile>(profiles,StringComparer.Ordinal);
+            next.Remove(id);
+            SaveProfiles(next);
+            signals.Fleet();
+            return Results.NoContent();
         }
     }
     sealed record CancelRequest(string AgentId,bool Confirm);
@@ -270,6 +297,9 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
                     !DesktopLayout.ShortcutsOnly(r.Grid)||r.Grid!.Icons.Length==0&&r.Backdrops==null||r.Grid.Icons.Any(i=>i.Customized)||
                     (e.Task.Kind=="capture-content"?!DesktopContentRules.Valid(r.Content):r.Content!=null)||
                     r.Content?.Entries.Any(link=>!r.Grid.Icons.Any(icon=>icon.Key==link.Path))==true)return Results.BadRequest();
+                // Only a capability-negotiated complete capture can attest unmodified pixel coordinates.
+                var capturedGrid=r.Grid!;
+                r=r with{Grid=capturedGrid with{RawCoordinates=e.PlacementSupported&&r.IncompleteGrid==false?capturedGrid.RawCoordinates:null}};
                 if(e.Task.IncludeFolders!=(r.Archive!=null)||r.Archive!=null&&
                    (r.Archive.Id!=r.Id||!r.Archive.Valid(r.Grid)||r.IncompleteGrid!=false||!SealArchive(r.Archive)))
                     return Results.BadRequest();
@@ -421,6 +451,24 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
                 throw new Exception("Exact desktop rollout not delivered");
             Expect(layouts.Complete(target.Id,new(sync.Id,true,"Verified")),204);
             Console.WriteLine("PASS: exact desktop sync requires a complete snapshot, revision and matching agent");
+            // Explicit placement is optional for historical clients; a new request must never silently use old adaptive placement.
+            Expect(layouts.Schedule(exact with{AlignToGrid=false}),409);
+            Expect(layouts.Schedule(exact with{Exact=false,AlignToGrid=true}),400);
+            Expect(layouts.Schedule(backgroundOnly with{AlignToGrid=true}),400);
+            Expect(layouts.Schedule(exact with{AlignToGrid=true}),204);
+            Expect(layouts.Poll(target.Id,true,true,true,true,true),204);
+            if(layouts.Busy(target.Id))throw new Exception("Unsupported explicit placement was delivered");
+            Expect(layouts.Schedule(exact with{AlignToGrid=true}),204);
+            if((layouts.Poll(target.Id,true,true,true,true,true,true) as IValueHttpResult)?.Value is not DesktopTask {AlignToGrid:true} aligned)
+                throw new Exception("Aligned desktop rollout not delivered");
+            Expect(layouts.Complete(target.Id,new(aligned.Id,true,"Verified fixture")),204);
+            layouts.profiles[source.Id]=profile with{IncompleteGrid=false,Grid=grid with{RawCoordinates=true}};
+            Expect(layouts.Schedule(exact with{AlignToGrid=false}),204);
+            if((layouts.Poll(target.Id,true,true,true,true,true,true) as IValueHttpResult)?.Value is not DesktopTask {AlignToGrid:false,Grid.RawCoordinates:true} free)
+                throw new Exception("Raw desktop rollout not delivered");
+            Expect(layouts.Complete(target.Id,new(free.Id,true,"Verified fixture")),204);
+            Console.WriteLine("PASS: explicit grid/free placement capability and legacy raw-proof gate");
+
             layouts.ArchiveSelfTest(source.Id,target.Id,grid);
             Console.WriteLine("PASS: desktop wake, prompt failure, ordered steps, no delayed delivery to offline PCs");
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();root.Delete(true);}
@@ -449,6 +497,8 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
             }
         });
         admin.MapPost("/desktop/rollout",async Task<IResult>(HttpContext ctx)=>Schedule(await ReadAdmin<Rollout>(ctx,5*1024*1024)));
+        admin.MapPost("/desktop/layouts/delete",async Task<IResult>(HttpContext ctx)=>
+            AdminSessions.SameOrigin(ctx)?DeleteReference(await ReadAdmin<DeleteReferenceRequest>(ctx,4096)):Results.Unauthorized());
         admin.MapPost("/desktop/tasks/{id}/cancel",async Task<IResult>(HttpContext ctx,string id)=>
             AdminSessions.SameOrigin(ctx)?Cancel(id,await ReadAdmin<CancelRequest>(ctx,4096)):Results.Unauthorized());
         admin.MapPost("/desktop/capture",(DesktopCaptureRequest r)=>Capture(r));
@@ -471,7 +521,7 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
         });
         admin.MapPost("/desktop/apply",(DesktopApplyRequest r)=>Apply(r));
         admin.MapPost("/desktop/repair",(DesktopRepairRequest r)=>r.Confirm?Queue(r.AgentIds,r.TaskKind()):Results.BadRequest());
-        agent.MapGet("/desktop/work",(HttpContext c,string id)=>store.Auth(id,bearer(c))?Poll(id,c.Request.Query["shortcuts"]=="1",c.Request.Query["backgrounds"]=="1",c.Request.Query["exact"]=="1",c.Request.Query["folders"]=="1",c.Request.Query["slides"]=="1"):Results.Unauthorized());
+        agent.MapGet("/desktop/work",(HttpContext c,string id)=>store.Auth(id,bearer(c))?Poll(id,c.Request.Query["shortcuts"]=="1",c.Request.Query["backgrounds"]=="1",c.Request.Query["exact"]=="1",c.Request.Query["folders"]=="1",c.Request.Query["slides"]=="1",c.Request.Query["placement"]=="1"):Results.Unauthorized());
         agent.MapPost("/desktop/archive/upload",(HttpContext c,string id)=>ArchiveRequest(c,id,bearer,true));
         agent.MapPost("/desktop/archive/read",(HttpContext c,string id)=>ArchiveRequest(c,id,bearer,false));
         agent.MapPost("/desktop/result",async Task<IResult>(HttpContext c,string id)=>{

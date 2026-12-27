@@ -15,6 +15,7 @@ import {
   ImageIcon,
   Layers,
   Send,
+  Trash2,
 } from 'lucide-react';
 import {
   DesktopEditor,
@@ -35,7 +36,6 @@ import {
   shortcutOptions,
   transferTitle,
   type SlideCounts,
-  type TransferMode,
 } from './desktopTasks';
 import { DataTable } from '../../shared/ui/DataTable';
 import { writeAdmin } from '../../shared/api/api';
@@ -83,7 +83,7 @@ const slideshowWarning =
   'Если включено слайд-шоу, на сервер отправятся все изображения из выбранных для него папок. Лимит на каждый набор — 1 000 изображений и 512 МиБ.';
 const folderWarning =
   'Содержимое папок, включая вложенные файлы, будет отправлено на сервер. Агент пропустит точки повторного анализа и файлы регистрации F5. Файлы не запустятся. Архив до 1 ГиБ.';
-function Preview({ grid, excluded }: { grid: Grid; excluded: string[] }) {
+function Preview({ grid }: { grid: Grid }) {
   return (
     <div
       className="desk-mini"
@@ -96,7 +96,6 @@ function Preview({ grid, excluded }: { grid: Grid; excluded: string[] }) {
       {grid.icons.map((icon) => (
         <span
           key={icon.key}
-          data-skip={excluded.includes(icon.key)}
           data-folder={icon.folder}
           title={icon.key}
           style={positionStyle(grid, icon)}
@@ -127,14 +126,14 @@ export function DesktopPanel({
     [mode, setMode] = useState<(typeof modes)[number][0]>('links');
   const [fix, setFix] = useState(false),
     [gridOn, setGrid] = useState(true),
-    [transfer, setTransfer] = useState<TransferMode>('copy');
+    [alignToGrid,setAlignToGrid] = useState(true);
   const [exactRevision, setExactRevision] = useState<{ source: string; capturedAt: string } | null>(null);
   const [quarantine, setQuarantine] = useState(false);
+  const [removedReference, setRemovedReference] = useState<{ sourceId: string; capturedAt: string } | null>(null);
   const [sourceId, setSource] = useState(''),
     [editing, setEditing] = useState<Profile | null>(null);
   const [targets, setTargets] = useState(selected),
-    [area, setArea] = useState(''),
-    [excluded, setExcluded] = useState<string[]>([]);
+    [area, setArea] = useState('');
   const [file, setFile] = useState(''),
     [image, setImage] = useState(''),
     [uploading, setUploading] = useState(false);
@@ -168,10 +167,12 @@ export function DesktopPanel({
       m.setNotice('Задание отменено на ' + name + '.');
     });
   }
-  const profiles = data.data?.profiles || [],
+  // Ignore a successfully deleted revision until the server list confirms the deletion.
+  const profiles = (data.data?.profiles || []).filter(p => !removedReference ||
+    p.sourceId !== removedReference.sourceId || p.capturedAt !== removedReference.capturedAt),
     jobs = data.data?.tasks || [];
   const layout = mode !== 'picture' && gridOn,
-    exact = layout && transfer === 'exact',
+    exact = layout,
     repair = mode !== 'picture' && !exact && fix,
     picture = mode !== 'links';
   const stationList = stations
@@ -190,6 +191,12 @@ export function DesktopPanel({
       : options.find(saved)?.id || options.find(available)?.id || '');
   const pc = stationList.find((s) => s.id === source),
     brief = profiles.find((p) => p.sourceId === source);
+  useEffect(() => {
+    if (removedReference && data.data && !data.data.profiles.some(p =>
+      p.sourceId === removedReference.sourceId && p.capturedAt === removedReference.capturedAt)) setRemovedReference(null);
+  }, [data.data, removedReference]);
+  const referenceCaptureActive = jobs.some(j => j.agentId === source &&
+    ['queued','delivered'].includes(j.state) && ['capture','capture-content'].includes(j.kind));
   const fromProfile =
     picture &&
     (pictureSource === 'profile' || (pictureSource === null && !!(brief?.hasDesktop || brief?.hasLock)));
@@ -204,16 +211,23 @@ export function DesktopPanel({
   const profile = detail.data?.profiles.find(
     (p) => p.sourceId === source && p.capturedAt === brief?.capturedAt,
   );
-  const transferMode = transfer === 'copy' && !profile?.canCopy ? 'positions' : transfer;
   const missingImages =
     profile?.grid.icons.filter((icon) => !icon.useTargetIcon && !icon.iconPng && !icon.originalIconPng) ?? [];
-  const exactReason =
-    exact &&
-    profile &&
-    (exactBlock(profile, excluded.length) ||
-      (source !== exactRevision?.source || profile.capturedAt !== exactRevision.capturedAt
-        ? 'Эталон изменился. Повторно выберите режим переноса.'
-        : ''));
+  const revisionChanged = !!profile && !!exactRevision &&
+    (source !== exactRevision.source || profile.capturedAt !== exactRevision.capturedAt);
+  const exactReason = exact && profile && (exactBlock(profile,alignToGrid) ||
+    (!exactRevision || revisionChanged ? 'Эталон изменился или ожидает подтверждения. Проверьте текущий снимок.' : ''));
+  function confirmExactRevision() {
+    if (!profile || exactBlock(profile,alignToGrid) || busy) return;
+    setSource(source);
+    setExactRevision({source,capturedAt:profile.capturedAt});
+    setFix(false);
+    setQuarantine(false);
+  }
+  // The first complete displayed reference is the default. Later revisions must be explicitly reviewed.
+  useEffect(() => {
+    if (exact && profile && !exactRevision && !exactBlock(profile,alignToGrid) && !busy) confirmExactRevision();
+  }, [exact,profile,source,exactRevision,busy,alignToGrid]);
   const photos = profile?.backdrops;
   const profileBackgrounds = screens(useDesktop && !!photos?.desktop, useLock && !!photos?.lock);
   const inventory = useResource<Inventory>(
@@ -256,18 +270,16 @@ export function DesktopPanel({
             : 'Сначала снимите эталон.'
         : exactReason
           ? exactReason
-          : layout && profile && excluded.length >= profile.grid.icons.length
-            ? 'Выберите хотя бы один ярлык.'
-            : fromProfile && !profileBackgrounds
-              ? photos
-                ? 'Выберите нужный фон.'
-                : 'В эталоне нет фонов. Снимите его заново или выберите свой файл.'
-              : picture && !fromProfile && !image
-                ? 'Выберите изображение для обоев.'
-                : null);
+          : fromProfile && !profileBackgrounds
+            ? photos
+              ? 'Выберите нужный фон.'
+              : 'В эталоне нет фонов. Снимите его заново или выберите свой файл.'
+            : picture && !fromProfile && !image
+              ? 'Выберите изображение для обоев.'
+              : null);
   const actions = [
     repair && (quarantine ? 'Ремонт с карантином' : 'Ремонт'),
-    layout && transferTitle[transferMode] + ' · ' + pc?.name,
+    layout && transferTitle.exact + ' · ' + (alignToGrid ? 'По сетке' : 'Свободные позиции') + ' · ' + pc?.name,
     picture &&
       'Обои · ' +
         backgroundTitle((fromProfile && profileBackgrounds) || screen, fromProfile ? profile : undefined) +
@@ -276,7 +288,6 @@ export function DesktopPanel({
     .filter(Boolean)
     .join(' → ');
   useEffect(() => {
-    setExcluded([]);
     setEditing(null);
     setUseDesktop(true);
     setUseLock(true);
@@ -285,6 +296,25 @@ export function DesktopPanel({
   useEffect(() => {
     if (!captureOpen) setTakeFolders(false);
   }, [captureOpen]);
+  async function deleteReference() {
+    if (!brief || busy || referenceCaptureActive) return;
+    const { sourceId, sourceName, capturedAt } = brief;
+    if (!(await askConfirm('Удалить эталон ' + sourceName + '?\nТолько сохранённый эталон на сервере будет удалён: сетка, ярлыки, папки и фоны в его копии. На самом ПК ничего не изменится. Уже назначенные задания продолжат выполняться.'))) return;
+    await m.run(async () => {
+      try {
+        await writeAdmin('/desktop/layouts/delete', props.session, { sourceId, capturedAt, confirm: true });
+        setRemovedReference({ sourceId, capturedAt });
+        setSource('');
+        setExactRevision(null);
+        setEditing(null);
+        setCaptureOpen(false);
+        setPictureSource(null);
+        m.setNotice('Эталон ' + sourceName + ' удалён.');
+      } finally {
+        data.refresh();
+      }
+    });
+  }
   async function capture(metadata = false) {
     if (captureReason || (metadata && !profile)) return;
     const captureBackgrounds = screens(takeDesktop, takeLock);
@@ -313,7 +343,6 @@ export function DesktopPanel({
       });
       setSource(source);
       if (!metadata) {
-        setExcluded([]);
         setStep(2);
         setCaptureOpen(false);
         setUseDesktop(true);
@@ -346,7 +375,6 @@ export function DesktopPanel({
         icons: edits,
         folders,
       });
-      setExcluded((old) => edits.filter((i) => old.includes(i.key)).map((i) => i.newKey ?? i.key));
       setEditing(null);
       data.refresh();
       m.setNotice('Сетка сохранена. Проверьте получателей перед отправкой.');
@@ -365,7 +393,7 @@ export function DesktopPanel({
         ? 'В эталоне ярлыков · ' +
           profile!.grid.icons.length +
           '. ' +
-          exactNotice(profile!.archive) +
+          exactNotice(profile!.archive,alignToGrid) +
           '\nСинхронизировать рабочие столы?'
         : 'Отправить задания?');
     if (!(await askConfirm(question))) return;
@@ -375,13 +403,12 @@ export function DesktopPanel({
           agentIds: rows.slice(i, i + 100).map((s) => s.id),
           confirm: true,
           ...(needsProfile ? { sourceId: source, capturedAt: profile!.capturedAt } : {}),
-          ...(layout ? shortcutOptions(transferMode) : {}),
+          ...(layout ? {...shortcutOptions('exact'),alignToGrid} : {}),
           ...(!exact
             ? {
                 repair,
                 quarantineMissing: repair && quarantine,
                 ...(needsProfile ? { applySource } : {}),
-                ...(layout ? { excludeIcons: excluded } : {}),
               }
             : {}),
           ...(fromProfile
@@ -517,7 +544,7 @@ export function DesktopPanel({
                   Эталон
                   <select
                     value={source}
-                    onChange={(e) => setSource(e.target.value)}
+                    onChange={(e) => { setSource(e.target.value); setExactRevision(null); }}
                     disabled={busy || !!editing}
                   >
                     <option value="" disabled>
@@ -539,7 +566,7 @@ export function DesktopPanel({
                   </select>
                 </label>
                 {!editing && (
-                  <>
+                  <div className="desk-source-actions">
                     <button
                       disabled={!!captureReason}
                       title={captureReason || ''}
@@ -560,7 +587,15 @@ export function DesktopPanel({
                         Редактировать сетку
                       </button>
                     )}
-                  </>
+                    {brief && (
+                      <button type="button" className="secondary"
+                        disabled={busy || referenceCaptureActive}
+                        title={referenceCaptureActive ? 'Дождитесь завершения снимка эталона.' : undefined}
+                        onClick={() => void deleteReference()}>
+                        <Trash2 size={16} aria-hidden /> Удалить эталон
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
               {captureOpen && !editing && (
@@ -620,10 +655,6 @@ export function DesktopPanel({
                     pc={editing.sourceName}
                     programs={desktopTargets(editing.grid, inventory.data?.sample)}
                     grid={layoutGrid(editing)}
-                    excluded={excluded}
-                    toggle={(key) =>
-                      setExcluded((old) => (old.includes(key) ? old.filter((x) => x !== key) : [...old, key]))
-                    }
                     save={(icons) => void save(icons)}
                     cancel={() => setEditing(null)}
                     busy={busy || editing.capturedAt !== profile?.capturedAt}
@@ -633,11 +664,10 @@ export function DesktopPanel({
                 layout &&
                 profile && (
                   <div className="desk-overview">
-                    <Preview grid={layoutGrid(profile)} excluded={excluded} />
+                    <Preview grid={layoutGrid(profile)} />
                     <div>
                       <h3>
-                        {pc?.name} · {profile.grid.icons.length - excluded.length} из{' '}
-                        {profile.grid.icons.length} ярлыков
+                        {pc?.name} · ярлыков {profile.grid.icons.length}
                       </h3>
                       <small>
                         {profile.grid.width} × {profile.grid.height} · {date(profile.capturedAt)}
@@ -660,18 +690,11 @@ export function DesktopPanel({
                       )}
                       <DesktopTransfer
                         profile={profile}
-                        value={transferMode}
                         disabled={busy}
-                        excluded={excluded.length}
-                        change={(value) => {
-                          setTransfer(value);
-                          if (value === 'exact') {
-                            setSource(source);
-                            setExactRevision({ source, capturedAt: profile.capturedAt });
-                            setFix(false);
-                            setQuarantine(false);
-                          }
-                        }}
+                        alignToGrid={alignToGrid}
+                        changeAlignment={setAlignToGrid}
+                        revisionChanged={revisionChanged}
+                        confirmRevision={confirmExactRevision}
                       />
                       <div className="desk-metadata">
                         <button
@@ -826,7 +849,7 @@ export function DesktopPanel({
             onChange={setTargets}
             disabled={busy}
           />
-          {exact && <small className="desktop-sync-notice">{exactNotice(profile?.archive)}</small>}
+          {exact && <small className="desktop-sync-notice">{exactNotice(profile?.archive,alignToGrid)}</small>}
           <BlockReason
             reason={
               reason ||

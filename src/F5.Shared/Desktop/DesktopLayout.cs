@@ -11,10 +11,11 @@ public record DesktopIcon(string Key,int X,int Y,
     /// <summary>Показывает, переопределены ли цель ярлыка или источник значка.</summary>
     [JsonIgnore]public bool Customized=>Target!=null||IconPng!=null||UseTargetIcon==true;
 }
-/// <summary>Размеры рабочего стола, шаг размещения, объекты сетки и доступные программы.</summary>
+/// <summary>Размеры рабочей области, шаг и координаты объектов. RawCoordinates=true подтверждает координаты без обрезки при захвате.</summary>
 public record DesktopGrid(int Width,int Height,int StepX,int StepY,DesktopIcon[] Icons,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]DesktopProgram[]? Programs=null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]DesktopIcon[]? SystemIcons=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]DesktopIcon[]? SystemIcons=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]bool? RawCoordinates=null);
 /// <summary>Снимок эталонной станции с сеткой, описаниями ярлыков, фонами и ссылкой на архив папок.</summary>
 public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOffset CapturedAt,DesktopGrid Grid,DesktopContent? Content=null,int ContentCount=0,byte[]? Preview=null,DesktopRename[]? Renames=null,bool HasDesktop=false,bool HasLock=false,bool? IncompleteGrid=null,DesktopFolderArchive? Archive=null,
     string? SlideshowId=null,int DesktopSlideCount=0,int LockSlideCount=0){
@@ -22,7 +23,8 @@ public record DesktopLayoutProfile(string SourceId,string SourceName,DateTimeOff
     [JsonIgnore]public bool CanSync=>IncompleteGrid==false&&Content!=null&&Grid.Icons.Length>0;
 }
 /// <summary>Задание рабочего стола со сроком действия и данными для выбранной операции.</summary>
-public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null,DesktopRename[]? Renames=null,DesktopBackground? Background=null,string? CaptureBackgrounds=null,bool IncludeFolders=false,DesktopFolderArchive? Archive=null);
+public record DesktopTask(string Id,string Kind,DesktopGrid? Grid,DateTimeOffset ExpiresAt,DesktopContent? Content=null,DesktopRename[]? Renames=null,DesktopBackground? Background=null,string? CaptureBackgrounds=null,bool IncludeFolders=false,DesktopFolderArchive? Archive=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]bool? AlignToGrid=null);
 /// <summary>Соответствие предыдущего и нового имени ярлыка.</summary>
 public record DesktopRename(string From,string To);
 /// <summary>Правка позиции, имени, цели и оформления одного значка в эталоне.</summary>
@@ -34,7 +36,8 @@ public record DesktopTaskResult(string Id,bool Success,string Summary,DesktopGri
 /// <summary>Параметры снятия эталона или обновления его метаданных на исходной станции.</summary>
 public record DesktopCaptureRequest(string SourceId,bool IncludeContent=false,bool Confirm=false,bool RefreshMetadata=false,DateTimeOffset? CapturedAt=null,string? CaptureBackgrounds=null,bool IncludeFolders=false);
 /// <summary>Выбранные станции и режим применения эталона с возможностью исключить отдельные значки.</summary>
-public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false,string[]? ExcludeIcons=null,DateTimeOffset? CapturedAt=null,bool ApplySource=false,bool Exact=false);
+public record DesktopApplyRequest(string SourceId,string[] AgentIds,bool Confirm,bool IncludeContent=false,string[]? ExcludeIcons=null,DateTimeOffset? CapturedAt=null,bool ApplySource=false,bool Exact=false,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]bool? AlignToGrid=null);
 /// <summary>Запрос на восстановление ярлыков с выбором режима карантина для отсутствующих целей.</summary>
 public record DesktopRepairRequest(string[] AgentIds,bool Confirm,bool QuarantineMissing=true){
     /// <summary>Выбирает вид задания восстановления в зависимости от разрешения на карантин.</summary>
@@ -171,9 +174,11 @@ public static class DesktopLayout {
     /// <summary>Префикс внутреннего ключа папки при совместном размещении с ярлыками.</summary>
     public const string FolderPrefix="@/";
     /// <summary>Рассчитывает позиции совпавших объектов с учётом геометрии целевого экрана и занятых ячеек.</summary>
-    public static DesktopIcon[] Plan(DesktopGrid source,DesktopGrid target,bool exact=false,DesktopIcon[]? folders=null){
+    public static DesktopIcon[] Plan(DesktopGrid source,DesktopGrid target,bool exact=false,DesktopIcon[]? folders=null,bool? alignToGrid=null){
         if(!Valid(source)||!Valid(target))throw new InvalidDataException("Invalid desktop grid");
-        if(exact&&!ShortcutsOnly(source))throw new InvalidDataException();
+        if(exact&&!ShortcutsOnly(source)||alignToGrid!=null&&!exact)throw new InvalidDataException();
+        if(alignToGrid==false&&(source.RawCoordinates!=true||target.RawCoordinates!=true))
+            throw new InvalidOperationException("Для свободного размещения снимите новый эталон без обрезанных координат и проверьте рабочую область ПК.");
         if(folders is {Length:>0}){
             if(!exact||folders.Any(f=>!DesktopFolderArchive.FolderName(f.Key)))throw new InvalidDataException();
             source=source with{Icons=[..source.Icons,..folders.Select(f=>new DesktopIcon(FolderPrefix+f.Key,f.X,f.Y))]};
@@ -203,6 +208,22 @@ public static class DesktopLayout {
         bool sameArea=source.Width==target.Width&&source.Height==target.Height;
         bool Conflicts(DesktopIcon i,DesktopIcon j)=>sameArea?Overlap(target,i,j):
             Math.Abs(i.X-j.X)<target.StepX-2&&Math.Abs(i.Y-j.Y)<target.StepY-2;
+        if(alignToGrid==false){
+            // Preserve pixel coordinates on the same work area; otherwise project proportionally
+            // against the available origin-normalized area and clamp to a full target cell.
+            static int Scale(int p,int size,int dst,int spacing)=>size==dst?p:
+                (int)Math.Clamp(Math.Round((double)p*dst/size),0,Math.Max(0,dst-spacing));
+            var raw=matched.Select(i=>new DesktopIcon(i.Key,
+                Scale(i.X,source.Width,target.Width,target.StepX),
+                Scale(i.Y,source.Height,target.Height,target.StepY))).ToArray();
+            var fixedRaw=new List<DesktopIcon>(stationary);
+            foreach(var item in raw){
+                if(fixedRaw.Any(other=>Conflicts(item,other)))
+                    throw new InvalidOperationException("Свободная позиция занята другим значком. Измените свободную раскладку или включите выравнивание по сетке.");
+                fixedRaw.Add(item);
+            }
+            return raw;
+        }
         // Reserve every undisturbed position first. A single extra local shortcut must not snap
         // all the hand-placed groups to the Windows grid or push them into each other's cells.
         var fixedItems=new List<DesktopIcon>(stationary);
@@ -210,6 +231,7 @@ public static class DesktopLayout {
         var pending=new List<int>();
         for(int n=0;n<projected.Length;n++){
             var item=projected[n];
+            if(alignToGrid==true){pending.Add(n);continue;}
             bool blocked=stationary.Any(other=>Conflicts(item,other));
             if(sameArea&&exact&&blocked)
                 throw new InvalidOperationException("Позиция эталона занята другим объектом рабочего стола. Освободите ячейку и повторите.");
@@ -277,6 +299,27 @@ public static class DesktopLayout {
         if(!Plan(manual,moved,true).SequenceEqual(manual.Icons.OrderBy(i=>i.X))||Verified(manual,moved,true)||
             !Verified(manual,manual,true)||Verified(manual,manual with{Icons=[..manual.Icons,new("Extra.lnk",1,1)]},true)||
             Verified(manual,manual with{Width=1600},true))throw new Exception("Explorer free placement or exact readback");
+        var rawGrid=manual with{RawCoordinates=true};
+        var rawTarget=moved with{RawCoordinates=true};
+        if(!Plan(rawGrid,rawTarget,true,alignToGrid:false).SequenceEqual(manual.Icons.OrderBy(i=>i.X)))
+            throw new Exception("Free placement changed same-area pixel coordinates");
+        var rawScaled=Plan(rawGrid,rawTarget with{Width=3840,Height=2064},true,alignToGrid:false);
+        if(rawScaled.Single(i=>i.Key=="A.lnk") is not {X:346,Y:376})throw new Exception("Free placement proportional projection");
+        var edge=new DesktopGrid(1920,1080,80,80,[new("A.lnk",1919,1079)],RawCoordinates:true);
+        var small=new DesktopGrid(800,600,80,80,[new("A.lnk",0,0)],RawCoordinates:true);
+        if(Plan(edge,small,true,alignToGrid:false).Single() is not {X:720,Y:520})
+            throw new Exception("Free placement did not clamp projected cells");
+        static void Denied(Action action){
+            try{action();}catch(InvalidOperationException){return;}
+            throw new Exception("Unsafe free placement accepted");
+        }
+        Denied(()=>Plan(manual,rawTarget,true,alignToGrid:false));
+        Denied(()=>Plan(rawGrid,moved,true,alignToGrid:false));
+        Denied(()=>Plan(rawGrid,rawTarget with{Icons=[..rawTarget.Icons,new("#local",173,188)]},true,alignToGrid:false));
+        var aligned=Plan(manual,moved with{Icons=[..moved.Icons,new("#local",152,200)]},true,alignToGrid:true);
+        if(aligned.Length!=manual.Icons.Length||aligned.Any(i=>i.X%76!=0||i.Y%100!=0||
+            i.X==152&&i.Y==200)||aligned.Select(i=>(i.X,i.Y)).Distinct().Count()!=aligned.Length)
+            throw new Exception("Grid alignment failed to reserve stationary cells");
         var larger=moved with{Width=2560,Height=1392,StepX=75,StepY=98};
         var scaled=Plan(manual,larger,true);
         if(scaled.Single(i=>i.Key=="A.lnk") is not {X:233,Y:261}||scaled.Single(i=>i.Key=="B.lnk").X!=336)

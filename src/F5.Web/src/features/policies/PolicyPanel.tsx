@@ -303,7 +303,7 @@ function Summary({ review }: { review: Review }) {
       </div>
       {review.recipients.some((r) => r.color) && <small>{controllerNotice}</small>}
       {review.desk.transfer === 'exact' && review.recipients.some((r) => r.layout) && (
-        <p className="desktop-sync-notice">{exactNotice(review.archive)}</p>
+        <p className="desktop-sync-notice">{exactNotice(review.archive,review.desk.alignToGrid)}</p>
       )}
       <div className="policy-review-list">
         {review.recipients.map((r) => (
@@ -411,9 +411,9 @@ export function PolicyPanel(props: Props) {
                         (!desk.skipGrid && !saved.grid.icons.length) ||
                         (desk.skipGrid && !desk.profileBackgrounds) ||
                         saved.capturedAt !== desk.capturedAt ||
-                        (desk.transfer !== 'positions' && !saved.canCopy))
+                        (!desk.skipGrid && !saved.canCopy))
                     ? 'Обновите выбор эталона'
-                    : !desk.skipGrid && desk.transfer === 'exact' && (!saved || exactBlock(saved))
+                    : desk.sourceId && !desk.skipGrid && desk.transfer === 'exact' && (!saved || exactBlock(saved,desk.alignToGrid))
                       ? 'Для точной синхронизации нужен полный эталон'
                       : zones.some(({ unit }) => lights[unit].enabled && !validColor(lights[unit].value))
                         ? 'Проверьте значения цветов'
