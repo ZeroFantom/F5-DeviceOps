@@ -11,7 +11,8 @@
 .desk-modes{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;border:1px solid var(--line);padding:4px;background:var(--inset);border-radius:13px}
 .desk-modes button{color:#bbbccd;border:1px solid transparent;background:none}
 .desk-modes button[aria-pressed=true],.desk-modes button:hover{color:#ede8ff;border-color:#51436e;background:#b9a2ff25}
-.desk-source{grid-template-columns:minmax(0,1fr) auto auto;align-items:end}
+.desk-source{grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:end}
+.desk-source-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
 .desk-panel label:not(.check-label){display:grid;gap:6px;min-width:0}
 .desk-panel input[type=file],.desk-panel select{min-width:0;width:100%}
 .desk-switch{font-size:13px;gap:7px}

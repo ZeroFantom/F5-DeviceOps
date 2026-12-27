@@ -15,6 +15,7 @@ import {
   ImageIcon,
   Layers,
   Send,
+  Trash2,
 } from 'lucide-react';
 import {
   DesktopEditor,
@@ -128,6 +129,7 @@ export function DesktopPanel({
     [alignToGrid,setAlignToGrid] = useState(true);
   const [exactRevision, setExactRevision] = useState<{ source: string; capturedAt: string } | null>(null);
   const [quarantine, setQuarantine] = useState(false);
+  const [removedReference, setRemovedReference] = useState<{ sourceId: string; capturedAt: string } | null>(null);
   const [sourceId, setSource] = useState(''),
     [editing, setEditing] = useState<Profile | null>(null);
   const [targets, setTargets] = useState(selected),
@@ -165,7 +167,9 @@ export function DesktopPanel({
       m.setNotice('Задание отменено на ' + name + '.');
     });
   }
-  const profiles = data.data?.profiles || [],
+  // Ignore a successfully deleted revision until the server list confirms the deletion.
+  const profiles = (data.data?.profiles || []).filter(p => !removedReference ||
+    p.sourceId !== removedReference.sourceId || p.capturedAt !== removedReference.capturedAt),
     jobs = data.data?.tasks || [];
   const layout = mode !== 'picture' && gridOn,
     exact = layout,
@@ -187,6 +191,12 @@ export function DesktopPanel({
       : options.find(saved)?.id || options.find(available)?.id || '');
   const pc = stationList.find((s) => s.id === source),
     brief = profiles.find((p) => p.sourceId === source);
+  useEffect(() => {
+    if (removedReference && data.data && !data.data.profiles.some(p =>
+      p.sourceId === removedReference.sourceId && p.capturedAt === removedReference.capturedAt)) setRemovedReference(null);
+  }, [data.data, removedReference]);
+  const referenceCaptureActive = jobs.some(j => j.agentId === source &&
+    ['queued','delivered'].includes(j.state) && ['capture','capture-content'].includes(j.kind));
   const fromProfile =
     picture &&
     (pictureSource === 'profile' || (pictureSource === null && !!(brief?.hasDesktop || brief?.hasLock)));
@@ -286,6 +296,25 @@ export function DesktopPanel({
   useEffect(() => {
     if (!captureOpen) setTakeFolders(false);
   }, [captureOpen]);
+  async function deleteReference() {
+    if (!brief || busy || referenceCaptureActive) return;
+    const { sourceId, sourceName, capturedAt } = brief;
+    if (!(await askConfirm('Удалить эталон ' + sourceName + '?\nТолько сохранённый эталон на сервере будет удалён: сетка, ярлыки, папки и фоны в его копии. На самом ПК ничего не изменится. Уже назначенные задания продолжат выполняться.'))) return;
+    await m.run(async () => {
+      try {
+        await writeAdmin('/desktop/layouts/delete', props.session, { sourceId, capturedAt, confirm: true });
+        setRemovedReference({ sourceId, capturedAt });
+        setSource('');
+        setExactRevision(null);
+        setEditing(null);
+        setCaptureOpen(false);
+        setPictureSource(null);
+        m.setNotice('Эталон ' + sourceName + ' удалён.');
+      } finally {
+        data.refresh();
+      }
+    });
+  }
   async function capture(metadata = false) {
     if (captureReason || (metadata && !profile)) return;
     const captureBackgrounds = screens(takeDesktop, takeLock);
@@ -537,7 +566,7 @@ export function DesktopPanel({
                   </select>
                 </label>
                 {!editing && (
-                  <>
+                  <div className="desk-source-actions">
                     <button
                       disabled={!!captureReason}
                       title={captureReason || ''}
@@ -558,7 +587,15 @@ export function DesktopPanel({
                         Редактировать сетку
                       </button>
                     )}
-                  </>
+                    {brief && (
+                      <button type="button" className="secondary"
+                        disabled={busy || referenceCaptureActive}
+                        title={referenceCaptureActive ? 'Дождитесь завершения снимка эталона.' : undefined}
+                        onClick={() => void deleteReference()}>
+                        <Trash2 size={16} aria-hidden /> Удалить эталон
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
               {captureOpen && !editing && (

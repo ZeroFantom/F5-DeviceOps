@@ -515,6 +515,14 @@ with tempfile.TemporaryDirectory() as temp:
                     assert body['background']['target']=='both' and body['background']['jpeg'].startswith('/9j/')
                     state['desktop_sent']=True
                     return route.fulfill(status=204)
+                if path == 'admin/desktop/layouts/delete' and method=='POST':
+                    payload=route.request.post_data_json
+                    assert payload=={'sourceId':pcid,'capturedAt':profile['capturedAt'],'confirm':True}
+                    state['desktop_delete_calls']=state.get('desktop_delete_calls',0)+1
+                    if state.get('desktop_delete_conflict'):
+                        return route.fulfill(status=409,json={'error':'Эталон изменился. Обновите список.'})
+                    fixtures['admin/desktop/layouts']['profiles']=[p for p in fixtures['admin/desktop/layouts']['profiles'] if p['sourceId']!=payload['sourceId']]
+                    return route.fulfill(status=204)
                 if path == 'admin/desktop/capture' and method=='POST':
                     if route.request.post_data_json.get('includeFolders'):
                         assert route.request.post_data_json=={'sourceId':pcid,'includeContent':True,'includeFolders':True,
@@ -2644,6 +2652,44 @@ with tempfile.TemporaryDirectory() as temp:
             with page.expect_response(lambda r:r.url.endswith('/desktop/rollout') and r.request.method=='POST'):
                 policy_dialog.get_by_role('button',name='Применить с точной синхронизацией').click()
             policy_dialog.wait_for(state='hidden')
+            # Removing a saved reference is a separate, revision-bound server operation.
+            other_profile={**profile, 'sourceId':target['id'], 'sourceName':target['name']}
+            fixtures['admin/desktop/layouts']['profiles'].append(other_profile)
+            page.get_by_role('tab',name='Рабочий стол',exact=True).click()
+            desktop=page.locator('.desk-panel')
+            desktop.get_by_role('combobox',name='Эталон',exact=True).select_option(pcid)
+            remove_reference=desktop.get_by_role('button',name='Удалить эталон',exact=True)
+            expect(remove_reference).to_be_enabled()
+            for width in (320,390,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                remove_reference.scroll_into_view_if_needed()
+                assert desktop.evaluate('el=>el.scrollWidth<=el.clientWidth+2'),width
+                page.screenshot(path=str(root/f'react-ux-desktop-delete-{width}.png'),animations='disabled')
+            page.evaluate('window.reviewAction=true')
+            remove_reference.click()
+            expect(approval).to_contain_text('LAB-01')
+            expect(approval).to_contain_text('Только сохранённый эталон')
+            expect(approval).to_contain_text('На самом ПК ничего не изменится')
+            expect(approval).to_contain_text('Уже назначенные задания')
+            approval.get_by_role('button',name='Отмена').click()
+            expect(approval).to_have_count(0)
+            assert not state.get('desktop_delete_calls')
+            state['desktop_delete_conflict']=True
+            remove_reference.click()
+            approval.get_by_role('button',name='Подтвердить').click()
+            expect(desktop).to_contain_text('Эталон изменился. Обновите список.')
+            assert state['desktop_delete_calls']==1
+            expect(remove_reference).to_be_enabled()
+            state['desktop_delete_conflict']=False
+            remove_reference.click()
+            approval.get_by_role('button',name='Подтвердить').click()
+            expect(desktop).to_contain_text('Эталон LAB-01 удалён.')
+            assert state['desktop_delete_calls']==2
+            expect(desktop.get_by_role('combobox',name='Эталон',exact=True).locator('option[value="'+pcid+'"]')).not_to_contain_text('сохранён')
+            expect(desktop.get_by_role('combobox',name='Эталон',exact=True).locator('option[value="'+target['id']+'"]')).to_contain_text('сохранён')
+            assert fixtures['admin/desktop/layouts']['profiles']==[other_profile]
+            assert fixtures['admin/desktop/layouts']['tasks']
+            page.evaluate('window.reviewAction=false')
             fixtures['admin/agents/'+pcid+'/software']['sample']['games'].extend([
                 dict(name='VODKA',launcher='Локальная папка (кандидат)',drive='D:'),
                 dict(name='Grand Theft Auto VI (VODKA)',launcher='VODKA',drive='D:')
