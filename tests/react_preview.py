@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as temp:
             notice_text='Турнир начнётся через 10 минут.\nПодойдите к стойке администратора.'
             notice_old,notice_live='e'*32,'f'*32
             network_calls=[]
-            policy_requests, policy_wallpapers = [], []
+            policy_requests, policy_wallpapers, room_actions = [], [], []
             process_pc2='9'*32
             process_leases, process_stops, process_closes = {}, [], []
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
@@ -428,6 +428,17 @@ with tempfile.TemporaryDirectory() as temp:
                     preset={**payload,'id':'f'*32,'updated':now}
                     fixtures['admin/game-rooms/presets']=[preset]
                     return route.fulfill(json=preset)
+                if path == 'admin/game-rooms/invite' and method == 'POST':
+                    payload=route.request.post_data_json
+                    assert payload=={'hostId':pcid,'targetIds':['b'*32],'confirmed':True},payload
+                    room_actions.append(('invite',payload))
+                    return route.fulfill(status=204)
+                if path == 'admin/game-rooms/control-action' and method == 'POST':
+                    payload=route.request.post_data_json
+                    assert payload=={'hostId':pcid,'action':'close','confirmed':True},payload
+                    room_actions.append(('close',payload))
+                    fixtures['admin/game-rooms/control']['rooms']=[r for r in fixtures['admin/game-rooms/control']['rooms'] if r['hostId']!=pcid]
+                    return route.fulfill(status=204)
                 if path == 'admin/game-rooms/match-action' and method == 'POST':
                     payload=route.request.post_data_json
                     assert payload=={'hostId':pcid,'instance':'e'*32,'action':'restart','map':None,'value':None,'password':'fixture','confirmed':True},payload
@@ -3878,6 +3889,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Нет совпадения с назначенными правилами F5.',exact=True).wait_for()
             nav.get_by_role('link',name='Гости',exact=True).click()
             page.get_by_role('tab',name='Игровые комнаты',exact=True).click()
+            expect(page.get_by_role('region',name='Каталог игровых комнат')).to_be_visible()
+            page.get_by_role('button',name='Создать комнату',exact=True).click()
             games=page.get_by_role('group',name='Игра для комнаты')
             expect(games.locator('svg.game-art')).to_have_count(3)
             for title in ['Minecraft Java','Dota 2','Counter-Strike 2']:
@@ -3906,15 +3919,88 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.get_by_role('combobox',name='Команда LAB-02',exact=True).input_value()=='b'
             page.get_by_role('button',name='Отправить задание хосту',exact=True).click()
             page.get_by_text('Ожидает свободный рабочий стол',exact=True).wait_for()
-            fixtures['admin/game-rooms/control']['rooms']=[{'hostId':pcid,'hostName':'LAB-01','game':'cs2','name':'Матч F5','expires':now,'members':[]}]
+            long_club='ОченьДлинноеНазваниеКлубаБезПробеловДляМобильнойПроверки'
+            original_room_stations=fixtures['admin/game-rooms/control']['stations']
+            fixtures['admin/game-rooms/control']['stations']=[{**r,'club':long_club} for r in original_room_stations]
+            fixtures['admin/game-rooms/control']['rooms']=[
+                {'hostId':pcid,'hostName':'LAB-01','game':'cs2','name':'Матч F5','expires':now,'locked':False,'members':[{'station':'LAB-02','state':'reported'},{'station':'LAB-03','state':'address-issued'}]},
+                {'hostId':'b'*32,'hostName':'LAB-02','game':'gta6','name':'Закрытая гонка','expires':now,'locked':True,'ip':'192.0.2.77','port':7777,'password':'fixture-not-for-display'},
+                {'hostId':'c'*32,'hostName':'LAB-03','game':'minecraft','name':'Длинное название мира Minecraft для проверки переноса','expires':now,'locked':False,'club':'Другой клуб'},
+                {'hostId':'d'*32,'hostName':'LAB-04','game':'dota2','name':'Старое лобби','expires':now},
+                {'hostId':'1'*32,'hostName':'LAB-05','game':'gta6','name':'Открытая гонка','expires':now,'locked':True,'openToClub':True,'roomInstance':'e'*32},
+                {'hostId':'2'*32,'hostName':'LAB-06','game':'gta6','name':'Нет защиты GTA','expires':now,'locked':False,'openToClub':True,'roomInstance':'a'*32},
+                {'hostId':'3'*32,'hostName':'LAB-07','game':'gta6','name':'Некорректный экземпляр GTA','expires':now,'locked':True,'openToClub':True,'roomInstance':'0'*32},
+                {'hostId':'4'*32,'hostName':'LAB-08','game':'gta6','name':'Строковый флаг GTA','expires':now,'locked':True,'openToClub':'true','roomInstance':'b'*32}]
             fixtures['admin/game-rooms/control']['matchControls']=[{'hostId':pcid,'instance':'e'*32,'busy':False}]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            page.get_by_role("button",name="Открытые комнаты",exact=True).click()
+            page.get_by_role("button",name="Каталог комнат",exact=True).click()
+            room_catalog=page.get_by_role('region',name='Каталог игровых комнат')
+            room_rows=room_catalog.locator('.room-catalog-item')
+            expect(room_rows).to_have_count(8)
+            expect(room_rows.filter(has_text='Старое лобби')).to_have_attribute('data-access','unknown')
+            expect(room_rows.filter(has_text='Закрытая гонка')).to_have_attribute('data-access','private')
+            expect(room_rows.filter(has_text='Открытая гонка')).to_have_attribute('data-access','open')
+            expect(room_rows.filter(has_text='Нет защиты GTA')).to_have_attribute('data-access','unknown')
+            expect(room_rows.filter(has_text='Некорректный экземпляр GTA')).to_have_attribute('data-access','private')
+            expect(room_rows.filter(has_text='Строковый флаг GTA')).to_have_attribute('data-access','private')
+            expect(room_catalog).not_to_contain_text('e'*32)
+            expect(room_rows.filter(has_text='Матч F5')).to_contain_text('Вход подтверждён: 1')
+            expect(room_catalog).not_to_contain_text('192.0.2.77')
+            expect(room_catalog).not_to_contain_text('fixture-not-for-display')
+            expect(room_catalog).not_to_contain_text('7777')
+            filters=room_catalog.get_by_role('group',name='Доступ к комнате')
+            filters.get_by_role('button',name=re.compile('^Приватные')).click()
+            expect(room_rows).to_have_count(3)
+            expect(room_rows.filter(has_text='Закрытая гонка')).to_be_visible()
+            filters.get_by_role('button',name=re.compile('^Открытые')).click()
+            expect(room_rows).to_have_count(3)
+            room_catalog.get_by_role('combobox',name='Игра в каталоге').select_option('gta6')
+            expect(room_rows).to_have_count(1)
+            expect(room_rows.first).to_contain_text('Открытая гонка')
+            room_catalog.get_by_role('combobox',name='Игра в каталоге').select_option('dota2')
+            expect(room_catalog.get_by_text('Нет комнат по выбранным фильтрам.')).to_be_visible()
+            room_catalog.get_by_role('combobox',name='Игра в каталоге').select_option('gta6')
+            filters.get_by_role('button',name=re.compile('^Приватные')).click()
+            expect(room_rows).to_have_count(3)
+            room_catalog.get_by_role('combobox',name='Игра в каталоге').select_option('all')
+            filters.get_by_role('button',name=re.compile('^Неизвестно')).click()
+            expect(room_rows).to_have_count(2)
+            expect(room_rows.filter(has_text='Старое лобби')).to_be_visible()
+            filters.get_by_role('button',name=re.compile('^Все')).click()
+            expect(room_rows).to_have_count(8)
+            expect(room_catalog.get_by_role('heading',name=re.compile('^'+long_club))).to_be_visible()
+            for width,height in [(1393,547),(1440,845),(390,845),(320,845)]:
+                page.set_viewport_size({'width':width,'height':height})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
+                assert room_catalog.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+                assert room_rows.evaluate_all('rows=>rows.every(r=>r.scrollWidth<=r.clientWidth+2)'),width
+                assert room_catalog.get_by_role('button',name='Закрыть в каталоге').evaluate_all('buttons=>buttons.every(b=>{const r=b.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+2;})'),width
+                page.screenshot(path=str(root/f'react-ux-room-catalog-{width}.png'),full_page=True,animations='disabled')
+            page.set_viewport_size({'width':1440,'height':850})
+            active_room=room_rows.filter(has_text='Матч F5')
+            active_room.get_by_role('button',name='Добавить участников',exact=True).click()
+            active_room.get_by_role('checkbox',name=re.compile('LAB-02')).check()
+            review_action(active_room.get_by_role('button',name='Отправить приглашения').click,'Отправить приглашения выбранным ПК')
+            expect(page.get_by_text('Приглашения отправлены.')).to_be_visible()
+            assert len(room_actions)==1 and room_actions[0][0]=='invite'
+            page.evaluate('window.reviewAction=true')
+            active_room.get_by_role('button',name='Закрыть в каталоге').click()
+            expect(approval).to_contain_text('Игра останется запущенной')
+            approval.get_by_role('button',name='Отмена').click()
+            expect(approval).to_have_count(0)
+            page.evaluate('window.reviewAction=false')
+            assert len(room_actions)==1
+
             page.get_by_text('Управление матчем CS2',exact=True).click()
             page.get_by_role('combobox',name='Действие матча',exact=True).select_option('restart')
             page.get_by_label('Пароль RCON',exact=True).fill('fixture')
             page.get_by_role('button',name='Выполнить в матче',exact=True).click()
             page.get_by_text('Ответ RCON получен: Тестовый ответ',exact=True).wait_for()
+            review_action(active_room.get_by_role('button',name='Закрыть в каталоге').click,'Закрыть комнату','Игра останется запущенной')
+            expect(room_rows).to_have_count(7)
+            assert len(room_actions)==2 and room_actions[-1][0]=='close'
+            fixtures['admin/game-rooms/control']['stations']=original_room_stations
+
             page.get_by_role('navigation',name='Основные разделы').get_by_role('link',name='Гости',exact=True).click()
             page.get_by_role('tab',name='Обращения гостей').click()
             page.get_by_label('Поиск обращений').wait_for()
