@@ -78,16 +78,17 @@ internal sealed partial class GuestExperience {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd,StringBuilder name,int max);
     static bool DesktopForeground(){if(!OperatingSystem.IsWindows())return false;var h=GetForegroundWindow();if(h==IntPtr.Zero)return false;var b=new StringBuilder(128);GetClassName(h,b,b.Capacity);return b.ToString() is "Progman" or "WorkerW";}
-    public async Task Apply(GuestState? state){
+    public async Task Apply(GuestState? state,bool policyOnly=false,DateTimeOffset? observedAt=null){
         if(stopping||state==null)return;
-        ReceiveNotices(state.Notices??[]);
+        if(policyOnly&&(!desktopSessionAvailable||observedAt is not {} at||!GuestWarmupPolicy.CanRenew(policyAt,at,DateTimeOffset.UtcNow)))return;
+        if(!policyOnly)ReceiveNotices(state.Notices??[]);
         desktopWidget=state.DesktopWidget;
         if(!desktopWidget)HideDesktopChat();
         var nextPolicy=AiResourceProfiles.Valid(state.AiProfile)?state.AiProfile:null;
         if(resourcePolicy!=nextPolicy||autoDownload!=state.AiAutoDownload){extraCancel?.Cancel();nextExtraCheck=DateTimeOffset.MinValue;}
         resourcePolicy=nextPolicy;autoDownload=state.Enabled&&state.AiAutoDownload;
         var keyboardEnabled=peripheralChanges;
-        policyAt=DateTimeOffset.UtcNow;ApplyPool(state);stationTariff=state.Tariff;if(tariffNote!=null)tariffNote.Text=TariffText();networkTools=(state.Enabled||state.AccountsEnabled==true)&&state.NetworkTools;uiAutomation=state.Enabled&&state.UiAutomation;displayChanges=uiAutomation&&state.DisplayChanges;peripheralChanges=uiAutomation&&state.PeripheralChanges;windowExploration=uiAutomation&&state.WindowExploration;
+        policyAt=policyOnly?observedAt!.Value:DateTimeOffset.UtcNow;ApplyPool(state);stationTariff=state.Tariff;if(tariffNote!=null)tariffNote.Text=TariffText();networkTools=(state.Enabled||state.AccountsEnabled==true)&&state.NetworkTools;uiAutomation=state.Enabled&&state.UiAutomation;displayChanges=uiAutomation&&state.DisplayChanges;peripheralChanges=uiAutomation&&state.PeripheralChanges;windowExploration=uiAutomation&&state.WindowExploration;
         if(!windowExploration&&explorationRunning){explorationConsent?.TrySetResult(false);active?.Cancel();}
         if(keyboardEnabled&&!peripheralChanges)_=mcp.ReleaseKeyboard();
         if(!peripheralChanges&&peripheralRunning)active?.Cancel();
@@ -101,7 +102,7 @@ internal sealed partial class GuestExperience {
         if(enabled||accountsEnabled)desktopTimer.Start();else desktopTimer.Stop();
         if(history!=null)UpdateButtons();
         GuestPolicyApplied?.Invoke();
-        await PollBrowserRequest();
+        if(!policyOnly)await PollBrowserRequest();
     }
     void DesktopTick(){
         if((!enabled&&!accountsEnabled)||stopping||!desktopSessionAvailable)return;

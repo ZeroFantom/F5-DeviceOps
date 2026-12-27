@@ -997,10 +997,29 @@ try{
     assert.equal((await agent(newPc,{})).guest.desktopWidget,false);
 
     await agent(newPc,{pinProtection:true}); // inventory requires a recent Agent heartbeat
+    const warmupPath='agent/'+newPc.id+'/guest-warmup/status', warmup={attempt:uuid()};
+    await call(warmupPath,'POST',b.token,warmup,401);
+    await call(warmupPath,'POST',newPc.serviceToken,warmup,401);
+    await call(warmupPath,'POST',newPc.token,{attempt:'bad'},400);
+    await call(warmupPath,'POST',newPc.token,{...warmup,command:'inventory'},400);
+    await call(warmupPath,'POST',newPc.token,warmup,409); // no fresh Service heartbeat
+    await service(newPc,{version:'1.4.5'});
+    const warmupState=await call(warmupPath,'POST',newPc.token,warmup,200,overlayGuest.token);
+    assert.deepEqual(Object.keys(warmupState).sort(),['conflict','guest']);
+    assert.equal(warmupState.conflict,false);assert.equal(warmupState.guest.accountsEnabled,true);assert.deepEqual(warmupState.guest.notices,[]);
+    await call(warmupPath,'POST',newPc.token,{attempt:uuid()},409,overlayGuest.token); // can't swap attempts without ordinary heartbeat
     await call('admin/agents/'+newPc.id+'/jobs/inventory','POST',key);
+    for(let i=0;i<3;i++)assert.equal((await call(warmupPath,'POST',newPc.token,warmup,200,overlayGuest.token)).conflict,false);
+    assert.equal((await call('admin/agents')).find(pc=>pc.id===newPc.id).jobs.find(j=>j.kind==='inventory').state,'queued');
+    const afterWarmup=await call(stationGuestPath);
+    assert.equal(afterWarmup.profile.sessionId,original.profile.sessionId);
+    assert.equal(afterWarmup.profile.expires,original.profile.expires); // status only never renews the guest token
     const guestPoll=await agent(newPc,{pinProtection:true});
     assert.equal(guestPoll.job.kind,'inventory');
+    assert.equal((await call(warmupPath,'POST',newPc.token,{attempt:uuid()},200,overlayGuest.token)).conflict,true);
+    assert.equal((await call('admin/agents')).find(pc=>pc.id===newPc.id).jobs.find(j=>j.id===guestPoll.job.id).state,'delivered');
     await call('agent/'+newPc.id+'/jobs/'+guestPoll.job.id+'/result','POST',newPc.token,{state:'completed',summary:'Fixture inventory'});
+    console.log('PASS: authenticated warmup status retains guest session and defers queue to normal heartbeat');
     const oldGrant=await call(pinPath(b),'POST',b.token,{pin:'654321'});
     const newGrant=await call(pinPath(newPc),'POST',newPc.token,{pin:'654321'});
     await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:oldGrant.session},403);
@@ -1013,12 +1032,18 @@ try{
     await call('admin/club-admin-pin','POST',key,{pin:'765432',confirm:true},204);
     await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newOverlayGrant.session},403);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token});
+    await service(newPc,{version:'1.4.5'});await agent(newPc,{pinProtection:true});
+    const revokedWarmup={attempt:uuid()};
+    assert.equal((await call(warmupPath,'POST',newPc.token,revokedWarmup,200,overlayGuest.token)).conflict,false);
     const stillCurrent=await call(stationGuestPath);
     assert.equal(stillCurrent.profile.sessionId,original.profile.sessionId);
     await call('admin/guest-accounts/end-session','POST',key,{profileId:original.profile.profileId,sessionId:original.profile.sessionId,confirmed:true},204);
     assert.equal((await call(stationGuestPath)).profile,null);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token},401);
+    await call(warmupPath,'POST',newPc.token,revokedWarmup,403,overlayGuest.token);
+    await call(warmupPath,'POST',newPc.token,revokedWarmup,409,null);
     const nextGuest=await call('agent/'+newPc.id+'/guest-account/login','POST',newPc.token,{nick:'OverlayFixture',password:'fixture-guest-password'});
+    await call(warmupPath,'POST',newPc.token,revokedWarmup,409,nextGuest.token);
     const replacement=await call(stationGuestPath);
     assert.notEqual(replacement.profile.sessionId,original.profile.sessionId);
     await call('agent/'+newPc.id+'/game-rooms/lobby','GET',newPc.token,undefined,403,null);
@@ -1030,8 +1055,13 @@ try{
     await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:false,confirmed:true},204);
     assert.equal((await call(stationGuestPath)).profile.sessionId,replacement.profile.sessionId);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:nextGuest.token});
+    await service(newPc,{version:'1.4.5'});await agent(newPc,{pinProtection:true});
+    const disabledWarmup={attempt:uuid(),advanced:true};
+    assert.equal((await call(warmupPath,'POST',newPc.token,disabledWarmup,200,nextGuest.token)).conflict,false);
     await call('admin/guest-support/accounts','POST',key,{agentIds:[newPc.id],enabled:false,confirmed:true},204);
     assert.equal((await call(stationGuestPath)).profile,null);
+    await call(warmupPath,'POST',newPc.token,disabledWarmup,403,nextGuest.token);
+    await call(warmupPath,'POST',newPc.token,disabledWarmup,403,null);
     await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
     await call('admin/guest-support/accounts','POST',key,{agentIds:[newPc.id],enabled:true,confirmed:true},204);
     assert.equal((await agent(newPc,{})).guest.desktopWidget,false);

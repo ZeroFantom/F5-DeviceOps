@@ -89,6 +89,13 @@ public static class LocalTransport {
     const string DesktopSlidesWorkPath=DesktopFoldersWorkPath+"&slides=1";
     /// <summary>Объявляет поддержку явного выбора выравнивания при точном переносе; старые маршруты остаются допустимыми.</summary>
     public const string DesktopWorkPath=DesktopSlidesWorkPath+"&placement=1";
+    /// <summary>Фиксированный запрос состояния гостевой политики во время локального прогрева; не обычный heartbeat.</summary>
+    public const string GuestWarmupPath="guest-warmup/status";
+    static bool WarmupRequest(LocalAgentRequest r){
+        if(r.Method!="POST"||r.Body is not {Length:>0 and <=128}||r.WorkerAvailable!=null||r.WorkerDeclined!=null||r.AppsSupported||r.AppResult!=null||r.AppsStatus!=null||r.GameStatus!=null||r.WorkerStart!=null||r.HubSupported)return false;
+        try{return JsonSerializer.Deserialize<GuestWarmupRequest>(r.Body,new JsonSerializerOptions(JsonSerializerDefaults.Web)) is {} request&&Guid.TryParseExact(request.Attempt,"N",out _);}
+        catch(JsonException){return false;}
+    }
     /// <summary>Максимальный размер результата задания рабочего стола в байтах.</summary>
     public const int DesktopResultLimit=8*1024*1024;
     static readonly JsonSerializerOptions Wire=new(){Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
@@ -113,7 +120,7 @@ public static class LocalTransport {
         (!r.HubSupported||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable!=null)&&
         (r.WorkerStart==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable==true&&r.WorkerDeclined==null&&r.WorkerStart.Valid())&&
         (r.GameStatus==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable!=null&&r.AppResult==null&&r.GameStatus.Valid())&&
-        (r.GuestToken==null||RequiresGuestSession(r.Path)&&ValidGuestToken(r.GuestToken))&&(r.Method switch {
+        (r.GuestToken==null||(RequiresGuestSession(r.Path)||r.Path==GuestWarmupPath)&&ValidGuestToken(r.GuestToken))&&(r.Path==GuestWarmupPath?WarmupRequest(r):r.Method switch {
         "GET"=>(r.Path is "gaming-profile/gta6/status" or "guest-club" or "download-rules" or "software" or "guest-knowledge" or "desktop/work" or "desktop/work?shortcuts=1" or DesktopImagesWorkPath or DesktopFoldersWorkPath or DesktopSlidesWorkPath or DesktopWorkPath or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "game-rooms/lobby" or "guest-friends" or "guest-scenario-library" or "guest-graph-library"||ChatPath(r.Path))&&r.Body==null,
         "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
         "POST"=>r.Body!=null&&r.Body.Length<=(r.Path=="desktop/result"?DesktopResultLimit:512*1024)&&(r.Path is "download-alert" or "device-use/record" or "guest-club" or "guest-faceit" or "guest-network" or "guest-pool/submit" or "guest-pool/read" or "guest-pool/cancel" or "pool-worker/poll" or "pool-worker/result" or "pool-worker/minecraft" or "game-rooms/minecraft-host" or "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "guest-browser-request/claim" or "guest-browser-request/decision" or "guest-ticket" or "guest-account/register" or "guest-account/login" or "guest-account/renew" or "guest-account/logout" or "guest-ideas" or "guest-bonus-estimate" or "game-rooms/open" or "game-rooms/launch" or "game-rooms/extend" or "game-rooms/close" or "game-rooms/invite" or "game-rooms/invite-peers" or "game-rooms/invite-friend" or "guest-friends/request" or "guest-friends/decision" or "game-rooms/join" or "game-rooms/attendance" or "gaming-profile/issue" or "gaming-profile/redeem" or "ai-download/claim" or "ai-download/finish" or "admin-pin/local-operation" or "admin-pin/verify" or "admin-pin/logout" or "admin-pin/software" or "admin-pin/peripheral-report" or "recording/play" or "desktop/result" or "desktop/archive/upload" or "desktop/archive/read" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)||GamePermitPath(r.Path)|| InvitationPath(r.Path)||ChatPath(r.Path)),
@@ -143,6 +150,9 @@ public static class LocalTransport {
 
     /// <summary>Проверяет отказ на повреждённых кадрах и маршрутах без подключения к реальной службе.</summary>
     public static async Task SelfTestAsync(){
+        var warmup=new LocalAgentRequest(Guid.NewGuid().ToString("N"),new string('a',64),"POST",GuestWarmupPath,JsonSerializer.Serialize(new GuestWarmupRequest(Guid.NewGuid().ToString("N")),new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        if(!Valid(warmup)||Valid(warmup with{Method="GET"})||Valid(warmup with{Body="{}"})||!Valid(warmup with{GuestToken=new string('b',64)})||Valid(warmup with{GuestToken="bad"})||Valid(warmup with{WorkerAvailable=false})||Valid(warmup with{AppsSupported=true})||Valid(warmup with{Body="{\"attempt\":\"bad\"}"}))throw new InvalidDataException("Guest warmup IPC scope");
+
         var id=Guid.NewGuid().ToString("N");var token=new string('A',64);
         var good=new LocalAgentRequest(id,token,"GET","software",null);
         var issue=new WorkerStartReport(Guid.NewGuid().ToString("N"),21);

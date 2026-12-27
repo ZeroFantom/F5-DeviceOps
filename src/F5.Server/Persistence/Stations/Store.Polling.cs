@@ -38,6 +38,7 @@ sealed partial class Store
             if (i < 0)
                 return null;
             var a = records[i];
+            if(!service)GuestWarmupNormalContact(id,DateTimeOffset.UtcNow);
             a = Copy(ExpiredCopy(a));
             // Reconfirm the server role on authenticated Service contact, including older registrations.
             if (service)

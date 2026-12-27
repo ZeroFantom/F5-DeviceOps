@@ -88,7 +88,7 @@ internal sealed partial class LocalWindow {
             return Status("studio-interrupted");
         }
     }
-    async Task Tick(){ExpireNetworkBadges();if(exiting||TryPauseForUpdate())return;if(cfg==null&&!busy&&!localBusy)TryLoadRegistration();if(exiting)return;if(busy){wake=true;return;}if(cfg==null||localBusy){RefreshOverview();return;}if(!connectionRetry.Due(Environment.TickCount64)){RefreshOverview();return;}busy=true;bool heartbeatPending=false;try{
+    async Task Tick(){ExpireNetworkBadges();if(exiting||TryPauseForUpdate())return;if(cfg==null&&!busy&&!localBusy)TryLoadRegistration();if(exiting)return;if(busy){wake=true;return;}if(cfg==null||localBusy){if(localBusy&&guestWarmup is {} warmup)await RefreshGuestWarmupPolicy(warmup);RefreshOverview();return;}if(!connectionRetry.Due(Environment.TickCount64)){RefreshOverview();return;}busy=true;bool heartbeatPending=false;try{
         if(hintLoop==null||hintLoop.IsCompleted){if(hintLoop?.IsFaulted==true)_=hintLoop.Exception;hintLoop=ListenHints();}
         if(work is {IsCompleted:true}){var finished=work;work=null;try{pending=ResultRetry.Normalize(await finished);}catch(Exception e){pending=new("failed","Фоновая операция не завершилась: "+e.GetType().Name);WriteLog(e.GetType().Name);}}
         if(active!=null&&work==null&&DateTimeOffset.UtcNow-active.Created>TimeSpan.FromMinutes(120)){FinishActive();detail.Text="Срок задания истёк";}

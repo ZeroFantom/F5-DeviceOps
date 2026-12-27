@@ -116,6 +116,16 @@ sealed class GuestAccounts(Database db){
             !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(current.Hash),Convert.FromHexString(TokenHash(token!))))return false;
         session=current;return true;
     }
+    // Status-only verification of the same active lease. Never extends Expires or exposes the session ID to the caller.
+    internal string? WarmupSessionId(string station,string? token){lock(gate)return ValidSession(station,token,DateTimeOffset.UtcNow,out var session)?session.Id:null;}
+    // Lock order matches account issuance/revocation: guest -> support -> store.
+    internal IResult ObserveWarmupSession(string station,string? token,bool supplied,Func<string?,IResult> observe){
+        lock(gate){
+            string? id=null;
+            if(supplied){if(!ValidSession(station,token,DateTimeOffset.UtcNow,out var session))return Results.StatusCode(403);id=session.Id;}
+            return observe(id);
+        }
+    }
     IResult Renew(string station,GuestAccountSession req){
         lock(gate){var now=DateTimeOffset.UtcNow;if(!ValidSession(station,req.Token,now,out var s))return Results.Unauthorized();
             var expires=now.AddSeconds(90)<s.Until?now.AddSeconds(90):s.Until;

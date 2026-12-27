@@ -216,6 +216,7 @@ internal static class ServerCommands
             GuestInferencePool.SelfTest();
             DeviceUseTests.Run();
             AiTuning.SelfTest();
+            Store.GuestWarmupSelfTest();
             AiPerformance.PersistenceTest();
             AiDownloadSlots.PersistenceTest();
             ModelCacheCatalog.SelfTest().GetAwaiter().GetResult();

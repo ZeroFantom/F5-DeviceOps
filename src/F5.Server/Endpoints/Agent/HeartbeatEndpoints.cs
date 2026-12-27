@@ -16,6 +16,7 @@ internal sealed class AgentHeartbeatEndpoints(
     LiveProcesses live,
     GuestInferencePool inferencePool,
     GuestSupport guestSupport,
+    GuestAccounts guestAccounts,
     StationGroups stationGroups,
     StationTransfers stationTransfers,
     DeviceUseStore deviceUse)
@@ -24,6 +25,32 @@ internal sealed class AgentHeartbeatEndpoints(
     internal void Map(RouteGroupBuilder agent)
     {
         agent.MapPost("/heartbeat", PostHeartbeat);
+        agent.MapPost("/guest-warmup/status", GuestWarmup);
+    }
+
+    GuestState GuestPolicy(string id)=>(inferencePool.Apply(id,aiTuning.Policy(id,guestSupport.State(id)),store.ClubOf) with {
+        Tariff=store.ClubOf(id) is {} club?stationGroups.Context(id,club):null
+    });
+    // The usual heartbeat claims jobs and offers inspection/recording work. This path does none of those.
+    IResult GuestWarmup(HttpContext ctx,string id,GuestWarmupRequest req){
+        if(!store.Auth(id,Bearer(ctx)))return Results.Unauthorized();
+        if(req==null||!Guid.TryParseExact(req.Attempt,"N",out _))return Results.BadRequest();
+        var header=ctx.Request.Headers[LocalTransport.GuestSessionHeader];
+        if(header.Count>1)return Results.StatusCode(403);
+        var conflict=releases.Target(id)?.State=="applying"||recordings.Busy(id)||live.Busy(id);
+        var result="conflict";string? session=null;
+        // Serialize guest revocation with liveness publication. Never hold the store gate while acquiring the guest gate.
+        var observed=guestAccounts.ObserveWarmupSession(id,header.Count==1?header[0]:null,header.Count==1,activeSession=>{
+            session=activeSession;
+            if(!guestSupport.AccountsEnabled(id))return Results.StatusCode(403);
+            if(!store.AgentWrite(id,Bearer(ctx),()=>result=store.GuestWarmupHeartbeat(id,req.Attempt,DateTimeOffset.UtcNow,conflict,req.Advanced,session)))return Results.Unauthorized();
+            return result=="unavailable"?Results.StatusCode(409):Results.Ok();
+        });
+        if(observed is not IStatusCodeHttpResult{StatusCode:200})return observed;
+        // Read the full policy outside the guest/store locks; reconfirm before returning, never expose the session ID.
+        var policy=GuestPolicy(id) with{Notices=[]};
+        if(policy.AccountsEnabled!=true||!guestSupport.AccountsEnabled(id)||session!=null&&guestAccounts.WarmupSessionId(id,header[0])!=session)return Results.StatusCode(403);
+        return Results.Ok(new GuestWarmupStatus(policy,result=="conflict"));
     }
 
     /// <summary>Heartbeat, инвентаризация, получение задания.</summary>
@@ -100,9 +127,7 @@ internal sealed class AgentHeartbeatEndpoints(
             pause || recordings.Busy(id) ? null : live.Poll(id),
             store.HasSnapshot(id),
             store.ActiveServiceJob(id),
-            (inferencePool.Apply(id, aiTuning.Policy(id, guestSupport.State(id)),
-                store.ClubOf) with { Tariff = store.ClubOf(id) is { } tariffClub ? stationGroups.Context(id,
-                tariffClub) : null }),
+            GuestPolicy(id),
             store.PinStatus(id, req.AdminSession),
             stationTransfers.PendingFor(id),
             AudioStatusEnabled: audioStatus.Enabled(id),
