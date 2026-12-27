@@ -97,6 +97,18 @@
  background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:12px;
  box-shadow:0 12px 40px #0009;overscroll-behavior:contain
 }
+/* Anchor to the visible filter button. Keep the toggle reachable after the animation. */
+@supports (top:anchor(bottom)) and (max-height:stretch){
+ .simple-shell .fleet-tools .toggle-filters{anchor-name:--simple-filter-trigger}
+ .shell .fleet-workspace[data-view=fleet] .fleet-list .simple-filter-panel[popover]:popover-open{
+  top:anchor(--simple-filter-trigger bottom);bottom:12px;margin:8px 0 0;height:fit-content;max-height:stretch
+ }
+ @media(max-width:850px) and (max-height:640px){
+  .shell .fleet-workspace[data-view=fleet] .fleet-list .simple-filter-panel[popover]:popover-open{
+   top:12px;bottom:anchor(--simple-filter-trigger top);margin:0 0 8px
+  }
+ }
+}
 .fleet-filter-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px}
 .fleet-filter-heading button{min-height:32px;padding:4px 10px}
 /* A desktop "List" remains one row per station even when the sidebar leaves

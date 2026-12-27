@@ -8,8 +8,9 @@
 .ai-status[data-on=true]{color:#79e0be;background:#59deb511}
 .ai-fleet{grid-template-columns:minmax(0,1fr)}
 .ai-fleet [data-slot=card-content],.ai-fleet .records{min-width:0}
+.ai-fleet [data-slot=card-content]{container:station-policy / inline-size}
 .ai-fleet .toolbar{align-items:flex-end;gap:12px}
-.ai-fleet .toolbar :is(input,select){min-height:40px}
+.ai-fleet .toolbar :is(input,select,button){min-height:44px}
 .ai-fleet .ai-machine>div:last-child{min-width:0;white-space:normal;overflow-wrap:anywhere}
 .ai-fleet .toolbar input{max-width:24rem}
 .ai-fleet .record-table td{vertical-align:middle;white-space:nowrap}
@@ -19,10 +20,10 @@
 .ai-machine{display:flex;align-items:center;gap:10px}
 .ai-machine .station-model{font-size:6.5px;flex-shrink:0}
 @media(max-width:770px){.ai-launch{grid-template-columns:minmax(0,1fr)}.ai-fleet .toolbar input{width:100%;max-width:none}}
-@media(max-width:620px){
- .ai-fleet .record-table :is(table,tbody){display:block;width:100%}
- .ai-fleet .record-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
- .ai-fleet .record-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'station access' 'state state' 'model model' 'context output' 'rights rights';align-items:center;gap:7px 8px;padding:12px 0;border-top:1px solid var(--line)}
+@container station-policy (max-width:960px){
+ .ai-fleet .record-table :is(table,tbody){display:block;width:100%;min-width:0}
+ .ai-fleet .record-table.table-scroll:not(.record-grid) thead{position:absolute;inset:auto;margin:-1px;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .ai-fleet .record-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'station access' 'state state' 'model model' 'context output' 'rights rights';align-items:center;gap:7px 8px;padding:12px 10px;border-top:1px solid var(--line)}
  .ai-fleet .record-table.table-scroll:not(.record-grid) tbody tr td:nth-child(n){border:0;background:transparent;padding:0;min-width:0}
  .ai-fleet .record-table td:first-child{grid-area:station}
  .ai-fleet .record-table td:nth-child(2){grid-area:model}
@@ -57,12 +58,33 @@
  .guest-policy-bulk{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
  .guest-policy-bulk>div:first-child{flex:1 1 270px}
 }
-@media(max-width:620px){
+@container station-policy (max-width:960px){
  .guest-policy-fleet .record-table tbody tr{grid-template-areas:'station access' 'state rights'}
  .guest-policy-fleet .record-table td:nth-child(2){grid-area:state;white-space:normal;min-width:0}
  .guest-policy-fleet .record-table td:nth-child(3){grid-area:access;justify-self:end}
  .guest-policy-fleet .record-table td:nth-child(3):before{content:none}
 
- .guest-policy-actions button{flex:1 1 124px}
  .ai-fleet .ai-machine{gap:6px}
+}
+@container station-policy (min-width:961px){
+ .ai-fleet .ai-machine{min-width:170px}
+ .ai-fleet:not(.guest-policy-fleet) .record-table td:nth-child(5){min-width:130px}
+}
+@container station-policy (min-width:510px) and (max-width:960px){
+ .ai-fleet:not(.guest-policy-fleet) .record-table tbody tr{
+  grid-template-columns:minmax(160px,1fr) minmax(0,1.35fr) auto auto;
+  grid-template-areas:'station model access rights' 'state context output output';
+  column-gap:14px;
+ }
+ .guest-policy-fleet .record-table tbody tr{
+  grid-template-columns:minmax(160px,1fr) minmax(0,1.35fr) auto auto;
+  grid-template-areas:'station state access rights';
+  column-gap:14px;
+ }
+}
+@container station-policy (max-width:800px){
+ .guest-policy-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container station-policy (max-width:350px){
+ .guest-policy-actions{grid-template-columns:minmax(0,1fr)}
 }

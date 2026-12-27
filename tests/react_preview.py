@@ -3366,10 +3366,19 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.get_by_text('Сохранено на сервере: 2 ПК')).to_be_visible()
             assert guest_policy_requests[before:]==[('admin/guest-support/config',{'agentIds':[pcid,'c'*32],'enabled':True,'confirmed':True})]
             expect(page.get_by_role('row').filter(has_text='FOREIGN')).to_have_count(0)
-            for width in (1440,1024,621,620,390,320):
+            for width in (1440,1280,1024,820,621,620,390,320):
                 page.set_viewport_size({'width':width,'height':845})
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
                 assert page.locator('.guest-policy-actions button').evaluate_all('''buttons=>buttons.length===4 && buttons.every(b=>b.offsetHeight>=40 && b.scrollWidth<=b.clientWidth+1)'''),width
+                # A non-overflowing page can still hide the rights column or wrap PC names one letter per line.
+                assert page.locator('.ai-fleet .record-table').evaluate('''table=>{
+                    const edge=table.getBoundingClientRect().right;
+                    return table.scrollWidth<=table.clientWidth+2 && [...table.querySelectorAll('tbody tr')].every(row=>{
+                        const name=row.querySelector('.ai-machine b');
+                        const rights=row.querySelector('a');
+                        return name.getClientRects().length<=2 && rights.getBoundingClientRect().right<=edge+1;
+                    });
+                }'''),width
                 if width<=620:
                     assert page.locator('.ai-fleet .record-table tbody tr').evaluate_all('''rows=>rows.every(r=>{const cells=[...r.children].map(c=>c.getBoundingClientRect()); const station=cells[0], context=cells[2], output=cells[3], state=cells[4], access=cells[5]; return station.right<=access.left+2 && station.bottom<=state.top+2 && context.right<=output.left+2})'''),width
                 page.screenshot(path=str(root/f'react-ux-ai-bulk-{width}.png'),full_page=True,animations='disabled')
@@ -3628,14 +3637,21 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('.simple-shell .fleet-list').bounding_box()['width']>1800
             expect(page.locator('.simple-stats button')).to_have_count(5)
             quick_filters=page.locator('.simple-shell .toggle-filters')
-            for size in (1440,390,320):
-                page.set_viewport_size({'width':size,'height':840})
+            for size,height in ((1440,840),(1024,540),(390,840),(320,840),(320,540)):
+                page.set_viewport_size({'width':size,'height':height})
                 tabs=page.locator('.simple-shell .fleet-workspace-toolbar [role=tab]')
                 expect(tabs).to_have_count(4)
                 assert tabs.evaluate_all('rows=>rows.every(r=>r.getBoundingClientRect().left>=0 && r.getBoundingClientRect().right<=innerWidth)')
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 quick_filters.click()
-                expect(page.locator('#simple-filters')).to_be_visible()
+                panel=page.locator('#simple-filters')
+                expect(panel).to_be_visible()
+                # Wait until positioning is final. A moving popover can briefly miss its own trigger.
+                panel.evaluate('el=>Promise.all(el.getAnimations().map(a=>a.finished))')
+                assert quick_filters.evaluate('''b=>{
+                    const r=b.getBoundingClientRect();
+                    return b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+                }'''),(size,height)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 quick_filters.click()
                 expect(page.locator('#simple-filters')).to_be_hidden()
