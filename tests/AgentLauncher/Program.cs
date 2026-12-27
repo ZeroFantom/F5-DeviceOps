@@ -1,0 +1,291 @@
+using System.Net.Http.Json;
+using System.Reflection;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using F5.Shared;
+using FluentAvalonia.Styling;
+
+AppBuilder.Configure<Application>().With(new Avalonia.Media.FontManagerOptions{DefaultFamilyName=OperatingSystem.IsWindows()?"Segoe UI":"DejaVu Sans"}).UseSkia().UseHeadless(new(){UseHeadlessDrawing=false}).SetupWithoutStarting();
+Application.Current!.RequestedThemeVariant=Avalonia.Styling.ThemeVariant.Dark;
+Application.Current.Styles.Add(new FluentAvaloniaTheme{CustomAccentColor=Avalonia.Media.Color.Parse("#BCAEFF")});
+
+// Instantiate just the real guest coordinator, never the agent or a transport.
+const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
+var type=Assembly.Load("F5.Agent").GetType("F5.AgentInternal.GuestExperience",true)!;
+var describe=type.GetMethod("DescribeStep",BindingFlags.NonPublic|BindingFlags.Static)!;
+string Detail(string phase,long? bytes,long? total){
+    var step=describe.Invoke(null,[phase,TimeSpan.FromSeconds(10),bytes,total])!;
+    return (string)step.GetType().GetProperty("Detail")!.GetValue(step)!;
+}
+Require(Detail("runtime-download",25,100)=="25%  ·  до конца скачивания около 00:30","Download estimate");
+foreach(var phase in new[]{"checking","verifying","extracting","bootstrap","starting","model-download","model-check","loading","inference","extra-model-download","cache-transfer"})
+    Require(Detail(phase,25,100)=="прошло 00:10","Unmeasured estimate for "+phase);
+Require(!Detail("runtime-download",null,null).Contains('%')&&!Detail("runtime-download",120,100).Contains('%'),"Invalid download measurement");
+var grant=new GuestAccountGrant(new("fixture","NightFox"),new string('a',64),DateTimeOffset.UtcNow.AddHours(1));
+var unexpected=new List<string>();
+Task<HttpResponseMessage> Send(HttpMethod method,string path,object? body,string? token){
+    if(path=="gaming-profile/gta6/status"&&method==HttpMethod.Get)
+        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new{saved=false})});
+    if(path=="guest-club"&&method==HttpMethod.Get)
+        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestClubView("Test","fixture",[],[],new(false,null,false)))});
+    if(path=="game-rooms/lobby"&&method==HttpMethod.Get)
+        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestLanLobby("fixture",[],[],[]))});
+    unexpected.Add(path);
+    throw new InvalidOperationException(path);
+}
+var guest=Activator.CreateInstance(type,(Func<HttpMethod,string,object?,string?,Task<HttpResponseMessage>>)Send,
+    Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString()),(Func<bool>)(()=>true),
+    (Func<string,int,string,CancellationToken,Task>)((_,_,_,_)=>throw new InvalidOperationException()))!;
+void Set(string name,object value)=>type.GetField(name,flags)!.SetValue(guest,value);
+void Call(string name,params object[] values)=>type.GetMethod(name,flags)!.Invoke(guest,values);
+Set("policyAt",DateTimeOffset.UtcNow);
+Set("accountsEnabled",true);
+Set("networkTools",true);
+Set("enabled",true);
+var host=(Grid)type.GetProperty("GuestHost",flags)!.GetValue(guest)!;
+if(args.Length>0)Directory.CreateDirectory(args[0]);
+var window=new Window{Content=host,Width=768,Height=364};
+void Frame(string name){
+    Dispatcher.UIThread.RunJobs();
+    using var layout=window.CaptureRenderedFrame();
+    Dispatcher.UIThread.RunJobs();
+    using var bitmap=window.CaptureRenderedFrame()!;
+    if(args.Length>0)bitmap.Save(Path.Combine(args[0],name+".png"));
+    Console.WriteLine($"{name} {host.Bounds}");
+}
+void Require(bool ok,string reason){
+    if(!ok)throw new InvalidOperationException(reason);
+}
+IEnumerable<T> Visible<T>() where T:Control=>host.GetVisualDescendants().OfType<T>().Where(v=>v.IsEffectivelyVisible);
+Button Find(string label)=>Visible<Button>().Single(b=>(AutomationProperties.GetName(b)??b.Content as string)==label);
+void CheckHit(string label){
+    var button=Find(label);
+    var center=button.TranslatePoint(new Point(button.Bounds.Width/2,button.Bounds.Height/2),host)!.Value;
+    var hit=host.InputHitTest(center) as Visual;
+    Require(button.Bounds.Height>=26&&button.Bounds.Width>=28&&
+        (hit==button||hit!=null&&hit.GetVisualAncestors().Contains(button)),$"Unreachable {label} at {center} in {host.Bounds} hit={hit} bounds={button.Bounds}");
+}
+void Matrix(string state){
+    // Exercise actual fit calculations, then reserve the station title, badges and notices.
+    var fit=type.Assembly.GetType("F5.AgentInternal.Ui")!.GetMethod("FitBounds",BindingFlags.Static|BindingFlags.NonPublic)!;
+    foreach(var (w,h) in new[]{(640,480),(849,547),(1280,720),(1920,1080)})
+    foreach(double scale in new[]{1,1.25,1.5}){
+        var rect=new PixelRect(0,0,w,h);
+        var result=fit.Invoke(null,[rect,scale,1210d,796d,640d,400d,new PixelPoint(0,0)])!;
+        double Size(string field)=>(double)result.GetType().GetProperty(field)!.GetValue(result)!;
+        var width=Size("Width");var height=Size("Height");
+        Require(width*scale<=w&&height*scale<=h,"Window larger than work area");
+        Resize((int)width,(int)height-145,$"{state}-{w}-{(int)(scale*100)}");
+    }
+    Resize(768,364,state+"-768");
+    void Resize(int width,int height,string name){
+        window.Width=width;window.Height=height;
+        Frame(name);
+        var scrolls=Visible<ScrollViewer>().Count(v=>v.Extent.Height>v.Viewport.Height+1);
+        Require(scrolls<=1&&Visible<ScrollViewer>().All(v=>v.Extent.Width<=v.Viewport.Width+1),"Nested or horizontal scroll");
+        if(state=="home"){CheckHit("Выйти");CheckHit("ИИ-помощник");}
+        if(width>=620&&height>=319){
+            Require(scrolls==0,$"Unexpected scroll at {name}");
+            CheckHit("Расширенный запуск");CheckHit("Обычный");
+            if(state=="home"){
+                foreach(var label in new[]{"ИИ-помощник","Комнаты","Чат клуба","Мой FACEIT","Game Hub","Подключения","Выйти","Создать комнату по сети"})CheckHit(label);
+                var left=Find("Game Hub").TranslatePoint(default,host)!.Value.X;
+                var right=Find("Расширенный запуск").TranslatePoint(new Point(Find("Расширенный запуск").Bounds.Width,0),host)!.Value.X;
+                Require(right-left>width*.8,"Launcher confined to a central column");
+            }else{CheckHit("Войти");CheckHit("Создать профиль");}
+        }
+    }
+}
+void KeyStroke(PhysicalKey key){
+    window.KeyPressQwerty(key,RawInputModifiers.None);
+    window.KeyReleaseQwerty(key,RawInputModifiers.None);
+    Dispatcher.UIThread.RunJobs();
+}
+void Open(string label){
+    Require(Find(label).Focus(NavigationMethod.Tab),"Cannot focus "+label);
+    KeyStroke(PhysicalKey.Space);
+}
+Call("OpenProfile",false);
+window.Show();
+Matrix("login");
+var nick=Visible<TextBox>().First();
+nick.Focus();KeyStroke(PhysicalKey.Tab);
+Require(Visible<TextBox>().Last().IsFocused,"Tab must reach password");
+nick.Focus();KeyStroke(PhysicalKey.Enter);
+Require(Visible<TextBox>().Last().IsFocused,"Enter must move to password");
+Call("CloseAccount");
+Set("guestAccount",grant);
+Call("OpenProfile",false);
+Matrix("home");
+Open("Подключения");
+Frame("network");
+Open("‹   Назад");
+Open("Чат клуба");
+Frame("club");
+CheckHit("Отправить");
+Open("‹   Назад");
+Open("Мой FACEIT");
+Frame("faceit");
+Open("‹   Назад");
+Set("preparing",true);
+Call("Set","Загружаем базовую модель…");
+Call("UpdateButtons");
+((Action)type.GetField("refreshAccount",flags)!.GetValue(guest)!)();
+Frame("home-loading");
+Open("ИИ-помощник");
+// Use the actual runtime snapshot and lease/pause/maintenance checks with synthetic byte counts.
+var model=type.GetField("model",flags)!.GetValue(guest)!;
+void Sample(AiModelProgress? sample){
+    model.GetType().GetField("progress",flags)!.SetValue(model,sample);
+    Call("UpdateButtons");
+}
+var download=new AiModelProgress("runtime-download",DateTimeOffset.UtcNow.AddSeconds(-30),42,100);
+Sample(download);Frame("measured");
+bool Measured()=>Visible<TextBlock>().Any(t=>t.Text?.Contains("42%")==true&&t.Text.Contains("до конца скачивания"));
+Require(Measured()&&Visible<ProgressBar>().Any(b=>!b.IsIndeterminate&&b.Value==42),"Missing measured progress");
+foreach(var guard in new[]{"manualPaused","poolEnabled","maintenanceActive","unloading"}){
+    Set(guard,true);Call("UpdateButtons");
+    Require(!Measured(),"Progress survived "+guard);
+    Set(guard,false);
+}
+Set("policyAt",DateTimeOffset.MinValue);Call("UpdateButtons");
+Require(!Measured(),"Expired lease displayed progress");
+Set("policyAt",DateTimeOffset.UtcNow);
+Sample(download with{StartedAt=DateTimeOffset.UtcNow.AddHours(-3)});
+Require(!Measured(),"Stale bytes");
+Sample(download with{BytesReceived=110});
+Require(!Measured(),"Invalid bytes");
+Sample(new("model-download",DateTimeOffset.UtcNow.AddSeconds(-9)));
+Frame("download");
+Require(Visible<TextBlock>().Any(t=>t.Text?.Contains("Скачиваем файлы")==true&&t.Text.Contains("прошло")&&!t.Text.Contains('%')),"Unknown download size must show elapsed time");
+Set("preparing",false);Set("working",true);Sample(new("loading",DateTimeOffset.UtcNow.AddSeconds(-4)));
+Call("Set","Загрузка модели · test…");
+Frame("loading");
+Require(Visible<TextBlock>().Any(t=>t.Text?.Contains("в память")==true),"Loading phase");
+Sample(new("inference",DateTimeOffset.UtcNow.AddSeconds(-1)));
+Call("Set","Готов к вопросам · test");
+Frame("replying");
+Require(Visible<TextBlock>().Any(t=>t.Text?.Contains("Готовим ответ")==true),"Answer phase");
+Set("working",false);Sample(null);
+Frame("assistant");
+CheckHit("Быстрые действия");CheckHit("Выключить помощника");
+Open("Быстрые действия");
+Frame("quick");
+CheckHit("Поставить таймер");
+Open("Игры");
+CheckHit("Играть вместе");
+Open("На ПК");
+CheckHit("Найти в интернете");
+Open("Ещё");
+CheckHit("Предложить идею");
+KeyStroke(PhysicalKey.Escape);
+CheckHit("Быстрые действия");
+Open("Быстрые действия");
+Open("Поставить таймер");
+Frame("draft");
+TextBox Input()=>Visible<TextBox>().Single();
+Require(Input().Text=="Поставь таймер на ","Timer should only fill a draft");
+Input().Text="Идея: Турнир на выходных";
+Open("Отправить");
+Frame("offer");
+CheckHit("Подтвердить");CheckHit("Отмена");
+Require(!Find("Отправить").IsEffectivelyEnabled,"Confirmation required");
+window.Width=410;window.Height=185;Frame("compact-offer");
+CheckHit("Подтвердить");CheckHit("Отмена");
+window.Width=768;window.Height=364;Frame("offer-return");
+Open("Отмена");
+Frame("cancel");
+Require(Visible<SelectableTextBlock>().Last().Text=="Действие отменено.","Cancelled proposal still active");
+window.Width=380;window.Height=330;
+Frame("small");
+Open("Действия");
+Frame("smallquick");
+Open("К чату");
+window.Width=768;window.Height=364;
+Frame("resized");
+Input().Text="Черновик";
+Open("Назад");
+Open("ИИ-помощник");
+Frame("restored");
+Require(Input().Text=="Черновик"&&Visible<SelectableTextBlock>().Any(t=>t.Text=="Идея: Турнир на выходных"),"Lost chat");
+Require(type.GetField("pendingAction",flags)!.GetValue(guest)==null,"Restored a pending action");
+// Feed only the presentation layer. User content cannot inject author boundaries.
+var history=type.GetField("history",flags)!.GetValue(guest)!;
+void Line(string body,bool mine)=>history.GetType().GetMethod("Add",flags)!.Invoke(history,[body,mine]);
+history.GetType().GetMethod("Clear",flags)!.Invoke(history,null);
+Input().Text="";
+Line("Хочу поиграть с друзьями. С чего начать?",true);
+Line("Откройте «Комнаты» в профиле и выберите игру. Можно создать свою комнату или присоединиться к друзьям.",false);
+Line("А если я хочу сначала настроить мышь?",true);
+Line("В Game Hub откройте «Экран и мышь».",false);
+window.Width=1120;window.Height=620;
+Frame("chat-wide");
+window.Width=768;window.Height=398;
+Frame("chat-player");
+window.Width=390;window.Height=506;
+Frame("chat-narrow");
+var messages=Visible<SelectableTextBlock>().ToArray();
+Require(messages.Length==4&&messages[0].TranslatePoint(default,host)!.Value.X>messages[1].TranslatePoint(default,host)!.Value.X,"Author alignment");
+Line("Вы: пример\n\nПомощник F5: "+new string('Ж',580),true);
+Frame("chat-wrap");
+Require(Visible<SelectableTextBlock>().Count()==5,"Pasted text changed authors");
+var scroll=Visible<ScrollViewer>().Single(v=>AutomationProperties.GetName(v)=="История разговора");
+Require(scroll.Offset.Y+scroll.Viewport.Height>=scroll.Extent.Height-2&&scroll.Extent.Width<=scroll.Viewport.Width+1,"Long message overflow");
+scroll.ScrollToHome();Frame("chat-reader");
+Line("Ещё одна строка",false);
+Frame("chat-reader");
+Require(scroll.Offset.Y<2,"New answer interrupted reading");
+window.Width=768;window.Height=364;
+Frame("chat-resize");
+// Drive visual states directly, never load a model or run a command.
+foreach(string state in new[]{"manualPaused","working","preparing","unloading"}){
+    Set(state,true);Call("UpdateButtons");
+    Open("Быстрые действия");
+    Frame("shortcuts-"+state);
+    Require(!Find("Узнать тариф").IsEffectivelyEnabled,"AI request available while "+state);
+    CheckHit("Поставить таймер");
+    Open("Игры");
+    CheckHit("Мой профиль");CheckHit("Настройки в Game Hub");
+    Require(!Find("Играть вместе").IsEffectivelyEnabled,"AI proposal available while "+state);
+    Open("Ещё");
+    CheckHit("Правила F5");CheckHit("Сайт LANGAME");
+    Open("В клубе");Open("Поставить таймер");
+    Require(Input().Text=="Поставь таймер на ","Timer draft lost while "+state);
+    Input().Text="";Set(state,false);Call("UpdateButtons");
+}
+Set("manualPaused",true);Set("unloading",true);Call("UpdateButtons");
+Frame("waiting");
+Require(!Find("Выключаем…").IsEnabled,"Duplicate pause allowed");
+Set("unloading",false);Call("Set","Выгрузка не подтверждена");Call("UpdateButtons");
+Frame("error");
+CheckHit("Включить помощника");
+Require(Visible<TextBlock>().Any(t=>t.Text?.Contains("Не удалось проверить")==true),"Missing unload failure");
+Set("manualPaused",false);
+Open("Назад");
+Open("Комнаты");
+Frame("rooms");
+Open("Мой профиль");
+Frame("returned");
+CheckHit("ИИ-помощник");
+// A synthetic admin grant can only see admin shortcuts, never the guest's conversation.
+Call("SetAdministratorMode",true);
+var admin=(Border)type.GetProperty("AdminChatHost",flags)!.GetValue(guest)!;
+var shell=new Grid{Children={admin}};
+window.Content=shell;
+Call("OpenAdminChat",(Func<bool>)(()=>true),(Action<bool>)(_=>{}));
+host=shell;
+Frame("admin");
+Require(!Visible<SelectableTextBlock>().Any(t=>t.Text?.Contains("Турнир")==true),"Guest text in admin conversation");
+Open("Быстрые действия");
+Frame("admin-quick");
+Require(!Visible<Button>().Any(b=>AutomationProperties.GetName(b)=="Позвать администратора"),"Guest action in admin menu");
+CheckHit("Найти в интернете");
+Call("CloseAdminChat");
+Require(unexpected.Count==0,"Unexpected request: "+string.Join(",",unexpected));
+window.Close();
+Console.WriteLine("PASS: real Avalonia GuestHost, fit/scroll, hit targets, keyboard, shortcuts, cancellation and chat restoration");
