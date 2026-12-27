@@ -199,7 +199,7 @@ function modelState(pc: GuestStation) {
   if (pc.paused) return 'На паузе';
   if (pc.runtime === 'busy') { const current = modelProgressView(pc.progress, pc.runtimeAt); if (current) return current.label; }
   if (setupLabel(pc.setupStage)) return setupLabel(pc.setupStage);
-  if (pc.runtime === 'unloaded' && pc.prepared === true) return 'На диске · загрузится при вопросе';
+  if (pc.runtime === 'unloaded' && pc.prepared === true) return 'Недавно проверена на диске · загрузка по запросу';
   if (pc.runtime === 'unloaded' && pc.prepared === false) return 'Базовая модель не подтверждена';
   if (pc.runtime === 'loaded' && pc.runtimeProfile === 'gaming') return 'Игровой режим';
   if (pc.runtime === 'loaded' && pc.runtimeProfile && pc.runtimeProfile !== pc.profile.key)

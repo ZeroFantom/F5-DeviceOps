@@ -39,7 +39,7 @@ const phases: Record<string, string> = {
 };
 /** All time/byte claims come from one observed report, never a guessed completion deadline. */
 export function modelProgressView(progress?: AiModelProgress | null, at?: string | null) {
-  if (!progress || !at || !Object.hasOwn(phases, progress.phase)) return null;
+  if (!progress || typeof progress.phase !== 'string' || typeof progress.startedAt !== 'string' || typeof at !== 'string' || !Object.hasOwn(phases, progress.phase)) return null;
   const elapsed = Math.floor((Date.parse(at) - Date.parse(progress.startedAt)) / 1000);
   if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > 7200) return null;
   const time = elapsed < 60 ? `${elapsed} с` : `${Math.floor(elapsed / 60)} мин ${elapsed % 60} с`;

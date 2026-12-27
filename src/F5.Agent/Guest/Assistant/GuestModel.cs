@@ -31,6 +31,11 @@ internal sealed class GuestModel {
         }
     }
     void ClearProgress(){lock(metricsGate)progress=null;}
+    DateTimeOffset? catalogConfirmedAt;
+    void ConfirmCatalog(DateTimeOffset at){lock(metricsGate)catalogConfirmedAt=at;}
+    void ForgetCatalog(){lock(metricsGate)catalogConfirmedAt=null;}
+    bool? FreshCatalog(DateTimeOffset at){lock(metricsGate)return catalogConfirmedAt is {} checkedAt&&checkedAt<=at&&at-checkedAt<=TimeSpan.FromSeconds(90)?true:null;}
+
 
     static string? Cli()=>LocalModelSetup.Cli();
     static async Task<string> Run(string exe,string[] args,TimeSpan timeout,CancellationToken ct,bool bootstrap=false){
@@ -57,7 +62,7 @@ internal sealed class GuestModel {
     public async Task Prepare(Action<string> status,CancellationToken ct){
         await gate.WaitAsync(ct);try{
             if(prepared&&Cli()!=null)return;
-            prepared=false;
+            prepared=false;ForgetCatalog();
             void Stage(string stage){
                 setupStage=stage;
                 status(stage switch{
@@ -87,12 +92,12 @@ internal sealed class GuestModel {
                 using var downloaded=JsonDocument.Parse(updated);
                 if(FindModelKey(downloaded.RootElement,Name)==null)throw new IOException("Не удалось подтвердить модель на диске.");
             }
-            prepared=true;setupStage=null;status("Модель готова к первому запросу");
-        }catch(OperationCanceledException) when(ct.IsCancellationRequested){setupStage=null;throw;}
-        catch(InsufficientMemoryException){setupStage="storage";throw;}
-        catch(UnauthorizedAccessException){setupStage="permissions";throw;}
-        catch(InvalidDataException){setupStage="invalid-package";throw;}
-        catch{setupStage=setupStage=="model"?"model-failed":setupStage=="installing"?"download-failed":"setup-failed";throw;}
+            ConfirmCatalog(DateTimeOffset.UtcNow);prepared=true;setupStage=null;status("Модель готова к первому запросу");
+        }catch(OperationCanceledException) when(ct.IsCancellationRequested){ForgetCatalog();setupStage=null;throw;}
+        catch(InsufficientMemoryException){ForgetCatalog();setupStage="storage";throw;}
+        catch(UnauthorizedAccessException){ForgetCatalog();setupStage="permissions";throw;}
+        catch(InvalidDataException){ForgetCatalog();setupStage="invalid-package";throw;}
+        catch{ForgetCatalog();setupStage=setupStage=="model"?"model-failed":setupStage=="installing"?"download-failed":"setup-failed";throw;}
         finally{ClearProgress();gate.Release();}
     }
     static async Task<bool> DaemonReady(CancellationToken ct){
@@ -118,15 +123,12 @@ internal sealed class GuestModel {
         if(busy||!await gate.WaitAsync(0,ct))return Report("busy");
         try{
             if(!enabled&&!mayBeLoaded)return Report("disabled");
-            if(Cli()==null)return Report("unknown",issue:"cli-missing");
+            if(Cli()==null){ForgetCatalog();return Report("unknown",issue:"cli-missing");}
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(5));
             if(!await Loaded(timeout.Token)){
                 mayBeLoaded=false;loadedProfile=null;
-                bool? diskPrepared=null;
-                // The in-memory prepared flag is not proof that the model still exists on disk.
-                try{using var catalog=JsonDocument.Parse(await Lms(["ls","--json"],TimeSpan.FromSeconds(5),timeout.Token));if(catalog.RootElement.ValueKind==JsonValueKind.Array)diskPrepared=FindModelKey(catalog.RootElement,Name)!=null;}
-                catch(Exception e) when(!ct.IsCancellationRequested&&e is IOException or OperationCanceledException or JsonException){}
-                return Report("unloaded",diskPrepared:diskPrepared);
+                // Reuse recent evidence produced by actual Prepare/Resolve only. Never spawn lms ls in polling.
+                return Report("unloaded",diskPrepared:enabled&&allowProgress&&!paused?FreshCatalog(DateTimeOffset.UtcNow):null);
             }
             mayBeLoaded=true;
             return loadedProfile is {} actual?Report("loaded",ProfileKey(actual)):Report("unknown",issue:"profile-unknown");
@@ -145,10 +147,12 @@ internal sealed class GuestModel {
     async Task<GuestProfile> Resolve(GuestProfile profile,Action<string> status,CancellationToken ct){
         await Prepare(status,ct);
         if(profile.Model==Name){
-            var catalog=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);
-            using var baseCatalog=JsonDocument.Parse(catalog);
-            var baseKey=FindModelKey(baseCatalog.RootElement,Name)??throw new IOException("Базовая модель Qwen Q4_K_M отсутствует в каталоге.");
-            return profile with{LoadKey=baseKey};
+            try{
+                var catalog=await Lms(["ls","--json"],TimeSpan.FromSeconds(15),ct);
+                using var baseCatalog=JsonDocument.Parse(catalog);
+                var baseKey=FindModelKey(baseCatalog.RootElement,Name)??throw new IOException("Базовая модель Qwen Q4_K_M отсутствует в каталоге.");
+                ConfirmCatalog(DateTimeOffset.UtcNow);return profile with{LoadKey=baseKey};
+            }catch{ForgetCatalog();throw;}
         }
         if(GuestResources.GameRunning())return await Resolve(GuestProfile.Game,status,ct);
         // Do not count this model’s own VRAM allocation as a new allocation on every question.
@@ -221,12 +225,18 @@ internal sealed class GuestModel {
         }
     }
     internal static void AdaptiveSelfTest(){
+        GuestExperience.ProgressVisibilitySelfTest();
         var progressFixture=new GuestModel();
         progressFixture.SetProgress("runtime-download",0,100);
         var started=progressFixture.Progress!.StartedAt;progressFixture.SetProgress("runtime-download",50,100);
         if(progressFixture.Progress is not {BytesReceived:50,TotalBytes:100} sampleProgress||sampleProgress.StartedAt!=started)throw new Exception("AI download progress resets phase time");
         progressFixture.SetProgress("verifying");if(progressFixture.Progress is not {Phase:"verifying",BytesReceived:null,TotalBytes:null})throw new Exception("AI verify progress retains download bytes");
         progressFixture.ClearProgress();if(progressFixture.Progress!=null)throw new Exception("AI terminal progress not cleared");
+        var catalogAt=DateTimeOffset.UtcNow;
+        if(progressFixture.FreshCatalog(catalogAt)!=null)throw new Exception("Unobserved catalog falsely ready");
+        progressFixture.ConfirmCatalog(catalogAt);
+        if(progressFixture.FreshCatalog(catalogAt.AddSeconds(90))!=true||progressFixture.FreshCatalog(catalogAt.AddSeconds(91))!=null||progressFixture.FreshCatalog(catalogAt.AddSeconds(-1))!=null)throw new Exception("AI catalog proof freshness");
+        progressFixture.ForgetCatalog();if(progressFixture.FreshCatalog(catalogAt)!=null)throw new Exception("AI catalog proof invalidation");
         LocalModelSetup.SelfTest().GetAwaiter().GetResult();
         ModelCacheReceiver.SelfTest().GetAwaiter().GetResult();
         using var basic=JsonDocument.Parse("""[{"modelKey":"qwen2.5-1.5b-instruct","path":"https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/qwen2.5-1.5b-instruct-q4_k_m.gguf"}]""");
@@ -280,7 +290,7 @@ internal sealed class GuestModel {
             await Lms(["server","start","--bind","127.0.0.1","--port","12344"],TimeSpan.FromSeconds(45),ct);
             using var response=await Http.GetAsync("v1/models",ct);response.EnsureSuccessStatusCode();
             status("Готов к вопросам · "+profile.Name);
-        }finally{ClearProgress();gate.Release();}
+        }catch{ForgetCatalog();throw;}finally{ClearProgress();gate.Release();}
     }
     public async Task Pause(Action<string> status){
         using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(55));await gate.WaitAsync(ct.Token);try{

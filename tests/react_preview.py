@@ -3262,9 +3262,17 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.ai-runtime')).to_contain_text('Загружаем модель в память',timeout=8000)
             expect(page.locator('.ai-model-progress')).to_contain_text('точное оставшееся время неизвестно')
             expect(page.locator('.ai-model-progress progress')).to_have_count(0)
+            runtime_fixture['runtime']={'at':observed,'state':'busy','paused':True,'progress':{'phase':'loading','startedAt':started}}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ai-runtime')).to_contain_text('AI на паузе',timeout=8000)
+            expect(page.locator('.ai-model-progress')).to_have_count(0)
+            runtime_fixture['runtime']={'at':observed,'state':'unloaded','prepared':None}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ai-runtime')).to_contain_text('Модель не загружена',timeout=8000)
+            expect(page.locator('.ai-model-progress')).to_have_count(0)
             runtime_fixture['runtime']={'at':observed,'state':'unloaded','prepared':True}
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-            expect(page.locator('.ai-runtime')).to_contain_text('Модель на диске · загрузится при вопросе',timeout=8000)
+            expect(page.locator('.ai-runtime')).to_contain_text('Модель недавно проверена на диске · загрузка по запросу',timeout=8000)
             expect(page.locator('.ai-model-progress')).to_have_count(0)
             runtime_fixture['runtime']={'at':observed,'state':'busy','progress':{'phase':'runtime-download','startedAt':started,'bytesReceived':25*1024**2,'totalBytes':100*1024**2}}
             expect(page.get_by_role('switch',name='Автоподбор профиля')).to_be_checked()

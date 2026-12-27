@@ -289,7 +289,7 @@ function runtimeLabel(runtime: AiView['runtime']) {
   if (runtime.paused) return 'AI на паузе';
   if (runtime.state === 'busy') { const current = modelProgressView(runtime.progress, runtime.at); if (current) return current.label; }
   if (setupLabel(runtime.setupStage)) return setupLabel(runtime.setupStage);
-  if (runtime.state === 'unloaded' && runtime.prepared === true) return 'Модель на диске · загрузится при вопросе';
+  if (runtime.state === 'unloaded' && runtime.prepared === true) return 'Модель недавно проверена на диске · загрузка по запросу';
   if (runtime.state === 'unloaded' && runtime.prepared === false) return 'Базовая модель на диске не подтверждена';
   const states: Record<string, string> = {
     loaded: 'Модель загружена',

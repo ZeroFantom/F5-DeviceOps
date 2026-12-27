@@ -467,5 +467,10 @@ test('AI progress reports verified phase time and only measured transfer bytes',
   assert.equal(modelProgressView({phase:'runtime-download',startedAt,bytesReceived:10},at).percent,null);
   assert.equal(modelProgressView({phase:'loading',startedAt:'2026-12-27T02:01:00Z'},at),null);
   assert.equal(modelProgressView({phase:'toString',startedAt},at),null);
+  assert.equal(modelProgressView({phase:{toString:1},startedAt},at),null);
+  assert.equal(modelProgressView({phase:'loading',startedAt:{toString:1}},at),null);
+  assert.equal(modelProgressView({phase:'loading',startedAt:1},at),null);
+  assert.equal(modelProgressView({phase:'loading',startedAt},{toString:1}),null);
+  assert.equal(modelProgressView({phase:'loading',startedAt},42),null);
   assert.equal(modelProgressView(undefined,at),null);
 });
