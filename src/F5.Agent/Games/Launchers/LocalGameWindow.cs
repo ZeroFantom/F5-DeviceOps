@@ -50,6 +50,10 @@ internal static class LocalGameWindow {
         (!advanced||(engineObserved is {} at?at<90000:elapsed<90000))&&(engineObserved==null||engineObserved>=0&&engineObserved<=elapsed&&elapsed-engineObserved<90000);
     internal static WindowSample? ConfirmWindow(WindowSample? previous,IReadOnlyList<WindowSample> current)=>
         current.Count==1&&previous is {} old&&old.Process==current[0].Process&&Stable(old.Window,current[0].Window)?current[0]:null;
+    // A verified, ordinary GUI launcher may remain open after its game exits;
+    // every other tracked live intermediary can still create an engine descendant.
+    internal static bool SafeAbsence(bool captureValid,bool potentialActive,bool heldActive,IReadOnlySet<int> living,int? excludedGui)=>
+        captureValid&&!potentialActive&&!heldActive&&living.All(pid=>pid==excludedGui);
     internal sealed class ExitFence {
         int quiet;bool completed;
         internal bool Observe(bool possibleActive){if(completed)return false;quiet=possibleActive?0:Math.Min(2,quiet+1);completed=quiet==2;return completed;}
@@ -165,14 +169,17 @@ internal static class LocalGameWindow {
             return (active,unknown);
         }
         internal bool InactiveNow(bool confirmed){
-            Capture();
+            bool captureValid=Capture();
             bool uncertain=!confirmed||unproven||evidenceLost;
             var possible=PotentialActive(uncertain);
             if(possible.Unproven)unproven=true;
-            // Unknown rooted helpers may still start the game. With unresolved evidence they veto
-            // slot restoration too; a verified completed engine need not wait for a normal GUI launcher.
+            // Even a confirmed engine may exit before another living intermediary starts its child.
+            // Only the exact previously verified normal GUI launcher may be excluded, and only on
+            // a complete current capture. Unknown capture or live rooted helpers always veto.
             uncertain=!confirmed||unproven||evidenceLost;
-            return !possible.Active&&!held.Values.Any(p=>Alive(p.Process))&&(!uncertain||!Alive(root)&&lastLiving.Count==0);
+            int? excludedGui=!uncertain&&advanced&&rootProven?root.Id:null;
+            return SafeAbsence(captureValid,possible.Active,held.Values.Any(p=>Alive(p.Process))||
+                excludedGui==null&&Alive(root),lastLiving,excludedGui);
         }
         internal void Unconfirm()=>unproven=true;
         internal bool CanUpload(bool confirmed)=>VerifiedSave(confirmed,unproven,evidenceLost);
@@ -205,6 +212,13 @@ internal static class LocalGameWindow {
         if(ConfirmWindow(first,[handoff])!=null||ConfirmWindow(handoff,[handoff])!=handoff||ConfirmWindow(handoff,[handoff,first])!=null||ConfirmWindow(null,[handoff])!=null||ConfirmWindow(handoff,[])!=null||
             ConfirmWindow(handoff,[handoff with{Process=child with{Started=at}}])!=null)throw new Exception("Handoff, reused PID, ambiguous or early-exit window observation");
         var fence=new ExitFence();if(fence.Observe(false)||fence.Observe(true)||fence.Observe(false)||!fence.Observe(false)||fence.Observe(false))throw new Exception("Early slot cleanup or unconfirmed absence");
+        // Confirmed engine exited; a rooted intermediary is still alive and may spawn another candidate.
+        if(SafeAbsence(true,false,false,new HashSet<int>{10,20},10)||
+            SafeAbsence(false,false,false,new HashSet<int>(),null)||
+            SafeAbsence(true,true,false,new HashSet<int>{10},10)||
+            SafeAbsence(true,false,true,new HashSet<int>{10},10)||
+            !SafeAbsence(true,false,false,new HashSet<int>{10},10)||
+            !SafeAbsence(true,false,false,new HashSet<int>(),null))throw new Exception("Live intermediary/bad capture permitted slot restoration");
         if(!VerifiedSave(true,false,false)||VerifiedSave(false,false,false)||VerifiedSave(true,true,false)||VerifiedSave(true,false,true))throw new Exception("Unconfirmed game save upload");
         if(WithinWindowBudget(false,90000,0)||WithinWindowBudget(true,90000,null)||!WithinWindowBudget(true,100000,20000)||WithinWindowBudget(true,110000,20000)||WithinWindowBudget(true,1000,2000)||WithinWindowBudget(true,95000,91000))throw new Exception("Game window timeout or future engine proof");
         Automation.ProcessTree.BoundedSelfTest();
