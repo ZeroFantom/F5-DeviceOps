@@ -42,6 +42,7 @@ export const routeSections: Record<string, RouteLink[]> = {
   ],
   guests: [
     ['guests', 'Профили гостей', 'Users'],
+    ['guestmode', 'Гостевой режим', 'Settings2'],
     ['tickets', 'Обращения гостей', 'LifeBuoy'],
     ['gamerooms', 'Игровые комнаты', 'PanelsTopLeft'],
   ],
@@ -182,7 +183,8 @@ export const descriptions: Record<string, string> = {
   'langame-vpn': 'Локальная настройка API-токена переключателя VPN.',
   staff: 'Личные аккаунты, доступ и привязка Telegram.',
   ai: 'Admin AI · локальный помощник и настройки AI.',
-  guestai: 'Модели и доступ на станциях.',
+  guestai: 'Модели и доступ на станциях; массовое изменение текущих ПК.',
+  guestmode: 'Гостевые аккаунты на станциях клуба, независимые от AI.',
   api: 'Контракты REST API и структуры данных.',
 };
 

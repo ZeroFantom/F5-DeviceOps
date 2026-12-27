@@ -474,3 +474,14 @@ test('AI progress reports verified phase time and only measured transfer bytes',
   assert.equal(modelProgressView({phase:'loading',startedAt},42),null);
   assert.equal(modelProgressView(undefined,at),null);
 });
+
+
+test('bulk guest policy never repeats an uncertain request and reports distinct outcomes',async()=>{
+  const {saveGuestPolicy}=await import('../src/features/ai/GuestPolicyBatch.ts');
+  const ids=Array.from({length:301},(_,i)=>i.toString(16).padStart(32,'0')); const sent=[];let results;let expired=0;
+  await saveGuestPolicy(ids,async chunk=>{sent.push(chunk);if(sent.length===2)throw new ApiError(400);if(sent.length===3)throw new Error('timeout');},r=>results=r,()=>expired++);
+  assert.deepEqual(sent.map(c=>c.length),[100,100,100]);assert.deepEqual(results.map(r=>[r.state,r.ids.length]),[['saved',100],['rejected',100],['unknown',100],['not-sent',1]]);
+  assert.deepEqual(results.flatMap(r=>r.ids),ids);assert.equal(expired,0);
+  sent.length=0;await saveGuestPolicy(ids,async chunk=>{sent.push(chunk);throw new ApiError(401);},r=>results=r,()=>expired++);
+  assert.equal(sent.length,1);assert.deepEqual(results.map(r=>[r.state,r.ids.length]),[['rejected',100],['not-sent',201]]);assert.equal(expired,1);
+});
