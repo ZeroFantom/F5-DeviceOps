@@ -2498,10 +2498,14 @@ with tempfile.TemporaryDirectory() as temp:
             align=desktop.get_by_role('switch',name='Выровнять по сетке')
             expect(align).to_have_attribute('aria-checked','true')
             expect(align).to_be_disabled()
-            profile['canSync']=False
+            # Contradictory metadata must not offer free positioning on an incomplete reference.
+            profile.update(canSync=False)
+            profile['grid']['rawCoordinates']=True
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(transfer).to_contain_text('снимите полный эталон заново',timeout=15000)
             expect(desktop.get_by_role('button',name='К получателям')).to_be_disabled()
+            expect(align).to_be_disabled()
+            profile['grid'].pop('rawCoordinates')
             profile['canSync']=True
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(desktop.get_by_role('button',name='К получателям')).to_be_enabled(timeout=15000)
@@ -2546,6 +2550,21 @@ with tempfile.TemporaryDirectory() as temp:
             expect(align).to_have_attribute('aria-checked','false')
             expect(transfer).to_contain_text('Свободное размещение')
             expect(transfer).to_contain_text('отключите в Проводнике')
+            # Loss of completeness after explicit OFF blocks sending but never changes the choice.
+            profile['canSync']=False
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(transfer).to_contain_text('снимите полный эталон заново',timeout=15000)
+            expect(align).to_have_attribute('aria-checked','false')
+            expect(align).to_be_enabled()
+            expect(desktop.get_by_role('button',name='К получателям')).to_be_disabled()
+            align.click()
+            expect(align).to_have_attribute('aria-checked','true')
+            expect(align).to_be_disabled()
+            profile['canSync']=True
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(align).to_be_enabled(timeout=15000)
+            align.click()
+            expect(align).to_have_attribute('aria-checked','false')
             desktop.get_by_role('button',name='Добавить фоны из эталона').click()
             expect(desktop.locator('.desk-photos')).to_contain_text('слайд-шоу целиком')
             desktop.get_by_role('button',name='К получателям').click()
@@ -2599,6 +2618,14 @@ with tempfile.TemporaryDirectory() as temp:
             expect(policy.locator('.desktop-sync-mode')).to_contain_text('Точная синхронизация')
             policy_align=policy.get_by_role('switch',name='Выровнять по сетке')
             expect(policy_align).to_have_attribute('aria-checked','true')
+            profile['canSync']=False
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(policy.locator('.desktop-sync-mode')).to_contain_text('снимите полный эталон заново',timeout=15000)
+            expect(policy_align).to_be_disabled()
+            expect(policy.get_by_role('button',name='Проверить назначение')).to_be_disabled()
+            profile['canSync']=True
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(policy_align).to_be_enabled(timeout=15000)
             policy_align.click()
             expect(policy_align).to_have_attribute('aria-checked','false')
             policy.get_by_role('combobox',name='Фоны из эталона').click()

@@ -69,15 +69,16 @@ export function DesktopTransfer({
   confirmRevision?: () => void;
 }) {
   const block = exactBlock(profile,alignToGrid);
+  const freePlacementBlock = exactBlock(profile,false);
   return (
     <div className="desktop-sync-mode" role="group" aria-label="Перенос ярлыков">
       <strong><FolderSync aria-hidden size={18} /> {transferTitle.exact}</strong>
       <div className="desk-switch">
         <FeatureSwitch label="Выровнять по сетке" checked={alignToGrid}
-          disabled={disabled || (alignToGrid && profile.grid.rawCoordinates !== true)} onChange={changeAlignment} />
+          disabled={disabled || (alignToGrid && !!freePlacementBlock)} onChange={changeAlignment} />
         Выровнять по сетке
       </div>
-      {profile.grid.rawCoordinates !== true && alignToGrid && <small>Свободное размещение доступно после нового полного снимка.</small>}
+      {freePlacementBlock && alignToGrid && <small>Свободное размещение доступно после нового полного снимка.</small>}
       {!alignToGrid && <small>На получателях отключите в Проводнике автоматическое упорядочивание и привязку к сетке. Настройки Windows не меняются.</small>}
       {block ? (
         <small role="alert">{block}</small>
