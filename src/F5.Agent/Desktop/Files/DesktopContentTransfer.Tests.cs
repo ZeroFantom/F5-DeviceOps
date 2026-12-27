@@ -53,6 +53,10 @@ internal static partial class DesktopContentTransfer {
            ExactRequest(job with{Grid=grid with{Icons=[new("notes.txt",10,10)]},Content=new([])})||
            ExactRequest(job with{Content=new([new("other.lnk","shortcut",Exe:"play.exe",Parent:"Game")])}))
             throw new Exception("Exact sync requires nonempty, consistent shortcut metadata");
+        if(!ExactRequest(job with{AlignToGrid=true})||ExactRequest(job with{AlignToGrid=false})||
+           ExactRequest(job with{Grid=grid with{RawCoordinates=false},AlignToGrid=false})||
+           !ExactRequest(job with{Grid=grid with{RawCoordinates=true},AlignToGrid=false}))
+            throw new Exception("Free placement requires proven raw reference; historic and aligned jobs remain supported");
         string? Resolve(string? current,string[] matches,bool absent=true)=>ResolvePath("Game.lnk",reference,current,"play.exe","Game",
             path=>path!=reference,()=>matches,()=>(null,absent));
         if(Resolve(null,[local])!=local||Resolve(local,[])!=local||Resolve(null,[])!=null||

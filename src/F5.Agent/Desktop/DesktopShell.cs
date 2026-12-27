@@ -144,7 +144,8 @@ internal sealed partial class DesktopShell:IDisposable {
             Check(((Provider)dispatch).QueryService(ref sid,ref iid,out var ptr));var browser=(Browser)Own(Obj(ptr));
             Check(browser.QueryActiveShellView(out ptr));var shell=Own(Obj(ptr));view=(FolderView)shell;
             Check(((ShellView)shell).GetWindow(out var h));
-            if(view.GetSpacing(out var spacing)!=0||!DesktopRead.Step(spacing.X,spacing.Y)){
+            bool spacingMeasured=view.GetSpacing(out var spacing)==0&&DesktopRead.Step(spacing.X,spacing.Y);
+            if(!spacingMeasured){
                 if(view.GetDefaultSpacing(out spacing)!=0||!DesktopRead.Step(spacing.X,spacing.Y))
                     throw new DesktopReadError("Проводник не сообщил шаг сетки. Включите отображение значков и обновите рабочий стол.");
             }
@@ -185,7 +186,19 @@ internal sealed partial class DesktopShell:IDisposable {
             if(skipped>0&&(!capture||unique.Length==0))
                 throw new DesktopReadError("Не удалось однозначно определить значки. Проверьте одинаковые имена на общем и личном рабочих столах и положение значков на экране.");
             foreach(var row in unique)itemIds.Add(row.Icon.Key,row.Id);
-            grid=new(width,height,spacing.X,spacing.Y,unique.Select(x=>x.Icon).ToArray(),RawCoordinates:rawCoordinates&&skipped==0);
+            // The raw marker additionally requires a second, matching real work area and actual spacing.
+            // A monitor/DPI/taskbar transition or default-spacing fallback is not raw-coordinate evidence.
+            bool AreaStable(){
+                if(!spacingMeasured||GetSystemMetrics(80)!=1||view.GetSpacing(out var current)!=0||
+                   current.X!=spacing.X||current.Y!=spacing.Y||
+                   !GetClientRect(h,out var clientNow)||!SystemParametersInfo(0x30,0,out var workNow,0))return false;
+                var topNow=new Point(workNow.Left,workNow.Top);var bottomNow=new Point(workNow.Right,workNow.Bottom);
+                if(!ScreenToClient(h,ref topNow)||!ScreenToClient(h,ref bottomNow))return false;
+                var left=Math.Max(clientNow.Left,topNow.X);var topEdge=Math.Max(clientNow.Top,topNow.Y);
+                return left==origin.X&&topEdge==origin.Y&&Math.Min(clientNow.Right,bottomNow.X)-left==width&&
+                    Math.Min(clientNow.Bottom,bottomNow.Y)-topEdge==height;
+            }
+            grid=new(width,height,spacing.X,spacing.Y,unique.Select(x=>x.Icon).ToArray(),RawCoordinates:rawCoordinates&&skipped==0&&AreaStable());
             if(!DesktopLayout.Valid(grid))throw new DesktopReadError("Сетка Проводника не соответствует ограничениям эталона.");
         }catch{Dispose();throw;}
     }
