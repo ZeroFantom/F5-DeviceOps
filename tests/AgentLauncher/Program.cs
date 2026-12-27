@@ -5,6 +5,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using F5.Shared;
@@ -26,11 +27,25 @@ Require(Detail("runtime-download",25,100)=="25%  ·  до конца скачи�
 foreach(var phase in new[]{"checking","verifying","extracting","bootstrap","starting","model-download","model-check","loading","inference","extra-model-download","cache-transfer"})
     Require(Detail(phase,25,100)=="прошло 00:10","Unmeasured estimate for "+phase);
 Require(!Detail("runtime-download",null,null).Contains('%')&&!Detail("runtime-download",120,100).Contains('%'),"Invalid download measurement");
+// A player can choose either category without learning network addresses.
+var roomSteps=typeof(GuestLanGames).GetMethod("PlayerSteps",BindingFlags.Public|BindingFlags.Static);
+Require(roomSteps!=null,"Room instructions need address-free player steps");
+foreach(var game in new[]{"cs2","minecraft","dota2","gta6"}){
+    var steps=roomSteps!.Invoke(null,[game]) as string;
+    Require(!string.IsNullOrWhiteSpace(steps)&&!steps.Contains("192.168.")&&!steps.Contains("127.0.0.1"),"Room steps absent or address shown: "+game);
+}
+Require((roomSteps!.Invoke(null,["gta6"]) as string)!.Contains("F11"),"Vice Link steps missing");
+Require((roomSteps.Invoke(null,["dota2"]) as string)!.Contains("лобби"),"Dota lobby fallback missing");
 var grant=new GuestAccountGrant(new("fixture","NightFox"),new string('a',64),DateTimeOffset.UtcNow.AddHours(1));
 var unexpected=new List<string>();
 var now=DateTimeOffset.UtcNow;
 ClubMessage[] clubMessages=[];
 ClubPlayer[] players=[new("fixture","NightFox","ПК 01",null,null),new("other","Pixel","ПК 02",null,"friend")];
+GuestLanRoomView[] roomDirectory=[new("host-cs","Pixel","cs2",now.AddHours(1),"Вечерний матч"),
+    new("host-mc","Steve","minecraft",now.AddHours(1),"Мир друзей",true),
+    new("host-dota","Echo","dota2",now.AddHours(1),"Лобби"),
+    new("host-gta","Night","gta6",now.AddHours(1),"Vice Link",true),
+    new("expired","Old","cs2",now.AddSeconds(-1),"Закрыта")];
 GuestLanChatMessage[] roomMessages=[new("1","Pixel","Встречаемся у входа?",now),new("2","NightFox","Иду!",now){FromThisStation=true}];
 Task<HttpResponseMessage> Send(HttpMethod method,string path,object? body,string? token){
     if(path=="gaming-profile/gta6/status"&&method==HttpMethod.Get)
@@ -38,7 +53,7 @@ Task<HttpResponseMessage> Send(HttpMethod method,string path,object? body,string
     if(path=="guest-club"&&method==HttpMethod.Get)
         return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestClubView("Арена","fixture",players,clubMessages,new(false,null,false)))});
     if(path=="game-rooms/lobby"&&method==HttpMethod.Get)
-        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestLanLobby("fixture",[],[],[],[new("fixture","Игра с друзьями")]))});
+        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestLanLobby("fixture",roomDirectory,[],[],[new("fixture","Игра с друзьями")]))});
     if(path=="game-rooms/chat/fixture"&&method==HttpMethod.Get)
         return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(roomMessages)});
     unexpected.Add(path);
@@ -308,7 +323,43 @@ Open("‹   Назад");
 window.Width=782;window.Height=375;
 Open("Комнаты");
 Frame("rooms");
-Open("Чат комнаты");
+var lan=type.GetField("lanWindow",flags)!.GetValue(guest)!;
+var lanType=lan.GetType();
+object LanField(string name)=>lanType.GetField(name,flags)!.GetValue(lan)!;
+void LanCall(string name,params object[] values)=>lanType.GetMethod(name,flags)!.Invoke(lan,values);
+LanCall("Navigate",1);Frame("room-catalog-all");
+var access=(ComboBox)LanField("access");
+var directory=(ListBox)LanField("rooms");
+GuestLanRoomView[] CurrentRooms()=>(GuestLanRoomView[])LanField("roomRows");
+Require(CurrentRooms().Length==4,"Expired room shown or current room absent");
+access.SelectedIndex=1;Frame("room-catalog-open");
+Require(CurrentRooms().Length==2&&CurrentRooms().All(r=>!r.Locked),"Open filter mismatch");
+access.SelectedIndex=2;Frame("room-catalog-private");
+Require(CurrentRooms().Length==2&&CurrentRooms().All(r=>r.Locked),"Private filter mismatch");
+// A synthetic accepted reply supplies a private endpoint only to the client;
+// the normal guide does not show it and no clipboard mutation occurs.
+access.SelectedIndex=0;directory.SelectedIndex=0;
+var clipboard=window.Clipboard??throw new InvalidOperationException("Headless clipboard missing");
+clipboard.SetTextAsync("fixture-sentinel").GetAwaiter().GetResult();
+using(var reply=new HttpResponseMessage{Content=JsonContent.Create(new GuestLanJoin("cs2","192.168.10.11",27015,"fixture-receipt"))}){
+    var show=(Task)lanType.GetMethod("ShowJoin",flags)!.Invoke(lan,[reply,"host-cs",false])!;
+    for(int tries=0;!show.IsCompleted&&tries<100;tries++){Dispatcher.UIThread.RunJobs();Thread.Sleep(1);}
+    Require(show.IsCompleted,"Join presentation did not complete");show.GetAwaiter().GetResult();
+    var guide=(TextBox)LanField("guide");
+    Require(guide.Text?.Contains("192.168.")==false&&guide.Text.Contains("Steam"),"Endpoint exposed in guide or Steam instructions missing");
+    Require((bool)lanType.GetMethod("CanCopyJoin",flags)!.Invoke(lan,null)!,"Fresh admitted connection not copyable");
+    LanCall("RefreshPeerSelection");
+    Frame("room-catalog-join");
+    Require(clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Join unexpectedly changed clipboard");
+    Require(Find("Запустить CS2 и подключиться").IsEnabled,"CS2 launch action absent for fresh admitted join");
+    Find("Скопировать для входа").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+    Dispatcher.UIThread.RunJobs();
+    Require(clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="connect 192.168.10.11:27015","Explicit copy did not produce validated command");
+    LanCall("MarkLobbyStale");
+    Require(string.IsNullOrEmpty(guide.Text)&&!(bool)lanType.GetMethod("CanCopyJoin",flags)!.Invoke(lan,null)!,"Stale join remained copyable");
+}
+LanCall("Navigate",4);
+
 foreach(var (w,h) in new[]{(782,375),(1280,575),(490,300),(410,159)}){
     window.Width=w;window.Height=h;Frame("room-"+w);
     CheckConversation("room",roomMessages[0].Text,roomMessages[1].Text);
