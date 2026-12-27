@@ -21,6 +21,8 @@
 .policy-targets .policy-clear[aria-pressed=true]{color:var(--accent)}
 .policy-columns button[aria-pressed=true].secondary,.policy-columns button[aria-pressed=mixed].secondary{
  color:var(--fg);background:color-mix(in srgb,var(--accent) 15%,var(--inset));border-color:color-mix(in srgb,var(--accent) 58%,var(--line))}
+.policy-scope-picker .policy-scope-body{display:grid;min-width:0;gap:8px}
+.policy-scope-picker>summary span{min-width:0;overflow-wrap:anywhere}
 .policy-targets .policy-all{justify-content:flex-start;min-height:45px;padding:10px 12px}
 .policy-all span{margin-left:auto;color:var(--accent);font-size:13px}
 .policy-zones{display:grid;gap:6px;max-height:210px;overflow:auto;align-content:start;scrollbar-width:thin}

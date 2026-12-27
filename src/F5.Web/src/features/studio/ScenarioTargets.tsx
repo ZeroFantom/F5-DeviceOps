@@ -2,7 +2,7 @@ import { useResource, type PageProps } from '../../shared/hooks/useResource';
 import { type Groups, type Station } from '../../shared/stations/types';
 import { TargetScope } from '../../shared/stations/TargetScope';
 import { StationSelect } from '../../shared/stations/TelemetryUi';
-import { Feedback, StationPicker } from '../../shared/ui/AdminUi';
+import { Feedback, RecipientPicker } from '../../shared/ui/AdminUi';
 import { timing } from '../../config/runtime';
 import '../stations/commands/batch.css';
 
@@ -29,47 +29,43 @@ export function ScenarioTargets<T extends Station>({
   const available = chosen.filter(allowed).length;
   return (
     <div className="scenario-recipients">
-      <div className="toolbar">
-        {label && (
-          <StationSelect
-            label={label}
-            stations={ordered}
-            value={selected.length === 1 ? selected[0] : ''}
-            empty={selected.length > 1 ? 'Выбрано ПК · ' + selected.length : undefined}
-            onChange={(id) => change(id ? [id] : [])}
-            disabled={disabled}
-            available={allowed}
-          />
-        )}
-        <TargetScope
+      {label && (
+        <StationSelect
+          label={label}
           stations={ordered}
-          visible={ordered}
-          groups={groups.error ? [] : groups.data?.groups || []}
-          disabled={disabled}
-          allowed={allowed}
-          change={change}
-          manage={() => {
-            location.hash = 'stations?view=groups';
-          }}
-        />
-      </div>
-      <details className="compact-station-picker">
-        <summary>
-          <span>{selected.length > 1 ? 'Состав группы' : 'Выбор ПК'}</span>
-          <small>
-            {selected.length
-              ? 'Готовы · ' + available + ' из ' + selected.length
-              : 'Доступно · ' + ordered.filter(allowed).length}
-          </small>
-        </summary>
-        <StationPicker
-          stations={ordered}
-          selected={selected}
-          onChange={change}
+          value={selected.length === 1 ? selected[0] : ''}
+          empty={selected.length > 1 ? 'Выбрано ПК · ' + selected.length : undefined}
+          onChange={(id) => change(id ? [id] : [])}
           disabled={disabled}
           available={allowed}
         />
-      </details>
+      )}
+      <RecipientPicker
+        stations={ordered}
+        selected={selected}
+        onChange={change}
+        disabled={disabled}
+        available={allowed}
+        summary={selected.length > 1 ? 'Состав группы' : 'Выбор ПК'}
+        summaryDetail={
+          selected.length
+            ? 'Готовы · ' + available + ' из ' + selected.length
+            : 'Доступно · ' + ordered.filter(allowed).length
+        }
+        scope={
+          <TargetScope
+            stations={ordered}
+            visible={ordered}
+            groups={groups.error ? [] : groups.data?.groups || []}
+            disabled={disabled}
+            allowed={allowed}
+            change={change}
+            manage={() => {
+              location.hash = 'stations?view=groups';
+            }}
+          />
+        }
+      />
       {selected.length > 1 && (
         <p className="selected-stations">
           {chosen

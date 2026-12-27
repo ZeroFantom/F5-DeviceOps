@@ -116,7 +116,7 @@ import { DownloadRulesPanel } from '../policies/downloads/DownloadRulesPanel';
 import { DownloadBadge, DownloadReview } from '../policies/downloads/DownloadAlerts';
 import { writeAdmin, deleteAdmin } from '../../shared/api/api';
 import { date, number, StationSelect, stationAvailable } from '../../shared/stations/TelemetryUi';
-import { Feedback, StationPicker, Pagination } from '../../shared/ui/AdminUi';
+import { Feedback, RecipientPicker, Pagination } from '../../shared/ui/AdminUi';
 import type { Job, Pc, BatchResult, CancelJob } from './types';
 import { inProgress, currentJob, activeState, jobStatus, jobTitle, active } from './jobs';
 import { recentFailure, seenAge } from './fleet/fleetSignals.ts';
@@ -673,8 +673,9 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   ] as const;
   const detailTab = linux && !linuxTabs.some(([key]) => key === requestedTab) ? 'tools' : requestedTab;
   const [notice, setNotice] = useState<NoticeKind | null>(null);
+  const [recipientPickerOpen,setRecipientPickerOpen]=useState(false);
   useEffect(() => {
-    if (view !== 'commands') setNotice(null);
+    if (view !== 'commands') {setNotice(null);setRecipientPickerOpen(false);}
   }, [view]);
   const processClose = kind === 'process-close';
   const usbReconnect = usbKinds.has(kind);
@@ -1387,6 +1388,24 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       manage={() => openView('groups')}
     />
   );
+  const commandRecipients = (
+    <RecipientPicker
+      scope={notice || !processClose ? scope(false) : undefined}
+      expanded={recipientPickerOpen}
+      onExpandedChange={setRecipientPickerOpen}
+      summaryDetail={ids.length ? ids.length + ' выбрано' : '0 ПК'}
+      max={!notice && processClose ? 1 : limits.stationBatch}
+      stations={rows}
+      selected={ids}
+      onChange={setSelected}
+      disabled={!fresh || m.busy}
+      available={(p) => (notice ? p.online && !linuxIssue(p, notice) : !channelIssue(p, true))}
+      busyState={notice ? undefined : commandState}
+      blockedReason={(p) =>
+        notice ? linuxIssue(p, notice) || 'Агент не в сети' : 'Команда · ' + channelIssue(p)
+      }
+    />
+  );
   const batchResults =
     result.length > 0 ? (
       <div className="settings-card batch-results">
@@ -1507,7 +1526,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
               }}
             />
           )}
-          {view === 'commands' && (notice || !processClose) && scope(false)}
         </div>
       )}
       <Feedback
@@ -1586,10 +1604,11 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   <SlidersHorizontal size={15} aria-hidden />
                   Фильтры{hiddenFilters > 0 ? ' · ' + hiddenFilters : ''}
                 </button>
-                {scope(true)}
               </div>
-              {ids.length > 0 ? (
-                <div className="fleet-selected">
+              <div className="fleet-selected">
+                {scope(true)}
+                {ids.length > 0 ? (
+                  <>
                   <span role="status">Выбрано · {ids.length}</span>
                   <button
                     type="button"
@@ -1602,10 +1621,11 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   <button type="button" disabled={m.busy || !fresh} onClick={() => openView('commands')}>
                     К командам · {ids.length}
                   </button>
-                </div>
-              ) : (
-                <small className="pick-help">Зажмите ПК или проведите по нескольким</small>
-              )}
+                  </>
+                ) : (
+                  <small className="pick-help">Зажмите ПК или проведите по нескольким</small>
+                )}
+              </div>
               {overview && (
                 <div className="toolbar fleet-views">
                   {metricSort && (
@@ -1879,24 +1899,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   <h2>Команды для выбранных ПК</h2>
                 </div>
               )}
-              <details className="compact-station-picker">
-                <summary>
-                  <span>Выбор ПК</span>
-                  <small>{ids.length ? ids.length + ' выбрано' : 'Выберите станции'}</small>
-                </summary>
-                <StationPicker
-                  max={!notice && processClose ? 1 : limits.stationBatch}
-                  stations={rows}
-                  selected={ids}
-                  onChange={setSelected}
-                  disabled={!fresh || m.busy}
-                  available={(p) => (notice ? p.online && !linuxIssue(p, notice) : !channelIssue(p, true))}
-                  busyState={notice ? undefined : commandState}
-                  blockedReason={(p) =>
-                    notice ? linuxIssue(p, notice) || 'Агент не в сети' : 'Команда · ' + channelIssue(p)
-                  }
-                />
-              </details>
+
               <StationNotices
                 value={notice}
                 change={(next) => {
@@ -1909,6 +1912,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                 fresh={fresh}
                 missing={missing}
                 action={m}
+                recipients={commandRecipients}
               />
               {!notice && (
                 <>
@@ -2165,10 +2169,11 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                       )}
                       <div className="command-targets">
                         <span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span>
+                        {commandRecipients}
                         <p>
                           {targets.length
                             ? targets.map((p) => p.name).join(' · ')
-                            : 'Выберите компьютеры выше'}
+                            : 'Выберите получателей'}
                         </p>
                       </div>
                       {processClose && selected.length !== 1 ? (
@@ -2304,8 +2309,8 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
               <div className="mode-workspace">
                 <div className="mode-targets">
                   <h3>Выбор ПК</h3>
-                  {scope(false)}
-                  <StationPicker
+                  <RecipientPicker
+                    scope={scope(false)}
                     stations={rows}
                     selected={ids}
                     onChange={setSelected}
