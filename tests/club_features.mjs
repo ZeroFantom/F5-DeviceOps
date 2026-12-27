@@ -174,7 +174,7 @@ try{
         const pc=await call('admin/agents','POST',key,{name:'LAB-UEFI',club:'LAB'});
         const path='admin/jobs/batch';
         const req={agentIds:[pc.id],kind:'restart-firmware',confirmRestart:true};
-        const ready={version:'1.4.5',firmwareRestartReady:true,restartConsentReady:true};
+        const ready={version:'1.4.6',firmwareRestartReady:true,restartConsentReady:true};
         await call(path,'POST',pc.token,req,401);
         await call(path,'POST',key,{...req,confirmRestart:false},400);
         await call(path,'POST',key,{...req,agentIds:[pc.id,pc.id]},400);
@@ -248,7 +248,7 @@ try{
     const pending=async pc=>(await agent(pc,{})).guest.notices;
     {
         const offline=await call('admin/agents','POST',key,{name:'LAB-Notice',club:'LAB'});
-        await service(offline,{version:'1.4.5'});
+        await service(offline,{version:'1.4.6'});
         assert.equal((await noticeAgent(a,'1.1.18')).guest.enabled,false);
         assert.equal((await noticeAgent(b,'1.1.17')).guest.enabled,false);
         await call(noticePath,'POST',a.token,notice,401);
@@ -346,7 +346,8 @@ try{
     const connection=guestPath(a)+'guest-network';
     await call(connection,'POST',a.token,{target:'discord'},403);
     await call('admin/guest-support/network','POST',key,uiPolicy,204);
-    await call(connection,'POST',a.token,{target:'discord'},403,null);
+    for (const target of ['discord','zapret','zapret-warp'])
+        await call(connection,'POST',a.token,{target},403,null);
     await call(connection,'POST',b.token,{target:'discord'},401,guestProfile.token);
     await call(connection,'POST',a.token,{target:'restart-pc'},400);
     await call(connection,'POST',a.token,{target:'warp',jobId:uuid()},400);
@@ -663,6 +664,7 @@ try{
     const viceHost={...vice,password:'TestRoom-6924',localAddresses:['192.168.10.11']};
     const viceJoin={hostId:a.id,password:viceHost.password,confirmed:true};
     await call('admin/game-rooms/prepare','POST',key,{...vice,hostId:a.id,targetIds:[b.id]},400);
+    await call('admin/game-rooms/prepare','POST',key,{...vice,hostId:a.id,targetIds:[b.id],autoStart:true},400);
     await call('admin/game-rooms/presets','POST',key,vice,400);
     await call(guestPath(a)+'game-rooms/open','POST',a.token,viceHost,403,null);
     await call(guestPath(a)+'game-rooms/open','POST',a.token,viceHost,400);
@@ -1012,7 +1014,7 @@ try{
     await call(warmupPath,'POST',newPc.token,{attempt:'bad'},400);
     await call(warmupPath,'POST',newPc.token,{...warmup,command:'inventory'},400);
     await call(warmupPath,'POST',newPc.token,warmup,409); // no fresh Service heartbeat
-    await service(newPc,{version:'1.4.5'});
+    await service(newPc,{version:'1.4.6'});
     const warmupState=await call(warmupPath,'POST',newPc.token,warmup,200,overlayGuest.token);
     assert.deepEqual(Object.keys(warmupState).sort(),['conflict','guest']);
     assert.equal(warmupState.conflict,false);assert.equal(warmupState.guest.accountsEnabled,true);assert.deepEqual(warmupState.guest.notices,[]);
@@ -1052,7 +1054,7 @@ try{
     await call('admin/club-admin-pin','POST',key,{pin:'765432',confirm:true},204);
     await call('agent/'+newPc.id+'/admin-pin/software','POST',newPc.token,{session:newOverlayGrant.session},403);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:overlayGuest.token});
-    await service(newPc,{version:'1.4.5'});await agent(newPc,{pinProtection:true});
+    await service(newPc,{version:'1.4.6'});await agent(newPc,{pinProtection:true});
     const revokedWarmup={attempt:uuid()};
     assert.equal((await call(warmupPath,'POST',newPc.token,revokedWarmup,200,overlayGuest.token)).conflict,false);
     const stillCurrent=await call(stationGuestPath);
@@ -1075,7 +1077,7 @@ try{
     await call('admin/guest-support/config','POST',key,{agentIds:[newPc.id],enabled:false,confirmed:true},204);
     assert.equal((await call(stationGuestPath)).profile.sessionId,replacement.profile.sessionId);
     await call('agent/'+newPc.id+'/guest-account/renew','POST',newPc.token,{token:nextGuest.token});
-    await service(newPc,{version:'1.4.5'});await agent(newPc,{pinProtection:true});
+    await service(newPc,{version:'1.4.6'});await agent(newPc,{pinProtection:true});
     const disabledWarmup={attempt:uuid(),advanced:true};
     assert.equal((await call(warmupPath,'POST',newPc.token,disabledWarmup,200,nextGuest.token)).conflict,false);
     await call('admin/guest-support/accounts','POST',key,{agentIds:[newPc.id],enabled:false,confirmed:true},204);

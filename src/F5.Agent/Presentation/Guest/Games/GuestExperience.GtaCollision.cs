@@ -1,6 +1,4 @@
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Media;
 using Avalonia.Threading;
 using F5.Shared;
 using Portal=F5.AgentInternal.GuestPortalUi;
@@ -8,28 +6,20 @@ using Portal=F5.AgentInternal.GuestPortalUi;
 namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience {
-    // A native slot cannot hold two differing versions. The existing profile remains
-    // untouched unless a separate ordinary save consent is subsequently accepted.
+    /// <summary>Asks which version to use for this launch. Saving progress requires separate consent.</summary>
     internal async Task<GtaSaveChoice?> ChooseGtaSaveCollision(GuestAccountGrant owner,Func<bool> available){
         if(!OwnsGta(owner)||!available())return null;
         var done=new TaskCompletionSource<GtaSaveChoice?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var popup=WindowBase(480,380,true);
-        popup.Title="F5 · GTA 6";
-        popup.ShowActivated=false;
-        popup.WindowStartupLocation=WindowStartupLocation.CenterScreen;
-        var personal=Portal.Button("Моё сохранение (рекомендуем)",primary:true);
+        var personal=Portal.Button("Моё сохранение",primary:true);
         var club=Portal.Button("Клубное сохранение");
         var cancel=Portal.Button("Отменить запуск",quiet:true);
-        var line=Portal.Text("",12,Portal.Muted);
-        popup.Content=new Border{Background=Portal.Panel,BorderBrush=NeonUi.Line,BorderThickness=new(1),
-            CornerRadius=new(18),Padding=new(20),Child=new StackPanel{Spacing=12,Children={
-                Portal.Text("GTA 6    /    СОХРАНЕНИЯ",12,Brush.Parse("#71E0C4"),true),
-                Portal.Text("Один слот — две версии",23,strong:true),
-                Portal.Text("В этом слоте есть ваше сохранение и клубная история «Конец пути». Оба одновременно в игре показать нельзя. Используйте другой слот для нового прогресса. Пока исходный конфликтующий слот в профиле сохранён, выбор потребуется снова; ваши сохранения не удаляются автоматически.",15,Portal.Muted),
-                personal,club,
-                Portal.Text("Клубная версия не изменит и не загрузит прогресс в ваш профиль в этом запуске.",13,Portal.Muted),
-                cancel,line}}};
-        popup.SizeToContent=SizeToContent.Height;
+        var line=Portal.Text("",13,Portal.Muted);
+        var popup=GtaDialog("СОХРАНЕНИЯ",
+            Portal.Text("Какое сохранение открыть?",23,strong:true),
+            Portal.Text("Ваш прогресс и «Конец пути» занимают один слот. Выберите версию для этой игры. Пока слот совпадает, F5 будет спрашивать при каждом запуске.",15,Portal.Muted),
+            new StackPanel{Spacing=8,Children={personal,club}},
+            Portal.Text("Для нового прогресса используйте другой слот. При выборе клубной версии F5 сохранит вашу прежнюю копию и не отправит новый прогресс в профиль.",14,Portal.Muted),
+            cancel,line);
         long end=Environment.TickCount64+90_000;
         bool Live()=>!done.Task.IsCompleted&&Environment.TickCount64<end&&OwnsGta(owner)&&available();
         void Choose(GtaSaveChoice choice){if(Live())done.TrySetResult(choice);else done.TrySetResult(null);}

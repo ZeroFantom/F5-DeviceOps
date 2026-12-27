@@ -38,7 +38,7 @@ export function GtaMultiplayerSettings(props:PageProps){
   return <PanelCard icon={Network} title="Мультиплеер GTA · Vice Link" description="Общая настройка клуба. Не относится к отдельному компьютеру." className="gta-global-settings"
     action={known&&!settings.error&&<FeatureSwitch label="Мультиплеер GTA · Vice Link" checked={current!.viceLink} disabled={locked} onChange={v=>void toggle(v)}/> }>
       <p>{settings.error?'Настройка недоступна. Требуется доступ владельца клуба.':!known?'Чтение настройки…':current!.viceLink?'Включён для всего клуба.':'Выключен для всего клуба.'}</p>
-      <small>Гости входят в профиль F5 и принимают приглашение или выбирают доступную комнату. Пароль транспорта не выводится в каталоге. При отключении F5 закрывает каталог комнат, а не процессы игры.</small>
+      <small>Гость входит в профиль F5 и выбирает комнату или принимает приглашение. В Vice Link нужно подключиться вручную через F11. Пароли в каталоге скрыты. Отключение закроет каталог GTA. Запущенные игры продолжат работать.</small>
       <Feedback error={settings.error||m.error} notice={m.notice}/>
   </PanelCard>;
 }
@@ -98,10 +98,33 @@ export function GtaMassLaunch(props:PageProps){
       finally{fleet.refresh();setSelected([]);}
     });
   }
-  return <PanelCard icon={Gamepad2} title="Запуск игр · GTA 6" description="Обычный запуск на выбранных ПК. Мультиплеер создаётся в профиле гостя и использует приглашения." className="gta-global-launch">
+  return <PanelCard icon={Gamepad2} title="Запуск игр · GTA 6" description="Одиночная игра на выбранных ПК. Для совместной игры гость выбирает комнату в агенте и подключается вручную." className="gta-global-launch">
     <RecipientPicker stations={rows} selected={selected} onChange={setSelected} disabled={busy} max={limits.stationBatch} available={allowed} blockedReason={pc=>blocked(pc)||(pending(pc)?'Ожидаем первое подтверждение задания':'')} scope={<TargetScope stations={rows} visible={rows} groups={groups.error?[]:groups.data?.groups.filter(g=>g.club===clubName)||[]} disabled={busy} allowed={allowed} change={setSelected} manage={()=>{location.hash='stations?view=groups';}}/>}/>
     <div className="section-heading"><small>Выбрано ПК · {targets.length}. Перед подтверждением проверяется опись GTA 6 и VODKA.</small><button disabled={busy||!targets.length||targets.length!==selected.length||targets.some(pc=>!allowed(pc))} onClick={()=>void launch()}>{m.busy?'Проверяем…':'Проверить и запустить GTA 6'}</button></div>
     <Feedback error={fleet.error||club.error||m.error||(!fresh&&!fleet.loading&&!club.loading?'Клуб или список станций не подтверждён.':'')}/>
-    {!!outcomes.length&&<div className="gta-launch-results" role="status"><strong>Результаты по ПК</strong>{outcomes.map(r=>{const live=fleet.error?undefined:rows.find(pc=>pc.id===r.id)?.jobs?.find(j=>j.id===r.jobId&&j.kind===commandId.AppOpenGta6),status=live?.state||r.status;return <article key={r.id}><b>{r.name}</b><span>{stateText[status]||status}</span>{(live?.result||r.detail)&&<small>{live?.result||r.detail}</small>}</article>;})}<small>Принятое задание не означает успешный запуск. Результат связан только с подтверждённым номером задания.</small></div>}
+    {outcomes.length > 0 && <LaunchResults outcomes={outcomes} rows={fleet.error?[]:rows}/>}
   </PanelCard>;
+}
+
+/** Only a matching job on this station can replace a submission receipt. */
+function LaunchResults({outcomes,rows}:{outcomes:Outcome[];rows:LaunchStation[]}) {
+  return (
+    <div className="gta-launch-results" role="status">
+      <strong>Результаты по ПК</strong>
+      {outcomes.map(({id,name,jobId,status,detail})=>{
+        const station=rows.find(pc=>pc.id===id);
+        const job=jobId ? station?.jobs?.find(j=>j.id===jobId && j.kind===commandId.AppOpenGta6) : undefined;
+        const state=job?.state||status;
+        const message=job?.result||detail;
+        return (
+          <article key={id} data-state={state}>
+            <b>{name}</b>
+            <span>{stateText[state]||state}</span>
+            {message && <small>{message}</small>}
+          </article>
+        );
+      })}
+      <small>Дождитесь ответа агента. Статус обновится по номеру задания на каждом ПК.</small>
+    </div>
+  );
 }

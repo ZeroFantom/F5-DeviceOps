@@ -6,3 +6,9 @@
 .gta-launch-results article{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:4px 8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
 .gta-launch-results article small{grid-column:1/-1}
 @media (max-width:620px){.gta-global-launch .section-heading>button{width:100%}.gta-global-settings [data-slot=card-action]{grid-column:2;justify-self:end}.gta-global-settings>[data-slot=card-header]{grid-template-columns:minmax(0,1fr) auto}.gta-global-settings [data-slot=card-header]>.surface-icon{display:none}}
+.gta-launch-results article span{display:flex;gap:8px;align-items:baseline;font-weight:550;line-height:1.4}
+.gta-launch-results article span:before{content:'';flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
+.gta-launch-results article:is([data-state=queued],[data-state=delivered]) span{color:var(--accent)}
+.gta-launch-results article[data-state=completed] span{color:#79e0be}
+.gta-launch-results article:is([data-state=failed],[data-state=blocked],[data-state=unknown],[data-state=busy]) span{color:#f4c38c}
+.gta-launch-results small,.gta-global-settings small{font-size:13px;line-height:1.45;color:var(--muted)}

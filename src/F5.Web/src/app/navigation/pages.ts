@@ -18,7 +18,8 @@ import { ScenarioStudio } from '../../features/studio/ScenarioStudio';
 import { DeploymentPanel, RemoteInstall } from '../../features/deployment/DeploymentPanel';
 import { ReleasesPanel } from '../../features/deployment/ReleasesPanel';
 import { ApiPanel } from '../../features/docs/ApiPanel';
-import { AiSettingsPanel, GuestAiStations, GuestModeStations } from '../../features/ai/AiSettingsPanel';
+import { AiSettingsPanel } from '../../features/ai/AiSettingsPanel';
+import { GuestAiStations, GuestModeStations } from '../../features/ai/StationPolicyPanel';
 
 import { StationsPanel } from '../../features/stations/StationsPanel';
 import { OperationsPanel } from '../../features/diagnostics/OperationsPanel';

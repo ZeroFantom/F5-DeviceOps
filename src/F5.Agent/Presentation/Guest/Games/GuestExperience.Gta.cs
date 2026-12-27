@@ -138,22 +138,14 @@ internal sealed partial class GuestExperience {
     async Task<bool> GtaQuestion(string title,string text,string yes,string no,Func<bool> available,bool login=false){
         if(!available())return false;
         var done=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var popup=WindowBase(login?544:458,300,true);
-        popup.Title="F5 · GTA 6";
-        popup.ShowActivated=false;
-        popup.WindowStartupLocation=WindowStartupLocation.CenterScreen;
         var accept=Portal.Button(yes,primary:true);
         var skip=Portal.Button(no);
-        var line=Portal.Text("",12,Portal.Muted);
-        var form=new ContentControl{IsVisible=false,Height=370};
+        var line=Portal.Text("",13,Portal.Muted);
+        var form=new ContentControl{IsVisible=false};
         var heading=Portal.Text(title,23,strong:true);
         var hint=Portal.Text(text,15,Portal.Muted);
         var actions=new StackPanel{Spacing=8,Children={accept,skip}};
-        var header=Portal.Text("GTA 6    /    ПРОГРЕСС",12,Brush.Parse("#71E0C4"),true);
-        var body=new StackPanel{Spacing=12,Children={header,heading,hint,form,actions,line}};
-        popup.Content=new Border{Background=Portal.Panel,BorderBrush=NeonUi.Line,BorderThickness=new(1),
-            CornerRadius=new(18),Padding=new(20),Child=body};
-        popup.SizeToContent=SizeToContent.Height;
+        var popup=GtaDialog(login?"ПРОФИЛЬ":"СОХРАНЕНИЯ",heading,hint,form,actions,line);
         var end=Environment.TickCount64+(login?120_000:90_000);
         bool Live()=>!done.Task.IsCompleted&&Environment.TickCount64<end&&available();
         void Refresh(){
