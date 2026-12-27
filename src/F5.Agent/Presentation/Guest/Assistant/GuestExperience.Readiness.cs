@@ -28,16 +28,58 @@ internal sealed partial class GuestExperience {
     }
 
     static string Clock(TimeSpan elapsed)=>$"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
-    string? ActiveStep(){
+    readonly record struct Step(string Caption,string Detail,int? Percent=null);
+    static Step? DescribeStep(string phase,TimeSpan elapsed,long? bytes,long? total){
+        string? caption=phase switch{
+            "checking"=>"Проверяем файлы помощника",
+            "runtime-download"=>"Скачиваем программу для помощника",
+            "verifying"=>"Проверяем скачанные файлы",
+            "extracting"=>"Распаковываем файлы",
+            "bootstrap"=>"Устанавливаем помощника",
+            "starting"=>"Запускаем помощника",
+            "model-download"=>"Скачиваем файлы для ответов",
+            "model-check"=>"Проверяем файлы для ответов",
+            "loading"=>"Загружаем помощника в память",
+            "inference"=>"Готовим ответ",
+            _=>null
+        };
+        if(caption==null||elapsed<TimeSpan.Zero)return null;
+        var detail="прошло "+Clock(elapsed);
+        if(phase!="runtime-download"||bytes is not long received||total is not long length||
+            received<0||length<=0||received>length)return new(caption,detail);
+        double fraction=(double)received/length;
+        int percent=(int)(100m*received/length);
+        // A short sample or a tiny first chunk gives meaningless predictions. The
+        // estimate applies only to this file, never to overall inference readiness.
+        if(elapsed.TotalSeconds>=5&&fraction is >=.02 and <1){
+            var remaining=elapsed.TotalSeconds*(1-fraction)/fraction;
+            if(remaining is >=1 and <3600)
+                detail="до конца скачивания около "+Clock(TimeSpan.FromSeconds(Math.Ceiling(remaining)));
+        }
+        return new(caption,$"{percent}%  ·  {detail}",percent);
+    }
+    // Optional producer implemented by the local runtime integration. Builds without
+    // a byte counter still show genuine elapsed time from the existing status events.
+    partial void ReadRuntimeStep(ref Step? current);
+    Step? ActiveStep(){
         if(!enabled||unloading||manualPaused||(!preparing&&!working)||poolEnabled&&!AdminChatOpen)return null;
-        if(extraPreparing)return "Скачиваем дополнительные файлы";
-        return stageCaption??(preparing?"Готовим помощника":"Готовим ответ");
+        Step? measured=null;
+        ReadRuntimeStep(ref measured);
+        if(measured!=null)return measured;
+        if(extraPreparing)return new("Скачиваем дополнительные файлы","");
+        return new(stageCaption??(preparing?"Готовим помощника":"Готовим ответ"),
+            stageClock.IsRunning?"прошло "+Clock(stageClock.Elapsed):"");
     }
     string ChatActivity(bool decision){
+        var step=ActiveStep();
+        if(progress!=null){
+            progress.IsIndeterminate=step?.Percent==null;
+            progress.Value=step?.Percent??0;
+        }
         if(!enabled)return "Помощник отключён в клубе";
         if(unloading)return "Освобождаем память для игры…";
         if(decision)return "Проверьте действие и подтвердите или отмените его";
-        if(ActiveStep() is not {} step)return "";
-        return step+"…"+(stageClock.IsRunning?"  ·  прошло "+Clock(stageClock.Elapsed):"");
+        if(step is not {} activeStep)return "";
+        return activeStep.Caption+"…"+(activeStep.Detail.Length==0?"":"  ·  "+activeStep.Detail);
     }
 }

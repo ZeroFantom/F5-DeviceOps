@@ -136,10 +136,10 @@ internal sealed partial class GuestExperience {
             refreshNetwork();
             foreach(var link in links)link.IsEnabled=LanAvailable;
             assistant.IsEnabled=LanAvailable&&enabled;
-            var loading=enabled&&!manualPaused&&ActiveStep()!=null;
-            assistantTitle.Text=loading?"ИИ · подготовка":
+            var step=ActiveStep();
+            assistantTitle.Text=step?.Percent is int percent?$"ИИ · {percent}%":step!=null?"ИИ · подготовка":
                 enabled&&manualPaused?"ИИ · выключен":enabled&&stageProblem!=null?"ИИ · ошибка":"ИИ-помощник";
-            ToolTip.SetTip(assistant,loading?ChatActivity(false):InitialChatStatus());
+            ToolTip.SetTip(assistant,step is {} current?current.Caption+" · "+current.Detail:InitialChatStatus());
             game.IsEnabled=LanAvailable;
             logout.IsEnabled=!accountBusy;
         };

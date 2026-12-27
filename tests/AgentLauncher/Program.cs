@@ -17,6 +17,15 @@ Application.Current.Styles.Add(new FluentAvaloniaTheme{CustomAccentColor=Avaloni
 // Instantiate just the real guest coordinator, never the agent or a transport.
 const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
 var type=Assembly.Load("F5.Agent").GetType("F5.AgentInternal.GuestExperience",true)!;
+var describe=type.GetMethod("DescribeStep",BindingFlags.NonPublic|BindingFlags.Static)!;
+string Detail(string phase,long? bytes,long? total){
+    var step=describe.Invoke(null,[phase,TimeSpan.FromSeconds(10),bytes,total])!;
+    return (string)step.GetType().GetProperty("Detail")!.GetValue(step)!;
+}
+Require(Detail("runtime-download",25,100)=="25%  ·  до конца скачивания около 00:30","Download estimate");
+foreach(var phase in new[]{"checking","verifying","extracting","bootstrap","starting","model-download","model-check","loading","inference"})
+    Require(Detail(phase,25,100)=="прошло 00:10","Unmeasured estimate for "+phase);
+Require(!Detail("runtime-download",null,null).Contains('%')&&!Detail("runtime-download",120,100).Contains('%'),"Invalid download measurement");
 var grant=new GuestAccountGrant(new("fixture","NightFox"),new string('a',64),DateTimeOffset.UtcNow.AddHours(1));
 var unexpected=new List<string>();
 Task<HttpResponseMessage> Send(HttpMethod method,string path,object? body,string? token){

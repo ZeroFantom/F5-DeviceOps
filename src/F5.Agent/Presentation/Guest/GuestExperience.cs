@@ -114,7 +114,7 @@ internal sealed partial class GuestExperience {
         }
         SyncActivityNotice();
         CheckGuestAccount();
-        if(stageClock.IsRunning)updateChatState?.Invoke(confirmAction?.IsVisible==true);
+        if(working||preparing)updateChatState?.Invoke(confirmAction?.IsVisible==true);
         if(gameHub!=null){HideDesktopChat();if(!LanAvailable)CloseGameHub();return;}
         if(AdminChatOpen&&!AdminChatActive){CloseAdminChat();return;}
         if(adminMode&&!AdminChatOpen)return;
