@@ -10,6 +10,7 @@ import { releaseVersion } from '../src/config/release.ts';
 import { compareVersions, minimum, supportsLighting, supportsVersion } from '../src/config/compatibility.ts';
 import { hubEvents, routes } from '../src/config/protocol.ts';
 import { limits, timing } from '../src/config/runtime.ts';
+import { readings } from '../src/features/stations/lighting/readings.ts';
 import { zapretChecks } from '../src/features/stations/commands/zapretChecks.ts';
 import { shortcutOptions, backgroundTitle } from '../src/features/desktop/desktopTasks.ts';
 import { submitBatch } from '../src/features/stations/commands/batch.ts';
@@ -484,4 +485,36 @@ test('bulk guest policy never repeats an uncertain request and reports distinct 
   assert.deepEqual(results.flatMap(r=>r.ids),ids);assert.equal(expired,0);
   sent.length=0;await saveGuestPolicy(ids,async chunk=>{sent.push(chunk);throw new ApiError(401);},r=>results=r,()=>expired++);
   assert.equal(sent.length,1);assert.deepEqual(results.map(r=>[r.state,r.ids.length]),[['rejected',100],['not-sent',201]]);assert.equal(expired,1);
+});
+
+test('RGB reports distinguish accepted zones, active streams and mixed Direct readings from saved targets', () => {
+  const at = '2026-01-02T12:00:00Z';
+  const rgb = { at };
+  const pc = {
+    online: true, serviceOnline: true, lastSeen: at, snapshot: { rgb },
+    desiredRgb: { keyboard: '#AAAAAA', mouse: '#BBBBBB' },
+  };
+  const sample = () => readings(pc, true).map((row) => row.value?.color);
+  assert.deepEqual(sample(), [undefined, undefined]);
+  rgb.mouse = { source: 'ghub', color: '#c0ffee', acceptedAt: at, zones: 2 };
+  rgb.keyboard = { source: 'ucal', color: '#000000' };
+  assert.deepEqual(sample(), ['#C0FFEE', '#000000']);
+  assert.match(readings(pc, true)[0].value.detail, /Принял G HUB · 2\/3/);
+  assert.ok(readings(pc, true)[0].value.historical);
+  assert.ok(readings(pc, false).every((row) => !row.value));
+  pc.online = false;
+  assert.deepEqual(sample(), [undefined, undefined]);
+  pc.online = true;
+  pc.peripheralLinks = { devices: [{ kind: 'mouse', connected: false }] };
+  assert.deepEqual(sample(), [undefined, '#000000']);
+  pc.peripheralLinks = null;
+  rgb.mouse = { source: 'openrgb', color: null };
+  rgb.keyboard = { source: 'openrgb', color: '#AABBCC' };
+  assert.deepEqual(sample(), [null, '#AABBCC']);
+  rgb.at = '2026-01-02T11:50:00Z';
+  assert.deepEqual(sample(), [undefined, undefined]);
+  rgb.at = at;
+  rgb.mouse = { source: 'ucal', color: '#AABBCC' };
+  rgb.keyboard = { source: 'openrgb', color: 'url(#invalid)' };
+  assert.deepEqual(sample(), [undefined, undefined]);
 });

@@ -1,0 +1,4 @@
+interface:
+  display_name: "F5 · Релиз"
+  short_description: "Версия, проверки GitHub Actions и SHA-256 установщика"
+  default_prompt: "Используй $f5-release, чтобы проверить готовность версии F5 DeviceOps к публикации."

@@ -44,6 +44,7 @@ internal sealed partial class LocalWindow {
     Task<RgbWatch>? rgbProbe;DateTimeOffset nextRgbProbe;Task<UsageSample?>? usageProbe;
     string? lastRgbRefresh;
     bool refreshRgb;
+    PeripheralLight? sentMouse, sentKeyboard;
     void StartRgbProbe(){
         if(rgbProbe!=null){refreshRgb=true;return;}
         refreshRgb=false;
@@ -105,11 +106,18 @@ internal sealed partial class LocalWindow {
         if(aiProbe==null&&(DateTimeOffset.UtcNow>=nextAiProbe||aiRuntime?.SetupStage!=guest.SetupStage||aiRuntime?.Progress?.Phase!=modelProgress?.Phase)){
             nextAiProbe=DateTimeOffset.UtcNow.AddSeconds(modelProgress!=null?5:30);aiProbe=guest.ObserveRuntime(lifetime.Token);
         }
-        UsageSample? usage=null;if(usageProbe is {IsCompleted:true}){try{usage=await usageProbe;if(Unlocked&&IsVisible){usageChart.Record(usage);usageLabel.Text=usage==null?"Нет свежих замеров игр и лаунчеров":usage.Resources is {Length:>0} r?"Наблюдаемые приложения: "+r.Length+" · "+DateTime.Now.ToString("HH:mm:ss"):"Нет наблюдаемых игр или лаунчеров";}else{usageChart.Record(null);usageLabel.Text="Нет свежих замеров игр и лаунчеров";}}catch(Exception e){usageChart.Record(null);usageLabel.Text="Замеры недоступны";WriteLog("Usage: "+e.GetType().Name);}finally{usageProbe=null;}}if(usageProbe==null)usageProbe=Task.Run(usageCollector.Collect);AudioEndpointReport? audioReport=null;if(audioStatusProbe is {IsCompleted:true}){try{var sample=await audioStatusProbe;if(audioStatusEnabled)audioReport=sample;}catch(Exception e){WriteLog("Audio status: "+e.GetType().Name);}finally{audioStatusProbe=null;}}if(audioStatusEnabled&&audioStatusProbe==null)audioStatusProbe=ReadEndpointStatus();var heartbeatSession=adminSession;var heartbeatRgb=rgbWatch;
+        UsageSample? usage=null;if(usageProbe is {IsCompleted:true}){try{usage=await usageProbe;if(Unlocked&&IsVisible){usageChart.Record(usage);usageLabel.Text=usage==null?"Нет свежих замеров игр и лаунчеров":usage.Resources is {Length:>0} r?"Наблюдаемые приложения: "+r.Length+" · "+DateTime.Now.ToString("HH:mm:ss"):"Нет наблюдаемых игр или лаунчеров";}else{usageChart.Record(null);usageLabel.Text="Нет свежих замеров игр и лаунчеров";}}catch(Exception e){usageChart.Record(null);usageLabel.Text="Замеры недоступны";WriteLog("Usage: "+e.GetType().Name);}finally{usageProbe=null;}}if(usageProbe==null)usageProbe=Task.Run(usageCollector.Collect);AudioEndpointReport? audioReport=null;if(audioStatusProbe is {IsCompleted:true}){try{var sample=await audioStatusProbe;if(audioStatusEnabled)audioReport=sample;}catch(Exception e){WriteLog("Audio status: "+e.GetType().Name);}finally{audioStatusProbe=null;}}if(audioStatusEnabled&&audioStatusProbe==null)audioStatusProbe=ReadEndpointStatus();
+        var heartbeatSession=adminSession;
+        // Streams can change between the slower SDK scans. Send only transitions.
+        var heartbeatRgb=rgbWatch==null?null:RgbLocal.WithNativeColors(rgbWatch,Lighting.AcceptedMouse,UcalLighting.ActiveColor);
+        bool lightingChanged=heartbeatRgb?.Mouse!=sentMouse||heartbeatRgb?.Keyboard!=sentKeyboard;
         // A slow WMI inventory should not hold back the first RGB and AI reports.
         var current=snapshot??(heartbeatRgb!=null?new Snapshot(Environment.MachineName,Environment.OSVersion.VersionString,[],"Идёт проверка устройств."):null);
         var heartbeatStation=cfg;
-        bool full=current!=null&&(!delta||!ReferenceEquals(snapshot,sent)||heartbeatRgb?.At!=rgbSent||(aiRuntime?.At??default)!=aiSent||DateTimeOffset.UtcNow-sentAt>TimeSpan.FromMinutes(5));heartbeatPending=true;using var resp=await Send(HttpMethod.Post,"heartbeat",new Heartbeat(full?current! with{AgentVersion=ReleaseVersion.Current,MaintenanceAllowed=false,Elevated=AgentElevated(),GameRecoveryReady=true,TargetGameUpdateReady=true,Rgb=heartbeatRgb,Ai=aiRuntime,PeripheralHealthReady=true}:null,heartbeatSession,PinProtection:true,StationTools:true,Usage:usage,AudioStatus:audioReport,RemoteCommands:true,RecordingDeclined:recordingDeclined,GameBuild:ReportGameBuild(heartbeatStation),ServiceScmState:ObserveServiceScm()));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:lifetime.Token)??throw new InvalidDataException("Empty heartbeat response");if(exiting)return;heartbeatPending=false;
+        bool full=current!=null&&(!delta||!ReferenceEquals(snapshot,sent)||lightingChanged||
+            heartbeatRgb?.At!=rgbSent||(aiRuntime?.At??default)!=aiSent||DateTimeOffset.UtcNow-sentAt>TimeSpan.FromMinutes(5));
+        heartbeatPending=true;
+        using var resp=await Send(HttpMethod.Post,"heartbeat",new Heartbeat(full?current! with{AgentVersion=ReleaseVersion.Current,MaintenanceAllowed=false,Elevated=AgentElevated(),GameRecoveryReady=true,TargetGameUpdateReady=true,Rgb=heartbeatRgb,Ai=aiRuntime,PeripheralHealthReady=true}:null,heartbeatSession,PinProtection:true,StationTools:true,Usage:usage,AudioStatus:audioReport,RemoteCommands:true,RecordingDeclined:recordingDeclined,GameBuild:ReportGameBuild(heartbeatStation),ServiceScmState:ObserveServiceScm()));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:lifetime.Token)??throw new InvalidDataException("Empty heartbeat response");if(exiting)return;heartbeatPending=false;
         ObserveClubGame(heartbeatStation,data);
         if(data.RgbRefresh is {} refresh&&refresh!=lastRgbRefresh){
             lastRgbRefresh=refresh;
@@ -134,7 +142,17 @@ internal sealed partial class LocalWindow {
         // A signed-in guest is not a maintenance lock. Read-only inventory can proceed;
         // conflicting guest automation yields cooperatively before a mutating job starts.
         if((data?.Job is {} requested&&!AgentJobControl.Matches(requested,data)&&requested.Kind!="inventory"||serviceJob is {CancelRequested:false})&&guest.ActionRunning)guest.PauseGuestActions();transferPending=data?.TransferPending==true;
-        pinConfigured=data?.AdminPin?.Configured==true;if(heartbeatSession!=null&&adminSession==heartbeatSession&&data?.AdminPin?.SessionValid!=true)LockAdmin();if(adminSession==null&&!checkingPin)pinHint.Text=pinConfigured?(transferPending?"Есть запрос передачи файла. Введите PIN администратора." :"Используйте PIN клуба, а не пароль веб-панели."):"Единый PIN клуба не настроен.";delta=data?.SnapshotStored==true;if(full){sent=snapshot;rgbSent=heartbeatRgb?.At??default;aiSent=aiRuntime?.At??default;sentAt=DateTimeOffset.UtcNow;}connectionRetry.Reset();lastHeartbeatSuccess=DateTimeOffset.UtcNow;status.Text="● В сети · "+DateTime.Now.ToString("HH:mm:ss");status.Foreground=Green;pinConnection.Text="● Сервер на связи";pinConnection.Foreground=Green;if(!connected){journal.Add("connected");connected=true;}timer.Interval=data?.Inspection!=null?TimeSpan.FromMilliseconds(750):data?.Job!=null||serviceJob!=null||work!=null?TimeSpan.FromSeconds(1):TimeSpan.FromSeconds(5);
+        pinConfigured=data?.AdminPin?.Configured==true;if(heartbeatSession!=null&&adminSession==heartbeatSession&&data?.AdminPin?.SessionValid!=true)LockAdmin();if(adminSession==null&&!checkingPin)pinHint.Text=pinConfigured?(transferPending?"Есть запрос передачи файла. Введите PIN администратора." :"Используйте PIN клуба, а не пароль веб-панели."):"Единый PIN клуба не настроен.";
+        delta=data?.SnapshotStored==true;
+        if(full){
+            sent=snapshot;
+            rgbSent=heartbeatRgb?.At??default;
+            sentMouse=heartbeatRgb?.Mouse;
+            sentKeyboard=heartbeatRgb?.Keyboard;
+            aiSent=aiRuntime?.At??default;
+            sentAt=DateTimeOffset.UtcNow;
+        }
+        connectionRetry.Reset();lastHeartbeatSuccess=DateTimeOffset.UtcNow;status.Text="● В сети · "+DateTime.Now.ToString("HH:mm:ss");status.Foreground=Green;pinConnection.Text="● Сервер на связи";pinConnection.Foreground=Green;if(!connected){journal.Add("connected");connected=true;}timer.Interval=data?.Inspection!=null?TimeSpan.FromMilliseconds(750):data?.Job!=null||serviceJob!=null||work!=null?TimeSpan.FromSeconds(1):TimeSpan.FromSeconds(5);
         if(data?.Guest!=null&&data.Guest.Enabled!=aiEnabled){aiEnabled=data.Guest.Enabled;nextAiProbe=default;wake=true;}
         try{await guest.Apply(data?.Guest);}catch(Exception e){WriteLog("Guest policy: "+e.GetType().Name);}
         if(exiting)return;

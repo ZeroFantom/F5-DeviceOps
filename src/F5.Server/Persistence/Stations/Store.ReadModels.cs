@@ -5,7 +5,10 @@ using F5.Shared;
 sealed partial class Store {
 
     /// <summary>Сравнивает поля снимка, влияющие на обновление панели.</summary>
-    static bool SameSnapshot(Snapshot? a,Snapshot b)=>a!=null&&a.Machine==b.Machine&&a.Os==b.Os&&a.InventoryError==b.InventoryError&&a.AgentVersion==b.AgentVersion&&a.MaintenanceAllowed==b.MaintenanceAllowed&&a.Elevated==b.Elevated&&a.Devices.SequenceEqual(b.Devices)&&a.InventoryAt==b.InventoryAt&&a.GameRecoveryReady==b.GameRecoveryReady&&a.TargetGameUpdateReady==b.TargetGameUpdateReady&&a.LinuxLightingCommands==b.LinuxLightingCommands&&a.PeripheralHealthReady==b.PeripheralHealthReady&&a.Ai==b.Ai&&a.Rgb?.At==b.Rgb?.At&&a.Rgb?.GhubSettings==b.Rgb?.GhubSettings&&(a.Rgb?.Processes??[]).SequenceEqual(b.Rgb?.Processes??[])&&(a.Displays??[]).SequenceEqual(b.Displays??[]);
+    static bool SameSnapshot(Snapshot? a,Snapshot b)=>a!=null&&a.Machine==b.Machine&&a.Os==b.Os&&a.InventoryError==b.InventoryError&&a.AgentVersion==b.AgentVersion&&a.MaintenanceAllowed==b.MaintenanceAllowed&&a.Elevated==b.Elevated&&a.Devices.SequenceEqual(b.Devices)&&a.InventoryAt==b.InventoryAt&&a.GameRecoveryReady==b.GameRecoveryReady&&a.TargetGameUpdateReady==b.TargetGameUpdateReady&&a.LinuxLightingCommands==b.LinuxLightingCommands&&a.PeripheralHealthReady==b.PeripheralHealthReady&&a.Ai==b.Ai&&
+        a.Rgb?.At==b.Rgb?.At&&a.Rgb?.GhubSettings==b.Rgb?.GhubSettings&&
+        a.Rgb?.Mouse==b.Rgb?.Mouse&&a.Rgb?.Keyboard==b.Rgb?.Keyboard&&
+        (a.Rgb?.Processes??[]).SequenceEqual(b.Rgb?.Processes??[])&&(a.Displays??[]).SequenceEqual(b.Displays??[]);
 
     /// <summary>Формирует компактный признак смены сетевого статуса для SignalR.</summary>
     public string OnlineSignature(){lock(gate){var now=DateTimeOffset.UtcNow;return string.Join(";",records.Select(a=>a.Id+":"+(a.LastSeen is {} t&&now-t<TimeSpan.FromSeconds(45)?"1":"0")+(ServiceOnline(a)?"1":"0")));}}

@@ -10,7 +10,7 @@ internal static partial class OpenRgbSdk {
         const uint rgb=0x00332211;
         Device Item(string key,int type)=>sample with{Identity=key,Public=sample.Public with{Type=type},Colors=[rgb]};
         var board=Item("board",0);var memory=Item("ram",1);var other=Item("ram2",1);
-        Device[] inventory=[board,memory,other,Item("gpu",2),Item("led",4),Item("keyboard",6),sample];
+        Device[] inventory=[board,memory,other,Item("gpu",2),Item("led",4),Item("keyboard",5),sample];
         if(PcLighting.Zone(OpenRgbMachine.Ram,"all")!="dram"||PcLighting.Zone(OpenRgbMachine.Both,"all")!="both"||
            PcLighting.Zone(OpenRgbMachine.Board,"all")!="board"||PcLighting.Zone(OpenRgbMachine.Command,"case")!="case"||
            !MaintenanceJobs.Valid(OpenRgbMachine.Ram,"#112233")||!MaintenanceJobs.Valid(OpenRgbMachine.Both,"#112233")||
@@ -66,7 +66,7 @@ internal static partial class OpenRgbSdk {
             profile["Server"]?["default_host"]?.GetValue<string>()!="127.0.0.1"||
             !OpenRgbProfile.Arguments.Contains("--startminimized --server --server-host 127.0.0.1 --server-port 6742"))
             throw new Exception("OpenRGB tray / G HUB isolation");
-        if(PcTarget(original,"all")||PcTarget(original with{Public=original.Public with{Type=6}},"all"))throw new Exception("Mouse in PC group");
+        if(PcTarget(original,"all")||PcTarget(original with{Public=original.Public with{Type=5}},"all"))throw new Exception("Peripheral in PC group");
         var memory=original with{Public=original.Public with{Type=1}};
         if(!PcTarget(memory,"dram")||PcTarget(memory,"board")||!PcTarget(memory,"all")||PcTarget(memory with{CanSelectDirect=false},"all"))
             throw new Exception("DRAM selection");

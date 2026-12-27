@@ -51,6 +51,9 @@ static class Maintenance {
 static partial class Lighting {
     static readonly string Sdk=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps","sdk");
     static IntPtr logi;
+    static volatile PeripheralLight? acceptedMouse;
+    // The SDK acknowledges individual writes. It exposes no readback of the mouse LEDs.
+    internal static PeripheralLight? AcceptedMouse => acceptedMouse;
     static readonly SemaphoreSlim MouseGate=new(1,1);
     const int AllLightingCapabilities=7,MouseDeviceType=3;
     static (byte R,byte G,byte B) ParseColor(string hex){if(hex.Length!=7||hex[0]!='#')throw new FormatException("Ожидается #RRGGBB");return (Convert.ToByte(hex.Substring(1,2),16),Convert.ToByte(hex.Substring(3,2),16),Convert.ToByte(hex.Substring(5,2),16));}
@@ -106,9 +109,15 @@ static partial class Lighting {
             var set=Export<LogiSet>(logi,"LogiLedSetLightingForTargetZone");
             int ok=0;for(int z=0;z<3;z++){RequirePermission(permitted);if(set(MouseDeviceType,z,Percentage(c.R),Percentage(c.G),Percentage(c.B)))ok++;}
             if(ok==0)throw new GHubMouse.NotReady("G HUB LED SDK отклонил все зоны мыши. Проверьте G HUB, устройство и разрешения SDK.");
+            acceptedMouse=new("ghub",hex.ToUpperInvariant(),DateTimeOffset.UtcNow,ok);
             return $"G HUB SDK принял {hex} для {ok}/3 зон мыши. API не подтверждает фактическое изменение цвета.";
         }catch{ResetMouseSession();throw;}
     }
-    internal static void ResetMouseSession(){if(logi==IntPtr.Zero)return;try{Export<LogiShutdown>(logi,"LogiLedShutdown")();}finally{NativeLibrary.Free(logi);logi=IntPtr.Zero;}}
+    internal static void ResetMouseSession(){
+        acceptedMouse=null;
+        if(logi==IntPtr.Zero)return;
+        try{Export<LogiShutdown>(logi,"LogiLedShutdown")();}
+        finally{NativeLibrary.Free(logi);logi=IntPtr.Zero;}
+    }
     public static void ReleaseMouse(){if(!MouseGate.Wait(0))return;try{ResetMouseSession();}finally{MouseGate.Release();}}
 }

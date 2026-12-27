@@ -11,8 +11,10 @@ import type { Pc } from '../types';
 import { openDevice } from './special';
 import { keyboardColors, vendorUpdates } from './catalog';
 
+export const ghubSetupHelp =
+  'На карточке мыши агент выключит динамическое освещение Windows, если оно включено. Если кнопки нет, пропустит этот шаг. Затем разрешит приложениям управлять подсветкой и снимет постоянный профиль. Окно G HUB может выйти на передний план.';
 export const mouseHelp =
-  'Агент проверит настройки G HUB до трёх раз. При расхождениях на свободном ПК он включит игровую подсветку и снимет постоянный профиль. На передачу цвета через Logitech LED SDK отводится ещё до трёх попыток.';
+  'Агент проверит настройки G HUB до трёх раз. При расхождениях на свободном ПК он проверит динамическое освещение Windows на карточке мыши, отключит его при необходимости, включит игровую подсветку и снимет постоянный профиль. На передачу цвета через Logitech LED SDK отводится ещё до трёх попыток.';
 const mouseApproval =
   'На свободных ПК Windows разрешить обновление уже установленного G HUB перед сменой цвета? F5 запустит его при подтверждении новой версии в каталоге Logitech и на станции. Окно G HUB может выйти на передний план. Если обновление не подтверждено, F5 сразу перейдёт к подсветке.';
 export const msiHelp =
@@ -170,6 +172,7 @@ export async function approveCommand(
 ): Promise<{ confirmNvidiaBundle?: true; confirmGHubBeforeMouse?: true } | null> {
   if (kind === commandId.FixApexWarp)
     message += '\n\nWARP переключится в глобальный режим с DNS по UDP. Связь со станцией может временно прерваться.';
+  if (kind === commandId.RgbSetupGhub) message += '\n\n' + ghubSetupHelp;
   if (windows && colorJob(kind)) message += '\n\n' + controllerNotice;
   if (kind === commandId.RgbMouse && windows)
     return (await askConfirm(message + '\n\n' + mouseApproval + '\n\n' + mouseHelp))

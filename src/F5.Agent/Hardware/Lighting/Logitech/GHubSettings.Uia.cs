@@ -244,6 +244,14 @@ internal static partial class GHubSettings
                 if(LocateWindow(self.SessionId)!=new VendorWindow(pid,hwnd))throw new WhatsNew.Blocked();
             });
             var total=Stopwatch.StartNew();
+            stage="wdl-uncertain";
+            void DeviceGuard(){
+                Guard();
+                if(LocateWindow(self.SessionId)!=new VendorWindow(pid,hwnd))throw new OperationCanceledException();
+            }
+            if(!DynamicLighting.Prepare(()=>SettingsPage(automation.FromHandle(hwnd),pid,notice),
+                pid,hwnd,DeviceGuard,ct,out changed))return stage;
+            stage="navigation";
             int moves=0;
             (AutomationElement Root,AutomationElement Control)? Find(bool profile,bool navigate=false){
                 var wait=Stopwatch.StartNew();
@@ -286,7 +294,7 @@ internal static partial class GHubSettings
             if(profile==null)return stage;
             bool none=PersistentProfile(profile.Value.Root,profile.Value.Control,pid,false,Guard);
             Guard();
-            if(enabled&&none)return "ready";
+            if(enabled&&none)return changed?"applied":"ready";
             if(!enabled){
                 stage="lighting-uncertain";
                 light=Find(false);
@@ -322,6 +330,7 @@ internal static partial class GHubSettings
     {
         UpdateSelfTest();
         WhatsNew.SelfTest();
+        DynamicLighting.SelfTest();
         if(!RootVisible(null,true)||!RootVisible(false,true)||RootVisible(true,true)||
            RootVisible(null,false)||RootVisible(false,false)||RootVisible(true,false))
             throw new InvalidOperationException("G HUB native root visibility");
@@ -342,6 +351,7 @@ internal static partial class GHubSettings
            !Named("Нет",None)||Named("Рабочий стол: По умолчанию",Profile)||
            !Named("Постоянный профиль",Profile)||!Named("PERSISTENT PROFILE",Profile)||Named("Активный профиль",Profile)||
            !Named("ДА",Yes)||Named("Нет",Yes)||!Named("None",None)||Named("Имя · None",None)||Named("Settings",Settings)||
+           Report("wdl-uncertain").Ok||Report("wdl-uncertain").Code!="wdl-uncertain"||
            Report("lighting-disabled").Ok||Report("lighting-disabled").Code!="lighting-disabled"||
            Report("custom").Ok||Report("custom").Message.Contains("custom")||!Report("ready").Ok||!Report("applied").Ok)
             throw new InvalidOperationException("G HUB selector boundaries");

@@ -1,4 +1,5 @@
 import { commandId } from '../../../config/commands.ts';
+import { ghubSetupHelp } from '../commands/approval';
 import { submitBatch } from '../commands/batch';
 import { useMutation } from '../../../shared/hooks/useMutation';
 import { type PageProps, useFleet } from '../../../shared/hooks/useResource';
@@ -21,7 +22,7 @@ const scenarios = [
     name: 'G HUB',
     kind: commandId.RgbSetupGhub,
     icon: Mouse,
-    summary: 'Включить управление подсветкой и снять постоянный профиль. Может открыться окно G HUB.',
+    summary: ghubSetupHelp,
   },
   {
     name: 'MSI Center',

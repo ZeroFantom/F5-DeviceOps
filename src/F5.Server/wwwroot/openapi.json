@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.4.6",
+    "version": "1.4.7",
     "description": "Контракты REST для панели администратора, агента и службы Windows. Способы авторизации приведены для каждого метода. Идентификатор непредвиденной ошибки доступен в поле errorId и заголовке X-F5-Error-Id, если ответ ещё не начат. Старые операции со статусом 410 оставлены для совместимости."
   },
   "paths": {
@@ -139,7 +139,7 @@
                 },
                 "example": {
                   "status": "ok",
-                  "version": "1.4.6"
+                  "version": "1.4.7"
                 }
               }
             }
@@ -39231,6 +39231,46 @@
         ],
         "description": "Состояние процесса управления подсветкой."
       },
+      "PeripheralLight": {
+        "type": "object",
+        "description": "Данные контроллера подсветки периферии. Для мыши G HUB передаёт последнюю принятую команду и число зон. Для клавиатуры UCAL передаётся активный цвет USB. В OpenRGB Direct разные цвета светодиодов обозначены null.",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "ghub",
+              "ucal",
+              "openrgb"
+            ]
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^#[0-9A-Fa-f]{6}$"
+          },
+          "acceptedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "zones": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 3
+          }
+        },
+        "required": [
+          "source",
+          "color"
+        ]
+      },
       "RgbWatch": {
         "type": "object",
         "properties": {
@@ -39273,6 +39313,28 @@
           "setupAvailable": {
             "type": "boolean",
             "description": "Windows Agent поддерживает сценарии rgb-setup-ghub и rgb-setup-msi через jobs/batch для 1–100 ПК."
+          },
+          "mouse": {
+            "description": "Мышь. G HUB сообщает время приёма и число зон, OpenRGB сообщает цвет в режиме Direct.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeripheralLight"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keyboard": {
+            "description": "Клавиатура. Активная USB-передача UCAL или цвета в OpenRGB Direct.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeripheralLight"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ghubSettings": {
             "type": [

@@ -1,0 +1,28 @@
+.peripheral-lights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 268px), 1fr));
+  gap: 10px;
+}
+.peripheral-light {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 15px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+.peripheral-light > svg, .peripheral-light small, .peripheral-markers { color: var(--muted); }
+.peripheral-light svg, .peripheral-markers svg { flex: none; }
+.peripheral-light span, .peripheral-markers, .peripheral-markers > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.peripheral-light span { flex-wrap: wrap; font-size: 14px; }
+.peripheral-light b { font-size: 13px; font-variant-numeric: tabular-nums; letter-spacing: .025em; }
+.peripheral-light small { display: block; font-size: 12px; margin-top: 3px; line-height: 1.4; }
+.peripheral-markers { margin-inline-start: auto; flex: none; }
+.peripheral-markers > span { gap: 3px; }
+.peripheral-markers svg[viewBox="0 0 16 16"] { width: 12px; height: 12px; }

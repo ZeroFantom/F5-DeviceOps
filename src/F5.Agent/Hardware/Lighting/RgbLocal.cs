@@ -35,7 +35,22 @@ internal static class RgbLocal {
         // A locked DLL or an unavailable SDK must not erase the process sample.
         var w=Observe() with{Sdks=await ReadSdk(),SetupAvailable=true,PcLighting=PcLighting.Report()};
         if(!Seen(w,"openrgb"))return w;
-        try{var devices=await OpenRgbSdk.List();var observed=w with{OpenRgb=devices.Select(x=>x.Public with{Target=devices.Count(d=>d.Identity==x.Identity)==1?OpenRgbSdk.Target(x.Identity):null}).ToArray()};return RgbControllers.Valid(observed,DateTimeOffset.UtcNow)?observed:w;}catch{return w;}}
+        try{
+            var devices=await OpenRgbSdk.List();
+            var observed=w with{OpenRgb=devices.Select(x=>x.Public with{
+                Target=devices.Count(d=>d.Identity==x.Identity)==1?OpenRgbSdk.Target(x.Identity):null
+            }).ToArray()};
+            observed=OpenRgbSdk.WithPeripheralColors(observed,devices);
+            return RgbControllers.Valid(observed,DateTimeOffset.UtcNow)?observed:w;
+        }catch{return w;}
+    }
+
+    /// <summary>Merge live native state into a heartbeat copy, leaving the cached OpenRGB scan intact.</summary>
+    internal static RgbWatch WithNativeColors(RgbWatch watch, PeripheralLight? mouse, string? keyboard) =>
+        watch with {
+            Mouse = mouse != null && Seen(watch, "ghub") ? mouse : watch.Mouse,
+            Keyboard = keyboard == null ? watch.Keyboard : new PeripheralLight("ucal", keyboard)
+        };
     static bool Seen(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="observed");
     static bool Clear(RgbWatch w,string key)=>w.Processes.Any(p=>p.Key==key&&p.State=="not-observed");
     // FURY CTRL owns DRAM, not the mouse, motherboard or graphics card.

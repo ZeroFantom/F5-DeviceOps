@@ -45,12 +45,14 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.4.6','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.4.7','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['policyRgbReady']=True
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.6','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.7','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
+            station['snapshot']['rgb'].update(mouse={'source':'ghub','color':'#f9914b','acceptedAt':now,'zones':2},
+                                              keyboard={'source':'ucal','color':'#0acfb0'})
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
             from copy import deepcopy
@@ -119,7 +121,7 @@ with tempfile.TemporaryDirectory() as temp:
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','buildVersion':'123456','evidence':'manifest'}},
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','evidence':'partial'}}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
-                'admin/agents/'+pcid+'/legacy-transition':{'state':'not-required','target':'1.4.6','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False},
+                'admin/agents/'+pcid+'/legacy-transition':{'state':'not-required','target':'1.4.7','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False},
                 'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
                 'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'reason':'review','sessionState':'unknown','reviewPending':True},
                 'admin/agents/'+pcid+'/game-recovery-jobs':[{'id':'a'*32,'kind':'game-recovery-pubg','created':now,'state':'completed','result':'FlaUI: наблюдение индикатора проверки Steam — 42%. Это снимок, не подтверждение завершения.','gameDeliveredAt':now}],
@@ -738,7 +740,7 @@ with tempfile.TemporaryDirectory() as temp:
                 if method == 'GET' and re.fullmatch(r'admin/agents/[a-f0-9]{32}/legacy-transition',path):
                     station_id=path.split('/')[2]
                     assert any(a['id']==station_id for a in fixtures['admin/agents']),path
-                    return route.fulfill(json={'state':'not-required','target':'1.4.6','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False})
+                    return route.fulfill(json={'state':'not-required','target':'1.4.7','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False})
 
                 unexpected.append(method+' '+path)
                 return route.fulfill(status=404)
@@ -1165,6 +1167,9 @@ with tempfile.TemporaryDirectory() as temp:
             observation['maintenance']={'decision':'observed','service':'running','at':checked.isoformat(),'attempts':[checked.isoformat()]}
             fixtures[ssh_path]=observation
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
+            overview_lights=page.locator('.pc-overview .peripheral-lights')
+            expect(overview_lights).to_contain_text('Принял G HUB · 2/3 зон')
+            expect(overview_lights).to_contain_text('#0ACFB0')
             console=page.get_by_role('region',name='Консоль SSH')
             command_line=console.get_by_role('textbox',name='Команда SSH')
             ssh_line='ssh -o StrictHostKeyChecking=yes -o PasswordAuthentication=no operator@192.168.10.11'
@@ -1242,6 +1247,9 @@ with tempfile.TemporaryDirectory() as temp:
             lighting=page.locator('.station-light')
             lighting.get_by_role('button',name='Изменить цвет мыши',exact=True).wait_for()
             expect(lighting.locator('.sdk-status')).to_be_hidden()
+            colors=lighting.get_by_role('group',name='Подсветка мыши и клавиатуры')
+            expect(colors).to_contain_text('#F9914B')
+            expect(colors).to_contain_text('F5 передаёт по USB')
             for width in (360,768,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert lighting.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
@@ -1259,7 +1267,8 @@ with tempfile.TemporaryDirectory() as temp:
                 return lighting.get_by_role('button',name='Изменить цвет '+name,exact=True)
             expect(zone('памяти')).to_be_enabled()  # FURY CTRL is handled on the station.
             page.get_by_text('Ожидает загрузки',exact=True).wait_for()
-            page.get_by_role('button',name='G HUB · настройки по умолчанию',exact=True).click()
+            review_action(page.get_by_role('button',name='G HUB · настройки по умолчанию',exact=True).click,
+                          'динамическое освещение Windows', 'Если кнопки нет', 'снимет постоянный профиль')
             page.get_by_text('Задание отправлено. Результат появится в истории команд.',exact=True).wait_for()
             defaults=commands.pop()
             assert defaults['kind']=='rgb-setup-ghub' and defaults['color'] is None
@@ -1294,6 +1303,8 @@ with tempfile.TemporaryDirectory() as temp:
             expect(lighting.get_by_text('OpenRGB и PawnIO готовы')).to_be_visible(timeout=10000)
             expect(lighting.get_by_text('Автозапуск · OpenRGB')).to_be_visible()
             expect(lighting.get_by_text('Клавиатура · #0033FF')).to_be_visible()
+            expect(colors).to_contain_text('#0ACFB0')
+            expect(colors).not_to_contain_text('#0033FF')
             expect(lighting.get_by_role('button',name='Сбросить цвета на сервере')).to_be_visible()
             expect(lighting).to_contain_text('нажмите «Вернуть эффект»')
             for device,kind in [('платы','rgb-msi-board'),('памяти','rgb-msi-dram'),
@@ -1318,6 +1329,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(hub).to_contain_text('Нет свежей проверки',timeout=10000)
             expect(hub).not_to_contain_text('Игровая подсветка Да')
+            expect(colors).to_contain_text('Отчёт устарел')
+            expect(colors.locator('b')).to_have_count(0)
             expect(lighting.get_by_role('button',name='Изменить цвет мыши')).to_be_enabled()
             expect(lighting.get_by_role('button',name='Цвет #38D6FF')).to_be_enabled()
             station['snapshot']['rgb']['at']=now
@@ -1707,7 +1720,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.4.6'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.4.7'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -4038,7 +4051,7 @@ with tempfile.TemporaryDirectory() as temp:
             # Ordinary launch uses explicit recipients, readiness and actual software evidence.
             original_mass_fleet=fixtures['admin/agents']
             current_mass_time=datetime.now(timezone.utc).isoformat()
-            ready_pc={**station,'club':'Fixture','online':True,'serviceOnline':True,'desktopAppsReady':True,'appsStatus':'ready','serviceVersion':'1.4.6','serviceLastSeen':current_mass_time,'jobs':[],'snapshot':{**station['snapshot'],'agentVersion':'1.4.6','elevated':False}}
+            ready_pc={**station,'club':'Fixture','online':True,'serviceOnline':True,'desktopAppsReady':True,'appsStatus':'ready','serviceVersion':'1.4.7','serviceLastSeen':current_mass_time,'jobs':[],'snapshot':{**station['snapshot'],'agentVersion':'1.4.7','elevated':False}}
             fixtures['admin/agents']=[ready_pc,{**ready_pc,'id':'b'*32,'name':'LAB-02','jobs':[]},{**ready_pc,'id':'c'*32,'name':'LAB-03','jobs':[]},{**ready_pc,'id':'d'*32,'name':'FOREIGN','club':'Foreign','jobs':[]}]
             original_mass_software=fixtures['admin/agents/'+pcid+'/software']
             good_software={'sample':{'at':current_mass_time,'games':[{'name':'VODKA','launcher':'Локальная папка (кандидат)','drive':'D:'},{'name':'Grand Theft Auto VI (VODKA)','launcher':'VODKA','drive':'D:'}]}}
@@ -4637,7 +4650,7 @@ with tempfile.TemporaryDirectory() as temp:
             policy_path='admin/station-compatibility/'+pcid+'/policy'
             old_ssh,old_policy=fixtures.get(ssh_path),fixtures.get(policy_path)
             fixtures['admin/deployment/remote']={**old_remote,'updaterTransition':{'version':'1.1.3','club':'Fixture','releaseFingerprint':'A'*64,'filesPresent':True,'sshReady':True}}
-            fixtures['admin/releases']={'versions':['1.4.6'],'targets':[]}
+            fixtures['admin/releases']={'versions':['1.4.7'],'targets':[]}
             fixtures['admin/agents']=[{**station,'online':False,'serviceOnline':False}]
             page.set_viewport_size({'width':1002,'height':778})
             page.evaluate("location.hash='releases'")
@@ -4743,17 +4756,17 @@ with tempfile.TemporaryDirectory() as temp:
             previous_agents,previous_releases=fixtures['admin/agents'],fixtures['admin/releases']
             stamp=datetime.now(timezone.utc);finished=(stamp-timedelta(seconds=10)).isoformat();fresh_stamp=stamp.isoformat()
             rollout_ids=[f'{n:032x}' for n in range(181,185)]
-            confirmed={**station,'id':rollout_ids[0],'name':'LAB-OK','online':True,'serviceOnline':True,'lastSeen':fresh_stamp,'serviceLastSeen':fresh_stamp,'snapshot':{**station['snapshot'],'agentVersion':'1.4.6'},'serviceVersion':'1.4.6','jobs':[]}
+            confirmed={**station,'id':rollout_ids[0],'name':'LAB-OK','online':True,'serviceOnline':True,'lastSeen':fresh_stamp,'serviceLastSeen':fresh_stamp,'snapshot':{**station['snapshot'],'agentVersion':'1.4.7'},'serviceVersion':'1.4.7','jobs':[]}
             fixtures['admin/agents']=[confirmed,{**confirmed,'id':rollout_ids[1],'name':'LAB-WAIT','lastSeen':finished},{**confirmed,'id':rollout_ids[2],'name':'LAB-FAIL','serviceVersion':'1.4.1'},{**confirmed,'id':rollout_ids[3],'name':'LAB-OLD','serviceVersion':'1.4.1'}]
             idle_id='f'*32
             fixtures['admin/agents'].append({**confirmed,'id':idle_id,'name':'LAB-NO-TARGET'})
             fixtures['admin/station-compatibility/'+idle_id+'/policy']={'persistence':{'decision':{'state':'service-history-unsupported','allowed':False,'reason':'Для этой станции требуется обновление Service.'}}}
-            fixtures['admin/agents/'+idle_id+'/legacy-transition']={'state':'disabled','target':'1.4.6','failures':0,'updatedAt':None,'detail':'Автоматический переход отключён политикой.','automatic':False,'canReset':False}
+            fixtures['admin/agents/'+idle_id+'/legacy-transition']={'state':'disabled','target':'1.4.7','failures':0,'updatedAt':None,'detail':'Автоматический переход отключён политикой.','automatic':False,'canReset':False}
             def rollout_target(i,status,attempt=True):
-                return dict(id=rollout_ids[i],version='1.4.6',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
-            fixtures['admin/releases']={'versions':['1.4.6'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
+                return dict(id=rollout_ids[i],version='1.4.7',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
+            fixtures['admin/releases']={'versions':['1.4.7'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
             safety_path='admin/station-compatibility/'+rollout_ids[2]+'/policy'
-            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.6','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
+            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.7','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
             state['rollout_fixture']=True
             before_rollout=len(commands)
             page.evaluate("location.hash='releases'")
@@ -4860,14 +4873,14 @@ with tempfile.TemporaryDirectory() as temp:
                 'gpus':[],'disks':[],'volumes':[],'warnings':[],'preparationSupported':True,'preparationAutomatic':True,
                 'preparationRecheck':{'stationId':pcid,'at':prep_at,'sshService':'running','sshPolicy':'unknown',
                     'board':'Fixture board','bios':'Fixture BIOS','wakeOnLan':'unknown','windowsWakeAdapters':[]}}},'history':[]}
-            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'not-required','target':'1.4.6','failures':0,'updatedAt':None,'detail':'Отдельный переход не требуется.','automatic':True,'canReset':False}
+            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'not-required','target':'1.4.7','failures':0,'updatedAt':None,'detail':'Отдельный переход не требуется.','automatic':True,'canReset':False}
             page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
             prep=page.locator('.preparation-overview')
             expect(prep.get_by_text('Отдельный совместимый переход не требуется',exact=True)).to_be_visible(timeout=15000)
             expect(prep.get_by_text('Отдельный переход не требуется.',exact=True)).to_be_visible()
             page.evaluate("location.hash='releases'")
             expect(page.get_by_role('tab',name='Обновления F5',exact=True)).to_be_visible()
-            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.6','failures':3,
+            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.7','failures':3,
                 'updatedAt':prep_at,'detail':'Три подтверждённые неудачи перехода','automatic':True,'canReset':True}
             page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
             prep=page.locator('.preparation-overview')

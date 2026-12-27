@@ -23,6 +23,12 @@ export interface Job {
   restartReason?: string | null;
   findings?: { key: string; state: string }[];
 }
+/** An SDK acknowledgement is historical. Direct mode can report more than one LED colour. */
+export type PeripheralLight =
+  | { source: 'ghub'; color: string; acceptedAt: string; zones: number }
+  | { source: 'ucal'; color: string }
+  | { source: 'openrgb'; color: string | null };
+
 /** Snapshot used by the station list. Agent and Service can be connected independently. */
 export interface Pc extends Station {
   peripheralLinks?: PeripheralLinks | null;
@@ -57,6 +63,8 @@ export interface Pc extends Station {
     rgb?: {
       at: string;
       setupAvailable?: boolean;
+      mouse?: PeripheralLight | null;
+      keyboard?: PeripheralLight | null;
       pcLighting?: {
         mode: 'msi' | 'openrgb';
         package: 'preparing' | 'ready' | 'reboot' | 'driver' | 'failed';
