@@ -1,16 +1,13 @@
-/* Scope replaces selected recipients; keep it next to the manual selection, not page navigation. */
-.recipient-picker{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:7px;min-width:0}
-.recipient-picker[data-has-scope=true]{grid-template-columns:minmax(0,1fr) auto}
-.recipient-picker[data-has-scope=true]:has(>details[open]){grid-template-columns:minmax(0,1fr)}
-.recipient-picker .recipient-scope-action{min-width:0;display:grid;justify-content:end}
-.recipient-picker .recipient-scope-action>button.target-scope{min-width:0;max-width:100%;min-height:44px;white-space:normal;line-height:1.35;gap:6px;justify-content:center}
+/* Keep the two recipient controls equal in size. Wrap whole controls, never their labels. */
+.recipient-picker{display:flex;flex-wrap:wrap;align-items:flex-start;gap:7px;min-width:0}
+.recipient-picker>.compact-station-picker{flex:1 1 232px;min-width:0}
+.recipient-picker>.compact-station-picker[open]{flex-basis:100%}
+.recipient-picker .recipient-scope-action{flex:1 1 200px;min-width:0;display:grid}
+.recipient-picker .recipient-scope-action>button.target-scope{width:100%;min-width:0;height:46px;min-height:46px;white-space:nowrap;line-height:1.35;gap:6px;justify-content:center;padding-inline:8px;font-size:13px}
 .recipient-picker .recipient-scope-action>button svg{flex:none}
-.recipient-picker .compact-station-picker>summary{min-height:44px}
-@media(max-width:600px){.recipient-picker[data-has-scope=true]{grid-template-columns:minmax(0,1fr)}.recipient-picker .recipient-scope-action{justify-content:stretch}}
-.operations-inspector .command-targets{container:command-recipients / inline-size}
-.operations-inspector .recipient-picker:not(:has(>details[open])) .recipient-scope-action>button.target-scope{font-size:13px;max-width:172px;padding-inline:8px}
-@container command-recipients (max-width:365px){
- .operations-inspector .recipient-picker[data-has-scope=true]{grid-template-columns:minmax(0,1fr)}
- .operations-inspector .recipient-picker .recipient-scope-action{justify-content:stretch}
- .operations-inspector .recipient-picker:not(:has(>details[open])) .recipient-scope-action>button.target-scope{max-width:none}
-}
+.recipient-picker>.compact-station-picker>summary{height:44px;min-height:44px!important;padding-block:0;white-space:nowrap}
+.recipient-picker>.compact-station-picker>summary>span{min-width:0}
+.recipient-picker>.compact-station-picker>summary>small{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* Fleet uses the same scope trigger beside its compact action buttons, not a second picker. */
+.fleet-selected>button.target-scope{white-space:nowrap;flex-shrink:0}
+.fleet-selected>button.target-scope svg{flex:none}

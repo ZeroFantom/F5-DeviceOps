@@ -1499,6 +1499,8 @@ with tempfile.TemporaryDirectory() as temp:
             scope.get_by_role('combobox',name='До',exact=True).select_option(label='LAB-01')
             scope.get_by_role('combobox',name='От',exact=True).select_option(label='LAB-01')
             scope.get_by_role('button',name='Выбрать · 1',exact=True).click()
+            fleet_recipients=page.locator('.fleet-selected')
+            assert fleet_recipients.locator('button.target-scope').evaluate("el=>getComputedStyle(el).whiteSpace==='nowrap'&&el.scrollWidth<=el.clientWidth+1&&[...el.parentElement.querySelectorAll(':scope>button')].every(b=>Math.abs(el.getBoundingClientRect().height-b.getBoundingClientRect().height)<2)")
             page.get_by_role('button',name='Назначить политику',exact=True).click()
             expect(page.get_by_role('tab',name='Политики',exact=True)).to_have_attribute('aria-selected','true')
             nav.get_by_role('link',name='Рабочие станции',exact=True).click()
@@ -1532,6 +1534,22 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('.fleet-list').count()==0
             expect(page.locator('.fleet-workspace-toolbar .target-scope')).to_have_count(0)
             command_scope=page.locator('.operations-inspector .recipient-picker').get_by_role('button',name='Группа или диапазон',exact=True)
+            def recipient_geometry(control, forced_widths=()):
+                # Measure the actual shared control, not a mock DOM or viewport breakpoint.
+                expect(control).to_be_visible()
+                verify="""el=>{const d=el.querySelector(':scope>details'),s=d.querySelector('summary'), b=el.querySelector('button.target-scope');const a=d.getBoundingClientRect(), r=b.getBoundingClientRect(), outer=el.getBoundingClientRect();const range=document.createRange();range.selectNodeContents(b);const text=[...range.getClientRects()].filter(x=>x.width>0);return Math.abs(a.height-r.height)<2&&Math.abs(r.height-46)<2&&b.scrollWidth<=b.clientWidth+1&&s.scrollWidth<=s.clientWidth+1&&text.every(x=>x.left>=r.left-1&&x.right<=r.right+1&&x.top>=r.top-1&&x.bottom<=r.bottom+1)&&getComputedStyle(b).whiteSpace==='nowrap'&&((Math.abs(a.top-r.top)<2&&a.right<=r.left+1)||(a.bottom<=r.top+1&&Math.abs(a.width-r.width)<2&&Math.abs(a.width-outer.width)<2))}"""
+                assert control.evaluate(verify), control.evaluate('el=>el.outerHTML.slice(0,200)')
+                old=control.evaluate('el=>el.getAttribute("style")')
+                try:
+                    for w in forced_widths:
+                        control.evaluate('(el,w)=>el.style.width=w+"px"',w)
+                        assert control.evaluate(verify), f'recipient geometry at {w}px'
+                        if w==379:
+                            control.screenshot(path=str(root/'react-ux-recipient-card-379.png'),animations='disabled')
+                finally:
+                    control.evaluate('(el,old)=>old===null?el.removeAttribute("style"):el.setAttribute("style",old)',old)
+            recipients=page.locator('.operations-inspector .recipient-picker')
+            recipient_geometry(recipients,(320,379,450))
             command_scope.focus()
             command_scope.press('Enter')
             expect(scope).to_be_visible()
@@ -1646,6 +1664,7 @@ with tempfile.TemporaryDirectory() as temp:
                     expect(picker.locator('.command-list-title')).to_contain_text('Диагностика')
                     category_select.select_option('all')
                 command_bounds()
+                recipient_geometry(page.locator('.operations-inspector .recipient-picker'))
                 assert picker.locator('.command-card').evaluate_all("nodes=>nodes.every((n,i)=>!nodes[i+1]||n.getBoundingClientRect().bottom<=nodes[i+1].getBoundingClientRect().top+1)")
                 page.evaluate("document.querySelectorAll('main,.page-content').forEach(e=>e.scrollTop=0);window.scrollTo(0,0)")
                 page.screenshot(path=str(root/f'react-ux-recipient-workflow-{width}.png'),animations='disabled')
@@ -1663,6 +1682,7 @@ with tempfile.TemporaryDirectory() as temp:
             toast.click()
             notice_scope=notice_ui.locator('.notice-recipients .recipient-picker .target-scope')
             expect(notice_scope).to_be_visible()
+            recipient_geometry(notice_ui.locator('.notice-recipients .recipient-picker'))
             expect(page.locator('.fleet-workspace-toolbar .target-scope')).to_have_count(0)
             notice_scope.click()
             scope.get_by_label('Номера ПК').fill('1')
@@ -2090,6 +2110,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert page.locator('.command-picker').count()==0
             browser_targets=page.locator('.mode-targets .recipient-picker')
             expect(browser_targets.get_by_role('button',name='Группа или диапазон')).to_be_visible()
+            recipient_geometry(browser_targets)
             browser_targets.get_by_role('button',name='Группа или диапазон').click()
             scope.get_by_label('Номера ПК').fill('1')
             scope.get_by_role('button',name='Выбрать · 1',exact=True).click()
@@ -4148,6 +4169,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Сценарий сохранён',exact=True).wait_for()
             scenario_scope=page.locator('.scenario-recipients .recipient-picker').get_by_role('button',name='Группа или диапазон',exact=True)
             expect(scenario_scope).to_be_visible()
+            recipient_geometry(page.locator('.scenario-recipients .recipient-picker'))
             scenario_scope.click()
             scope.get_by_label('Номера ПК').fill('1')
             scope.get_by_role('button',name='Выбрать · 1',exact=True).click()
