@@ -130,6 +130,17 @@ sealed class GuestAccounts(Database db){
         var previous=requestScope.Value;requestScope.Value=new(station,token!);
         try{return await next();}finally{requestScope.Value=previous;}
     }
+    // Called with the room gate already held. Keep both generation checks and
+    // synchronous admission under the guest gate; callbacks may only use the
+    // existing guest -> support/store lock order, and must not await or do I/O.
+    internal IResult WithOpenLanAdmission(string host,string hostGeneration,string target,string targetGeneration,Func<IResult> admit){
+        lock(gate){var now=DateTimeOffset.UtcNow;
+            if(host==target||requestScope.Value is not {} scope||scope.Station!=target||
+               !ValidSession(target,scope.Token,now,out var recipient)||recipient.Id!=targetGeneration||
+               !active.TryGetValue(host,out var source)||source.Id!=hostGeneration)return Results.NotFound();
+            return admit();
+        }
+    }
     bool ScopeAllows(string station,DateTimeOffset now)=>requestScope.Value is not {} scope||scope.Station!=station||ValidSession(station,scope.Token,now,out _);
     internal GuestAccountView? RequestProfile(string station)=>requestScope.Value?.Station==station?Current(station):null;
     internal GuestAccountView? Current(string station){
