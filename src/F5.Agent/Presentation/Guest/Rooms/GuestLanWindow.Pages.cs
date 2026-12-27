@@ -11,7 +11,7 @@ internal sealed partial class GuestLanWindow {
     Control hostingEmpty=null!,hostingPanel=null!,chatEmpty=null!,chatPanel=null!;
     Control guidePanel=null!,joinPanel=null!,invitationPanel=null!,attendanceActions=null!;
     Control roomsEmpty=null!,roomsFiltered=null!,results=null!,filters=null!;
-    Button joinAction=null!,manageAction=null!;
+    Button joinAction=null!,manageAction=null!,worldButton=null!,worldEmptyButton=null!;
     static Grid Fill(Control content,Control empty){
         content.IsVisible=false;
         return new Grid{Children={content,empty}};
@@ -25,10 +25,13 @@ internal sealed partial class GuestLanWindow {
     }
     void ResetFilters(){search.Text="";filter.SelectedIndex=0;access.SelectedIndex=0;FilterRooms();}
     void ShowRoomResults(){
-        filters.IsVisible=allRooms.Length>0;
+        bool allGames=filter.SelectedIndex==0;
+        bool minecraft=allGames||filter.SelectedIndex==Array.IndexOf(Games,"minecraft")+1;
+        worldButton.IsVisible=worldEmptyButton.IsVisible=minecraft;
+        filters.IsVisible=allRooms.Length>0||!allGames||access.SelectedIndex!=0;
         rooms.IsVisible=roomRows.Length>0;
         roomsFiltered.IsVisible=filters.IsVisible&&!rooms.IsVisible;
-        roomsEmpty.IsVisible=allRooms.Length==0&&inviteRows.Length==0&&string.IsNullOrEmpty(guide.Text);
+        roomsEmpty.IsVisible=!filters.IsVisible&&inviteRows.Length==0&&string.IsNullOrEmpty(guide.Text);
         results.IsVisible=!roomsEmpty.IsVisible;
     }
     readonly TextBox friendCode=new(){IsReadOnly=true,IsUndoEnabled=false,PasswordChar='●'};
@@ -38,8 +41,9 @@ internal sealed partial class GuestLanWindow {
         filters=NeonUi.AdaptiveGrid(150,search,filter,access);
         Avalonia.Automation.AutomationProperties.SetName(filter,"Игра");
         Avalonia.Automation.AutomationProperties.SetName(access,"Доступ к комнате");
-        var worldButton=Button("Найти мир Minecraft Java",FindMinecraftWorld);
-        roomsEmpty=Empty("browse","В клубе пока нет комнат","Создайте первую комнату и пригласите друзей.",NewRoom(),Button("Найти мир Minecraft Java",FindMinecraftWorld));
+        worldButton=Button("Найти мир Minecraft Java",FindMinecraftWorld);
+        worldEmptyButton=Button("Найти мир Minecraft Java",FindMinecraftWorld);
+        roomsEmpty=Empty("browse","В клубе пока нет комнат","Создайте первую комнату и пригласите друзей.",NewRoom(),worldEmptyButton);
         roomsFiltered=Empty("browse","Ничего не найдено","Попробуйте другую игру или название.",Local("Сбросить фильтры",ResetFilters));
         rooms.Background=invitations.Background=Surface;
         rooms.CornerRadius=invitations.CornerRadius=new CornerRadius(12);

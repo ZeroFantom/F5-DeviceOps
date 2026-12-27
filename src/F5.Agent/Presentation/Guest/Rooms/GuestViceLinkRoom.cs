@@ -6,7 +6,7 @@ namespace F5.AgentInternal;
 // Owned by the guest session, not by the visible LAN page. All state and
 // credential checks run on the UI thread, including after the page is hidden.
 internal sealed class GuestViceLinkRoom(
-    Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send, Func<bool> current, Func<Task<bool>>? prepare=null) : IDisposable {
+    Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send, Func<bool> current, Func<Task<GuestLanPreparationResult>>? prepare=null) : IDisposable {
     ViceLinkHost? host;
     CancellationTokenSource? lifetime;
     DateTimeOffset expires,checkedAt;
@@ -27,8 +27,9 @@ internal sealed class GuestViceLinkRoom(
         bool Live()=>!ct.IsCancellationRequested&&current()&&
             (published?DateTimeOffset.UtcNow<expires&&DateTimeOffset.UtcNow-checkedAt<TimeSpan.FromSeconds(30):allowed());
         try{
-            if(prepare==null||!await prepare()||!Live())
-                throw new InvalidDataException("Проверьте, что владелец клуба включил Vice Link и установка мода завершена.");
+            var preparation=prepare==null?new GuestLanPreparationResult(GuestLanPreparationState.Unknown):await prepare();
+            if(!Live())throw new InvalidDataException(new GuestLanPreparationResult(GuestLanPreparationState.SessionChanged).PlayerMessage);
+            if(!preparation.Ready)throw new InvalidDataException(preparation.PlayerMessage);
             if(!await server.Start(request.Password!,Live,ct)||!Live()||!server.Running)
                 throw new InvalidDataException("Не удалось запустить Vice Link. Проверьте установку мода и доступность UDP 27460.");
             using var response=await send(HttpMethod.Post,"game-rooms/open",request);

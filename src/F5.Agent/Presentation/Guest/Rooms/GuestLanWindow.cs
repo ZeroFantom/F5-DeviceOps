@@ -58,7 +58,7 @@ internal sealed partial class GuestLanWindow : UserControl {
     readonly TextBox chatInput=new(){Watermark="Напишите друзьям…",MaxLength=300};
     readonly TextBlock chatHint=Hint("История исчезнет после закрытия комнаты.");
     GuestLanChatRoom[] chatRooms=[];GuestLanChatMessage[] chatMessages=[];
-    string? displayedChat;bool switchingChat,lobbyFresh;
+    string? displayedChat;bool switchingChat,lobbyFresh,gtaLanAllowed;
     readonly ComboBox filter=Choice(["Все игры",..Games.Select(GuestLanGames.Label)]);
     readonly TextBox search=new(){Watermark="Название или ПК",MaxLength=80};
     readonly TextBox presetText=new(){Watermark="Вставьте JSON пресета",MaxLength=GuestPresetExchange.Limit,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=80,MaxHeight=160};
@@ -263,14 +263,9 @@ internal sealed partial class GuestLanWindow : UserControl {
         RefreshPeerSelection();
     }
     internal void SelectGta(){
-        if(viceLink.Active){Navigate(Hosting);return;}
-        if(HasGtaRoom()){
-            Navigate(Rooms);
-            Dispatcher.UIThread.Post(()=>{if(!closed)guidePanel.BringIntoView();});
-            return;
-        }
+        ResetFilters();filter.SelectedIndex=Array.IndexOf(Games,"gta6")+1;
         game.SelectedItem="gta6";
-        Navigate(Create);
+        Navigate(Rooms);
     }
     internal void SelectInvitation(string id,bool launchOnAccept=false){pendingInvitation=id;pendingAutoJoin=launchOnAccept;if(!busy)_=RefreshLive();}
     async Task RequestFriend(){
@@ -324,7 +319,7 @@ internal sealed partial class GuestLanWindow : UserControl {
         }catch{if(closed)return;friendListLoaded=false;friendRows=[];onlineFriends.Children.Clear();friendCards.Children.Clear();friendCards.Children.Add(Label("Список друзей недоступен. Повторяем подключение."));}
     }
     void MarkLobbyStale(){
-        lobbyFresh=false;ClearChat();ClearJoin();
+        lobbyFresh=false;gtaLanAllowed=false;ClearChat();ClearJoin();
         connection.Text="●  Нет связи";connection.Foreground=Brush.Parse("#E5BA87");
         counts.Text=homeRoom.Text=homeCommunity.Text="Нет связи";
         status.Text=Disconnected;
@@ -352,7 +347,7 @@ internal sealed partial class GuestLanWindow : UserControl {
         var lobby=await r.Content.ReadFromJsonAsync<GuestLanLobby>()??throw new InvalidDataException("Empty lobby");
         if(closed||!allowed())return;
         var inviteId=invitations.SelectedIndex>=0&&invitations.SelectedIndex<inviteRows.Length?inviteRows[invitations.SelectedIndex].Id:null;
-        lobbyFresh=true;UpdateChatRooms(lobby.ChatRooms??[]);
+        lobbyFresh=true;gtaLanAllowed=lobby.ViceLinkEnabled==true;UpdateChatRooms(lobby.ChatRooms??[]);
         selfId=lobby.SelfId;
         if(lobby.Preparation is {} plan&&plan.Game!="gta6"&&plan.Id!=seenPreparation&&plan.Expires>DateTimeOffset.UtcNow){
             preparation=plan;seenPreparation=plan.Id;game.SelectedItem=plan.Game;ApplyPreset(plan.Preset);
@@ -404,6 +399,7 @@ internal sealed partial class GuestLanWindow : UserControl {
         var request=new GuestLanOpen(type,p,ips,true,title,secret,preset,int.Parse(Selected(duration)),preparation?.Id);
         if(type=="gta6"){
             if(!lobbyFresh||ips.Length==0){status.Text="Проверьте связь с локальной сетью клуба.";return;}
+            if(!gtaLanAllowed){status.Text="Мультиплеер GTA 6 не подтверждён клубом. Обновите список или обратитесь к администратору.";return;}
             status.Text="Проверяем установку и запускаем сервер Vice Link…";
             await viceLink.Publish(request,allowed);
         }else{
@@ -449,7 +445,7 @@ internal sealed partial class GuestLanWindow : UserControl {
     bool CanCopyJoin()=>lobbyFresh&&allowed()&&copyValue!=null&&(joinedHost==null||HasJoinedRoom());
     bool HasGtaRoom()=>gtaHost!=null&&allRooms.Any(r=>r.HostId==gtaHost&&r.Game=="gta6"&&r.Locked&&r.Expires>DateTimeOffset.UtcNow);
     async Task PlayViceLink(bool host){
-        if(!lobbyFresh||!allowed()||!(host?viceLink.Password!=null:HasGtaRoom())){
+        if(!lobbyFresh||!gtaLanAllowed||!allowed()||!(host?viceLink.Password!=null:HasGtaRoom())){
             status.Text="Обновите комнату перед запуском.";
             return;
         }
