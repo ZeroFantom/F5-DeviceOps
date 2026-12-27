@@ -261,7 +261,7 @@ internal static class EndpointRegistration
             traffic,
             live,
             inferencePool,
-            guestSupport,
+            guestSupport, guestAccounts,
             stationGroups,
             stationTransfers,
             deviceUse).Map(agent);

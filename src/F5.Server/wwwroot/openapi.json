@@ -445,6 +445,29 @@
         "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
       }
     },
+    "/api/v1/agent/{id}/guest-warmup/status": {
+      "post": {
+        "summary": "Обновить гостевую политику только при локальном прогреве игры",
+        "description": "Авторизованный запрос Agent одной станции с подтверждённым Service и непрерывным недавним обычным heartbeat. Ограниченная попытка, не выдаёт задания, уведомления, предложения автоматизации или новые гостевые сеансы. Конфликт или ожидающее важное блокирующее уведомление означает остановку локального прогрева; задания и уведомления доставляются обычным heartbeat.",
+        "responses": {
+          "200": {
+            "description": "Актуальные гостевые разрешения без уведомлений и признак конфликтующей операции.",
+            "content": {"application/json": {"schema": {"type": "object", "properties": {"guest": {"$ref": "#/components/schemas/HeartbeatGuest"}, "conflict": {"type": "boolean"}}, "required": ["guest", "conflict"], "additionalProperties": false}}}
+          },
+          "400": {"description": "Недопустимый идентификатор попытки или формат запроса."},
+          "401": {"description": "Требуется токен Agent данной станции."},
+          "403": {"description": "Гостевые аккаунты отключены либо переданный существующий сеанс отозван или не соответствует станции."},
+          "409": {"description": "Нет свежего подтверждения Service, обычного heartbeat, непрерывности либо срок попытки истёк. Запуск не разрешён."},
+          "500": {"description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."}
+        },
+        "security": [{"bearerAuth": []}],
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "ID зарегистрированной станции."}, {"name": "X-F5-Guest-Session", "in": "header", "required": false, "schema": {"type": "string"}, "description": "Только действующий ранее выданный гостевой сеанс; проверка без продления, выдачи или повторной авторизации."}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"attempt": {"type": "string", "pattern": "^[a-fA-F0-9]{32}$"}, "advanced": {"type": "boolean", "default": false}}, "required": ["attempt"], "additionalProperties": false}}}},
+        "tags": ["Задания и связь"],
+        "operationId": "post_v1_agent_id_guest_warmup_status",
+        "x-access": "Токен агента этой станции."
+      }
+    },
     "/api/v1/agent/{id}/heartbeat": {
       "post": {
         "summary": "Heartbeat, инвентаризация, получение задания",

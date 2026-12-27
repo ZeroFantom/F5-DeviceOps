@@ -16,6 +16,8 @@ internal sealed partial class GuestExperience {
     DateTimeOffset nextAccountRenew;
     bool accountBusy;
     int accountEpoch;
+    // The local game warmup may verify the existing grant only; no new session is created here.
+    internal string? WarmupGuestToken=>GuestSignedIn?guestAccount!.Token:null;
     bool GuestSignedIn=>guestAccount is {} current&&current.Expires>DateTimeOffset.UtcNow;
     string AccountLabel()=>GuestSignedIn?guestAccount!.Profile.Nick:"Гость";
     void CheckGuestAccount(){

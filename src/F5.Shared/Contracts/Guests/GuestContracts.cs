@@ -5,6 +5,22 @@ public sealed record GuestNotice(string Id,string Kind,string Text,DateTimeOffse
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] int? DurationSeconds=null);
 /// <summary>Снимок разрешений и параметров гостевого интерфейса, получаемый агентом при опросе сервера.</summary>
 public sealed record GuestState(bool Enabled,GuestNotice[] Notices,bool NetworkTools=false, AiResourceProfile? AiProfile=null,bool AiAutoDownload=false,bool UiAutomation=false,bool DisplayChanges=false,bool PeripheralChanges=false,bool WindowExploration=false,GuestStationTariff? Tariff=null,bool PoolEnabled=false,bool PoolHost=false,bool MinecraftHost=false,bool DesktopWidget=true,bool? AccountsEnabled=null);
+/// <summary>Идентификатор одной локальной попытки прогрева игры, без игровых или административных команд.</summary>
+[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
+public sealed record GuestWarmupRequest(string Attempt,bool Advanced=false);
+/// <summary>Только текущая гостевая политика и наличие конфликтующей операции; без очередей заданий или выдачи сеанса.</summary>
+public sealed record GuestWarmupStatus(GuestState? Guest,bool? Conflict);
+/// <summary>Ограничения временного обновления политики во время локального прогрева игры.</summary>
+public static class GuestWarmupPolicy {
+    /// <summary>Общий лимит попытки не превышает существующий часовой бюджет прогрева шейдеров.</summary>
+    public static readonly TimeSpan Budget=TimeSpan.FromMinutes(60);
+    /// <summary>Политика действительна только при непрерывном подтверждённом обмене в пределах исходных 30 секунд.</summary>
+    public static bool Fresh(DateTimeOffset at,DateTimeOffset now)=>at!=default&&at<=now&&now-at<DeviceOpsDefaults.Agent.Timing.GuestPolicyLifetime;
+    /// <summary>Не возобновляет уже истёкшее разрешение и не применяет запоздалый либо старый ответ.</summary>
+    public static bool CanRenew(DateTimeOffset previous,DateTimeOffset requestStart,DateTimeOffset now)=>Fresh(previous,now)&&Fresh(requestStart,now)&&requestStart>=previous;
+    /// <summary>Не допускает продления одной попытки за фиксированную границу или время из будущего.</summary>
+    public static bool WithinBudget(DateTimeOffset start,DateTimeOffset now)=>start!=default&&start<=now&&now-start<Budget;
+}
 /// <summary>Подтверждение обработки объявления по его идентификатору.</summary>
 public sealed record GuestNoticeAck(string Id);
 /// <summary>Запрос гостя на вызов администратора по выбранной категории.</summary>

@@ -64,35 +64,42 @@ internal sealed partial class LocalWindow {
     // Only the two fixed local game actions are available from the guest portal.
     // They never mint an administrator job or bypass the game trust checks.
     async Task PlayGuestGta(bool advanced){
-        if(!guest.GuestEntryAvailable||guest.ActionRunning||!CanOpenClient()||InteractionOpen||
+        if(cfg is not {} station||!RemoteReady||busy||remoteJobPending||desktopJobPending||serviceJob!=null||
+            !guest.GuestEntryAvailable||guest.ActionRunning||!CanOpenClient()||InteractionOpen||
             automationOpen||appTask is {IsCompleted:false}||Volatile.Read(ref gtaSession)!=0){
             guest.GtaMessage("Сейчас запуск недоступен. Дождитесь окончания игры или активного задания.");
             return;
         }
         var stop=lifetime.Token;
-        var station=cfg;
         var kind=advanced?DesktopApps.Gta6Plus:DesktopApps.Gta6;
-        localBusy=true;
-        bool Current()=>!stop.IsCancellationRequested&&RemoteReady&&cfg==station&&guest.GtaAvailable&&
-            !PinValid&&!checkingPin&&!automationOpen&&!InteractionOpen&&active==null&&serviceJob==null;
+        var warmup=new GuestWarmup(station,advanced,guest.WarmupGuestToken);guestWarmup=warmup;localBusy=true;
+        bool Current()=>WarmupCurrent(warmup);
         bool Guard(){
-            try{return Dispatcher.UIThread.InvokeAsync(Current).GetTask().WaitAsync(TimeSpan.FromSeconds(5),stop)
-                .GetAwaiter().GetResult()&&Automation.Program.DesktopReady();}
-            catch{return false;}
+            try{return Dispatcher.UIThread.InvokeAsync(()=>{
+                if(!Current())return false;
+                if(WarmupDesktop())return true;
+                WarmupUnavailable(warmup,"Рабочий стол Windows стал недоступен.",false);return false;
+            }).GetTask().WaitAsync(TimeSpan.FromSeconds(5),stop).GetAwaiter().GetResult();}
+            catch{warmup.Valid=false;warmup.Message??="Проверка рабочего сеанса не завершилась. Запуск остановлен.";return false;}
         }
         var hooks=GameHooks(kind,Current,stop);
         void Report(GameProgress value)=>Dispatcher.UIThread.Post(()=>{if(localBusy&&!exiting)ShowGameProgress(value);});
         try{
+            // Fail before launching anything if the old Service/Server cannot refresh guest policy safely.
+            if(!await RefreshGuestWarmupPolicy(warmup,first:true)||!Current()){
+                if(!exiting)guest.GtaMessage(warmup.Message??"Гостевой сеанс недоступен. Проверьте подключение станции.");
+                return;
+            }
             var result=await Task.Run(()=>LocalGameLaunch.Open(kind,Guard,stop,Report,hooks),stop);
             if(result is "plus-first" or "plus-repeat" or "game-first" or "game-repeat" or "game-no-record"){
                 // Keep the LAN page and its private invitation visible on Alt+Tab.
                 if(!exiting)guest.GtaMessage("Игра запущена. F9 — показатели, F10 — графика."+
                     (advanced?" Для подключения к комнате откройте F11.":""));
-            }else if(!exiting)guest.GtaMessage(DesktopApps.Explain(result)??"Запуск не подтверждён.");
+            }else if(!exiting)guest.GtaMessage(warmup.Message??DesktopApps.Explain(result)??"Запуск не подтверждён.");
         }catch(Exception e) when(e is not OutOfMemoryException){
             WriteLog("GTA 6 · guest · "+e.GetType().Name);
             if(!exiting)guest.GtaMessage("Не удалось запустить GTA 6. Попросите администратора проверить станцию.");
-        }finally{localBusy=false;ShowGameProgress(null);RefreshActivity();}
+        }finally{guestWarmup=null;localBusy=false;ShowGameProgress(null);RefreshActivity();if(!exiting)_=Tick();}
     }
 
     // Called after shader preparation, from the application worker. Credentials

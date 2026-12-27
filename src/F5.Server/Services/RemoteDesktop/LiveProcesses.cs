@@ -54,6 +54,8 @@ sealed class LiveProcesses {
         if(startup&&dialog!=null)throw new InvalidDataException("Выберите один режим");
         if(dialog is not (null or "application")&&GuestScenarioCatalog.Find(dialog)==null)throw new InvalidDataException("Окно не поддерживается");
         lock(gate){if(!ValidId(lease))throw new InvalidDataException("Invalid lease");var s=Active(pc);if(s!=null&&(s.Id!=lease||s.Dialog!=dialog||s.Startup!=startup))throw new InvalidDataException("Другой оператор просматривает ПК");if(s==null){foreach(var id in states.Keys.ToArray())Active(id);if(states.Count>=16)throw new InvalidDataException("Лимит активных просмотров");states[pc]=s=new State{Id=lease,Dialog=dialog,Startup=startup};onStart?.Invoke();}s.Until=DateTimeOffset.UtcNow.AddSeconds(15);return new {at=s.At,serverNow=DateTimeOffset.UtcNow,window=s.Window,processes=s.Rows,startup=s.Items,result=s.Result,pending=s.Pending!=null||s.Change!=null||s.Sent!=null};}}
+    // Observe the active inspection without consuming pending actions or creating an offer.
+    internal bool Busy(string pc){lock(gate)return Active(pc)!=null;}
     public void Stop(string pc,string lease){lock(gate){if(Active(pc)?.Id==lease)states.Remove(pc);}}
     // A one-shot Studio scan never repeats a provider error or a completed snapshot.
     static bool StudioDone(State s)=>s.Dialog!=null&&(s.Window!=null||s.Result is "uia-unsupported" or "studio-incomplete" or "studio-interrupted" or "studio-empty");

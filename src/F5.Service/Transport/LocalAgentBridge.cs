@@ -173,6 +173,11 @@ internal static class LocalAgentBridge {
                 await LocalTransport.Write(pipe,new LocalAgentReply((int)result.StatusCode,resultBody,WorkerJob:localStart),ct);continue;
             }
             if(request.Id!=id||!LocalTransport.Valid(request)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
+            // This policy-only path never enters the normal heartbeat offer/worker dispatch below.
+            if(request.Path==LocalTransport.GuestWarmupPath&&(!InstalledAgent(pipe,true)||!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var warmupClient)||
+                warmupClient!=Volatile.Read(ref consolePid)||File.Exists(Path.Combine(Operations.Root,"migration.json")))){
+                await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;
+            }
             if(request.Method=="WAIT"){var version=await wake.Wait(long.Parse(request.Body!),ct);await LocalTransport.Write(pipe,new LocalAgentReply(200,version.ToString(System.Globalization.CultureInfo.InvariantCulture)),ct);continue;}
             // Only the installed Agent can relay the fixed worker operations using the machine identity.
             bool worker=request.Path is "pool-worker/poll" or "pool-worker/result" or "pool-worker/minecraft";
