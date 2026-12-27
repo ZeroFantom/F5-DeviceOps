@@ -665,6 +665,39 @@ try{
   assert.deepEqual(sync.grid.icons.map(i=>i.y),[792,798]);
   await result(b,{id:sync.id,success:true,partial:true,summary:'partial'});
   assert.equal((await call('admin/desktop/layouts')).tasks.find(t=>t.id===sync.id).state,'partial');
+  // Deletion is a revision-bound operation on the saved template only. In-flight slide jobs
+  // retain immutable content and remain readable after deletion of the source reference.
+  const deleteUrl='admin/desktop/layouts/delete';
+  const deletion={sourceId:remote.id,capturedAt:reference.capturedAt,confirm:true};
+  await call(deleteUrl,'POST',remote.token,deletion,401);
+  const crossOrigin=await fetch(base+'/api/v1/'+deleteUrl,{method:'POST',
+    headers:{Authorization:'Bearer '+key,Origin:'https://invalid.example','Content-Type':'application/json'},
+    body:JSON.stringify(deletion),redirect:'error'});
+  assert.equal(crossOrigin.status,401);
+  for(const bad of [{...deletion,confirm:false},{sourceId:remote.id,confirm:true},
+    {...deletion,sourceId:'invalid'},{...deletion,capturedAt:'invalid'}])
+    await call(deleteUrl,'POST',key,bad,400);
+  await call(deleteUrl,'POST',key,{...deletion,sourceId:unknown},404);
+  await call(deleteUrl,'POST',key,{...deletion,capturedAt:new Date(0).toISOString()},409);
+  await call(captureUrl,'POST',key,grab,204);
+  const queuedCapture=(await call('admin/desktop/layouts')).tasks.find(t=>t.agentId===remote.id&&t.state==='queued');
+  assert.ok(queuedCapture);
+  await call(deleteUrl,'POST',key,deletion,409);
+  await call('admin/desktop/tasks/'+queuedCapture.id+'/cancel','POST',key,{agentId:remote.id,confirm:true},204);
+  await call(captureUrl,'POST',key,{sourceId:remote.id,includeContent:true,confirm:true,refreshMetadata:true,capturedAt:reference.capturedAt},204);
+  const refreshPending=await agentJob(remote);
+  await call(deleteUrl,'POST',key,deletion,409);
+  await result(remote,{id:refreshPending.id,success:false,summary:'Cancel fixture refresh'});
+  const beforeDelete=await call('admin/desktop/layouts');
+  assert.ok(beforeDelete.profiles.some(p=>p.sourceId===a.id));
+  await call(deleteUrl,'POST',key,deletion,204);
+  await call(deleteUrl,'POST',key,deletion,404);
+  assert.equal(await detailImages(),undefined);
+  const afterDelete=await call('admin/desktop/layouts');
+  assert.deepEqual(afterDelete.profiles,beforeDelete.profiles.filter(p=>p.sourceId!==remote.id));
+  assert.deepEqual(afterDelete.tasks,beforeDelete.tasks);
+  assert.ok((await call('admin/agents')).some(p=>p.id===remote.id));
+  await call('admin/desktop/rollout','POST',key,placementRequest,404);
   const replacement=await start(true);
   await result(remote,{...captured,id:replacement,grid:exactGrid,content:exactContent,incompleteGrid:false});
   const rawReference=await detailImages();
@@ -696,6 +729,7 @@ try{
   await agentJob(b,204,true);
   console.log('PASS: explicit grid/free placement capability, old client non-delivery and raw proof');
   console.log('PASS: exact coordinates, local shortcut recipes, native icons, partial status, both slideshows, integrity, blocks and in-flight reference isolation');
+  console.log('PASS: reference delete authorization, source revision, pending capture rejection, retained queued streams, history and station registration');
  }
  const studio='admin/agents/'+a.id+'/process-view',leaseId='f'.repeat(32);
  const startup={leaseId,startup:true};

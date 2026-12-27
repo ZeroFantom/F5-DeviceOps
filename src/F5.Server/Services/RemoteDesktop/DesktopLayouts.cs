@@ -254,6 +254,26 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
             return Results.Ok(jobs[e.Task.Id].Task);
         }
     }
+    sealed record DeleteReferenceRequest(string? SourceId,DateTimeOffset? CapturedAt,bool Confirm=false);
+    IResult DeleteReference(DeleteReferenceRequest? request){
+        if(request is not {Confirm:true,CapturedAt:not null}||!TransferPolicyId(request.SourceId))
+            return Results.BadRequest(new{error="Проверьте идентификатор, версию эталона и подтверждение удаления."});
+        lock(gate){
+            Prune();
+            var id=request.SourceId!;
+            if(!profiles.TryGetValue(id,out var profile))return Results.NotFound();
+            if(profile.CapturedAt!=request.CapturedAt||jobs.Values.Any(e=>e.AgentId==id&&
+                e.State is ("queued" or "delivered")&&e.Task.Kind is ("capture" or "capture-content")))
+                return Results.Conflict(new{error="Эталон изменился или снимается. Обновите список перед удалением."});
+            // Only the saved reference is removed. SaveProfiles atomically removes its JPEGs,
+            // while PruneArchives retains archives/slides referenced by immutable active jobs.
+            var next=new Dictionary<string,DesktopLayoutProfile>(profiles,StringComparer.Ordinal);
+            next.Remove(id);
+            SaveProfiles(next);
+            signals.Fleet();
+            return Results.NoContent();
+        }
+    }
     sealed record CancelRequest(string AgentId,bool Confirm);
     IResult Cancel(string id,CancelRequest? request){
         if(request is not {Confirm:true}||!TransferPolicyId(id)||!TransferPolicyId(request.AgentId))
@@ -477,6 +497,8 @@ sealed partial class DesktopLayouts(Store store,RealtimeSignals signals,Database
             }
         });
         admin.MapPost("/desktop/rollout",async Task<IResult>(HttpContext ctx)=>Schedule(await ReadAdmin<Rollout>(ctx,5*1024*1024)));
+        admin.MapPost("/desktop/layouts/delete",async Task<IResult>(HttpContext ctx)=>
+            AdminSessions.SameOrigin(ctx)?DeleteReference(await ReadAdmin<DeleteReferenceRequest>(ctx,4096)):Results.Unauthorized());
         admin.MapPost("/desktop/tasks/{id}/cancel",async Task<IResult>(HttpContext ctx,string id)=>
             AdminSessions.SameOrigin(ctx)?Cancel(id,await ReadAdmin<CancelRequest>(ctx,4096)):Results.Unauthorized());
         admin.MapPost("/desktop/capture",(DesktopCaptureRequest r)=>Capture(r));
