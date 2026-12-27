@@ -102,7 +102,7 @@ body:has(.group-editor[open]){overflow:hidden}
 .station-groups{container-type:inline-size;min-width:0}
 @container(max-width:600px){
  .station-groups .record-table:not(.record-grid) table{display:block;min-width:0;width:100%}
- .station-groups .record-table:not(.record-grid) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .shell .station-groups .record-table.table-scroll:not(.record-grid) thead{position:absolute;inset:auto;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%)}
  .station-groups .record-table:not(.record-grid) tbody{display:grid;min-width:0;gap:0}
  .station-groups .record-table:not(.record-grid) tbody tr:not(.record-empty){display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);padding:8px;gap:5px;border-bottom:1px solid var(--line);min-width:0}
  .station-groups .record-table:not(.record-grid) tbody tr:last-child{border-bottom:0}

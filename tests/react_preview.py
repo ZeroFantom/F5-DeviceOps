@@ -2249,6 +2249,8 @@ with tempfile.TemporaryDirectory() as temp:
                 page.set_viewport_size({'width':width,'height':825})
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
                 assert panel.locator('.record-table').evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+                if width==390:
+                    assert panel.locator('.record-table').evaluate('e=>e.querySelector("tbody tr").getBoundingClientRect().top-e.getBoundingClientRect().top<30'),width
                 page.screenshot(path=str(root/f'react-ux-group-list-{width}.png'),animations='disabled')
                 view.get_by_role('button',name='Карточки',exact=True).click()
                 expect(panel.locator('.record-grid tbody tr')).to_have_count(2)
