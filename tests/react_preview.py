@@ -3138,8 +3138,9 @@ with tempfile.TemporaryDirectory() as temp:
             expect(launch_card).to_contain_text('Подготовка шейдеров')
             expect(play_gta).to_be_disabled()
             expect(plus_gta).to_be_disabled()
-            expect(vice).to_be_checked()
-            expect(vice).to_be_disabled()
+            # Global multiplayer settings now live only in the room catalog, never in the station card.
+            expect(club_options.get_by_role('switch',name='Комнаты Vice Link')).to_have_count(0)
+            expect(gta.get_by_role('switch',name='Мультиплеер GTA · Vice Link')).to_have_count(0)
             expect(club_options.get_by_role('button',name='Заменить ZIP',exact=True)).to_be_disabled()
             expect(trust).to_have_count(0)
             for width in (320,390,1440):
