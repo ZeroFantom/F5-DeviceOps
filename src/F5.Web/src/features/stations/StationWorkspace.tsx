@@ -292,7 +292,7 @@ function runtimeLabel(runtime: AiView['runtime']) {
     disabled: 'AI выключен на станции',
   };
   const issues: Record<string, string> = {
-    'cli-missing': 'Не найден lms.exe. Агент подготовит LM Studio автоматически при доступном рабочем столе.',
+    'cli-missing': 'Не найден lms.exe. Ожидается безопасное окно подготовки: обычный разблокированный рабочий стол Windows без игр и активных заданий.',
     'profile-unknown': 'Модель загружена, профиль не подтверждён.',
     timeout: 'LM Studio не ответила за 5 секунд.',
     'invalid-response': 'Не удалось прочитать список моделей LM Studio.',
@@ -555,7 +555,9 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
                             ? 'pending'
                             : a.runtime?.setupStage
                               ? 'warning'
-                              : a.runtime?.state
+                              : a.runtime?.probeIssue === 'cli-missing'
+                                ? 'waiting'
+                                : a.runtime?.state
                         }
                       >
                         {runtimeLabel(a.runtime)}

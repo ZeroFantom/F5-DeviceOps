@@ -25,8 +25,31 @@ internal sealed partial class GuestExperience {
     async Task<AiDownloadGrant?> ClaimDownload(string key){try{using var r=await send(HttpMethod.Post,"ai-download/claim",new AiDownloadClaim(key));return r.IsSuccessStatusCode?await r.Content.ReadFromJsonAsync<AiDownloadGrant>():null;}catch{return null;}}
     async Task FinishDownload(string id){try{using var r=await send(HttpMethod.Post,"ai-download/finish",new AiDownloadFinish(id));}catch{/* Reservation expires if acknowledgement is lost. */}}
     // Only the automatic installer waits for idle resources. Manual requests use ResumeCore.
-    bool CanStageLocalModel()=>AiLeaseAvailable&&!poolEnabled&&!maintenanceActive&&!manualPaused&&!unloading&&
-        !profile.Gaming&&(GuestEntryAvailable||ChatAvailable)&&Automation.Program.DesktopReady();
+    // The local runtime lease is independent of permission to open a guest account or chat.
+    bool CanStageLocalModel()=>LocalPreparationAllowed(AiLeaseAvailable,poolEnabled,maintenanceActive,
+        manualPaused,unloading,profile.Gaming,adminMode,canAct(),AdminChatOpen&&ChatAvailable,GuestUiAutomation.GuestDesktop);
+
+    /// <summary>Проверяет разрешение и безопасное окно подготовки движка, не предоставляя доступ к чату.</summary>
+    internal static bool LocalPreparationAllowed(bool aiLease,bool pool,bool maintenance,bool paused,bool unloading,
+        bool gaming,bool administrator,bool idle,bool authorizedAdminChat,Func<bool> ordinaryDesktop)=>
+        aiLease&&!pool&&!maintenance&&!paused&&!unloading&&!gaming&&
+        (administrator?authorizedAdminChat:idle)&&ordinaryDesktop();
+
+    /// <summary>Проверяет условия автоматической подготовки без запуска процесса, установки или изменения доступа.</summary>
+    internal static void PreparationPolicySelfTest(){
+        bool Allowed(bool lease=true,bool pool=false,bool maintenance=false,bool paused=false,bool unloading=false,
+            bool gaming=false,bool admin=false,bool idle=true,bool adminChat=false,bool desktop=true)=>
+            LocalPreparationAllowed(lease,pool,maintenance,paused,unloading,gaming,admin,idle,adminChat,()=>desktop);
+        // No guest account/chat permission is needed in the ordinary idle mode.
+        if(!Allowed()||!Allowed(admin:true,idle:false,adminChat:true)||
+           Allowed(lease:false)||Allowed(pool:true)||Allowed(maintenance:true)||Allowed(paused:true)||
+           Allowed(unloading:true)||Allowed(gaming:true)||Allowed(desktop:false)||Allowed(idle:false)||
+           Allowed(idle:false,adminChat:true)||Allowed(admin:true)||Allowed(admin:true,idle:false)||
+           Allowed(admin:true,idle:false,adminChat:true,maintenance:true)||
+           Allowed(admin:true,idle:false,adminChat:true,desktop:false))
+            throw new InvalidOperationException("Local model preparation authorization matrix");
+        Console.WriteLine("PASS: local AI runtime preparation is independent of guest account access and retains desktop/lease/busy guards");
+    }
     async Task Prepare(){
         if(!CanStageLocalModel())return;
         preparing=true;preparation=new();UpdateButtons();

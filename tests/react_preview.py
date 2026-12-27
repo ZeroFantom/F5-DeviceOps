@@ -3105,8 +3105,10 @@ with tempfile.TemporaryDirectory() as temp:
             ai_switch=page.get_by_role('switch',name='Гостевой AI',exact=True)
             ai_switch.wait_for()
             assert ai_switch.get_attribute('aria-checked')=='false'
+            fixtures['admin/guest-support/'+pcid]['accountsEnabled']=False
             ai_switch.click()
             page.get_by_role('switch',name='Гостевой AI',checked=True).wait_for()
+            assert fixtures['admin/guest-support/'+pcid]['accountsEnabled'] is False
             widget=page.get_by_role('switch',name='Виджет на рабочем столе',exact=True)
             expect(widget).to_be_checked()
             widget.click()
@@ -3122,9 +3124,12 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures['admin/guest-support/'+pcid+'/ai-profile']['runtime']={'at':now,'state':'unknown','probeIssue':'cli-missing'}
             page.get_by_role('tab',name='Модель и ресурсы').click()
             page.get_by_text('Не найден lms.exe',exact=False).wait_for()
+            expect(page.locator('.ai-runtime')).to_contain_text('Ожидается безопасное окно подготовки')
+            expect(page.locator('.ai-runtime')).to_have_attribute('data-state','waiting')
             fixtures['admin/guest-support/'+pcid+'/ai-profile']['runtime']={'at':now,'state':'busy','setupStage':'installing'}
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(page.locator('.ai-runtime')).to_contain_text('Устанавливаем LM Studio',timeout=8000)
+            expect(page.locator('.ai-runtime')).to_have_attribute('data-state','pending')
             expect(page.get_by_role('switch',name='Автоподбор профиля')).to_be_checked()
             station['jobs']=[]
             nav.get_by_role('link',name='Помощник ИИ',exact=True).click()
