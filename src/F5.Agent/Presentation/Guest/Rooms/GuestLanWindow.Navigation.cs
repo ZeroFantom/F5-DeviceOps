@@ -142,22 +142,25 @@ internal sealed partial class GuestLanWindow {
         var root=Row("212,*",new Border{Background=Surface,CornerRadius=new CornerRadius(12),Child=side},body);
         root.ColumnSpacing=0;
         void Adapt(double width,double height){
-            var compact=width<880;
-            root.ColumnDefinitions[0].Width=new GridLength(compact?68:212);
+            var compact=width<740;
+            root.ColumnDefinitions[0].Width=new GridLength(compact?68:width<940?184:212);
             foreach(var text in menuCaptions)text.IsVisible=!compact;
             var shortPage=height<475;
-            menu.Spacing=shortPage?3:5;
+            bool tight=height<365;
+            side.Margin=tight?new Thickness(8,4):new Thickness(10,12);
+            menu.Spacing=tight?1:shortPage?3:5;
+            foreach(var text in menuCaptions)text.FontSize=width<940?13:16;
             foreach(var item in menu.Children.OfType<Button>()){
-                item.MinHeight=shortPage?36:44;
-                item.Padding=new Thickness(13,shortPage?7:10);
+                item.MinHeight=tight?30:shortPage?36:44;
+                item.Padding=new Thickness(compact?13:width<940?7:13,tight?4:shortPage?7:10);
                 item.Margin=new Thickness(0);
             }
             if(openHub!=null&&!shortPage)menu.Children.Last().Margin=new Thickness(0,14,0,0);
             connection.IsVisible=!compact&&!shortPage;
-            guestIdentity.MaxWidth=compact?106:180;
-            pageTitle.FontSize=compact?22:28;
-            body.Margin=compact?new Thickness(16,6,16,12):new Thickness(28,14,24,20);
-            header.Margin=new Thickness(0,0,0,compact?10:20);
+            guestIdentity.MaxWidth=width<560?64:width<940?106:180;
+            pageTitle.FontSize=width<560?17:width<940?22:28;
+            body.Margin=compact||shortPage?new Thickness(16,6,16,12):new Thickness(28,14,24,20);
+            header.Margin=new Thickness(0,0,0,compact||shortPage?10:20);
         }
         Adapt(1178,712);root.SizeChanged+=(_,_)=>Adapt(root.Bounds.Width,root.Bounds.Height);
         Navigate(Home);
