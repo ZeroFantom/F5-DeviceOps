@@ -421,9 +421,11 @@ clipboard.SetTextAsync("fixture-sentinel").GetAwaiter().GetResult();
 using(var friendReply=new HttpResponseMessage{Content=JsonContent.Create(new GuestLanJoin("gta6","192.168.10.11",27460,Guid.NewGuid().ToString("N"),ViceLinkPassword:fixtureTransport,RoomInstance:friendInstance))})
     Complete((Task)lanType.GetMethod("ShowJoin",flags)!.Invoke(lan,[friendReply,openHost,true,null])!);
 Require(transportField.Text==fixtureTransport&&clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Friend admission unavailable or copied automatically");
+Frame("friend-gta-admitted");
+Require(((Control)LanField("friendAccess")).IsEffectivelyVisible,"Friend password control not rendered");
 roomDirectory=roomDirectory.Select(x=>x.HostId==openHost?x with{RoomInstance=Guid.NewGuid().ToString("N")}:x).ToArray();
 // No intervening polling: the explicit copy itself must revalidate the instance.
-if(((Control)LanField("friendAccess")).IsEffectivelyVisible)InvokeButton("Копировать пароль");
+InvokeButton("Копировать пароль");
 Require(string.IsNullOrEmpty(transportField.Text)&&clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Friend credential from replaced open room remained copyable");
 var privateInstance=Guid.NewGuid().ToString("N");
 roomDirectory=roomDirectory.Select(x=>x.HostId=="host-gta"?x with{RoomInstance=privateInstance}:x).ToArray();
@@ -431,6 +433,8 @@ Complete((Task)lanType.GetMethod("Refresh",flags)!.Invoke(lan,null)!);
 using(var privateFriendReply=new HttpResponseMessage{Content=JsonContent.Create(new GuestLanJoin("gta6","192.168.10.11",27460,Guid.NewGuid().ToString("N"),ViceLinkPassword:fixtureTransport,RoomInstance:privateInstance))})
     Complete((Task)lanType.GetMethod("ShowJoin",flags)!.Invoke(lan,[privateFriendReply,"host-gta",true,null])!);
 Require(transportField.Text==fixtureTransport&&clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Modern private friend password unavailable or copied automatically");
+Frame("friend-gta-private-admitted");
+Require(((Control)LanField("friendAccess")).IsEffectivelyVisible,"Private friend password control not rendered");
 InvokeButton("Копировать пароль");
 Require(clipboard.TryGetTextAsync().GetAwaiter().GetResult()==fixtureTransport,"Valid private friend explicit copy unavailable");
 clipboard.SetTextAsync("fixture-sentinel").GetAwaiter().GetResult();
