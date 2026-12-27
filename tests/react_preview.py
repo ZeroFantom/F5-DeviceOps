@@ -760,6 +760,21 @@ with tempfile.TemporaryDirectory() as temp:
             actual_nav=active_style(action_link)
             assert actual_nav==baseline_nav and brand_color()==base_brand, (baseline_nav,actual_nav,base_brand,brand_color())
             sidebar.screenshot(path=str(root/'react-ux-sidebar-actions.png'),animations='disabled')
+            # Both navigation hubs align to the full shared page container, not a short left column.
+            for hub,label in [('club','Настройки клуба'),('admin','Администрирование')]:
+                page.set_viewport_size({'width':1616,'height':610})
+                sidebar.get_by_role('link',name=label,exact=True).click()
+                directory=page.locator('.task-directory')
+                expect(directory).to_be_visible()
+                for width in (1616,992,390):
+                    page.set_viewport_size({'width':width,'height':610 if width==1616 else 825})
+                    page.screenshot(path=str(root/f'react-ux-settings-{hub}-{width}.png'),animations='disabled')
+                    actual=directory.bounding_box(); content=page.locator('.page-content').bounding_box()
+                    assert abs(actual['x']-content['x'])<2 and abs(actual['width']-content['width'])<3,(hub,width,actual,content)
+                    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),(hub,width)
+                    assert directory.evaluate('''d=>Array.from(d.querySelectorAll('a')).every(a=>{const r=a.getBoundingClientRect(),icon=a.querySelector(':scope>span').getBoundingClientRect(),text=a.querySelector(':scope>div').getBoundingClientRect(),arrow=a.querySelector(':scope>svg').getBoundingClientRect();return icon.right<=text.left+1&&text.right<=arrow.left+1&&arrow.right<=r.right+1&&r.height<=110&&a.scrollWidth<=a.clientWidth+1;})'''),(hub,width)
+                page.set_viewport_size({'width':1616,'height':610})
+            page.set_viewport_size({'width':1440,'height':850})
             nav_link.click()
             expect(nav_link).to_have_attribute('aria-current','page')
             # Three station surfaces use the same set of recipients. Choosing a
@@ -792,6 +807,94 @@ with tempfile.TemporaryDirectory() as temp:
             expect(pulse).to_have_attribute('data-fresh','true')
             expect(pulse.get_by_role('img')).to_have_attribute('aria-label',re.compile('Полная связь: 12'))
             assert pulse.locator('svg rect[data-segment=full]').get_attribute('width')=='1000'
+
+            # Sorting by live status is an explicit snapshot; later telemetry updates the row, not its position.
+            stable_previous=fixtures['admin/agents']
+            id1,id2,id3=(f'{i:032x}' for i in (1,2,3))
+            def set_offline(offline):
+                fixtures['admin/agents']=[{**r,'online':r['id']!=offline,'serviceOnline':r['id']!=offline} for r in stable_previous]
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(page.locator(f'.fleet-tile[data-pick-id="{offline}"]')).to_have_attribute('data-connection','offline')
+            set_offline(id1)
+            toggle=page.locator('.fleet-list .toggle-filters')
+            toggle.click()
+            sort_control=page.locator('.fleet-filter-fields').get_by_role('combobox',name='Сортировка',exact=True)
+            sort_control.click()
+            page.get_by_role('option',name='Проблемы связи',exact=True).click()
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',id1)
+            row_order=lambda:page.locator('.fleet-tile').evaluate_all('rows=>rows.map(r=>r.dataset.pickId)')
+            original_order=row_order()
+            resort=page.get_by_role('button',name='Обновить порядок',exact=True)
+            expect(resort).to_be_disabled()
+            chosen=page.locator(f'.fleet-tile[data-pick-id="{id3}"] .fleet-tile-main')
+            chosen.focus()
+            chosen.press('Space')
+            expect(chosen).to_have_attribute('aria-pressed','true')
+            set_offline(id2)
+            expect(page.locator(f'.fleet-tile[data-pick-id="{id1}"]')).to_have_attribute('data-connection','full')
+            assert row_order()==original_order,('poll reordered rows',original_order,row_order())
+            expect(chosen).to_have_attribute('aria-pressed','true')
+            expect(chosen).to_be_focused()
+            expect(resort).to_be_enabled()
+            resort.click()
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',id2)
+            expect(resort).to_be_disabled()
+            expect(chosen).to_have_attribute('aria-pressed','true')
+            # Discovery appends, rather than inserting a newly offline station ahead of the operator.
+            new_id='f'*32
+            fixtures['admin/agents']=[*fixtures['admin/agents'],{**stable_previous[0],'id':new_id,'name':'LAB-00','online':False,'serviceOnline':False}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            pager=page.get_by_role('button',name='Следующая страница',exact=True)
+            expect(pager).to_be_enabled()
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',id2)
+            grid=page.locator('.fleet-list>.fleet-body')
+            before_scroll=grid.evaluate('e=>{e.scrollTop=100;return e.scrollTop}')
+            assert before_scroll>0,before_scroll
+            fixtures['admin/agents']=[{**r,'online':True,'serviceOnline':True} if r['id']==id2 else r for r in fixtures['admin/agents']]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator(f'.fleet-tile[data-pick-id="{id2}"]')).to_have_attribute('data-connection','full')
+            assert grid.evaluate('e=>e.scrollTop')==before_scroll
+            pager.click()
+            expect(page.locator('.fleet-tile')).to_have_count(1)
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',new_id)
+            fixtures['admin/agents']=[{**r,'online':True,'serviceOnline':True} if r['id']==new_id else r for r in fixtures['admin/agents']]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-connection','full')
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',new_id)
+            # A genuinely missing last page clamps once and does not jump back when the station returns.
+            returning=fixtures['admin/agents'][-1]
+            fixtures['admin/agents']=fixtures['admin/agents'][:-1]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.fleet-tile')).to_have_count(12)
+            fixtures['admin/agents']=[*fixtures['admin/agents'],returning]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(pager).to_be_enabled()
+            expect(page.locator('.fleet-tile')).to_have_count(12)
+            expect(chosen).to_have_attribute('aria-pressed','true')
+            chosen.press('Escape')
+            fixtures['admin/agents']=[{**r,'health':{'score':10 if r['id']==id1 else 90}} for r in stable_previous]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator(f'.fleet-tile[data-pick-id="{id1}"] progress')).to_have_attribute('value','10')
+            toggle.click()
+            sort_control.click()
+            page.get_by_role('option',name='Здоровье · низкое первым',exact=True).click()
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
+            health_order=row_order()
+            fixtures['admin/agents']=[{**r,'health':{'score':10 if r['id']==id2 else 90}} for r in stable_previous]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator(f'.fleet-tile[data-pick-id="{id2}"] progress')).to_have_attribute('value','10')
+            assert row_order()==health_order
+            expect(resort).to_be_enabled()
+            resort.click()
+            expect(page.locator('.fleet-tile').first).to_have_attribute('data-pick-id',id2)
+            toggle.click()
+            sort_control.click()
+            page.get_by_role('option',name='По имени',exact=True).click()
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
+            fixtures['admin/agents']=stable_previous
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator(f'.fleet-tile[data-pick-id="{id2}"]')).to_have_attribute('data-connection','full')
 
             expect(page.locator('.fleet-list').get_by_text('Снять выбор',exact=True)).to_have_count(0)
             expect(page.locator('.fleet-list').get_by_text('Выбрать',exact=True)).to_have_count(0)
@@ -843,7 +946,77 @@ with tempfile.TemporaryDirectory() as temp:
             page.locator('.header-actions .design-button').click()
             page.keyboard.press('Escape')
             expect(seat).to_have_attribute('aria-pressed','true')
+            # Configured groups partition the hall; filtered counts use visible stations only.
+            previous_groups=fixtures['admin/station-groups']
+            fixtures['admin/station-groups']={'revision':1,'groups':[
+                {'id':'a'*32,'name':'ELITE','club':'Fixture','tariffZone':None,'agentIds':[f'{i:032x}' for i in range(1,5)]},
+                {'id':'b'*32,'name':'STANDARD','club':'Fixture','tariffZone':None,'agentIds':[f'{i:032x}' for i in range(5,9)]}]}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            elite=page.get_by_role('group',name='ELITE · 4 ПК',exact=True)
+            standard=page.get_by_role('group',name='STANDARD · 4 ПК',exact=True)
+            free=page.get_by_role('group',name='Без группы · 4 ПК',exact=True)
+            expect(elite.locator('.hall-place')).to_have_count(4)
+            expect(standard.locator('.hall-place')).to_have_count(4)
+            expect(free.locator('.hall-place')).to_have_count(4)
+            expect(page.locator('.hall-place')).to_have_count(12)
+            assert page.locator('.hall-place[data-pick-id]').evaluate_all('els=>new Set(els.map(e=>e.dataset.pickId)).size')==12
+            expect(elite.locator('.hall-place').first).to_have_attribute('aria-pressed','true')
+            for width in (1440,992,390):
+                page.set_viewport_size({'width':width,'height':825})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
+                assert page.locator('.hall-scroll').evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+                page.screenshot(path=str(root/f'react-ux-hall-groups-{width}.png'))
+            page.set_viewport_size({'width':1440,'height':850})
+            standard.locator('.hall-place').first.focus()
+            standard.locator('.hall-place').first.press('Enter')
+            expect(page.get_by_role('region',name='Сведения о станции')).to_contain_text('LAB-05')
+            standard.locator('.hall-place').first.press('Space')
+            expect(standard.locator('.hall-place').first).to_have_attribute('aria-pressed','true')
+            standard.locator('.hall-place').first.press('Space')
+            expect(standard.locator('.hall-place').first).to_have_attribute('aria-pressed','false')
+            group_toggle=page.locator('.fleet-list .toggle-filters')
+            group_toggle.click()
+            group_combo=page.locator('.fleet-filter-fields').get_by_role('combobox',name='Группа')
+            group_combo.click()
+            page.get_by_role('option',name='ELITE',exact=True).click()
+            expect(page.locator('.hall-place')).to_have_count(4)
+            expect(standard).to_have_count(0)
+            expect(free).to_have_count(0)
+            group_combo.click()
+            page.get_by_role('option',name='Все группы',exact=True).click()
+            page.locator('.fleet-filter-fields').get_by_role('button',name='Готово').click()
+            expect(page.locator('.hall-place')).to_have_count(12)
+            fixtures['admin/club-map']={'seats':[{'stationId':f'{1:032x}','x':1,'y':1}],'zones':[]}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            physical=page.get_by_role('button',name='Физический план',exact=True)
+            expect(physical).to_be_visible()
+            physical.click()
+            expect(page.get_by_role('group',name='Места в клубе')).to_be_visible()
+            expect(page.locator('.hall-place')).to_have_count(12)
+            page.get_by_role('button',name='По группам',exact=True).click()
+            expect(elite).to_be_visible()
+            fixtures['admin/club-map']={'seats':[],'zones':[]}
+            fixtures['admin/station-groups']=previous_groups
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(elite).to_have_count(0)
+            previous_duty=fixtures['admin/agents']
+            missing_links={'at':now,'devices':[{'kind':'mouse','since':now,'connected':False},{'kind':'monitor','since':now,'connected':False}]}
+            fixtures['admin/agents']=[{**s,'peripheralLinks':missing_links} if i<2 else s for i,s in enumerate(previous_duty)]
             design('Дежурный','План зала')
+            incident_rows=page.locator('.watch-group[data-priority="1"] .watch-line')
+            expect(incident_rows).to_have_count(2)
+            # The existing explicit group filter clears recipients by design; reselect for duty QA.
+            incident_rows.first.locator('.watch-read').press('Space')
+            expect(incident_rows.first).to_have_attribute('data-selected','true')
+            for width in (1440,992,390):
+                page.set_viewport_size({'width':width,'height':825})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
+                assert incident_rows.evaluate_all('''rows=>rows.every(r=>{const box=r.getBoundingClientRect(), dot=getComputedStyle(r,'::before'), rail=getComputedStyle(r,'::after'), read=r.querySelector('.watch-read').getBoundingClientRect(), mark=r.querySelector('.watch-mark').getBoundingClientRect(), action=r.querySelector(':scope>button:last-of-type').getBoundingClientRect();return box.height<110&&read.width>100&&parseFloat(dot.left)+parseFloat(dot.width)<0&&parseFloat(rail.left)<0&&read.right<=mark.left+1&&mark.right<=action.left+1&&action.right<=box.right+1;})'''),width
+                incident_rows.first.scroll_into_view_if_needed()
+                page.screenshot(path=str(root/f'react-ux-duty-rows-{width}.png'))
+            page.set_viewport_size({'width':1440,'height':850})
+            fixtures['admin/agents']=previous_duty
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(page.locator('.watch-mark .selection-mark').first).to_be_checked()
             page.locator('.watch-mark .selection-mark').first.click()
             page.get_by_role('button',name='Простой режим',exact=True).click()
@@ -2152,6 +2325,50 @@ with tempfile.TemporaryDirectory() as temp:
             nav.get_by_role('link',name='Настройки клуба',exact=True).click()
             page.get_by_role('link',name='Группы и зоны',exact=True).click()
             page.get_by_role('heading',name='Группы ПК',exact=True).wait_for()
+            group_previous=fixtures['admin/station-groups']
+            fixtures['admin/station-groups']={'revision':2,'groups':[
+                {'id':'b'*32,'name':'VIP 12','club':'Fixture','tariffZone':'vip','agentIds':['b'*32]},
+                {'id':'a'*32,'name':'ELITE 2','club':'Fixture','tariffZone':'elite','agentIds':[pcid]}]}
+            fixtures['admin/agents']=[station,{**station,'id':'b'*32,'name':'LAB-02','online':False,'serviceOnline':False}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            panel=page.locator('.station-groups')
+            view=panel.get_by_role('group',name='Вид таблицы · Группа / Связь')
+            expect(view.get_by_role('button',name='Список',exact=True)).to_have_attribute('aria-pressed','true')
+            elite_row=panel.locator('tbody tr').filter(has_text='ELITE 2')
+            expect(elite_row).to_contain_text('1 / 1')
+            expect(elite_row).to_contain_text('LAB-01')
+            expect(elite_row.get_by_role('button',name='Изменить',exact=True)).to_be_enabled()
+            expect(elite_row.get_by_role('button',name='На станциях',exact=True)).to_be_enabled()
+            expect(elite_row.get_by_role('button',name='Назначить политики',exact=True)).to_be_enabled()
+            elite_row.get_by_role('button',name='Изменить',exact=True).click()
+            expect(page.get_by_role('dialog',name='Редактор группы')).to_be_visible()
+            page.get_by_role('dialog',name='Редактор группы').get_by_role('button',name='Отмена',exact=True).click()
+            panel.get_by_role('searchbox',name='Поиск групп').fill('LAB-02')
+            expect(panel.locator('tbody tr')).to_have_count(1)
+            expect(panel.locator('tbody tr')).to_contain_text('VIP 12')
+            panel.get_by_role('searchbox',name='Поиск групп').fill('')
+            expect(panel.locator('tbody tr')).to_have_count(2)
+            for width in (1440,992,390):
+                page.set_viewport_size({'width':width,'height':825})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
+                assert panel.locator('.record-table').evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+                if width==390:
+                    assert panel.locator('.record-table').evaluate('e=>e.querySelector("tbody tr").getBoundingClientRect().top-e.getBoundingClientRect().top<30'),width
+                page.screenshot(path=str(root/f'react-ux-group-list-{width}.png'),animations='disabled')
+                view.get_by_role('button',name='Карточки',exact=True).click()
+                expect(panel.locator('.record-grid tbody tr')).to_have_count(2)
+                expect(elite_row.get_by_role('button',name='Изменить',exact=True)).to_be_enabled()
+                if width==1440:
+                    elite_row.get_by_role('button',name='Изменить',exact=True).click()
+                    expect(page.get_by_role('dialog',name='Редактор группы')).to_be_visible()
+                    page.get_by_role('dialog',name='Редактор группы').get_by_role('button',name='Отмена',exact=True).click()
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
+                page.screenshot(path=str(root/f'react-ux-group-cards-{width}.png'),animations='disabled')
+                view.get_by_role('button',name='Список',exact=True).click()
+            page.set_viewport_size({'width':1440,'height':850})
+            fixtures['admin/station-groups']=group_previous
+            fixtures['admin/agents']=[station]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             profile=fixtures['admin/desktop/layouts']['profiles'][0]
             png=page.evaluate('''() => {const canvas=document.createElement("canvas");canvas.width=canvas.height=32;
               const ctx=canvas.getContext("2d");ctx.fillStyle="#3fb790";ctx.fillRect(0,0,32,32);return canvas.toDataURL().split(",")[1];}''')
