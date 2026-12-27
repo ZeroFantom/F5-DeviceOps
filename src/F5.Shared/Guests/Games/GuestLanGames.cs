@@ -34,6 +34,14 @@ public static class GuestLanGames {
     public static bool ValidDuration(int minutes)=>minutes is 15 or 30 or 60 or 120;
     /// <summary>Готовит команду консоли или адрес для копирования. Возвращает null при недопустимом адресе или порте.</summary>
     public static string? ConnectText(string game,string address,int port)=>!PrivateIPv4(address)||!Valid(game,port)?null:game is "cs2" or "dota2"?"connect "+address+":"+port:address+":"+port;
+    /// <summary>Подсказывает шаги гостю без показа адреса. Реквизиты копируются отдельно после разрешённого подключения.</summary>
+    public static string? PlayerSteps(string game)=>game switch{
+        "cs2"=>"Нажмите «Запустить CS2 и подключиться». Если Steam уже запустил игру, откройте консоль CS2, скопируйте команду и вставьте её (Ctrl+V).",
+        "minecraft"=>"Откройте Minecraft Java в своей версии. Выберите «Сетевая игра» → «Прямое подключение». Скопируйте адрес и вставьте его (Ctrl+V). Версии игры и моды должны совпадать.",
+        "dota2"=>"Откройте Dota 2 через Steam. Для обычного матча присоединитесь через лобби игры. Только если хост создал локальный сервер с прямым входом, скопируйте команду в консоль.",
+        "gta6"=>"Для игры по сети клуб должен включить Vice Link. Запустите GTA 6, нажмите F11 → Online → Join by Link. Скопируйте адрес и вставьте в Link or Address, затем введите пароль комнаты и нажмите Connect. Если F11 не открыл меню, Vice Link не готов.",
+        _=>null};
+
     /// <summary>Выбирает инструкцию для конкретной игры после проверки адреса и порта ведущего.</summary>
     public static string? Instruction(string game,string address,int port){
         if(!PrivateIPv4(address)||!Valid(game,port))return null;
@@ -72,7 +80,7 @@ public sealed record GuestLanInvitation(string Id,string HostName,string Game,Da
 /// <summary>Станция, которую гость может выбрать для приглашения в локальную игру.</summary>
 public sealed record GuestLanPeer(string Id,string Station);
 /// <summary>Снимок игрового лобби конкретного гостя с комнатами, приглашениями и планом подготовки.</summary>
-public sealed record GuestLanLobby(string SelfId,GuestLanRoomView[] Rooms,GuestLanInvitation[] Invitations,GuestLanPeer[] Peers,GuestLanChatRoom[]? ChatRooms=null,GuestLanInviteStatus[]? Outgoing=null,GuestLanHostPlan? Preparation=null);
+public sealed record GuestLanLobby(string SelfId,GuestLanRoomView[] Rooms,GuestLanInvitation[] Invitations,GuestLanPeer[] Peers,GuestLanChatRoom[]? ChatRooms=null,GuestLanInviteStatus[]? Outgoing=null,GuestLanHostPlan? Preparation=null,bool? ViceLinkEnabled=null);
 /// <summary>Состояние исходящего приглашения для одной станции.</summary>
 public sealed record GuestLanInviteStatus(string TargetId,string Station,string State,DateTimeOffset? Expires=null);
 /// <summary>Комната чата, связанная с ведущим локальной игры.</summary>

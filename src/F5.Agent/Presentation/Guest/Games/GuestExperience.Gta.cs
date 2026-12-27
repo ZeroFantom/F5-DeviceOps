@@ -10,18 +10,40 @@ using Portal=F5.AgentInternal.GuestPortalUi;
 namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience {
-    internal Func<bool,Task>? PlayGta {get;set;}
-    internal Func<Task<bool>>? PrepareViceLink {get;set;}
+    // New hooks deliberately have no legacy fallback: personal saves and multiplayer are different decisions.
+    internal Func<bool,bool,Task>? PlayGtaMode {get;set;}
+    internal Func<Task<GuestLanPreparationResult>>? PrepareViceLinkDetailed {get;set;}
     internal bool HostingViceLink=>viceLinkRoom?.Active==true;
     internal bool GtaAvailable=>GuestLeaseAvailable&&!adminMode;
-    sealed record GtaSaveInfo(bool Saved,DateTimeOffset? UpdatedAt,long Bytes,int Slots);
+    sealed record GtaSaveInfo(bool Saved,DateTimeOffset? UpdatedAt,long Bytes,int Slots,bool? ViceLink=null);
+    string? gtaNetworkToken;
+    bool? gtaNetworkEnabled;
+    DateTimeOffset gtaNetworkAt;
+    long gtaNetworkRevision;
+    Action? refreshGtaAvailability;
+    bool? CurrentGtaNetworkPolicy=>LanAvailable&&gtaNetworkToken==guestAccount?.Token&&
+        DateTimeOffset.UtcNow-gtaNetworkAt is {Ticks:>=0} age&&age<TimeSpan.FromSeconds(15)?gtaNetworkEnabled:null;
+    bool GtaNetworkAvailable=>CurrentGtaNetworkPolicy==true;
+    void ObserveGtaNetwork(string? token,long revision,bool? enabled){
+        if(token==null||!LanAvailable||guestAccount?.Token!=token||revision!=gtaNetworkRevision)return;
+        gtaNetworkToken=token;gtaNetworkEnabled=enabled;gtaNetworkAt=DateTimeOffset.UtcNow;
+        refreshGtaAvailability?.Invoke();
+    }
     Action? refreshGta;
     internal void RefreshGtaStatus()=>refreshGta?.Invoke();
     Control GtaActions(Button? lan=null){
-        var basic=Portal.Button("Обычный");
-        var plus=Portal.Button("Расширенный запуск",primary:true);
-        basic.Click+=async(_,_)=>{if(PlayGta!=null&&GuestEntryAvailable&&!accountBusy)await PlayGta(false);};
-        plus.Click+=async(_,_)=>{if(PlayGta!=null&&GuestEntryAvailable&&!accountBusy)await PlayGta(true);};
+        var basic=Portal.Button("Играть",primary:true);
+        var plus=lan??Portal.Button("Мультиплеер");
+        plus.IsEnabled=false;
+        basic.Click+=async(_,_)=>{if(PlayGtaMode!=null&&GuestEntryAvailable&&!accountBusy)await PlayGtaMode(GuestSignedIn,false);};
+        var hint=Portal.Text("",13,Portal.Muted);
+        refreshGtaAvailability=()=>{
+            plus.IsEnabled=lan!=null&&GtaNetworkAvailable;
+            hint.Text=!GuestSignedIn?"Играть — «Конец пути» (65 %). Для сети войдите в профиль.":
+                "Клубное и личное сохранения — в игре. "+(CurrentGtaNetworkPolicy switch{true=>"Сеть включена.",false=>"Сеть отключена в клубе.",_=>"Сеть не подтверждена."});
+            ToolTip.SetTip(plus,plus.IsEnabled?"Комнаты GTA 6 в клубе":"Мультиплеер доступен после входа и подтверждения настройки Vice Link клуба.");
+        };
+        refreshGtaAvailability();
         var row=new Grid{ColumnDefinitions=new("Auto,*"),ColumnSpacing=7,Children={basic,plus}};
         Grid.SetColumn(plus,1);
         var mint=Brush.Parse("#71E0C4");
@@ -32,15 +54,13 @@ internal sealed partial class GuestExperience {
         var header=new Grid{ColumnDefinitions=new("*,Auto"),Children={heading,check}};
         Grid.SetColumn(check,1);
         var status=Portal.Text("Войдите для личных сохранений и игры с друзьями.",13,Portal.Muted);
-        var hint=Portal.Text("Обычный — «Конец пути» (65 %). Расширенный — свой прогресс и комнаты.",13,Portal.Muted);
         var details=new StackPanel{Spacing=8,Children={header,status,hint,row}};
-        if(lan!=null)details.Children.Add(lan);
         check.IsVisible=GuestSignedIn;
         if(GuestSignedIn&&guestAccount is {} owner){
             int revision=0;
             async Task Refresh(){
                 if(!OwnsGta(owner))return;
-                var request=++revision;
+                var request=++revision;var policyRevision=++gtaNetworkRevision;
                 check.IsEnabled=false;
                 status.Text="Проверяем сохранения…";
                 bool Current()=>revision==request&&OwnsGta(owner);
@@ -49,12 +69,14 @@ internal sealed partial class GuestExperience {
                     response.EnsureSuccessStatusCode();
                     var info=await response.Content.ReadFromJsonAsync<GtaSaveInfo>()??throw new InvalidDataException();
                     if(!Current())return;
+                    ObserveGtaNetwork(owner.Token,policyRevision,info.ViceLink);
                     status.Foreground=Portal.Ink;
                     status.Text=info.Saved&&info.UpdatedAt is {} date
                         ?$"Сохранено {date.ToLocalTime():dd.MM в HH:mm}  ·  Слотов {info.Slots}  ·  {info.Bytes/1048576d:0.##} МиБ"
                         :"Первую игру можно сохранить в профиль после выхода.";
                 }catch(Exception e) when(e is not OutOfMemoryException){
                     if(!Current())return;
+                    ObserveGtaNetwork(owner.Token,policyRevision,null);
                     status.Foreground=Brush.Parse("#FFC387");
                     status.Text="Хранилище не ответило. Можно начать обычную игру без изменения профиля.";
                 }finally{if(Current())check.IsEnabled=true;}
@@ -78,7 +100,7 @@ internal sealed partial class GuestExperience {
             row.RowDefinitions=new(narrow?"Auto,Auto":"Auto");
             row.RowSpacing=5;
             Grid.SetRow(plus,narrow?1:0);Grid.SetColumn(plus,narrow?0:1);
-            foreach(var button in new[]{basic,plus,lan}){
+            foreach(var button in new[]{basic,plus}){
                 if(button==null)continue;
                 button.MinHeight=compact?34:46;
                 button.Padding=new(compact?8:16,compact?5:9);
@@ -92,6 +114,9 @@ internal sealed partial class GuestExperience {
     // All guest lease reads (including renewals) are confined to the UI thread.
     internal bool OwnsGta(GuestAccountGrant owner)=>GuestLeaseAvailable&&!adminMode&&GuestSignedIn&&
         guestAccount!.Profile.Id==owner.Profile.Id&&guestAccount.Token==owner.Token;
+
+    internal GuestAccountGrant? CurrentGtaPlayer(string? expectedToken)=>expectedToken!=null&&
+        guestAccount is {} owner&&OwnsGta(owner)&&owner.Token==expectedToken?owner:null;
 
     internal async Task<GuestAccountGrant?> GtaPlayer(Func<bool> job){
         if(!GuestLeaseAvailable||adminMode)return null;

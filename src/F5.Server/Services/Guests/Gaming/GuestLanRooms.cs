@@ -178,7 +178,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
                     .DistinctBy(x=>x.TargetId).OrderBy(x=>x.Station,StringComparer.OrdinalIgnoreCase).ToArray();
             }
             var preparation=preparations.GetValueOrDefault(id);
-            return new(id,roomsView,pending,peers,chatRooms,outgoing,preparation?.State=="pending"?preparation.Plan:null);
+            return new(id,roomsView,pending,peers,chatRooms,outgoing,preparation?.State=="pending"?preparation.Plan:null,ViceLink);
         }
     }
     IResult Prepare(GuestLanPrepare req){

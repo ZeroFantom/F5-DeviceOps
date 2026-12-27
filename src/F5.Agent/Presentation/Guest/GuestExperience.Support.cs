@@ -39,7 +39,6 @@ internal sealed partial class GuestExperience {
                         :": Принять: "+i.Id+" или Отклонить: "+i.Id))));
             }
             if(!Guid.TryParseExact(action.Value,"N",out _))return new(false,"Неверный ID приглашения.");var accept=action.Name=="lan_accept";using var r=await send(HttpMethod.Post,"game-rooms/invitations/"+action.Value,new GuestLanDecision(accept,true));if(!r.IsSuccessStatusCode)return new(false,"Приглашение истекло или недоступно.");if(!accept)return new(true,"Приглашение отклонено.");var join=await r.Content.ReadFromJsonAsync<GuestLanJoin>();var instruction=join==null?null:GuestLanGames.Instruction(join.Game,join.Address,join.Port);if(instruction==null)return new(false,"Адрес не подтверждён.");
-            if(SameChat(chat)&&CanExecute(action)&&AssistantOwner?.Clipboard is {} clipboard)try{await clipboard.SetTextAsync(GuestLanGames.ConnectText(join!.Game,join.Address,join.Port)??"");}catch{}
             return new(true,instruction+" Адрес можно скопировать из ответа; подключение завершите в игре.");
         }catch{return new(false,"Игровая комната недоступна.");}
     }

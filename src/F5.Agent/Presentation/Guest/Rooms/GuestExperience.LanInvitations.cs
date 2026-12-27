@@ -18,6 +18,7 @@ internal sealed partial class GuestExperience {
     bool lanChecking;
 
     internal void OpenGtaLan(){
+        if(!GtaNetworkAvailable)return;
         OpenLan();
         if(LanAvailable)lanWindow?.SelectGta();
     }
@@ -33,9 +34,9 @@ internal sealed partial class GuestExperience {
             bool Current()=>LanAvailable&&guestAccount?.Token==token;
             Task<HttpResponseMessage> SendCurrent(HttpMethod method,string path,object? body)=>
                 Current()?send(method,path,body):Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized));
-            Task Play()=>Current()&&PlayGta is {} play?play(true):throw new InvalidDataException("Запуск GTA 6 сейчас недоступен.");
+            Task Play()=>Current()&&PlayGtaMode is {} play?play(true,true):throw new InvalidDataException("Запуск GTA 6 сейчас недоступен.");
             viceLinkRoom??=new GuestViceLinkRoom(send,()=>GuestSignedIn&&GuestLeaseAvailable&&guestAccount?.Token==token,
-                ()=>PrepareViceLink?.Invoke()??Task.FromResult(false));
+                ()=>PrepareViceLinkDetailed?.Invoke()??Task.FromResult(new GuestLanPreparationResult(GuestLanPreparationState.Unknown)));
             lanWindow=new GuestLanWindow(SendCurrent,Current,viceLinkRoom,Play,inviteId,launchOnAccept,OpenGuestAccount,AccountLabel,OpenGameHub,OpenAssistant);
             GuestHost.Children.Add(lanWindow);
         }else if(inviteId!=null)lanWindow.SelectInvitation(inviteId,launchOnAccept);
@@ -64,12 +65,14 @@ internal sealed partial class GuestExperience {
 
     async Task PollLanInvitations(){
         lanChecking=true;
-        var token=guestAccount?.Token;
+        var token=guestAccount?.Token;var policyRevision=++gtaNetworkRevision;
         bool Current()=>LanAvailable&&guestAccount?.Token==token;
         try{
             using var response=await send(HttpMethod.Get,"game-rooms/lobby",null);
-            if(!response.IsSuccessStatusCode)return;
-            var lobby=await response.Content.ReadFromJsonAsync<GuestLanLobby>();if(lobby==null)return;var pending=lobby.Invitations;
+            if(!response.IsSuccessStatusCode){ObserveGtaNetwork(token,policyRevision,null);return;}
+            var lobby=await response.Content.ReadFromJsonAsync<GuestLanLobby>();
+            ObserveGtaNetwork(token,policyRevision,lobby?.ViceLinkEnabled);
+            if(lobby==null)return;var pending=lobby.Invitations;
             if(!Current()||!DesktopForeground()||lanWindow!=null||notice!=null||lanInvitationNotice!=null)return;
             if(lobby.Preparation is {} plan&&plan.Game!="gta6"&&plan.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(plan.Id)){
                 if(plan.AutoStart&&plan.Game=="cs2"){
@@ -87,7 +90,7 @@ internal sealed partial class GuestExperience {
             }
             var invitation=pending.Where(x=>x.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(x.Id)).OrderBy(x=>x.Expires).FirstOrDefault();
             if(invitation!=null)ShowLanInvitation(invitation);
-        }catch{/* Retry on next scheduled desktop tick, no guest error spam. */}
+        }catch{ObserveGtaNetwork(token,policyRevision,null);/* Retry on next scheduled desktop tick, no guest error spam. */}
         finally{lanChecking=false;}
     }
 
