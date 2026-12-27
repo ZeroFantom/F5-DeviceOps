@@ -12,7 +12,15 @@ interface SshMaintenance {
   attempts: string[];
   service: string;
 }
-export function MaintenanceState({ check, conflict }: { check: SshMaintenance; conflict: boolean }) {
+export function MaintenanceState({ evidence, unavailable }: { evidence: SshEvidence; unavailable?: string }) {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => tick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const check = evidence.maintenance;
+  if (!check) return null;
+  const conflict = evidence.state === 'conflict' || !!evidence.conflict || !!evidence.conflictObservation;
   const labels: Record<string, string> = {
     observed: 'На момент отчёта служба работала, ключ станции совпадал. Вход проверяется отдельно.',
     unmanaged: 'Служба работает. Подтвердить управление через F5 не удалось.',
@@ -24,12 +32,23 @@ export function MaintenanceState({ check, conflict }: { check: SshMaintenance; c
     unknown: 'Состояние службы определить не удалось.',
   };
   const decision = conflict ? 'review' : check.decision;
-  const stale = !Number.isFinite(Date.parse(check.at)) || Date.now() - Date.parse(check.at) > 25 * 60000;
+  const at = Date.parse(check.at);
+  const stale = !Number.isFinite(at) || now - at > 25 * 60000 || at > now + 120000;
+  const station = Date.parse(evidence.at || '');
+  const login = Date.parse(evidence.lastProbe || '');
+  // Old maintenance receipts remain historical when both distinct, newer proofs are current.
+  const historical = Number.isFinite(at) && !unavailable && !conflict &&
+    evidence.state === 'candidate' && !evidence.evidenceIssue && evidence.probeState === 'verified' &&
+    station > at && login > at && station <= now + 120000 && login <= now &&
+    now - station < 600000 && now - login < 600000;
+  if (historical) return null;
   return (
     <div
       className="ssh-maintenance"
       data-tone={
-        stale
+        conflict
+          ? 'warn'
+          : stale
           ? 'muted'
           : decision === 'observed'
             ? 'ok'
@@ -43,7 +62,9 @@ export function MaintenanceState({ check, conflict }: { check: SshMaintenance; c
         <small>{date(check.at)}</small>
       </div>
       <span>
-        {stale
+        {conflict
+          ? labels.review
+          : stale
           ? 'Отчёт устарел. Следующая проверка пройдёт при доступном рабочем столе.'
           : labels[decision] || labels.unknown}
       </span>
@@ -181,7 +202,7 @@ export function StationConsole(props: Props) {
   return (
     <>
       {!result.error && result.data?.maintenance && (
-        <MaintenanceState check={result.data.maintenance} conflict={result.data.state === 'conflict'} />
+        <MaintenanceState evidence={result.data} unavailable={props.unavailable} />
       )}
       <SshConsole
         {...props}
