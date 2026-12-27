@@ -30930,6 +30930,14 @@
                       "enabled": {
                         "type": "boolean"
                       },
+                      "accountsEnabled": {
+                        "type": "boolean",
+                        "description": "Независимая сохранённая политика гостевых аккаунтов."
+                      },
+                      "guestModeSupported": {
+                        "type": ["boolean", "null"],
+                        "description": "Windows по последнему снимку агента; null — ОС не подтверждена."
+                      },
                       "automatic": {
                         "type": "boolean"
                       },
@@ -31001,6 +31009,8 @@
                       "club",
                       "online",
                       "enabled",
+                      "accountsEnabled",
+                      "guestModeSupported",
                       "automatic",
                       "autoDownload",
                       "profile",

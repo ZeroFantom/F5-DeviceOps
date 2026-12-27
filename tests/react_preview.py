@@ -69,6 +69,8 @@ with tempfile.TemporaryDirectory() as temp:
             notice_old,notice_live='e'*32,'f'*32
             network_calls=[]
             policy_requests, policy_wallpapers = [], []
+            guest_policy_requests=[]
+            bulk_guest_states={}
             process_pc2='9'*32
             process_leases, process_stops, process_closes = {}, [], []
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
@@ -397,10 +399,13 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json=[dict(id=k,status=v) for k,v in reversed(list(expected.items()))])
                 if path == 'admin/guest-support/ai-stations' and method == 'GET':
                     active=fixtures['admin/guest-support/'+pcid]['enabled']
-                    ai_row={'id':pcid,'name':'LAB-01','online':True,'enabled':active,**fixtures['admin/guest-support/'+pcid+'/ai-profile']['state']}
+                    ai_row={'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'enabled':active,'accountsEnabled':fixtures['admin/guest-support/'+pcid].get('accountsEnabled',False),'guestModeSupported':True,**fixtures['admin/guest-support/'+pcid+'/ai-profile']['state']}
                     current=fixtures['admin/guest-support/'+pcid+'/ai-profile']['runtime'] or {}
                     return route.fulfill(json=[{**ai_row,'runtime':current.get('state','loaded'),'runtimeProfile':'standard','runtimeAt':current.get('at'),'progress':current.get('progress'),'prepared':current.get('prepared'),'paused':current.get('paused')},
-                       {**ai_row,'id':'c'*32,'name':'LAB-03','online':False,'enabled':False}])
+                       {**ai_row,'id':'c'*32,'name':'LAB-03','online':False,'enabled':False,'accountsEnabled':False,**bulk_guest_states.get('c'*32,{})},
+                       {**ai_row,'id':'f'*32,'name':'FOREIGN','club':'Foreign','enabled':False,'accountsEnabled':False},
+                       {**ai_row,'id':'invalid','name':'INVALID','enabled':False},
+                       *([{**ai_row,'id':'d'*32,'name':'LAB-UNKNOWN','guestModeSupported':None,'accountsEnabled':False}] if state.get('bulk_guest_fixture') else [])])
                 if path == 'admin/guest-support/'+pcid+'/ai-profile' and method == 'POST':
                     assert route.request.post_data_json=={'profile':'economy','automatic':False,'confirm':True}
                     fixtures[path]['state'].update(automatic=False,profile={'key':'economy','model':'qwen2.5-1.5b-instruct','context':2048,'input':1792,'output':128})
@@ -628,9 +633,14 @@ with tempfile.TemporaryDirectory() as temp:
                 permissions={'config':'enabled','accounts':'accountsEnabled','desktop-widget':'desktopWidget','network':'networkTools','ui-automation':'uiAutomation','display-changes':'displayChanges','peripheral-changes':'peripheralChanges','window-exploration':'windowExploration'}
                 if method=='POST' and path.startswith('admin/guest-support/') and path.split('/')[-1] in permissions:
                     enabled=route.request.post_data_json['enabled']
-                    assert type(enabled) is bool and route.request.post_data_json == {'agentIds':[pcid],'enabled':enabled,'confirmed':True}
+                    ids=route.request.post_data_json['agentIds']
+                    assert type(enabled) is bool and route.request.post_data_json == {'agentIds':ids,'enabled':enabled,'confirmed':True}
+                    assert ids==[pcid] or (state.get('bulk_guest_fixture') and set(ids)<=set([pcid,'c'*32]) and len(set(ids))==len(ids) and path in ('admin/guest-support/config','admin/guest-support/accounts'))
                     assert enabled or path in ('admin/guest-support/config','admin/guest-support/accounts','admin/guest-support/network','admin/guest-support/desktop-widget')
-                    fixtures['admin/guest-support/'+pcid][permissions[path.split('/')[-1]]]=enabled
+                    guest_policy_requests.append((path,route.request.post_data_json))
+                    for target in ids:
+                        if target==pcid: fixtures['admin/guest-support/'+pcid][permissions[path.split('/')[-1]]]=enabled
+                        else: bulk_guest_states.setdefault(target,{})[permissions[path.split('/')[-1]]]=enabled
                     fixtures['admin/guest-support/enabled-stations']=[{**station,**fixtures['admin/guest-support/'+pcid]}] if fixtures['admin/guest-support/'+pcid]['enabled'] else []
                     return route.fulfill(status=204)
                 if path == 'admin/releases/retry' and method == 'POST':
@@ -3284,7 +3294,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.get_by_role('row').filter(has_text='LAB-01').get_by_role('progressbar',name='Скачиваем LM Studio')).to_have_attribute('value','25')
             assert page.locator('.page-content a:not(.destination)').count()==0
             expect(page.get_by_role('combobox',name='Модель на LAB-03')).to_be_disabled()
-            expect(page.get_by_role('switch',name='Гостевой AI на LAB-03')).to_be_disabled()
+            expect(page.get_by_role('switch',name='Гостевой AI на LAB-03')).to_be_enabled()  # durable setting, even while offline
             page.get_by_role('combobox',name='Модель на LAB-01').select_option('economy')
             expect(page.get_by_role('combobox',name='Модель на LAB-01')).to_have_value('economy')
             expect(page.get_by_role('row').filter(has_text='LAB-01').get_by_role('cell',name='128 ток.',exact=True)).to_be_visible()
@@ -3294,6 +3304,56 @@ with tempfile.TemporaryDirectory() as temp:
             expect(toggle).not_to_be_checked()
             toggle.click()
             expect(toggle).to_be_checked()
+            # Explicit mass action is scoped to the current canonical club and includes offline policy.
+            state['bulk_guest_fixture']=True
+            before=len(guest_policy_requests)
+            page.get_by_role('checkbox',name='Выбрать LAB-01').check()
+            page.get_by_role('checkbox',name='Выбрать LAB-03').check()
+            page.evaluate('window.reviewAction=true')
+            page.get_by_role('button',name='Включить выбранные').click()
+            expect(approval).to_contain_text('2 ПК')
+            approval.get_by_role('button',name='Отмена').click()
+            expect(approval).to_have_count(0)
+            page.evaluate('window.reviewAction=false')
+            assert len(guest_policy_requests)==before
+            review_action(page.get_by_role('button',name='Включить выбранные').click,'2 ПК','LAB-01','LAB-03','Без связи: 1')
+            expect(page.get_by_text('Сохранено на сервере: 2 ПК')).to_be_visible()
+            assert guest_policy_requests[before:]==[('admin/guest-support/config',{'agentIds':[pcid,'c'*32],'enabled':True,'confirmed':True})]
+            expect(page.get_by_role('row').filter(has_text='FOREIGN')).to_have_count(0)
+            for width in (1440,390,320):
+                page.set_viewport_size({'width':width,'height':845})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
+                if width<620:
+                    assert page.locator('.ai-fleet .record-table tbody tr').evaluate_all('''rows=>rows.every(r=>{const cells=[...r.children].map(c=>c.getBoundingClientRect()); const station=cells[0], context=cells[2], output=cells[3], state=cells[4], access=cells[5]; return station.right<=access.left+2 && station.bottom<=state.top+2 && context.right<=output.left+2})'''),width
+                page.screenshot(path=str(root/f'react-ux-ai-bulk-{width}.png'),full_page=True,animations='disabled')
+            page.set_viewport_size({'width':1440,'height':850})
+            # Guest account management is separate, and disabling warns about F5 session termination.
+            nav.get_by_role('link',name='Гости',exact=True).click()
+            page.get_by_role('tab',name='Гостевой режим',exact=True).click()
+            guest_table=page.get_by_role('heading',name='Гостевой режим',exact=True)
+            expect(guest_table).to_be_visible()
+            expect(page.get_by_role('switch',name='Гостевые аккаунты на LAB-UNKNOWN')).to_be_disabled()
+            page.get_by_role('button',name='Выбрать все ПК клуба').click()
+            expect(page.get_by_text('Выбрано ПК · 2 из 2')).to_be_visible()
+            review_action(page.get_by_role('button',name='Включить выбранные').click,'2 ПК','LAB-01','LAB-03')
+            expect(page.get_by_role('switch',name='Гостевые аккаунты на LAB-01')).to_be_checked()
+            expect(page.get_by_role('switch',name='Гостевые аккаунты на LAB-03')).to_be_checked()
+            assert guest_policy_requests[-1]==('admin/guest-support/accounts',{'agentIds':[pcid,'c'*32],'enabled':True,'confirmed':True})
+            page.get_by_role('button',name='Снять выбор').click()
+            review_action(page.get_by_role('switch',name='Гостевые аккаунты на LAB-03').click,'1 ПК','LAB-03','Активные сеансы гостя F5 завершатся')
+            expect(page.get_by_role('switch',name='Гостевые аккаунты на LAB-03')).not_to_be_checked()
+            expect(page.get_by_role('switch',name='Гостевые аккаунты на LAB-01')).to_be_checked()
+            assert bulk_guest_states['c'*32]['enabled'] is True
+            for width in (1440,390,320):
+                page.set_viewport_size({'width':width,'height':845})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
+                page.screenshot(path=str(root/f'react-ux-guest-bulk-{width}.png'),full_page=True,animations='disabled')
+            page.set_viewport_size({'width':1440,'height':850})
+            nav.get_by_role('link',name='Помощник ИИ',exact=True).click()
+            page.get_by_role('tab',name='Гостевой AI').click()
+            expect(page.get_by_role('switch',name='Гостевой AI на LAB-01')).to_be_checked()
+            expect(page.get_by_role('switch',name='Гостевой AI на LAB-03')).to_be_checked()
+            state['bulk_guest_fixture']=False
             page.get_by_role('link',name='Настроить AI на LAB-01').click()
             expect(page.get_by_role('switch',name='Периферия')).to_be_checked()
             expect(page.get_by_role('switch',name='Гостевой AI')).to_be_checked()

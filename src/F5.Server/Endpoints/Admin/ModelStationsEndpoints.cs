@@ -8,6 +8,6 @@ internal sealed class AdminModelStationsEndpoints(AiTuning aiTuning, Store store
     internal void Map(RouteGroupBuilder admin)
     {
         admin.MapGet("/guest-support/ai-stations", (
-            ) => Results.Ok(aiTuning.Stations(store.Views(), guestSupport.Enabled)));
+            ) => Results.Ok(aiTuning.Stations(store.Views(), guestSupport.Enabled, guestSupport.AccountsEnabled)));
     }
 }
