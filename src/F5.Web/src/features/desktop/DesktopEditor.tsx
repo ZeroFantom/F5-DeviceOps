@@ -19,7 +19,6 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react';
-import { FeatureSwitch } from '../../shared/ui/WorkspaceUi';
 import { ProgramPicker, type Program } from './DesktopTargets';
 import { useDesktopZoom } from './DesktopZoom';
 
@@ -169,8 +168,6 @@ export function DesktopEditor({
   grid,
   programs,
   pc,
-  excluded,
-  toggle,
   save,
   cancel,
   busy,
@@ -178,8 +175,6 @@ export function DesktopEditor({
   programs: Program[];
   pc: string;
   grid: Grid;
-  excluded: string[];
-  toggle: (key: string) => void;
   save: (icons: Icon[]) => void;
   cancel: () => void;
   busy: boolean;
@@ -395,7 +390,6 @@ export function DesktopEditor({
                     key={icon.key}
                     aria-label={icon.newKey ?? icon.key}
                     aria-pressed={selected === n}
-                    data-excluded={excluded.includes(icon.key)}
                     data-folder={icon.folder}
                     title={icon.newKey ?? icon.key}
                     style={{
@@ -590,15 +584,6 @@ export function DesktopEditor({
                 )}
               </div>
               {uploadError && <small role="alert">{uploadError}</small>}
-              <div className="desk-switch">
-                Применить к ПК
-                <FeatureSwitch
-                  label="Применить к ПК"
-                  disabled={busy}
-                  checked={!excluded.includes(current.key)}
-                  onChange={() => toggle(current.key)}
-                />
-              </div>
             </>
           )}
           {error && <p role="alert">{error}</p>}

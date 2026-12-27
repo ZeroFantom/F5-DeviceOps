@@ -1,9 +1,8 @@
-import { SelectField } from '../../shared/ui/WorkspaceUi';
 import { FolderSync } from 'lucide-react';
 import type { Grid } from './DesktopEditor';
 import { bytes } from '../../shared/stations/TelemetryUi';
 
-import { transferTitle, type TransferMode } from './desktopTasks';
+import { transferTitle } from './desktopTasks';
 
 export type Archive = {
   folders: { key: string; x: number; y: number }[];
@@ -49,75 +48,32 @@ export function exactBlock(p: Profile, excluded = 0) {
   return '';
 }
 
+/** Current UI offers only a complete exact transfer; historic task labels remain separate. */
 export function DesktopTransfer({
   profile,
-  value,
-  change,
   disabled,
-  excluded = 0,
+  revisionChanged = false,
+  confirmRevision,
 }: {
   profile: Profile;
-  value: TransferMode;
-  change: (mode: TransferMode) => void;
   disabled: boolean;
-  excluded?: number;
+  revisionChanged?: boolean;
+  confirmRevision?: () => void;
 }) {
-  const block = exactBlock(profile, excluded);
+  const block = exactBlock(profile);
   return (
-    <>
-      {!block && value !== 'exact' && (
-        <button
-          type="button"
-          className="secondary desktop-sync-choice"
-          disabled={disabled}
-          onClick={() => change('exact')}
-        >
-          <FolderSync aria-hidden size={19} />
-          <span>
-            Точная синхронизация по эталону
-            <small>
-              Рекомендуем для полной раскладки{profile.archive?.folders.length ? ' с папками' : ''}
-            </small>
-          </span>
-        </button>
-      )}
-      <SelectField
-        label="Перенос ярлыков"
-        value={value}
-        disabled={disabled}
-        options={[
-          { value: 'positions', label: transferTitle.positions, detail: 'Расставить совпадающие ярлыки' },
-          {
-            value: 'copy',
-            label: transferTitle.copy,
-            disabled: !profile.canCopy,
-            detail: 'Добавить недостающие, оставить лишние',
-          },
-          {
-            value: 'exact',
-            label: transferTitle.exact,
-            disabled: !!block,
-            detail: profile.archive?.folders.length
-              ? 'По эталону с папками и проверкой путей'
-              : 'По эталону с проверкой путей и резервной копией',
-          },
-        ]}
-        onChange={(v) => change(v as TransferMode)}
-      />
+    <div className="desktop-sync-mode" role="group" aria-label="Перенос ярлыков">
+      <strong><FolderSync aria-hidden size={18} /> {transferTitle.exact}</strong>
       {block ? (
-        <small>{block}</small>
-      ) : value === 'exact' ? (
-        <small className="desktop-sync-notice" role="status">
-          {exactNotice(profile.archive)}
-        </small>
+        <small role="alert">{block}</small>
+      ) : revisionChanged ? (
+        <><small role="alert">Эталон изменился. Проверьте текущий снимок перед отправкой.</small>
+          <button type="button" className="secondary" disabled={disabled} onClick={confirmRevision}>
+            Подтвердить актуальный эталон
+          </button></>
       ) : (
-        <small>
-          {value === 'copy' ? 'Недостающие ярлыки добавятся. ' : ''}Лишние ярлыки останутся на месте.
-        </small>
+        <small className="desktop-sync-notice" role="status">{exactNotice(profile.archive)}</small>
       )}
-      {profile.archive && value !== 'exact' && (
-        <small>{archiveStats(profile.archive)}. Папки переносятся только при точной синхронизации.</small>
-      )}
-    </>
+    </div>
   );
 }

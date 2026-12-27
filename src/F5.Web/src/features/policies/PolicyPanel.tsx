@@ -411,9 +411,9 @@ export function PolicyPanel(props: Props) {
                         (!desk.skipGrid && !saved.grid.icons.length) ||
                         (desk.skipGrid && !desk.profileBackgrounds) ||
                         saved.capturedAt !== desk.capturedAt ||
-                        (desk.transfer !== 'positions' && !saved.canCopy))
+                        (!desk.skipGrid && !saved.canCopy))
                     ? 'Обновите выбор эталона'
-                    : !desk.skipGrid && desk.transfer === 'exact' && (!saved || exactBlock(saved))
+                    : desk.sourceId && !desk.skipGrid && desk.transfer === 'exact' && (!saved || exactBlock(saved))
                       ? 'Для точной синхронизации нужен полный эталон'
                       : zones.some(({ unit }) => lights[unit].enabled && !validColor(lights[unit].value))
                         ? 'Проверьте значения цветов'

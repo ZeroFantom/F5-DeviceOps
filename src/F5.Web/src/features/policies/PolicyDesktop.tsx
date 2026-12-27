@@ -7,7 +7,6 @@ import {
   screenNames,
   type Screen,
   type SlideCounts,
-  type TransferMode,
 } from '../desktop/desktopTasks';
 import { date } from '../../shared/stations/TelemetryUi';
 import { FeatureSwitch, SelectField } from '../../shared/ui/WorkspaceUi';
@@ -16,7 +15,7 @@ import './PolicyDesktop.css';
 export type DesktopDraft = {
   sourceId: string;
   capturedAt: string;
-  transfer: TransferMode;
+  transfer: 'exact';
   image: string;
   file: string;
   screen: Screen;
@@ -27,7 +26,7 @@ export type DesktopDraft = {
 export const emptyDesktop: DesktopDraft = {
   sourceId: '',
   capturedAt: '',
-  transfer: 'positions',
+  transfer: 'exact',
   image: '',
   file: '',
   screen: 'desktop',
@@ -121,7 +120,7 @@ export function PolicyDesktop({
         : profile?.hasLock,
   );
   const current =
-    profile && profile.capturedAt === value.capturedAt && (value.transfer === 'positions' || profile.canCopy);
+    profile && profile.capturedAt === value.capturedAt;
   function choose(id: string) {
     const next = profiles.find((p) => p.sourceId === id);
     if (id && !next) return;
@@ -131,7 +130,7 @@ export function PolicyDesktop({
       ...prev,
       sourceId: id,
       capturedAt: next?.capturedAt || '',
-      transfer: !onlyPhotos && next?.canCopy ? 'copy' : 'positions',
+      transfer: 'exact',
       profileBackgrounds: backgrounds,
       skipGrid: onlyPhotos,
       ...(onlyPhotos ? { image: '', file: '' } : {}),
@@ -263,9 +262,7 @@ export function PolicyDesktop({
           {current && !value.skipGrid && (
             <DesktopTransfer
               profile={profile}
-              value={value.transfer}
               disabled={disabled}
-              change={(transfer) => onChange((prev) => ({ ...prev, transfer }))}
             />
           )}
         </div>
