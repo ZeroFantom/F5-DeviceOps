@@ -320,7 +320,7 @@ try{
  await call(sw,'POST',a.serviceToken,{...extended,components:[...oldReport.components,component('arbitrary')]},400);
  await call(sw,'POST',a.serviceToken,{...extended,components:[...oldReport.components,component('signalrgb'),component('signalrgb')]},400);
  await call(sw,'POST',a.serviceToken,{...extended,components:extended.components.filter(x=>x.key!=='ghub')},400);
- const rgbAt=new Date().toISOString(),sdkDevices=[{name:'Logitech G502',vendor:'Logitech',type:5,leds:2,mode:'Direct',zones:['Logo','Wheel'],direct:true}],rgb={at:rgbAt,processes:['ghub','msi','signalrgb','fury-ctrl','openrgb'].map(key=>({key,state:key==='openrgb'?'observed':'not-observed'})),openRgb:sdkDevices},rgbSnapshot={machine:'Layout-A',os:'Windows',devices:[],inventoryAt:rgbAt,rgb};
+ const rgbAt=new Date().toISOString(),sdkDevices=[{name:'Logitech G502',vendor:'Logitech',type:6,leds:2,mode:'Direct',zones:['Logo','Wheel'],direct:true}],rgb={at:rgbAt,processes:['ghub','msi','signalrgb','fury-ctrl','openrgb'].map(key=>({key,state:key==='openrgb'?'observed':'not-observed'})),openRgb:sdkDevices},rgbSnapshot={machine:'Layout-A',os:'Windows',devices:[],inventoryAt:rgbAt,rgb};
  const hb='agent/'+a.id+'/heartbeat';
  await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,openRgb:[{...sdkDevices[0],leds:4097}]}},adminSession:a.session,pinProtection:true,stationTools:true},400);
  await call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,openRgb:Array.from({length:32},()=>({...sdkDevices[0],zones:Array(64).fill('X'.repeat(160))}))}},adminSession:a.session,pinProtection:true,stationTools:true},400);
@@ -331,6 +331,28 @@ try{
  await reportSdk([sdks[0],{...sdks[1],state:'unknown'}],400);
  await reportSdk([sdks[0],{...sdks[1],version:'incorrect'}],400);
  await reportSdk(sdks);assert.deepEqual((await station(a)).snapshot.rgb.sdks,sdks);
+ const reportLights=(colors,code=200)=>call(hb,'POST',a.token,{
+   snapshot:{...rgbSnapshot,rgb:{...rgb,sdks,...colors}},adminSession:a.session,pinProtection:true,stationTools:true
+ },code);
+ const mouseLight={source:'ghub',color:'#AACC11',zones:2,acceptedAt:rgbAt};
+ await reportLights({mouse:mouseLight,keyboard:{source:'ucal',color:'#000000'}});
+ const lights=(await station(a)).snapshot.rgb;
+ assert.equal(lights.mouse.color,mouseLight.color);
+ assert.equal(lights.mouse.zones,2);
+ assert.equal(Date.parse(lights.mouse.acceptedAt),Date.parse(rgbAt));
+ assert.equal(lights.keyboard.color,'#000000');
+ await reportLights({keyboard:{source:'openrgb',color:null}});
+ const changedLight=(await station(a)).snapshot.rgb;
+ assert.ok(!changedLight.mouse);
+ assert.equal(changedLight.keyboard.source,'openrgb');
+ assert.equal(changedLight.keyboard.color,null);
+ await reportLights({keyboard:mouseLight},400);
+ await reportLights({mouse:{...mouseLight,zones:0}},400);
+ await reportLights({mouse:{...mouseLight,acceptedAt:new Date(Date.now()+3600000).toISOString()}},400);
+ await reportLights({keyboard:{source:'ucal',color:'invalid'}},400);
+ await reportLights({});
+ assert.ok(!(await station(a)).snapshot.rgb.keyboard);
+ console.log('PASS: mouse and keyboard telemetry, removal, invalid sources and legacy heartbeat');
  const hubSettings=(state,at=rgbAt,code=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,rgb:{...rgb,sdks,ghubSettings:{state,at}}},adminSession:a.session,pinProtection:true,stationTools:true},code);
  await hubSettings('invalid',rgbAt,400);
  await hubSettings('ready',new Date(Date.now()+3600000).toISOString(),400);

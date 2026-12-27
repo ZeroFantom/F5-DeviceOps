@@ -139,13 +139,14 @@ internal static partial class OpenRgbSdk {
     internal static void SelfTest(){
         using var m=new MemoryStream();using var w=new BinaryWriter(m);
         void S(string v){var b=Encoding.UTF8.GetBytes(v+"\0");w.Write((ushort)b.Length);w.Write(b);}
-        w.Write(0u);w.Write(5);S("Test mouse");S("Vendor");S("");S("");S("private");S("usb");w.Write((ushort)1);w.Write(0);S("Direct");w.Write(0u);w.Write(32u);for(int i=0;i<9;i++)w.Write(0u);w.Write(1u);w.Write((ushort)0);
+        w.Write(0u);w.Write(6);S("Test mouse");S("Vendor");S("");S("");S("private");S("usb");w.Write((ushort)1);w.Write(0);S("Direct");w.Write(0u);w.Write(32u);for(int i=0;i<9;i++)w.Write(0u);w.Write(1u);w.Write((ushort)0);
         w.Write((ushort)1);S("Zone");for(int i=0;i<4;i++)w.Write(0u);w.Write((ushort)0);w.Write((ushort)0);
         w.Write((ushort)1);S("LED");w.Write(0u);w.Write((ushort)1);w.Write(0x00332211u);w.Flush();
         var data=m.ToArray();BinaryPrimitives.WriteUInt32LittleEndian(data,(uint)data.Length);var d=Parse(0,data);var p=ColorPacket(1,0x00332211u);
         if(!d.Public.Direct||d.Public.Zones.Single()!="Zone"||d.Colors.Single()!=0x00332211u||U32(p)!=10||U32(p,6)!=0x00332211u||d.Public.Name!="Test mouse")throw new Exception("OpenRGB packet fixture");
         bool rejected=false;try{Parse(0,data[..^1]);}catch(InvalidDataException){rejected=true;}if(!rejected)throw new Exception("OpenRGB truncated packet accepted");
         var token=Target(d.Identity);if(!OpenRgbCommand.Decode(token+":#112233",out var key,out var color)||key!=token||color!="#112233"||Target("different")==token||OpenRgbCommand.Decode(token+":#123",out _,out _))throw new Exception("OpenRGB target contract");
+        PeripheralColorSelfTest(d);
         WireSelfTest(data,d).GetAwaiter().GetResult();
         PcSelfTest(data,d).GetAwaiter().GetResult();
         Console.WriteLine("PASS: OpenRGB protocol 4 descriptor, color packet and opaque target");

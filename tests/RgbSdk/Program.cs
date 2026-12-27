@@ -26,9 +26,13 @@ foreach(var zone in new[]{"rgb-msi-board","rgb-msi-dram","rgb-msi-both"})
 var mouse=lighting.GetMethod("Mouse")!;
 var logi=await (Task<string>)mouse.Invoke(null,["#FF8000",allowed])!;
 if(!logi.Contains("2/3"))throw new Exception("Logitech partial zone acknowledgement");
+var accepted=lighting.GetProperty("AcceptedMouse",BindingFlags.NonPublic|BindingFlags.Static)!;
+if(accepted.GetValue(null) is not F5.Shared.PeripheralLight { Source:"ghub",Color:"#FF8000",Zones:2,AcceptedAt:not null })
+    throw new Exception("Missing Logitech SDK acknowledgement");
 try{
     await (Task<string>)mouse.Invoke(null,["#000000",allowed])!;
     throw new Exception("Rejected Logitech write reported as success");
 }catch(InvalidOperationException e) when(e.Message.Contains("отклонил все зоны")){}
+if(accepted.GetValue(null)!=null)throw new Exception("Stale colour after rejected Logitech write");
 Console.WriteLine("PASS: G HUB x64 binding and MSI Center zones without native MSI SDK");
 return 0;

@@ -120,6 +120,8 @@ import { Feedback, RecipientPicker, Pagination } from '../../shared/ui/AdminUi';
 import type { Job, Pc, BatchResult, CancelJob } from './types';
 import { inProgress, currentJob, activeState, jobStatus, jobTitle, active } from './jobs';
 import { recentFailure, seenAge } from './fleet/fleetSignals.ts';
+import { LightMarkers } from './lighting/PeripheralLights';
+import { readings, describeLight } from './lighting/readings';
 import { StationLighting } from './lighting/StationLighting';
 import {
   colorJob,
@@ -331,10 +333,11 @@ function StationTile({
     score = validScore(p),
     job = currentJob(p),
     network = fresh ? p.networkBadges : null;
+  const lights = linux ? [] : readings(p, fresh).filter((light) => light.value);
   const failureText = recent ? 'Недавняя ошибка задания · ' + jobTitle(recent) : '';
   const title = [p.serverHost && serverRole,
     fresh ? connectionLabels[state] : 'Нет свежих данных',
-    networkDescription(network), missingLabel(links(p, fresh)),
+    networkDescription(network), missingLabel(links(p, fresh)), ...lights.map(describeLight),
     'Agent ' + (p.snapshot?.agentVersion || '—'),
     !linux && 'Service ' + (p.serviceVersion || '—'),
     observedUpdater(p, fresh) && 'Updater ' + observedUpdater(p, fresh),
@@ -419,6 +422,7 @@ function StationTile({
             ) : linux ? (
               'Linux'
             ) : null}
+            {!job && !versionMismatch(p, fresh) && <LightMarkers lights={lights} />}
             <ChevronRight size={14} aria-hidden />
           </span>
         </button>
@@ -510,6 +514,7 @@ function StationTile({
               <strong>{seenAge(p.lastSeen, observedAt) ?? date(p.lastSeen)}</strong>
             </small>
           )}
+          {!job && <LightMarkers lights={lights} />}
           <span aria-hidden="true">›</span>
         </div>
       </button>
@@ -2627,6 +2632,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                 )}
                 {detailTab === 'rgb' && (
                   <StationLighting
+                    fresh={fresh}
                     key={pc.id}
                     {...props}
                     pc={pc}

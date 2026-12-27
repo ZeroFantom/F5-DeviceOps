@@ -18,7 +18,11 @@ public record RgbWatch(DateTimeOffset At,RgbProcess[] Processes,OpenRgbDevice[]?
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     GHubLightingStatus? GhubSettings=null,bool SetupAvailable=false,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    PcLightingReport? PcLighting=null);
+    PcLightingReport? PcLighting=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    PeripheralLight? Mouse=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    PeripheralLight? Keyboard=null);
 /// <summary>Проверяет структуру снимка подсветки и допустимые состояния каждого контроллера.</summary>
 public static class RgbControllers {
     /// <summary>Ключи всех контроллеров, по которым станция должна сообщить результат наблюдения.</summary>
@@ -28,7 +32,9 @@ public static class RgbControllers {
             r.State is "installed" or "manual" or "cached" or "missing" or "damaged" or "setup-required" or "unavailable")&&
         rows.Select(x=>x.Key).Distinct().Count()==rows.Length;
     /// <summary>Проверяет время отчёта, полноту перечня процессов, параметры устройств и сведения о восстановлении.</summary>
-    public static bool Valid(RgbWatch? watch,DateTimeOffset now)=>watch==null||OpenRgbMachine.Valid(watch.PcLighting)&&(watch.GhubSettings?.Valid(now)??true)&&ValidSdks(watch.Sdks)&&watch.At<=now.AddMinutes(2)&&watch.Processes is {Length:5}&&watch.Processes.All(p=>p!=null&&Keys.Contains(p.Key)&&p.State is ("observed" or "not-observed" or "unknown"))&&watch.Processes.Select(p=>p.Key).Distinct().Count()==5&&RgbRecoveryPolicy.Valid(watch.Recovery,now)&&(watch.OpenRgb==null||watch.OpenRgb.Length<=32&&watch.OpenRgb.All(d=>d!=null&&Safe(d.Name,160)&&Safe(d.Vendor,160)&&Safe(d.Mode,160)&&d.Leds is >=0 and <=4096&&d.Zones is {Length:<=64}&&d.Zones.All(z=>Safe(z,160))&&(d.Target==null||OpenRgbCommand.ValidTarget(d.Target)))&&watch.OpenRgb.Sum(d=>d.Name.Length+d.Vendor.Length+d.Mode.Length+d.Zones.Sum(z=>z.Length))<=24000);
+    public static bool Valid(RgbWatch? watch,DateTimeOffset now)=>watch==null||
+        PeripheralLight.Valid(watch.Mouse,true,now)&&PeripheralLight.Valid(watch.Keyboard,false,now)&&
+        OpenRgbMachine.Valid(watch.PcLighting)&&(watch.GhubSettings?.Valid(now)??true)&&ValidSdks(watch.Sdks)&&watch.At<=now.AddMinutes(2)&&watch.Processes is {Length:5}&&watch.Processes.All(p=>p!=null&&Keys.Contains(p.Key)&&p.State is ("observed" or "not-observed" or "unknown"))&&watch.Processes.Select(p=>p.Key).Distinct().Count()==5&&RgbRecoveryPolicy.Valid(watch.Recovery,now)&&(watch.OpenRgb==null||watch.OpenRgb.Length<=32&&watch.OpenRgb.All(d=>d!=null&&Safe(d.Name,160)&&Safe(d.Vendor,160)&&Safe(d.Mode,160)&&d.Leds is >=0 and <=4096&&d.Zones is {Length:<=64}&&d.Zones.All(z=>Safe(z,160))&&(d.Target==null||OpenRgbCommand.ValidTarget(d.Target)))&&watch.OpenRgb.Sum(d=>d.Name.Length+d.Vendor.Length+d.Mode.Length+d.Zones.Sum(z=>z.Length))<=24000);
     static bool Safe(string? s,int max)=>s!=null&&s.Length<=max&&!s.Any(char.IsControl);
 }
 

@@ -51,6 +51,8 @@ with tempfile.TemporaryDirectory() as temp:
             station['automationStatus']='missing'
             station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.6','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
+            station['snapshot']['rgb'].update(mouse={'source':'ghub','color':'#f9914b','acceptedAt':now,'zones':2},
+                                              keyboard={'source':'ucal','color':'#0acfb0'})
             samples=[{'at':(datetime.now(timezone.utc)-timedelta(seconds=i*10)).isoformat(),'downloadMbps':500 if i==10 else i,'uploadMbps':i/3} for i in reversed(range(45))]
             traffic = {'id':pcid,'name':'LAB-01','fresh':True,'latest':{'at':now,'sample':{'tools':{'zapret':True,'warp':False,'fixnet':None},'localIps':['192.168.10.11'],'downloadMbps':5,'uploadMbps':2,'applicationState':'estimated','applications':[{'name':'steam','downloadMbps':4,'uploadMbps':1,'routing':False}], 'stationNetwork':{'uploadLimitMbps':0,'adapters':[{'id':'ba9cff09-30a8-4a66-aa94-82431e369f20','name':'fixnet-tun','description':'Tunnel','enabled':True,'connected':True},{'id':'da9cff09-30a8-4a66-aa94-82431e369f20','name':'Ethernet','description':'LAN','enabled':True,'connected':True,'linkMbps':0,'linkOptions':[0,100]}]}}},'history':samples,'country':None,'region':None}
             from copy import deepcopy
@@ -1165,6 +1167,9 @@ with tempfile.TemporaryDirectory() as temp:
             observation['maintenance']={'decision':'observed','service':'running','at':checked.isoformat(),'attempts':[checked.isoformat()]}
             fixtures[ssh_path]=observation
             page.get_by_role('button',name=re.compile('^LAB-01')).click()
+            overview_lights=page.locator('.pc-overview .peripheral-lights')
+            expect(overview_lights).to_contain_text('Принял G HUB · 2/3 зон')
+            expect(overview_lights).to_contain_text('#0ACFB0')
             console=page.get_by_role('region',name='Консоль SSH')
             command_line=console.get_by_role('textbox',name='Команда SSH')
             ssh_line='ssh -o StrictHostKeyChecking=yes -o PasswordAuthentication=no operator@192.168.10.11'
@@ -1242,6 +1247,9 @@ with tempfile.TemporaryDirectory() as temp:
             lighting=page.locator('.station-light')
             lighting.get_by_role('button',name='Изменить цвет мыши',exact=True).wait_for()
             expect(lighting.locator('.sdk-status')).to_be_hidden()
+            colors=lighting.get_by_role('group',name='Подсветка мыши и клавиатуры')
+            expect(colors).to_contain_text('#F9914B')
+            expect(colors).to_contain_text('F5 передаёт по USB')
             for width in (360,768,1440):
                 page.set_viewport_size({'width':width,'height':850})
                 assert lighting.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
@@ -1295,6 +1303,8 @@ with tempfile.TemporaryDirectory() as temp:
             expect(lighting.get_by_text('OpenRGB и PawnIO готовы')).to_be_visible(timeout=10000)
             expect(lighting.get_by_text('Автозапуск · OpenRGB')).to_be_visible()
             expect(lighting.get_by_text('Клавиатура · #0033FF')).to_be_visible()
+            expect(colors).to_contain_text('#0ACFB0')
+            expect(colors).not_to_contain_text('#0033FF')
             expect(lighting.get_by_role('button',name='Сбросить цвета на сервере')).to_be_visible()
             expect(lighting).to_contain_text('нажмите «Вернуть эффект»')
             for device,kind in [('платы','rgb-msi-board'),('памяти','rgb-msi-dram'),
@@ -1319,6 +1329,8 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(hub).to_contain_text('Нет свежей проверки',timeout=10000)
             expect(hub).not_to_contain_text('Игровая подсветка Да')
+            expect(colors).to_contain_text('Отчёт устарел')
+            expect(colors.locator('b')).to_have_count(0)
             expect(lighting.get_by_role('button',name='Изменить цвет мыши')).to_be_enabled()
             expect(lighting.get_by_role('button',name='Цвет #38D6FF')).to_be_enabled()
             station['snapshot']['rgb']['at']=now

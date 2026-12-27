@@ -23,6 +23,8 @@ import {
 } from '../commands/approval';
 import { jobStates } from '../commands/catalog';
 import type { Pc } from '../types';
+import { PeripheralLights } from './PeripheralLights';
+import { liveLighting } from './readings';
 import { active } from '../jobs';
 import { minimum, supportsVersion } from '../../../config/compatibility';
 
@@ -33,11 +35,6 @@ const packageLabel = {
   driver: 'PawnIO недоступен · память может не определиться',
   failed: 'Ошибка установки OpenRGB',
 };
-// Compare readings against the server's receipt of this Agent heartbeat.
-function liveLighting(pc: Pc) {
-  const age = Date.parse(pc.lastSeen || '') - Date.parse(pc.snapshot?.rgb?.at || '');
-  return pc.online && age >= -60000 && age <= 90000;
-}
 const providers: Record<string, string> = {
   ghub: 'Logitech G HUB',
   msi: 'MSI Center',
@@ -49,9 +46,10 @@ const providers: Record<string, string> = {
 export function StationLighting({
   pc,
   blocked,
+  fresh,
   refresh,
   ...props
-}: PageProps & { pc: Pc; blocked: boolean; refresh: () => void }) {
+}: PageProps & { pc: Pc; fresh: boolean; blocked: boolean; refresh: () => void }) {
   const software = useResource<{
     sample?: {
       at: string;
@@ -64,7 +62,7 @@ export function StationLighting({
     watch = pc.snapshot?.rgb,
     inventory = software.data?.sample;
   const scan = useSoftwareScan(pc, inventory, software.refresh);
-  const live = liveLighting(pc);
+  const live = fresh && liveLighting(pc);
   const running = (key: string) =>
     live && watch?.processes?.some((x) => x.key === key && x.state === 'observed');
   const installed = (key: string) =>
@@ -210,7 +208,8 @@ export function StationLighting({
           {warning}
         </small>
       )}
-      <CommandColorPicker label="Цвет подсветки" value={color} onChange={setColor} disabled={m.busy} />
+      <PeripheralLights pc={pc} fresh={fresh} />
+      <CommandColorPicker label="Новый цвет" value={color} onChange={setColor} disabled={m.busy} />
       <small>Выберите зону для нового цвета. {msiHelp}</small>
       <div className="light-devices" role="group" aria-label="Зоны подсветки">
         {lights.map(({ unit, label, name, kind, issue }) => (

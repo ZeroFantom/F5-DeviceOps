@@ -1,3 +1,5 @@
+import type { Pc } from './types';
+import { PeripheralLights } from './lighting/PeripheralLights';
 import { useResource, type PageProps } from '../../shared/hooks/useResource';
 import { type Station } from '../../shared/stations/types';
 import { useMutation } from '../../shared/hooks/useMutation';
@@ -74,7 +76,7 @@ const latestNumber = (values: (number | null | undefined)[]) => {
   const v = values.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
   return v.length ? Math.max(...v) : null;
 };
-export function StationOverview({ pc, fresh, ...props }: PageProps & { pc: StationDetails; fresh: boolean }) {
+export function StationOverview({ pc, fresh, ...props }: PageProps & { pc: Pc; fresh: boolean }) {
   const hardware = useResource<Hardware>(
       '/agents/' + encodeURIComponent(pc.id) + '/hardware',
       props,
@@ -115,6 +117,7 @@ export function StationOverview({ pc, fresh, ...props }: PageProps & { pc: Stati
           </div>)}
         </div>
       </section>
+      {!linuxMode(pc) && <PeripheralLights pc={pc} fresh={fresh} />}
       {fresh && !pc.online && pc.serviceOnline && (
         <div className="station-advice">
           <strong>ПК подключён частично</strong>

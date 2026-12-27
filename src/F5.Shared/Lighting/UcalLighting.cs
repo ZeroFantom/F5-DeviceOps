@@ -47,9 +47,26 @@ public static class UcalLighting {
     sealed class Session {
         internal volatile GuestFrame? Guest;
         internal bool GuestOnly;
+        byte[]? lastFrame;
+        int consecutive;
+        long lastSent;
+        volatile string? active;
+
+        // Only the USB writer publishes a colour, including temporary guest frames.
+        internal string? Current(long now) => !Stop.IsCancellationRequested &&
+            now - Volatile.Read(ref lastSent) is >= 0 and <= 2000 ? active : null;
+
         internal bool Write(byte[] data,Func<byte[],bool> send){
             var guest=Guest;
-            if(!send(guest?.Data??data))return false;
+            var frame=guest?.Data??data;
+            if(!ReferenceEquals(lastFrame,frame)){
+                lastFrame=frame;
+                consecutive=0;
+                active=null;
+            }
+            if(!send(frame)){active=null;return false;}
+            Volatile.Write(ref lastSent,Environment.TickCount64);
+            if(consecutive<3&&++consecutive==3)active="#"+Convert.ToHexString(frame.AsSpan(8,3));
             guest?.Sent();return true;
         }
         internal bool OwnedBy(object owner)=>ReferenceEquals(Guest?.Owner,owner);
@@ -73,11 +90,13 @@ public static class UcalLighting {
             }catch(Exception error){
                 var failure=error is InvalidOperationException?error:new InvalidOperationException("Не удалось включить подсветку Redragon. Проверьте подключение по USB.");
                 if(!Started.TrySetException(failure)&&!Stop.IsCancellationRequested)lastError=failure.Message;
-            }
+            }finally{active=null;}
         }
     }
     static readonly SemaphoreSlim Gate=new(1,1);
-    static Session? current;
+    static volatile Session? current;
+    /// <summary>Цвет устойчивой активной передачи по USB. Чтение не обращается к устройству.</summary>
+    public static string? ActiveColor => current?.Current(Environment.TickCount64);
     static async Task StopCurrent(){
         if(current==null)return;
         current.Stop.Cancel();
@@ -171,8 +190,13 @@ public static class UcalLighting {
                 !stream.Write(f,b=>b==layer.Data)||!stream.Write(f,b=>b==layer.Data)||layer.Accepted.Task.IsCompleted||
                 !stream.Write(f,b=>b==layer.Data)||!layer.Accepted.Task.IsCompletedSuccessfully)
                 throw new Exception("UCAL guest frame isolation");
+            if(stream.Current(Environment.TickCount64)!="#AA33FF")throw new Exception("Missing UCAL guest colour");
             stream.Guest=null;
-            if(!stream.Write(f,b=>b==f)||stream.OwnedBy(owner))throw new Exception("UCAL guest fallback");
+            if(!stream.Write(f,b=>b==f)||stream.OwnedBy(owner)||stream.Current(Environment.TickCount64)!=null)
+                throw new Exception("UCAL guest fallback");
+            if(!stream.Write(f,_=>true)||!stream.Write(f,_=>true)||stream.Current(Environment.TickCount64)!="#13E0A6"||
+                stream.Current(Environment.TickCount64+2500)!=null||stream.Write(f,_=>false)||stream.Current(Environment.TickCount64)!=null)
+                throw new Exception("Stale or rejected UCAL colour");
         }
         int writes=0,starts=0;
         List<int> pauses=[];
