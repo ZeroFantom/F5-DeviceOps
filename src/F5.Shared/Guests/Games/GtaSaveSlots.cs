@@ -4,6 +4,16 @@ using static F5.Shared.GtaSaveArchive;
 
 namespace F5.Shared;
 
+/// <summary>Explicit handling of the one native slot shared by personal and club saves.</summary>
+public enum GtaSaveChoice {
+    /// <summary>Combine distinct or byte-identical slots; a different shared slot requires a choice.</summary>
+    Merge,
+    /// <summary>Keep the existing personal slot if it conflicts with the starter.</summary>
+    Personal,
+    /// <summary>Use the club starter only without publishing any personal progress.</summary>
+    Club
+}
+
 /// <summary>One exclusive station session. Only the active profile's story slots are swapped.</summary>
 public sealed partial class GtaSaveSlots : IDisposable {
     const string Profile="0009000000000001", Configuration="00000000-0000-0000-0000-00007952987a";
@@ -11,6 +21,8 @@ public sealed partial class GtaSaveSlots : IDisposable {
     readonly FileStream lease;
     readonly Dictionary<string,byte[]> baseline;
     Dictionary<string,byte[]>? initial;
+    Dictionary<string,byte[]>? personalOriginal;
+    bool clubOnly;
     bool disposed;
 
     /// <summary>Вычисляет каталог активного игрового профиля внутри каталога данных лаунчера.</summary>
@@ -195,11 +207,34 @@ public sealed partial class GtaSaveSlots : IDisposable {
         }
     }
 
-    /// <summary>Apply a verified personal save, or the club starter save for a first visit.</summary>
-    public void Prepare(byte[]? personal){
+    static Dictionary<string,byte[]> SlotFiles(Dictionary<string,byte[]> files,string slot)=>
+        files.Where(pair=>pair.Key.StartsWith(slot+"/",StringComparison.Ordinal)).ToDictionary(pair=>pair.Key,pair=>pair.Value,StringComparer.Ordinal);
+    static bool Collision(Dictionary<string,byte[]> starter,Dictionary<string,byte[]> personal){
+        var shared=SlotFiles(personal,starter.Keys.First()[..25]);
+        return shared.Count!=0&&!Same(starter,shared);
+    }
+    /// <summary>Validate both archives and detect a native slot collision without writing local files.</summary>
+    public static bool HasClubCollision(byte[] clubBase,byte[]? personal)=>personal!=null&&Collision(ReadBase(clubBase),Read(personal));
+    static void CheckCombined(Dictionary<string,byte[]> files){
+        if(files.Count>MaxEntries||files.Values.Sum(value=>(long)value.Length)>MaxExpandedBytes)throw new InvalidDataException();
+        CheckContents(files);
+        _=Pack(files); // Include the wire ZIP size in the preflight, before publishing any local files.
+    }
+    /// <summary>Apply distinct club and personal slots atomically; conflicting versions require an explicit choice.</summary>
+    public void Prepare(byte[]? personal,GtaSaveChoice choice=GtaSaveChoice.Merge){
         ObjectDisposedException.ThrowIf(disposed,this);
         if(initial!=null)throw new InvalidOperationException();
-        Install(personal==null?baseline:Read(personal),true);
+        if(!Enum.IsDefined(choice))throw new ArgumentException(nameof(choice));
+        var original=personal==null?new Dictionary<string,byte[]>(StringComparer.Ordinal):Read(personal);
+        bool collision=Collision(baseline,original);
+        if(collision&&choice==GtaSaveChoice.Merge)throw new InvalidDataException("Клубный и личный слоты совпадают по имени, но различаются содержимым.");
+        if(!collision&&choice!=GtaSaveChoice.Merge)throw new InvalidOperationException("Выбор требуется только при конфликте слотов.");
+        var combined=new Dictionary<string,byte[]>(choice==GtaSaveChoice.Club?baseline:original,StringComparer.Ordinal);
+        if(!collision)foreach(var pair in baseline)combined.TryAdd(pair.Key,pair.Value);
+        CheckCombined(combined);
+        Install(combined,true);
+        personalOriginal=original;
+        clubOnly=choice==GtaSaveChoice.Club;
     }
 
     /// <summary>Читает текущие данные слотов только для предварительно подготовленного сеанса.</summary>
@@ -215,12 +250,26 @@ public sealed partial class GtaSaveSlots : IDisposable {
     /// <summary>Читает слоты один раз и возвращает архив только при наличии изменений.</summary>
     public byte[]? SnapshotIfChanged(){
         var current=Active();
-        return Same(current,initial!)?null:Pack(current);
+        if(clubOnly||Same(current,initial!))return null;
+        // The server replaces an entire archive on consent. Preserve original slots omitted
+        // locally, and exclude an untouched injected starter (unless already personal).
+        var original=personalOriginal??throw new InvalidOperationException();
+        var projected=new Dictionary<string,byte[]>(original,StringComparer.Ordinal);
+        foreach(var group in current.Keys.GroupBy(key=>key[..25])){
+            var files=SlotFiles(current,group.Key);
+            if(Same(files,baseline)&&!original.Keys.Any(key=>key.StartsWith(group.Key+"/",StringComparison.Ordinal)))continue;
+            foreach(var key in projected.Keys.Where(key=>key.StartsWith(group.Key+"/",StringComparison.Ordinal)).ToArray())projected.Remove(key);
+            foreach(var pair in files)projected.Add(pair.Key,pair.Value);
+        }
+        if(Same(projected,original))return null;
+        CheckCombined(projected);
+        return Pack(projected);
     }
 
     /// <summary>Восстанавливает стартовый набор клуба после завершения подготовленного сеанса.</summary>
     public void Reset(){
         if(initial!=null)Install(baseline,false);
+        personalOriginal=null;clubOnly=false;
     }
 
     /// <summary>Пытается вернуть клубные сохранения и освобождает блокировку даже при ошибке восстановления.</summary>
