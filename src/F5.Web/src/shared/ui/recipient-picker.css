@@ -1,0 +1,16 @@
+/* Scope replaces selected recipients; keep it next to the manual selection, not page navigation. */
+.recipient-picker{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:7px;min-width:0}
+.recipient-picker[data-has-scope=true]{grid-template-columns:minmax(0,1fr) auto}
+.recipient-picker[data-has-scope=true]:has(>details[open]){grid-template-columns:minmax(0,1fr)}
+.recipient-picker .recipient-scope-action{min-width:0;display:grid;justify-content:end}
+.recipient-picker .recipient-scope-action>button.target-scope{min-width:0;max-width:100%;min-height:44px;white-space:normal;line-height:1.35;gap:6px;justify-content:center}
+.recipient-picker .recipient-scope-action>button svg{flex:none}
+.recipient-picker .compact-station-picker>summary{min-height:44px}
+@media(max-width:600px){.recipient-picker[data-has-scope=true]{grid-template-columns:minmax(0,1fr)}.recipient-picker .recipient-scope-action{justify-content:stretch}}
+.operations-inspector .command-targets{container:command-recipients / inline-size}
+.operations-inspector .recipient-picker:not(:has(>details[open])) .recipient-scope-action>button.target-scope{font-size:13px;max-width:172px;padding-inline:8px}
+@container command-recipients (max-width:365px){
+ .operations-inspector .recipient-picker[data-has-scope=true]{grid-template-columns:minmax(0,1fr)}
+ .operations-inspector .recipient-picker .recipient-scope-action{justify-content:stretch}
+ .operations-inspector .recipient-picker:not(:has(>details[open])) .recipient-scope-action>button.target-scope{max-width:none}
+}

@@ -500,16 +500,19 @@ export function DesktopPanel({
               {mode !== 'picture' && (
                 <div className="toolbar">
                   <div className="desk-switch">
-                    <FeatureSwitch label="Ремонт" checked={fix || exact} disabled={exact} onChange={setFix} />
-                    {exact ? 'Пути проверит синхронизация' : 'Исправить пути'}
+                    {exact ? (
+                      <><Check size={18} aria-hidden="true" /> Пути проверит синхронизация</>
+                    ) : (
+                      <><FeatureSwitch label="Исправить пути" checked={fix} onChange={setFix} /> Исправить пути</>
+                    )}
                   </div>
                   <div className="desk-switch">
-                    <FeatureSwitch label="Сетка" checked={gridOn} onChange={setGrid} />
-                    Перенести сетку
+                    <FeatureSwitch label="Синхронизировать ярлыки по эталону" checked={gridOn} onChange={setGrid} />
+                    Синхронизировать ярлыки по эталону
                   </div>
                   {repair && (
                     <div className="desk-switch">
-                      <FeatureSwitch label="Карантин" checked={quarantine} onChange={setQuarantine} />В
+                      <FeatureSwitch label="В карантин, если цель не найдена" checked={quarantine} onChange={setQuarantine} />В
                       карантин, если цель не найдена
                     </div>
                   )}
