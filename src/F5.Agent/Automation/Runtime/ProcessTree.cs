@@ -15,11 +15,40 @@ internal static class ProcessTree {
         return rows;
     }
     internal static bool HasParent(int pid,int parent)=>Snapshot().Contains((pid,parent));
-    internal static HashSet<int> Update(Dictionary<int,DateTime> tracked){
-        var rows=Snapshot();
-        var living=tracked.Where(x=>Start(x.Key)==x.Value).Select(x=>x.Key).ToHashSet();
+    internal static HashSet<int> Update(Dictionary<int,DateTime> tracked)=>UpdateCore(tracked,int.MaxValue,false);
+    // Game observation is passive and bounded. Existing automation callers retain their original semantics.
+    internal static HashSet<int> UpdateBounded(Dictionary<int,DateTime> tracked,int maximum)=>UpdateCore(tracked,maximum,true);
+    static HashSet<int> UpdateCore(Dictionary<int,DateTime> tracked,int maximum,bool strict)=>Expand(tracked,Snapshot(),Start,maximum,strict);
+    static HashSet<int> Expand(Dictionary<int,DateTime> tracked,IReadOnlyList<(int Pid,int Parent)> rows,Func<int,DateTime?> startOf,int maximum,bool strict){
+        if(tracked.Count>maximum)throw new IOException("Process lineage limit");
+        var living=tracked.Where(x=>startOf(x.Key)==x.Value).Select(x=>x.Key).ToHashSet();
         // Only expand currently verified ancestors; if a bootstrapper exits before discovery, fail closed.
-        bool changed;do{changed=false;foreach(var row in rows){if(living.Contains(row.Pid)||!living.Contains(row.Parent)||!tracked.TryGetValue(row.Parent,out var parentStart)||Start(row.Parent)!=parentStart)continue;var child=Start(row.Pid);if(child is {} t&&t>=parentStart){tracked[row.Pid]=t;living.Add(row.Pid);changed=true;}}}while(changed);
+        bool changed;do{changed=false;foreach(var row in rows){
+            if(living.Contains(row.Pid)||!living.Contains(row.Parent)||!tracked.TryGetValue(row.Parent,out var parentStart)||startOf(row.Parent)!=parentStart)continue;
+            var child=startOf(row.Pid);if(child is not {} t||t<parentStart)continue;
+            Record(tracked,row.Pid,t,maximum,strict);living.Add(row.Pid);changed=true;
+        }}while(changed);
         return living;
+    }
+    static void Record(Dictionary<int,DateTime> tracked,int pid,DateTime started,int maximum,bool strict){
+        if(strict&&tracked.TryGetValue(pid,out var previous)&&previous!=started)throw new IOException("Reused process identity");
+        if(!tracked.ContainsKey(pid)&&tracked.Count>=maximum)throw new IOException("Process lineage limit");
+        tracked[pid]=started;
+    }
+    internal static void BoundedSelfTest(){
+        var at=new DateTime(2026,1,1,0,0,0,DateTimeKind.Utc);var tracked=new Dictionary<int,DateTime>{{1,at}};
+        Record(tracked,2,at.AddSeconds(1),2,true);
+        void Reject(Action attempt){try{attempt();}catch(IOException){return;}throw new Exception("Unbounded or reused process identity accepted");}
+        Reject(()=>Record(tracked,2,at.AddSeconds(2),2,true));Reject(()=>Record(tracked,3,at.AddSeconds(3),2,true));
+        if(tracked.Count!=2||tracked[2]!=at.AddSeconds(1))throw new Exception("Bounded lineage changed captured identity");
+        var graph=new List<(int Pid,int Parent)>{(2,1),(3,2),(4,9)};
+        var live=new Dictionary<int,DateTime>{{1,at},{2,at.AddSeconds(1)},{3,at.AddSeconds(2)},{4,at.AddSeconds(1)},{9,at}};
+        DateTime? Read(int pid)=>live.TryGetValue(pid,out var seen)?seen:null;
+        var lineage=new Dictionary<int,DateTime>{{1,at}};
+        if(!Expand(lineage,graph,Read,4,true).SetEquals([1,2,3])||lineage.ContainsKey(4))throw new Exception("Foreign process adopted");
+        live.Remove(1);var missed=new Dictionary<int,DateTime>{{1,at}};
+        if(Expand(missed,graph,Read,4,true).Count!=0||missed.Count!=1)throw new Exception("Unobserved child of exited root adopted");
+        if(!Expand(lineage,graph,Read,4,true).SetEquals([2,3]))throw new Exception("Previously captured legitimate descendant lost after parent exit");
+        live[2]=at.AddSeconds(3);if(Expand(lineage,[(3,2)],Read,4,true).Contains(2))throw new Exception("Reused captured PID treated as live");
     }
 }
