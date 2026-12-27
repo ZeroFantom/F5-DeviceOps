@@ -1,0 +1,4 @@
+interface:
+  display_name: "F5 · Интерфейсы"
+  short_description: "Панель React, карточки ПК и гостевой лаунчер"
+  default_prompt: "Используй $f5-design, чтобы проверить интерфейс станции в панели и в агенте."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "F5 · Автоматизация Windows"
+  short_description: "FlaUI, G HUB и браузерные сценарии на станциях"
+  default_prompt: "Используй $f5-automation, чтобы проверить сценарий G HUB на разных версиях интерфейса."

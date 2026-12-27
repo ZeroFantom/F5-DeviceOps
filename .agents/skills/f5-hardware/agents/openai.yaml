@@ -1,0 +1,4 @@
+interface:
+  display_name: "F5 · Устройства и RGB"
+  short_description: "Источники показаний мыши, клавиатуры и ПК"
+  default_prompt: "Используй $f5-hardware, чтобы проверить достоверность показаний RGB на карточке ПК."
