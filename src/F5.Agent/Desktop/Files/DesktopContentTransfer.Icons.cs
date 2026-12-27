@@ -18,18 +18,6 @@ internal static partial class DesktopContentTransfer {
     [DllImport("shell32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
     static extern int SHCreateItemFromParsingName(string path,IntPtr context,ref Guid iid,out IShellItemImageFactory factory);
 
-    /// <summary>Разбирает ссылку на локальный ресурс, сохраняя запятые в пути и отрицательные индексы.</summary>
-    static (string Path,int Index) IconSource(string? location){
-        var path=(location??"").Trim();
-        int index=0;
-        var comma=path.LastIndexOf(',');
-        if(comma>=0&&int.TryParse(path[(comma+1)..],out index))path=path[..comma];
-        path=Environment.ExpandEnvironmentVariables(path.Trim().TrimStart('@').Trim('"'));
-        if(path.ToLowerInvariant() is "shell32.dll" or "imageres.dll" or "main.cpl" or "mmsys.cpl")
-            path=Path.Combine(Environment.SystemDirectory,path);
-        return (path,index);
-    }
-
     /// <summary>Разрешает обычные файлы значков и локальные системные ресурсы без перехода по ссылкам.</summary>
     static bool IconResource(string path){
         if(path.Length is 0 or >1024||!DesktopShortcutRepair.Local(path))return false;
@@ -64,9 +52,8 @@ internal static partial class DesktopContentTransfer {
     }
 
     /// <summary>Извлекает изображение из локального ресурса без запуска программы и обработчиков ярлыков.</summary>
-    internal static byte[]? ReadIcon(string? location,string? target,string? knownIcon=null){
-        var custom=IconSource(location);
-        foreach(var (path,index) in new[]{custom,(custom.Path,0),(knownIcon??"",0),(target??"",0)}.Distinct()){
+    internal static byte[]? ReadIcon(string? location,string? target,string? knownIcon=null,bool recipeWrapper=false){
+        foreach(var (path,index) in IconCandidates(location,target,knownIcon,recipeWrapper)){
             IntPtr h=IntPtr.Zero;
             try{
                 if(!IconResource(path)||ExtractIconEx(path,index,out h,IntPtr.Zero,1)!=1||h==IntPtr.Zero)continue;
@@ -76,6 +63,62 @@ internal static partial class DesktopContentTransfer {
             }finally{if(h!=IntPtr.Zero)DestroyIcon(h);}
         }
         return null;
+    }
+
+    /// <summary>Проверяет штатное чтение LNK и разных ICO на Windows без запуска или изменений рабочего стола.</summary>
+    static void IconNativeSelfTest(){
+        var temp=Directory.CreateTempSubdirectory("f5-shortcut-icons-");
+        try{
+            var discord=Directory.CreateDirectory(Path.Combine(temp.FullName,"Discord")).FullName;
+            var wrapper=Path.Combine(discord,"Update.exe");
+            // A harmless copy of our own current executable supplies a different real icon resource.
+            File.Copy(Environment.ProcessPath!,wrapper);
+            string FixtureIcon(string name,Color color){
+                var path=Path.Combine(temp.FullName,name+".ico");
+                using var bitmap=new Bitmap(32,32,PixelFormat.Format32bppArgb);
+                using(var graphics=Graphics.FromImage(bitmap))graphics.Clear(color);
+                var handle=bitmap.GetHicon();
+                try{
+                    using var icon=Icon.FromHandle(handle);
+                    using var output=File.Create(path);icon.Save(output);
+                }finally{DestroyIcon(handle);}
+                return path;
+            }
+            var client=FixtureIcon("application",Color.Magenta);
+            var custom=FixtureIcon("custom",Color.Lime);
+            int Pixel(byte[]? png){
+                if(!DesktopAppearance.ValidIcon(png))throw new Exception("Synthetic shortcut icon extraction failed");
+                using var stream=new MemoryStream(png!);using var bitmap=new Bitmap(stream);
+                return bitmap.GetPixel(bitmap.Width/2,bitmap.Height/2).ToArgb();
+            }
+            var appPixel=Pixel(ReadIcon(null,client));
+            var customPixel=Pixel(ReadIcon(null,custom));
+            var wrapperPixel=Pixel(ReadIcon(null,wrapper));
+            if(appPixel==customPixel||appPixel==wrapperPixel)throw new Exception("Synthetic shortcut icon fixture is not distinct");
+            var file=Path.Combine(temp.FullName,"fixture.lnk");
+            var shell=Shell();
+            try{
+                byte[]? CaptureFixture(string location,string? known){
+                    object item=((dynamic)shell).CreateShortcut(file);
+                    try{
+                        dynamic link=item;link.TargetPath=wrapper;link.Arguments="--processStart Discord.exe";link.IconLocation=location;link.Save();
+                    }finally{Release(item);}
+                    item=((dynamic)shell).CreateShortcut(file);
+                    try{
+                        dynamic link=item;
+                        string target=(string)link.TargetPath,args=(string)link.Arguments;
+                        var recipe=DesktopLocalLaunch.Recognize(target,args,Environment.SystemDirectory,discord);
+                        if(recipe!=DesktopShortcutRecipe.Discord)throw new Exception("Synthetic wrapper recipe not recognized");
+                        return ReadIcon((string?)link.IconLocation,target,known,!string.IsNullOrWhiteSpace(args));
+                    }finally{Release(item);}
+                }
+                if(Pixel(CaptureFixture(wrapper+",0",client))!=appPixel||
+                   Pixel(CaptureFixture(custom+",0",client))!=customPixel||
+                   CaptureFixture(wrapper+",0",Path.Combine(temp.FullName,"missing.ico"))!=null)
+                    throw new Exception("Recognized wrapper used the launcher glyph instead of the application or explicit icon");
+            }finally{Release(shell);}
+        }finally{temp.Delete(true);}
+        Console.WriteLine("PASS: shortcut icon metadata, wrapper default, distinct explicit ICO and missing application fallback");
     }
 
     /// <summary>Для ярлыков без файла-источника, например элементов панели управления, берёт только готовый значок из кэша Проводника.</summary>
