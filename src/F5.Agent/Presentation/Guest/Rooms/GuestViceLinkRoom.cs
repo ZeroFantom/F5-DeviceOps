@@ -10,7 +10,8 @@ internal sealed class GuestViceLinkRoom(
     ViceLinkHost? host;
     CancellationTokenSource? lifetime;
     DateTimeOffset expires,checkedAt;
-    string? name;
+    string? name,instance;
+    bool openRequested;
     bool disposed;
     internal string? Password {get;private set;}
     internal bool Active=>host!=null;
@@ -36,7 +37,7 @@ internal sealed class GuestViceLinkRoom(
             if(!response.IsSuccessStatusCode||ct.IsCancellationRequested||!current()||!server.Running)
                 throw new InvalidDataException("Публикация не подтверждена. Сервер Vice Link остановлен.");
             Password=request.Password;
-            name=request.Name;
+            name=request.Name;openRequested=request.OpenToClub;
             checkedAt=DateTimeOffset.UtcNow;
             expires=checkedAt.AddMinutes(request.DurationMinutes);
             published=true;
@@ -48,10 +49,12 @@ internal sealed class GuestViceLinkRoom(
 
     internal void Update(GuestLanRoomView? own){
         if(Password==null)return;
-        if(!current()||own==null||own.Game!="gta6"||!own.Locked||own.Name!=name||own.Expires<=DateTimeOffset.UtcNow){
+        if(!current()||own==null||own.Game!="gta6"||!own.Locked||own.Name!=name||own.Expires<=DateTimeOffset.UtcNow||
+           instance!=null&&own.RoomInstance!=instance||openRequested!=GuestLanGames.OpenGtaRoom(own)){
             Stop();
             return;
         }
+        instance??=own.RoomInstance;
         checkedAt=DateTimeOffset.UtcNow;
         expires=own.Expires;
     }
@@ -86,7 +89,7 @@ internal sealed class GuestViceLinkRoom(
     internal void Stop(){
         var server=host;
         host=null;
-        Password=name=null;
+        Password=name=instance=null;openRequested=false;
         var source=lifetime;
         lifetime=null;
         source?.Cancel();
