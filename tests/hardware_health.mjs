@@ -331,6 +331,30 @@ try{
  assert(activeGuests.some(x=>x.id===pc.id&&!x.uiAutomation&&!x.networkTools));
  await setGuest(false);
  assert(!(await call(enabledAI)).some(x=>x.id===pc.id));
+ // The fleet projection exposes independent server policies without guest identities.
+ assert.equal((await readStationAI()).guestModeSupported,true);
+ assert.equal((await readStationAI()).accountsEnabled,false);
+ const bulkPeer=await call('admin/agents','POST',key,{name:'GUEST-POLICY-OFFLINE-'+Date.now(),club:'LAB'});
+ try{
+   const config='admin/guest-support/config',accounts='admin/guest-support/accounts';
+   const rows=async()=>await call(aiFleet);
+   const policy=(ids,enabled)=>({agentIds:ids,enabled,confirmed:true});
+   await call('admin/agents','POST',key,{name:'NO-FOREIGN-REGISTRATION',club:'OTHER-LAB'},409);
+   assert.equal((await rows()).find(r=>r.id===bulkPeer.id).guestModeSupported,null);
+   await call(accounts,'POST',pc.token,policy([pc.id,bulkPeer.id],true),401);
+   await call(accounts,'POST',key,{...policy([pc.id,bulkPeer.id],true),confirmed:false},400);
+   await call(accounts,'POST',key,policy([pc.id,'f'.repeat(32)],true),400);
+   assert.equal((await readStationAI()).accountsEnabled,false);
+   await call(accounts,'POST',key,policy([pc.id,bulkPeer.id],true),204);
+   let fleetRows=await rows();assert.equal(fleetRows.find(r=>r.id===pc.id).accountsEnabled,true);assert.equal(fleetRows.find(r=>r.id===bulkPeer.id).accountsEnabled,true);assert.equal(fleetRows.find(r=>r.id===bulkPeer.id).online,false);
+   await call(config,'POST',key,policy([pc.id,bulkPeer.id],true),204);
+   await call(accounts,'POST',key,policy([bulkPeer.id],false),204);
+   fleetRows=await rows();assert.equal(fleetRows.find(r=>r.id===pc.id).accountsEnabled,true);assert.equal(fleetRows.find(r=>r.id===bulkPeer.id).accountsEnabled,false);assert.equal(fleetRows.find(r=>r.id===bulkPeer.id).enabled,true);
+   await call(config,'POST',key,policy([pc.id,bulkPeer.id],false),204);
+   assert.equal((await readStationAI()).accountsEnabled,true);
+   await call(accounts,'POST',key,policy([pc.id],false),204);
+   console.log('PASS: independent guest policy and AI, admin authorization, confirmed bulk/offline settings, malformed target atomic rejection and per-PC override');
+ }finally{await call('admin/agents/'+bulkPeer.id,'DELETE',key,undefined,204);}
  const ai='admin/guest-support/'+pc.id+'/ai-profile';const av=await call(ai);assert.equal(av.state.profile.key,'standard');assert.equal(av.state.automatic,true);
  await call(ai,'POST',pc.token,{confirm:true,automatic:false},401);
  await call(ai,'POST',key,{confirm:false,automatic:false},400);

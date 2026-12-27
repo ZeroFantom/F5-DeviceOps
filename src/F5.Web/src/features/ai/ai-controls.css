@@ -44,3 +44,27 @@
 .ai-model-progress>progress::-webkit-progress-bar{background:var(--inset)}
 .ai-model-progress>progress::-webkit-progress-value{background:var(--accent);border-radius:4px}
 .ai-model-progress>progress::-moz-progress-bar{background:var(--accent);border-radius:4px}
+.guest-policy-bulk,.guest-policy-results{display:grid;min-width:0;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--inset);margin-bottom:10px;overflow-wrap:anywhere}
+.guest-policy-bulk>div:first-child{display:grid;gap:3px;min-width:0}
+.guest-policy-bulk small,.guest-policy-results small{color:var(--muted);font-size:12px}
+.guest-policy-actions{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.guest-policy-actions button{min-width:0;white-space:normal;overflow-wrap:anywhere;min-height:36px;font-size:13px}
+.ai-machine input[type=checkbox]{flex:none;width:18px;height:18px;margin:0}
+.guest-policy-fleet .record-table td{white-space:normal}
+.guest-policy-results summary{cursor:pointer;font-size:13px}
+@media(max-width:620px){
+ .guest-policy-fleet .record-table tbody tr{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'station access' 'state rights'}
+ .guest-policy-fleet .record-table td:nth-child(2){grid-area:state;white-space:normal;min-width:0}
+ .guest-policy-fleet .record-table td:nth-child(3){grid-area:access;justify-self:end}
+ .guest-policy-fleet .record-table td:nth-child(3):before{content:none}
+ .guest-policy-fleet .record-table td:last-child{grid-area:rights}
+ .guest-policy-actions button{flex:1 1 124px}
+ .ai-fleet .ai-machine{gap:6px}
+}
+@media(max-width:620px){
+ .ai-fleet:not(.guest-policy-fleet) .record-table tbody tr{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'station access' 'state state' 'model model' 'context output' 'rights rights';row-gap:7px}
+ .ai-fleet:not(.guest-policy-fleet) .record-table td:nth-child(5){justify-self:stretch;width:100%;min-width:0}
+ .ai-fleet:not(.guest-policy-fleet) .record-table td:nth-child(3){white-space:normal}
+ .ai-fleet:not(.guest-policy-fleet) .record-table td:nth-child(4){justify-self:end;white-space:normal}
+ .ai-fleet:not(.guest-policy-fleet) .record-table td:last-child{justify-self:end}
+}
