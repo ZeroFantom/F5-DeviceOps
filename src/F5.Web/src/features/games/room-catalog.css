@@ -12,7 +12,9 @@
 .room-access-filters button span{font-variant-numeric:tabular-nums;color:var(--muted);margin-left:3px}
 .room-catalog-list,.room-catalog-group,.room-catalog-item{display:grid;gap:6px;min-width:0}
 .room-catalog-list{gap:16px}
-.room-catalog-group h3{margin:0;font-size:14px;display:flex;align-items:center;gap:8px}
+.room-catalog-group h3{margin:0;font-size:14px;display:flex;align-items:flex-start;gap:8px;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.room-catalog-group h3 span{min-width:0;overflow-wrap:anywhere}
+.room-catalog-group h3 small{flex:none}
 .room-catalog-item{border:1px solid var(--line);border-radius:10px;padding:10px;overflow-wrap:anywhere;background:var(--inset)}
 .room-catalog-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr) minmax(0,.9fr) minmax(0,.9fr) minmax(0,1.1fr);align-items:center;gap:12px}
 .room-catalog-row>*{min-width:0}

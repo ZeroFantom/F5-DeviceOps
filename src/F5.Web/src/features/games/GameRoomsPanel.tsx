@@ -975,7 +975,7 @@ export function GameRoomsPanel(props: PageProps) {
             <div className="room-catalog-list">
             {[...roomGroups].map(([club,items]) => (
               <section key={club} className="room-catalog-group" aria-label={club || 'Клуб не указан'}>
-                {clubNames.length > 1 && <h3>{club || 'Клуб не указан'} <small>{items.length}</small></h3>}
+                {clubNames.length > 1 && <h3><span>{club || 'Клуб не указан'}</span><small>{items.length}</small></h3>}
                 {items.map((r) => {
                   const access=roomAccess(r), AccessIcon=access==='private'?Lock:access==='open'?LockOpen:CircleHelp;
                   const reports=r.members || [], reported=reports.filter(m=>m.state==='reported').length, issued=reports.filter(m=>m.state==='address-issued').length;
