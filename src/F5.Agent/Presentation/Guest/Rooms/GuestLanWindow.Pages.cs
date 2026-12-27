@@ -23,7 +23,7 @@ internal sealed partial class GuestLanWindow {
         var row=Row("*,Auto,Auto",summary,state,Hint("до "+until.ToLocalTime().ToString("HH:mm")));
         row.Margin=new Thickness(0,6);return row;
     }
-    void ResetFilters(){search.Text="";filter.SelectedIndex=0;publicOnly.IsChecked=false;FilterRooms();}
+    void ResetFilters(){search.Text="";filter.SelectedIndex=0;access.SelectedIndex=0;FilterRooms();}
     void ShowRoomResults(){
         filters.IsVisible=allRooms.Length>0;
         rooms.IsVisible=roomRows.Length>0;
@@ -31,11 +31,13 @@ internal sealed partial class GuestLanWindow {
         roomsEmpty.IsVisible=allRooms.Length==0&&inviteRows.Length==0&&string.IsNullOrEmpty(guide.Text);
         results.IsVisible=!roomsEmpty.IsVisible;
     }
-    readonly TextBox friendCode=new(){IsReadOnly=true,IsUndoEnabled=false};
+    readonly TextBox friendCode=new(){IsReadOnly=true,IsUndoEnabled=false,PasswordChar='●'};
     Control friendAccess=null!,friendInvites=null!,playGuest=null!;
     readonly StackPanel onlineFriends=new(){Spacing=6};
     Control BuildRooms(){
-        filters=Row("*,168,Auto",search,filter,publicOnly);
+        filters=NeonUi.AdaptiveGrid(150,search,filter,access);
+        Avalonia.Automation.AutomationProperties.SetName(filter,"Игра");
+        Avalonia.Automation.AutomationProperties.SetName(access,"Доступ к комнате");
         var worldButton=Button("Найти мир Minecraft Java",FindMinecraftWorld);
         roomsEmpty=Empty("browse","В клубе пока нет комнат","Создайте первую комнату и пригласите друзей.",NewRoom(),Button("Найти мир Minecraft Java",FindMinecraftWorld));
         roomsFiltered=Empty("browse","Ничего не найдено","Попробуйте другую игру или название.",Local("Сбросить фильтры",ResetFilters));
@@ -50,11 +52,12 @@ internal sealed partial class GuestLanWindow {
         invitations.SelectionChanged+=(_,_)=>decisions.IsVisible=invitations.SelectedIndex>=0;
         launchButton=Button("Запустить CS2 и подключиться",LaunchJoin);launchButton.IsVisible=false;
         attendanceActions=Actions(Button("Я вошёл в матч",()=>ReportAttendance(true)),Button("Я вышел из комнаты",()=>ReportAttendance(false)));
-        var copy=Button("Копировать адрес",async()=>{
-            if(Clipboard is {} clipboard&&copyValue!=null){await clipboard.SetTextAsync(copyValue);status.Text="Адрес скопирован.";}
+        var copy=Button("Скопировать для входа",async()=>{
+            if(!CanCopyJoin()){ClearJoin();status.Text="Комната недоступна. Получите доступ снова.";return;}
+            if(Clipboard is {} clipboard){await clipboard.SetTextAsync(copyValue!);status.Text="Скопировано. Вставьте в игре (Ctrl+V).";}
         });
         var copyGuestPassword=Button("Копировать пароль",async()=>{
-            if(Clipboard is {} clipboard&&HasGtaRoom()&&friendCode.Text is {Length:>0} secret){
+            if(Clipboard is {} clipboard&&CanCopyJoin()&&HasGtaRoom()&&friendCode.Text is {Length:>0} secret){
                 await clipboard.SetTextAsync(secret);
                 status.Text="Пароль скопирован. Вставьте его в поле Password в Vice Link.";
             }
@@ -69,7 +72,7 @@ internal sealed partial class GuestLanWindow {
         results=Stack(14,filters,invitationPanel,rooms,roomsFiltered,joinPanel,guidePanel,Actions(NewRoom(),worldButton));
         search.TextChanged+=(_,_)=>FilterRooms();
         filter.SelectionChanged+=(_,_)=>FilterRooms();
-        publicOnly.IsCheckedChanged+=(_,_)=>FilterRooms();
+        access.SelectionChanged+=(_,_)=>FilterRooms();
         rooms.SelectionChanged+=(_,_)=>ShowMembers();
         ShowRoomResults();
         return Fill(results,roomsEmpty);
@@ -90,7 +93,7 @@ internal sealed partial class GuestLanWindow {
             }
         });
         hostConnection=Stack(8,Heading("Ваш вход в GTA 6",16),Button("Запустить GTA 6",()=>PlayViceLink(true)),
-            Hint(GuestLanGames.ViceLinkHostInstruction),
+            Hint("Запустите GTA 6, нажмите F11 → Online → Join by Link. Скопируйте адрес и пароль для входа в свою комнату. Если меню не появилось, Vice Link не готов."),
             copyHost,Hint("Пароль для всех участников"),hostCode,copyPassword,
             Hint("Друзья получат адрес через F5. Закрытие комнаты остановит сервер."));
         hostConnection.IsVisible=false;
@@ -194,7 +197,7 @@ internal sealed partial class GuestLanWindow {
         var startGta=Button("Запустить сервер и открыть комнату",Open);
         startGta.IsVisible=false;
         startGta.HorizontalAlignment=HorizontalAlignment.Stretch;
-        var passwordInfo=Hint("F5 создаст пароль для комнаты и сервера. После запуска передайте его друзьям.");
+        var passwordInfo=Hint("Сеть доступна только при включённом в клубе Vice Link. F5 создаст пароль для комнаты; передайте его друзьям.");
         passwordInfo.IsVisible=false;
         game.SelectionChanged+=(_,_)=>{
             cs.IsVisible=steam.IsVisible=copy.IsVisible=Selected(game)=="cs2";

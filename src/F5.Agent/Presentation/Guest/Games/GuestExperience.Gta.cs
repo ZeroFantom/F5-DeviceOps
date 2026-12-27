@@ -32,7 +32,7 @@ internal sealed partial class GuestExperience {
         var header=new Grid{ColumnDefinitions=new("*,Auto"),Children={heading,check}};
         Grid.SetColumn(check,1);
         var status=Portal.Text("Войдите для личных сохранений и игры с друзьями.",13,Portal.Muted);
-        var hint=Portal.Text("Обычный — «Конец пути» (65 %). Расширенный — свой прогресс и комнаты.",13,Portal.Muted);
+        var hint=Portal.Text("Одиночная игра: готовое или личное сохранение. Сеть — через комнаты (Vice Link).",13,Portal.Muted);
         var details=new StackPanel{Spacing=8,Children={header,status,hint,row}};
         if(lan!=null)details.Children.Add(lan);
         check.IsVisible=GuestSignedIn;
