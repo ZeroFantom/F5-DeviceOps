@@ -227,6 +227,7 @@ internal static class LocalGameLaunch {
     internal static void SelfTest(){
         if(UsesLan(true,false)||UsesLan(false,false)||!UsesLan(true,true)||!UsesLan(false,true)||
             !UsesLan(true,null)||UsesLan(false,null))throw new Exception("Solo, multiplayer and legacy route isolation");
+        GuestLanPreparationResult.SelfTest();
         GtaSaveSlots.SelfTest();
         GtaProgressClient.SelfTest().GetAwaiter().GetResult();
         VodkaProfile.SelfTest();

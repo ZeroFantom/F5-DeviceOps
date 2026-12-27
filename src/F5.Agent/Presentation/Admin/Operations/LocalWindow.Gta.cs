@@ -64,8 +64,8 @@ internal sealed partial class LocalWindow {
         try{
             var enabled=await ReadGtaLanPolicy(station,lifetime.Token);
             if(!Current())return Changed();
-            if(enabled!=true)return Result(enabled==false?GuestLanPreparationState.Disabled:GuestLanPreparationState.Unknown);
-        }catch(Exception e) when(e is not OutOfMemoryException){return Result(GuestLanPreparationState.Offline);}
+            if(enabled!=true)return Result(enabled==false?GuestLanPreparationState.Disabled:GuestLanPreparationState.PolicyUnknown);
+        }catch(Exception e) when(e is not OutOfMemoryException){return Current()?Result(GuestLanPreparationResult.PolicyError(e)):Changed();}
         if(!Current())return Changed();
         try{
             return await Task.Run(async()=>{
@@ -117,7 +117,8 @@ internal sealed partial class LocalWindow {
                 // Keep the LAN page and its private invitation visible on Alt+Tab.
                 if(!exiting)guest.GtaMessage("Игра запущена. F9 — показатели, F10 — графика."+
                     (multiplayer?" Для подключения к комнате откройте F11.":""));
-            }else if(!exiting)guest.GtaMessage(warmup.Message??DesktopApps.Explain(result)??"Запуск не подтверждён.");
+            }else if(!exiting)guest.GtaMessage(warmup.Message??(result=="game-account"?
+                "Гостевой профиль не подтверждён. Войдите снова.":DesktopApps.Explain(result))??"Запуск не подтверждён.");
         }catch(Exception e) when(e is not OutOfMemoryException){
             WriteLog("GTA 6 · guest · "+e.GetType().Name);
             if(!exiting)guest.GtaMessage("Не удалось запустить GTA 6. Попросите администратора проверить станцию.");
