@@ -351,7 +351,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         if(friendPassword!=null&&openPassword!=null)return Results.Conflict();
         var receipt=attendance.Issue(room.Host,target,now);if(receipt==null)return Results.StatusCode(429);
         inviteHistory.Clear(room.Host,target);
-        return Results.Ok(new GuestLanJoin(room.Game,room.Address,room.Port,receipt,friendPassword,openPassword,openPassword==null?null:room.Instance));
+        return Results.Ok(new GuestLanJoin(room.Game,room.Address,room.Port,receipt,friendPassword,openPassword,room.Game=="gta6"?room.Instance:null));
     }
     IResult Attendance(string target,GuestLanAttendanceUpdate req){if(!req.Confirmed||!Guid.TryParseExact(req.Receipt,"N",out _))return Results.BadRequest();lock(gate){var now=DateTimeOffset.UtcNow;Prune(now);return attendance.Update(target,req.Receipt,req.Joined,now)?Results.NoContent():Results.NotFound();}}
     // HTTP smoke tests use loopback, which must never be treated as a private LAN peer.
@@ -399,13 +399,13 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         if(!invite.ViceLinkFriend||!invite.Locked||Database.Json(api.Control()).Contains(password)||
            Database.Json(api.Lobby(peer,"TEST")).Contains(password)||Database.Json(api.Lobby(host,"TEST")).Contains(password)||
            Code(api.Decide(host,invite.Id,accept))!=404||Code(api.Decide(peer,invite.Id,new(true,false)))!=400||
-           api.Decide(peer,invite.Id,accept) is not IValueHttpResult{Value:GuestLanJoin{ViceLinkPassword:password}}||
+           api.Decide(peer,invite.Id,accept) is not IValueHttpResult{Value:GuestLanJoin{ViceLinkPassword:password,RoomInstance:var friendInstance}}||friendInstance!=api.rooms[host].Instance||
            Code(api.Decide(peer,invite.Id,accept))!=404)throw new InvalidOperationException("GTA friend invite disclosure or replay");
         var listed=api.List("TEST");
         if(listed is not [{Game:"gta6",Name:"GTA 6 Vice Link",Locked:true}]||api.List("OTHER").Length!=0||
            Database.Json(listed).Contains(password)||Database.Json(listed).Contains(address)||
            Code(api.Join(peer,join with{Password=null}))!=403||Code(api.Join(peer,join with{Password="WrongRoom-12"}))!=403||
-           api.Join(peer,join) is not IValueHttpResult{Value:GuestLanJoin{Game:"gta6",Address:address,Port:27460,Receipt:not null,ViceLinkPassword:null}})
+           api.Join(peer,join) is not IValueHttpResult{Value:GuestLanJoin{Game:"gta6",Address:address,Port:27460,Receipt:not null,ViceLinkPassword:null,RoomInstance:var privateInstance}}||privateInstance!=listed[0].RoomInstance)
             throw new InvalidOperationException("GTA room isolation or join");
         api.SetViceLink(false);
         if(Code(api.Join(peer,join))!=404||Code(api.Open(host,address,open))!=403)throw new InvalidOperationException("Disabled GTA room");

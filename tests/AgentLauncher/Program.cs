@@ -414,6 +414,32 @@ Require(string.IsNullOrEmpty(transportField.Text)&&clipboard.TryGetTextAsync().G
 directory.SelectedIndex=0;replaceOnReply=true;InvokeButton("Подключиться");
 Require(openJoinCalls==2&&string.IsNullOrEmpty(transportField.Text)&&clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Stale response disclosed an old room secret");
 replaceOnReply=false;
+// Friend invitations must bind their admitted transport credential to the
+// exact GTA room instance, including an open room replaced on the same host.
+var friendInstance=roomDirectory.Single(x=>x.HostId==openHost).RoomInstance!;
+clipboard.SetTextAsync("fixture-sentinel").GetAwaiter().GetResult();
+using(var friendReply=new HttpResponseMessage{Content=JsonContent.Create(new GuestLanJoin("gta6","192.168.10.11",27460,Guid.NewGuid().ToString("N"),ViceLinkPassword:fixtureTransport,RoomInstance:friendInstance))})
+    Complete((Task)lanType.GetMethod("ShowJoin",flags)!.Invoke(lan,[friendReply,openHost,true,null])!);
+Require(transportField.Text==fixtureTransport&&clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Friend admission unavailable or copied automatically");
+roomDirectory=roomDirectory.Select(x=>x.HostId==openHost?x with{RoomInstance=Guid.NewGuid().ToString("N")}:x).ToArray();
+// No intervening polling: the explicit copy itself must revalidate the instance.
+if(((Control)LanField("friendAccess")).IsEffectivelyVisible)InvokeButton("Копировать пароль");
+Require(string.IsNullOrEmpty(transportField.Text)&&clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Friend credential from replaced open room remained copyable");
+var privateInstance=Guid.NewGuid().ToString("N");
+roomDirectory=roomDirectory.Select(x=>x.HostId=="host-gta"?x with{RoomInstance=privateInstance}:x).ToArray();
+Complete((Task)lanType.GetMethod("Refresh",flags)!.Invoke(lan,null)!);
+using(var privateFriendReply=new HttpResponseMessage{Content=JsonContent.Create(new GuestLanJoin("gta6","192.168.10.11",27460,Guid.NewGuid().ToString("N"),ViceLinkPassword:fixtureTransport,RoomInstance:privateInstance))})
+    Complete((Task)lanType.GetMethod("ShowJoin",flags)!.Invoke(lan,[privateFriendReply,"host-gta",true,null])!);
+Require(transportField.Text==fixtureTransport&&clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Modern private friend password unavailable or copied automatically");
+InvokeButton("Копировать пароль");
+Require(clipboard.TryGetTextAsync().GetAwaiter().GetResult()==fixtureTransport,"Valid private friend explicit copy unavailable");
+clipboard.SetTextAsync("fixture-sentinel").GetAwaiter().GetResult();
+roomDirectory=roomDirectory.Select(x=>x.HostId=="host-gta"?x with{RoomInstance=Guid.NewGuid().ToString("N")}:x).ToArray();
+Complete((Task)lanType.GetMethod("Refresh",flags)!.Invoke(lan,null)!);
+Require(string.IsNullOrEmpty(transportField.Text)&&!((Control)LanField("friendAccess")).IsEffectivelyVisible,"Friend credential from replaced private room remained visible after refresh");
+using(var legacyFriendReply=new HttpResponseMessage{Content=JsonContent.Create(new GuestLanJoin("gta6","192.168.10.11",27460,Guid.NewGuid().ToString("N"),ViceLinkPassword:fixtureTransport))})
+    Complete((Task)lanType.GetMethod("ShowJoin",flags)!.Invoke(lan,[legacyFriendReply,"host-gta",true,null])!);
+Require(string.IsNullOrEmpty(transportField.Text)&&clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Legacy friend reply without instance exposed unverified credential");
 LanCall("Navigate",2);((ComboBox)LanField("game")).SelectedItem="gta6";Frame("open-gta-host-opt-in");
 var optIn=(CheckBox)LanField("openGta");var privatePassword=(TextBox)LanField("gtaPrivatePassword");
 Require(optIn.IsChecked!=true&&privatePassword.IsEnabled&&privatePassword.PasswordChar!='\0'&&!((TextBox)LanField("port")).IsEffectivelyVisible,"Private GTA not default or password unmasked");
