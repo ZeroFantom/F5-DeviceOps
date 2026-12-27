@@ -147,6 +147,39 @@ void Open(string label){
     Require(Find(label).Focus(NavigationMethod.Tab),"Cannot focus "+label);
     KeyStroke(PhysicalKey.Space);
 }
+// Render the actual pre-launch form inside the GTA shell, without signing in or starting a game.
+void CheckGamePrompt(int width, int height)
+{
+    var form = (Control)type.GetMethod("BuildSignIn", flags)!.Invoke(guest, [(Func<bool>)(() => true), (Action)(() => {})])!;
+    var cancel = new Button { Content = "Отменить запуск", MinHeight = 40 };
+    var dialog = (Window)type.GetMethod("GtaDialog", BindingFlags.Static | BindingFlags.NonPublic)!
+        .Invoke(null, ["ПРОФИЛЬ", new Control[] { form, cancel }])!;
+    Require(!dialog.ShowActivated, "GTA prompt must not take focus on launch");
+    dialog.Width = width;
+    dialog.MaxHeight = height;
+    dialog.Show();
+    Dispatcher.UIThread.RunJobs();
+    using var first = dialog.CaptureRenderedFrame();
+    Dispatcher.UIThread.RunJobs();
+    using var frame = dialog.CaptureRenderedFrame()!;
+    if (args.Length > 0) frame.Save(Path.Combine(args[0], $"gta-dialog-{width}.png"));
+    var view = (ScrollViewer)((Border)dialog.Content!).Child!;
+    Require(dialog.Bounds.Height <= height + 1 && view.Viewport.Height > 0, "GTA prompt exceeds work area");
+    Require(view.Extent.Width <= view.Viewport.Width + 1, "GTA sign-in scrolls horizontally");
+    Require(dialog.GetVisualDescendants().OfType<TextBox>().Count(b => b.IsEffectivelyVisible) == 2, "Missing credentials");
+    Require(dialog.GetVisualDescendants().OfType<ScrollViewer>().Count(v => v.Extent.Height > v.Viewport.Height + 1) <= 1,
+        "Nested scroll in GTA sign-in");
+    view.ScrollToEnd();
+    Dispatcher.UIThread.RunJobs();
+    using var last = dialog.CaptureRenderedFrame();
+    var center = cancel.TranslatePoint(new Point(cancel.Bounds.Width / 2, cancel.Bounds.Height / 2), dialog)!.Value;
+    Console.WriteLine($"GTA dialog {dialog.Bounds} viewport={view.Viewport} extent={view.Extent} offset={view.Offset} center={center}");
+    if (args.Length > 0) last!.Save(Path.Combine(args[0], $"gta-last-{width}.png"));
+    Require(center.Y > 0 && center.Y < dialog.Bounds.Height, "Cannot reach cancel on a short screen");
+    dialog.Close();
+}
+CheckGamePrompt(392, 290);
+CheckGamePrompt(508, 680);
 Call("OpenProfile",false);
 window.Show();
 Frame("initial-gta-actions");

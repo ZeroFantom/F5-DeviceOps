@@ -1,7 +1,4 @@
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
-using Avalonia.Media;
 using Avalonia.Threading;
 using F5.Shared;
 using System.Net.Http.Json;
@@ -110,36 +107,69 @@ internal sealed partial class GuestExperience {
         if(current())try{using var report=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,"probe-timeout"));}catch{}
     }
 
-    void ShowLanPreparation(GuestLanHostPlan plan){
-        if(!Guid.TryParseExact(plan.Id,"N",out _))return;
-        var window=WindowBase(390,235,true);
-        window.Content=Card(new StackPanel{Spacing=8,Children={Text("LAN PLAY · ЗАДАНИЕ АДМИНИСТРАТОРА",13),Text(plan.Name,22),Text(GuestLanGames.Label(plan.Game)+" · "+plan.TargetIds.Length+" приглашений",14),Text("Настройки уже готовы. Откройте игру и подтвердите запуск.",12),new WrapPanel{Children={Btn("Подготовить комнату",()=>{window.Close();OpenLan();}),Btn("Позже",()=>window.Close())}}}},20);
-        lanShown[plan.Id]=plan.Expires;lanInvitationNotice=window;
-        var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
-        timer.Tick+=(_,_)=>{if(!LanAvailable||DateTimeOffset.UtcNow>=plan.Expires)window.Close();};
-        window.Closed+=(_,_)=>{timer.Stop();if(ReferenceEquals(lanInvitationNotice,window))lanInvitationNotice=null;};
-        window.Show();Place(window,top:true);timer.Start();
+    /// <summary>Shares the notice layout and lifetime. Dismissing a notice never accepts an invitation.</summary>
+    void ShowRoomNotice(Window window, string id, DateTimeOffset expires, string title, params Control[] details)
+    {
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(GuestPortalUi.Text(title, 13, GuestPortalUi.Accent, true));
+        foreach (var detail in details)
+            body.Children.Add(detail);
+        FitGameWindow(window, body);
+        lanShown[id] = expires;
+        lanInvitationNotice = window;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        timer.Tick += (_, _) =>
+        {
+            if (!LanAvailable || DateTimeOffset.UtcNow >= expires) window.Close();
+        };
+        window.Closed += (_, _) =>
+        {
+            timer.Stop();
+            if (ReferenceEquals(lanInvitationNotice, window)) lanInvitationNotice = null;
+        };
+        window.Show();
+        Place(window, top: true);
+        timer.Start();
     }
-    void ShowLanInvitation(GuestLanInvitation invitation){
-        if(!Guid.TryParseExact(invitation.Id,"N",out _))return;
-        bool direct=invitation.Game=="gta6"&&invitation.ViceLinkFriend;
-        var window=WindowBase(390,direct?270:235,true);
-        var title=Text("LAN PLAY  ·  ПРИГЛАШЕНИЕ",13);title.Foreground=Violet;
-        var heading=Text(invitation.RoomName??GuestLanGames.Label(invitation.Game),22);
-        var from=Text(invitation.HostName+" приглашает вас · "+GuestLanGames.Label(invitation.Game)+(invitation.Team==null?"":" · "+GuestLanTeams.Label(invitation.Game,invitation.Team)),14);
-        var expiry=Text("Действует до "+invitation.Expires.ToLocalTime().ToString("HH:mm")+
-            (direct?" · Друг поделился доступом. После принятия вы увидите адрес и пароль Vice Link.":
-             invitation.Game=="gta6"?" · Пароль выдаёт хост. В игре нажмите F11.":""),12);
-        var launch=invitation.Game=="cs2"&&!invitation.Locked;
-        var join=Btn(direct?"Принять приглашение":invitation.Locked?"Открыть комнату":launch?"Принять и запустить CS2":"Принять",()=>{window.Close();OpenLan(invitation.Id,launch);});
-        var decline=Btn("Отклонить",()=>{window.Close();_ = DeclineLanInvitation(invitation);});
-        var dismiss=Btn("Позже",()=>window.Close());
-        window.Content=Card(new StackPanel{Spacing=8,Children={title,heading,from,expiry,new WrapPanel{Children={join,decline,dismiss}}}},20);
-        lanShown[invitation.Id]=invitation.Expires;lanInvitationNotice=window;
-        var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
-        timer.Tick+=(_,_)=>{if(!LanAvailable||DateTimeOffset.UtcNow>=invitation.Expires)window.Close();};
-        window.Closed+=(_,_)=>{timer.Stop();if(ReferenceEquals(lanInvitationNotice,window))lanInvitationNotice=null;};
-        window.Show();Place(window,top:true);timer.Start();
+
+    void ShowLanPreparation(GuestLanHostPlan plan)
+    {
+        if (!Guid.TryParseExact(plan.Id, "N", out _)) return;
+        var window = WindowBase(408, 235, true);
+        var prepare = GuestPortalUi.Button("Подготовить комнату", primary: true);
+        prepare.Click += (_, _) => { window.Close(); OpenLan(); };
+        var later = GuestPortalUi.Button("Позже", quiet: true);
+        later.Click += (_, _) => window.Close();
+        ShowRoomNotice(window, plan.Id, plan.Expires, "КОМНАТЫ   /   ЗАДАНИЕ АДМИНИСТРАТОРА",
+            GuestPortalUi.Text(plan.Name, 22, strong: true),
+            GuestPortalUi.Text(GuestLanGames.Label(plan.Game) + " · Приглашений " + plan.TargetIds.Length, 15),
+            GuestPortalUi.Text("Настройки готовы. Откройте игру и подтвердите запуск.", 14, GuestPortalUi.Muted),
+            prepare, later);
+    }
+
+    void ShowLanInvitation(GuestLanInvitation invitation)
+    {
+        if (!Guid.TryParseExact(invitation.Id, "N", out _)) return;
+        var window = WindowBase(408, 235, true);
+        var direct = invitation.Game == "gta6" && invitation.ViceLinkFriend;
+        var launch = invitation.Game == "cs2" && !invitation.Locked;
+        var game = GuestLanGames.Label(invitation.Game);
+        var team = invitation.Team == null ? "" : " · " + GuestLanTeams.Label(invitation.Game, invitation.Team);
+        var hint = direct ? " · После принятия откройте Vice Link через F11 и введите адрес и пароль." :
+            invitation.Game == "gta6" ? " · Пароль выдаёт хост. В игре нажмите F11." : "";
+        var join = GuestPortalUi.Button(direct ? "Принять приглашение" : invitation.Locked ? "Открыть комнату" :
+            launch ? "Принять и запустить CS2" : "Принять", primary: true);
+        join.Click += (_, _) => { window.Close(); OpenLan(invitation.Id, launch); };
+        var decline = GuestPortalUi.Button("Отклонить");
+        decline.Click += (_, _) => { window.Close(); _ = DeclineLanInvitation(invitation); };
+        var later = GuestPortalUi.Button("Позже", quiet: true);
+        later.Click += (_, _) => window.Close();
+        Grid.SetColumn(later, 1);
+        ShowRoomNotice(window, invitation.Id, invitation.Expires, "КОМНАТЫ   /   ПРИГЛАШЕНИЕ",
+            GuestPortalUi.Text(invitation.RoomName ?? game, 22, strong: true),
+            GuestPortalUi.Text(invitation.HostName + " приглашает вас · " + game + team, 15),
+            GuestPortalUi.Text("Действует до " + invitation.Expires.ToLocalTime().ToString("HH:mm") + hint, 14, GuestPortalUi.Muted),
+            join, new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 8, Children = { decline, later } });
     }
 
     async Task DeclineLanInvitation(GuestLanInvitation invitation){

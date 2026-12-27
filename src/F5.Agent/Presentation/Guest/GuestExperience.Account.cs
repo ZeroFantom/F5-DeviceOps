@@ -197,10 +197,12 @@ internal sealed partial class GuestExperience {
                 toggle.Padding=compact?new(5,3):new(8,6);
             });
         }else{
-            page=Portal.Center(content,compact=>{
-                Arrange(buttons,compact,6);Arrange(fields,compact,14);
-                title.FontSize=compact?21:25;
-            });
+            // The GTA prompt already supplies the card and the single vertical scroll area.
+            Arrange(buttons,false,6);
+            Arrange(fields,false,12);
+            title.FontSize=23;
+            content.Spacing=12;
+            page=content;
         }
         if(gameValid==null)clearCredentials=()=>{password.Text="";nick.Text="";};
         void Error(string text){error.Text=text;error.IsVisible=text.Length>0;}
