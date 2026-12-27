@@ -244,3 +244,5 @@ try {
         Remove-Item Env:F5_ADMIN_KEY -ErrorAction SilentlyContinue
     }
 }
+
+& (Join-Path $PSScriptRoot "Test-GuestInternetWitness.ps1")
