@@ -75,7 +75,7 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     const storage=join(root,'club-files',slug,folder);
     const factoryHash='794F936613BB8B57D6A2348C651B3677C6DBF22C987D6D3EF252F6B76B5D8382';
     const status=(pc,session,expected=200)=>call('agent/'+pc.id+'/gaming-profile/gta6/status','GET',pc.token,undefined,expected,session?.token??null);
-    const empty={saved:false,bytes:0,slots:0,updatedAt:null};
+    const empty={saved:false,bytes:0,slots:0,updatedAt:null,viceLink:true};
     const starter=()=>request(a,null,null,{},'gta6-base');
     const stationSettings=()=>call('agent/'+a.id+'/gta6-settings','GET',a.token);
     async function login({login,password}){
@@ -141,6 +141,7 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     await status(a,null,403);
     await status(a,other,403);
     assert.deepEqual(await status(a,player),empty);
+    assert.equal((await call('agent/'+a.id+'/game-rooms/lobby','GET',a.token,undefined,200,player.token)).viceLinkEnabled,true);
     const create={'If-None-Match':'*'};
     const update={'If-Match':tag(first)};
     assert.equal((await request(a,null)).status,403);
@@ -154,7 +155,7 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     assert.equal(saved.status,204);assert.equal(saved.tag,tag(first));
     const uploaded=await status(a,player);
     assert(Number.isFinite(Date.parse(uploaded.updatedAt)));
-    assert.deepEqual(uploaded,{saved:true,updatedAt:uploaded.updatedAt,bytes:first.length,slots:2});
+    assert.deepEqual(uploaded,{saved:true,updatedAt:uploaded.updatedAt,bytes:first.length,slots:2,viceLink:true});
     assert.deepEqual(await status(b,other),empty);
     assert.equal((await request(a,player,second,create)).status,412);
     assert.equal((await request(b,other,null,{},'gaming-profile/gta6?profile='+player.profile.id)).status,404);
@@ -193,6 +194,8 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     assert.deepEqual(await starter(),{status:200,tag:tag(third),bytes:third});
 
     assert.equal((await status(a,returned)).slots,1);
+    assert.equal((await status(a,returned)).viceLink,false);
+    assert.equal((await call('agent/'+a.id+'/game-rooms/lobby','GET',a.token,undefined,200,returned.token)).viceLinkEnabled,false);
     assert.equal(sha(await readFile(join(storage,'gta6-base.zip'))),factoryHash);
     assert.deepEqual((await readdir(storage)).sort(),[player.profile.id+'.zip','gta6-base.zip'].sort());
     await call('admin/storage/files?club=LAB&path='+encodeURIComponent(folder),'GET',key,undefined,400);

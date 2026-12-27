@@ -80,7 +80,7 @@ public sealed record GuestLanInvitation(string Id,string HostName,string Game,Da
 /// <summary>Станция, которую гость может выбрать для приглашения в локальную игру.</summary>
 public sealed record GuestLanPeer(string Id,string Station);
 /// <summary>Снимок игрового лобби конкретного гостя с комнатами, приглашениями и планом подготовки.</summary>
-public sealed record GuestLanLobby(string SelfId,GuestLanRoomView[] Rooms,GuestLanInvitation[] Invitations,GuestLanPeer[] Peers,GuestLanChatRoom[]? ChatRooms=null,GuestLanInviteStatus[]? Outgoing=null,GuestLanHostPlan? Preparation=null);
+public sealed record GuestLanLobby(string SelfId,GuestLanRoomView[] Rooms,GuestLanInvitation[] Invitations,GuestLanPeer[] Peers,GuestLanChatRoom[]? ChatRooms=null,GuestLanInviteStatus[]? Outgoing=null,GuestLanHostPlan? Preparation=null,bool? ViceLinkEnabled=null);
 /// <summary>Состояние исходящего приглашения для одной станции.</summary>
 public sealed record GuestLanInviteStatus(string TargetId,string Station,string State,DateTimeOffset? Expires=null);
 /// <summary>Комната чата, связанная с ведущим локальной игры.</summary>
