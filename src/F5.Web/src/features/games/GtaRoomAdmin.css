@@ -1,0 +1,8 @@
+.gta-global-settings,.gta-global-launch{min-width:0;margin-top:0}
+.gta-global-settings [data-slot=card-content],.gta-global-launch [data-slot=card-content]{display:grid;min-width:0;gap:12px;overflow-wrap:anywhere}
+.gta-global-settings p{margin:0}
+.gta-global-launch .section-heading{align-items:center;margin:0}
+.gta-launch-results{display:grid;gap:6px;max-height:300px;overflow:auto;min-width:0}
+.gta-launch-results article{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:4px 8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.gta-launch-results article small{grid-column:1/-1}
+@media (max-width:620px){.gta-global-launch .section-heading>button{width:100%}.gta-global-settings [data-slot=card-action]{grid-column:2;justify-self:end}.gta-global-settings>[data-slot=card-header]{grid-template-columns:minmax(0,1fr) auto}.gta-global-settings [data-slot=card-header]>.surface-icon{display:none}}

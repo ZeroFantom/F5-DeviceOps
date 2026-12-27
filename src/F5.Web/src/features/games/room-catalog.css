@@ -1,0 +1,34 @@
+.game-room-workspace{grid-template-columns:minmax(0,1fr)}
+.game-room-workspace>.section-heading .segment-list{max-width:100%;flex-wrap:wrap;min-width:0}
+.game-room-workspace>.section-heading .segment-list button{white-space:normal;min-width:0;overflow-wrap:anywhere}
+.room-catalog{display:grid;min-width:0;gap:12px;container-type:inline-size}
+.room-catalog-heading,.room-access-filters{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.room-catalog-heading h2{margin:0 0 4px}
+.room-catalog-heading label{display:flex;align-items:center;gap:8px;max-width:100%;font-size:13px;color:var(--muted)}
+.room-catalog-heading select{min-width:0;max-width:100%}
+.room-access-filters{justify-content:flex-start}
+.room-access-filters button.secondary{padding:7px 12px;min-height:36px;font-size:13px}
+.room-access-filters button[aria-pressed=true]{border-color:var(--accent);color:var(--fg);background:color-mix(in srgb,var(--accent) 15%,var(--inset))}
+.room-access-filters button span{font-variant-numeric:tabular-nums;color:var(--muted);margin-left:3px}
+.room-catalog-list,.room-catalog-group,.room-catalog-item{display:grid;gap:6px;min-width:0}
+.room-catalog-list{gap:16px}
+.room-catalog-group h3{margin:0;font-size:14px;display:flex;align-items:flex-start;gap:8px;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.room-catalog-group h3 span{min-width:0;overflow-wrap:anywhere}
+.room-catalog-group h3 small{flex:none}
+.room-catalog-item{border:1px solid var(--line);border-radius:10px;padding:10px;overflow-wrap:anywhere;background:var(--inset)}
+.room-catalog-row{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr) minmax(0,.9fr) minmax(0,.9fr) minmax(0,1.1fr);align-items:center;gap:12px}
+.room-catalog-row>*{min-width:0}
+.room-catalog-name,.room-catalog-host{display:grid;gap:3px}
+.room-catalog-name strong,.room-catalog-host strong{font-size:14px}
+.room-catalog-row small,.room-catalog-heading small{font-size:12px;color:var(--muted)}
+.room-access-badge{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.room-access-badge svg{flex:none}
+.room-catalog-item[data-access=open] .room-access-badge{color:var(--good)}
+.room-catalog-item[data-access=private] .room-access-badge{color:var(--f5-warn)}
+.room-catalog-actions{display:flex;flex-direction:column;gap:4px;align-items:stretch}
+.room-catalog-actions button.secondary{min-height:32px;font-size:12px;white-space:normal;padding:5px 8px}
+.room-member-details,.room-catalog-item>details.settings-card{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--panel)}
+.room-member-details summary,.room-catalog-item>details.settings-card summary{font-size:13px;cursor:pointer}
+.room-member-details p{margin:6px 0;font-size:13px}
+@container (max-width:860px){.room-catalog-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.room-catalog-actions{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}.room-catalog-row>.room-reports{text-align:right}}
+@container (max-width:400px){.room-catalog-heading label{flex:1;justify-content:space-between}.room-catalog-heading select{flex:1}.room-access-filters button.secondary{padding:7px 9px}.room-catalog-row{grid-template-columns:minmax(0,1fr)}.room-catalog-row>.room-reports{text-align:left}.room-catalog-actions button{flex:1 1 105px}.room-catalog-group h3{flex-wrap:wrap}}
