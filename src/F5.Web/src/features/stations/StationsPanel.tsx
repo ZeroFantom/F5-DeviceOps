@@ -66,6 +66,7 @@ import {
   Usb,
   Unplug,
   SlidersHorizontal,
+  RefreshCw,
   MonitorCheck,
   MonitorOff,
   MonitorCog,
@@ -631,6 +632,38 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     pc = rows.find((p) => p.id === detailId);
   const arrangement = useFleetOrder(rows, overview && cards && view === 'fleet' && !m.busy && !fleet.error);
   const { sort, change: setSort } = arrangement;
+  // Metric sorting is an explicit snapshot. Polling still replaces telemetry, but not row identities/order.
+  const [metricOrder, setMetricOrder] = useState<{ mode: string; ids: string[] } | null>(null);
+  const metricSort = sort === 'health' || sort === 'connection';
+  const metricRanks = metricSort && metricOrder?.mode === sort
+    ? new Map(metricOrder.ids.map((id,i) => [id,i])) : null;
+  function compareMetric(a: Pc,b: Pc,mode: string) {
+    if (mode === 'health') {
+      const av = validScore(a), bv = validScore(b);
+      if (av !== bv) return av == null ? 1 : bv == null ? -1 : av - bv;
+    } else if (mode === 'connection') {
+      const ranks = { offline: 0, service: 1, agent: 2, full: 3 };
+      const delta = ranks[connection(a)] - ranks[connection(b)];
+      if (delta) return delta;
+    }
+    return orderNames.compare(a.name,b.name) || a.id.localeCompare(b.id);
+  }
+  function captureMetricOrder(mode: string) {
+    setMetricOrder({mode, ids: [...rows].sort((a,b)=>compareMetric(a,b,mode)).map(p=>p.id)});
+  }
+  function changeSort(mode: string) {
+    if (mode === 'connection' || mode === 'health') captureMetricOrder(mode);
+    else setMetricOrder(null);
+    setSort(mode);
+  }
+  // Newly discovered stations append, and temporarily absent IDs keep their original slot on return.
+  // The snapshot is local to this explicit sort session, and is replaced on re-sort.
+  useEffect(() => {
+    if (!metricSort || metricOrder?.mode !== sort) return;
+    const known = new Set(metricOrder.ids);
+    const added = rows.filter(p => !known.has(p.id)).sort((a,b)=>orderNames.compare(a.name,b.name)||a.id.localeCompare(b.id));
+    if (added.length) setMetricOrder(previous => previous?.mode === sort ? {mode:sort,ids:[...previous.ids,...added.map(p=>p.id).filter(id=>!previous.ids.includes(id))]} : previous);
+  }, [rows, metricOrder, sort, metricSort]);
   const linux = linuxMode(pc);
   const linuxTabs = [
     ['tools', 'Устройства'],
@@ -689,20 +722,17 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
         (!search || p.id === search),
     )
     .sort((a, b) => {
-      if (sort === 'health') {
-        const av = validScore(a),
-          bv = validScore(b);
-        if (av !== bv) return av == null ? 1 : bv == null ? -1 : av - bv;
-      }
-      if (sort === 'connection') {
-        const ranks = { offline: 0, service: 1, agent: 2, full: 3 };
-        const d = ranks[connection(a)] - ranks[connection(b)];
-        if (d) return d;
+      if (metricRanks) {
+        const delta = (metricRanks.get(a.id) ?? metricRanks.size) - (metricRanks.get(b.id) ?? metricRanks.size);
+        if (delta) return delta;
       }
       return arrangement.compare(a, b) || orderNames.compare(a.name, b.name) || a.id.localeCompare(b.id);
     });
+  const metricOrderChanged = metricSort && [...visible].sort((a,b)=>compareMetric(a,b,sort)).some((p,i)=>p.id!==visible[i].id);
   const current = Math.min(page, Math.max(0, Math.ceil(visible.length / size) - 1)),
     pageRows = overview ? visible.slice(current * size, (current + 1) * size) : visible;
+  // When the final page genuinely disappears, remember the valid page rather than snapping back on a later arrival.
+  useEffect(() => { if (!fleet.error && !fleet.loading && page !== current) setPage(current); }, [page,current,fleet.error,fleet.loading]);
   const [changes, setChanges] = useState<Record<string, string>>({});
   const browserChanges = browsers
     .slice(1)
@@ -1023,7 +1053,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     setFilter('all');
     setSearch('');
     setGroupId('');
-    setSort('name');
+    changeSort('name');
     setNetworkFilter([]);
   };
   const summaries = [
@@ -1318,6 +1348,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     const job = currentJob(p),
       failure = recentById.get(p.id),
       state = connection(p);
+    const group = !groups.error && groups.data?.groups.find((g) => g.club === p.club && g.agentIds.includes(p.id));
     return {
       id: p.id,
       name: p.name,
@@ -1328,11 +1359,8 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       score: fresh ? validScore(p) : null,
       missing: missingLabel(links(p, fresh)),
       status: !fresh ? 'Нет данных' : state === 'full' ? 'На связи' : connectionLabels[state],
-      group:
-        groups.data?.groups
-          .filter((g) => g.agentIds.includes(p.id))
-          .map((g) => g.name)
-          .join(' · ') || '',
+      group: group ? group.name : '',
+      groupId: group ? group.id : null,
       job: fresh && job ? jobStatus(job) + ' · ' + jobTitle(job) : '',
       failed: failure ? 'Недавняя ошибка · ' + jobTitle(failure) : '',
       version: p.snapshot?.agentVersion || '—',
@@ -1580,6 +1608,12 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
               )}
               {overview && (
                 <div className="toolbar fleet-views">
+                  {metricSort && (
+                    <button type="button" className="secondary" disabled={!fresh || m.busy || !metricOrderChanged}
+                      aria-label="Обновить порядок"
+                      title={metricOrderChanged ? 'Обновить порядок по текущим значениям' : 'Порядок соответствует текущим значениям. Статусы обновляются автоматически.'}
+                      onClick={() => {captureMetricOrder(sort); setPage(0);}}><RefreshCw size={15} aria-hidden="true" /></button>
+                  )}
                   {arrangement.status}
                   <ViewSwitch cards={cards} change={changeView} label="Вид парка" />
                 </div>
@@ -1652,7 +1686,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                     value={sort}
                     onChange={(value) => {
                       setPage(0);
-                      setSort(value);
+                      changeSort(value);
                     }}
                     options={choices([
                       ...(arrangement.custom ? [['custom', 'Свой порядок'] as const] : []),
@@ -1715,6 +1749,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   {...props}
                   simple={simple}
                   seats={visible.map(describeSeat)}
+                  groupLayout={!groups.error && !!groups.data?.groups.length}
                   disabled={m.busy}
                   open={openDetail}
                   toggle={toggleStation}

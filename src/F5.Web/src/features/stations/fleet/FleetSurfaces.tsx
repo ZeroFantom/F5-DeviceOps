@@ -24,6 +24,7 @@ export type SeatInfo = {
   selectable: boolean;
   server?: boolean;
   group: string;
+  groupId: string | null;
   missing: string;
   status: string;
   lastSeen: string;
@@ -34,6 +35,7 @@ export type SeatInfo = {
 };
 type SurfaceProps = PageProps & {
   seats: SeatInfo[];
+  groupLayout: boolean;
   simple: boolean;
   disabled: boolean;
   toggle: (id: string) => void;
@@ -101,7 +103,8 @@ export function HallSurface(view: SurfaceProps) {
   const { seats, simple } = view;
   const plan = useResource<Layout>('/club-map', view, 30000);
   const [focus, setFocus] = useState(''),
-    [editing, edit] = useState(false);
+    [editing, edit] = useState(false),
+    [physical, setPhysical] = useState(false);
   const map = plan.error ? undefined : plan.data;
   const positions = new Map(map?.seats.map((x) => [x.stationId, x]));
   const zones = map?.zones ?? [];
@@ -117,6 +120,14 @@ export function HallSurface(view: SurfaceProps) {
   const width = Math.max(1, ...(map?.seats || []).map((x) => x.x + 1), ...zones.map((z) => z.x + z.width));
   const height = Math.max(1, ...(map?.seats || []).map((x) => x.y + 1), ...zones.map((z) => z.y + z.height));
   const columns = Math.min(8, extra.length);
+  const partitions = new Map<string | null, { id: string | null; name: string; seats: SeatInfo[] }>();
+  for (const seat of seats) {
+    const id = seat.groupId;
+    if (!partitions.has(id)) partitions.set(id, { id, name: id === null ? 'Без группы' : seat.group, seats: [] });
+    partitions.get(id)!.seats.push(seat);
+  }
+  const grouped = [...partitions.values()].sort((a,b) => a.id === null ? 1 : b.id === null ? -1 : a.name.localeCompare(b.name, 'ru', { numeric: true }) || a.id.localeCompare(b.id));
+  const byGroup = view.groupLayout && (!physical || !mapped.length);
   function place(seat: SeatInfo, x: number, y: number) {
     const symbol = signal(seat);
     const title = seat.name + ' · ' + [seat.status, seat.missing, seat.failed].filter(Boolean).join(' · ');
@@ -188,7 +199,9 @@ export function HallSurface(view: SurfaceProps) {
         </div>
         <div className="hall-legend">
           <strong>
-            {mapped.length
+            {byGroup
+              ? 'Условная схема по группам'
+              : mapped.length
               ? 'Расположение ПК'
               : plan.loading && !map
                 ? 'Загрузка плана…'
@@ -202,8 +215,26 @@ export function HallSurface(view: SurfaceProps) {
           <span data-signal="unknown">Нет данных</span>
           <span data-signal="down">Офлайн</span>
         </div>
-        <div className="hall-scroll">
-          {!!mapped.length && (
+        {view.groupLayout && !!mapped.length && (
+          <div className="hall-layout-choice" role="group" aria-label="Расположение рабочих мест">
+            <button type="button" className="secondary" aria-pressed={byGroup} onClick={() => setPhysical(false)}>По группам</button>
+            <button type="button" className="secondary" aria-pressed={!byGroup} onClick={() => setPhysical(true)}>Физический план</button>
+          </div>
+        )}
+        <div className="hall-scroll" data-grouped={byGroup}>
+          {byGroup && grouped.map((bucket) => (
+            <section key={bucket.id ?? 'ungrouped'} className="hall-group" role="group" aria-label={`${bucket.name} · ${bucket.seats.length} ПК`}>
+              <h4><span>{bucket.name}</span><small>{bucket.seats.length} ПК</small></h4>
+              <div className="hall-group-seats">
+                {bucket.seats.map(s => (
+                  <svg key={s.id} viewBox="0 0 100 99" width={100} height={99}>
+                    {place(s, 50, 39)}
+                  </svg>
+                ))}
+              </div>
+            </section>
+          ))}
+          {!byGroup && !!mapped.length && (
             <svg
               role="group"
               aria-label="Места в клубе"
@@ -231,7 +262,7 @@ export function HallSurface(view: SurfaceProps) {
               })}
             </svg>
           )}
-          {!!extra.length && (
+          {!byGroup && !!extra.length && (
             <>
               {!!mapped.length && <h4>Без места на плане · {extra.length}</h4>}
               <svg
