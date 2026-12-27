@@ -455,3 +455,22 @@ test('rollout progress separates terminal report, post-terminal component versio
   assert.equal(retryEligible({...target,state:'failed',repairId:'x'},station,[releaseVersion],false),false);
   assert.equal(retryEligible(target,station,[releaseVersion],false),false);
 });
+
+test('AI progress reports verified phase time and only measured transfer bytes', async () => {
+  const { modelProgressView } = await import('../src/features/ai/LocalAi.ts');
+  const at='2026-12-27T02:00:12Z', startedAt='2026-12-27T02:00:00Z';
+  const measured=modelProgressView({phase:'runtime-download',startedAt,bytesReceived:25*1024**2,totalBytes:100*1024**2},at);
+  assert.deepEqual(measured,{label:'Скачиваем LM Studio',time:'12 с',percent:25,bytes:'25 / 100 МиБ'});
+  assert.equal(modelProgressView({phase:'model-download',startedAt},at).percent,null);
+  assert.equal(modelProgressView({phase:'loading',startedAt,bytesReceived:10,totalBytes:100},at).percent,null);
+  assert.equal(modelProgressView({phase:'runtime-download',startedAt,bytesReceived:101,totalBytes:100},at).percent,null);
+  assert.equal(modelProgressView({phase:'runtime-download',startedAt,bytesReceived:10},at).percent,null);
+  assert.equal(modelProgressView({phase:'loading',startedAt:'2026-12-27T02:01:00Z'},at),null);
+  assert.equal(modelProgressView({phase:'toString',startedAt},at),null);
+  assert.equal(modelProgressView({phase:{toString:1},startedAt},at),null);
+  assert.equal(modelProgressView({phase:'loading',startedAt:{toString:1}},at),null);
+  assert.equal(modelProgressView({phase:'loading',startedAt:1},at),null);
+  assert.equal(modelProgressView({phase:'loading',startedAt},{toString:1}),null);
+  assert.equal(modelProgressView({phase:'loading',startedAt},42),null);
+  assert.equal(modelProgressView(undefined,at),null);
+});

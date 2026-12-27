@@ -19,6 +19,7 @@ internal sealed class GuestClubPage:UserControl,IDisposable {
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(3)};
     readonly StackPanel roster=new(){Spacing=8},feed=new(){Spacing=8},profile=new(){Spacing=12,MaxWidth=530};
     readonly ScrollViewer timeline;
+    readonly Control welcome=GuestConversation.Empty("Кто сыграет вместе?","Поздоровайтесь и напишите, во что хотите сыграть.");
     readonly Grid body=new(){ColumnSpacing=12};
     readonly Control conversation,people,settings;
     readonly TextBox compose=new(){Watermark="Написать в чат клуба…",MaxLength=300,MinHeight=42,Padding=new(12,9)};
@@ -46,19 +47,41 @@ internal sealed class GuestClubPage:UserControl,IDisposable {
         }
         var editor=new Grid{ColumnDefinitions=new("*,Auto"),ColumnSpacing=8,Children={compose,submit}};
         Grid.SetColumn(submit,1);
+        submit.IsEnabled=false;
+        compose.TextChanged+=(_,_)=>submit.IsEnabled=!working&&!string.IsNullOrWhiteSpace(compose.Text);
         submit.Click+=async(_,_)=>await Post();
         compose.KeyDown+=async(_,e)=>{if(e.Key==Key.Enter){e.Handled=true;await Post();}};
         timeline=Scroll(feed);
-        conversation=NeonUi.Panel(Rows("Auto,*,Auto",Portal.Text("Сообщения за последние 30 минут",12,Portal.Muted),timeline,editor));
+        GuestConversation.Configure(timeline,feed,compose,"Чат клуба");
+        welcome.IsVisible=false;
+        var messages=new Grid{Children={timeline,welcome}};
+        var expiry=Portal.Text("Сообщения за последние 30 минут",12,Portal.Muted);
+        var chat=Rows("Auto,*,Auto",expiry,messages,editor);
+        var frame=NeonUi.Panel(chat);
+        conversation=frame;
         people=NeonUi.Panel(Rows("Auto,*",here,Scroll(roster)));
         settings=Scroll(profile);
         body.Children.Add(conversation);body.Children.Add(people);body.Children.Add(settings);
         notice.IsVisible=false;
-        var layout=Rows("Auto,Auto,*,Auto",top,nav,body,notice);
+        var bar=new Grid{ColumnDefinitions=new("*,Auto"),RowDefinitions=new("Auto,Auto"),Children={top,nav}};
+        nav.VerticalAlignment=VerticalAlignment.Center;
+        var layout=Rows("Auto,*,Auto",bar,body,notice);
         layout.Margin=new(15,4,15,12);layout.MaxWidth=1240;
         Content=layout;
         tab=account?2:0;
-        SizeChanged+=(_,_)=>{wide=Bounds.Width>=820;ArrangePanes();};
+        SizeChanged+=(_,_)=>{wide=Bounds.Width>=740;
+            bool compact=Bounds.Height<320;
+            bool stacked=Bounds.Width<652&&!compact;
+            top.Children[1].IsVisible=!compact;
+            top.Margin=compact?new(0):new(10,8,18,6);
+            layout.Margin=compact?new(5,2):new(15,4,15,12);
+            layout.RowSpacing=chat.RowSpacing=compact?3:10;
+            frame.Padding=compact?new(6,3):new(13);
+            expiry.Text=compact?"История за 30 минут":"Сообщения за последние 30 минут";
+            foreach(var button in tabs)button.FontSize=compact?12:13;
+            Grid.SetColumn(nav,stacked?0:1);Grid.SetRow(nav,stacked?1:0);
+            nav.Width=stacked?double.NaN:Math.Clamp(Bounds.Width-(compact?117:274),0,480);
+            ArrangePanes();};
         ArrangePanes();
         timer.Tick+=async(_,_)=>await Refresh();
         timer.Start();
@@ -73,11 +96,11 @@ internal sealed class GuestClubPage:UserControl,IDisposable {
         VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalContentAlignment=HorizontalAlignment.Stretch};
     void ArrangePanes(){
         bool split=wide&&tab==0;
-        body.ColumnDefinitions=new(split?"*,335":"*");
+        body.ColumnDefinitions=new(split?Bounds.Width<950?"*,238":"*,284":"*");
         Grid.SetColumn(people,split?1:0);
         people.IsVisible=split||tab==1;conversation.IsVisible=tab==0;settings.IsVisible=tab==2;
         for(int i=0;i<tabs.Length;i++){
-            tabs[i].Background=i==tab?NeonUi.Selected():Portal.Field;
+            tabs[i].Background=i==tab?NeonUi.Selected():Brushes.Transparent;
             tabs[i].Foreground=i==tab?Portal.Accent:Portal.Muted;
         }
     }
@@ -94,7 +117,7 @@ internal sealed class GuestClubPage:UserControl,IDisposable {
             Draw(view);
         }catch{
             if(!closed&&generation==revision){
-                last=null;feed.Children.Clear();roster.Children.Clear();
+                last=null;welcome.IsVisible=false;feed.Children.Clear();roster.Children.Clear();
                 Notify("Нет связи с чатом. Подключаемся заново…");
             }
         }finally{reading=false;}
@@ -104,7 +127,7 @@ internal sealed class GuestClubPage:UserControl,IDisposable {
         working=true;revision++;submit.IsEnabled=false;Notify("");
         try{await action();}
         catch{if(!closed)Notify("Сервер не подтвердил действие. Проверьте соединение.");}
-        finally{working=false;submit.IsEnabled=true;}
+        finally{working=false;submit.IsEnabled=!string.IsNullOrWhiteSpace(compose.Text);}
         if(!closed)await Refresh();
     }
     async Task Post(){
@@ -139,11 +162,11 @@ internal sealed class GuestClubPage:UserControl,IDisposable {
     static string Summary(FaceitStats? stats)=>stats==null?"FACEIT  ·  Скрыто":
         $"Ур. {stats.Level?.ToString()??"—"}   ·   {stats.Elo?.ToString()??"—"} Elo   ·   {Percent(stats.WinRate)} побед";
     void Draw(GuestClubView view){
-        if(last==null||!last.Players.SequenceEqual(view.Players)){
+        if(last==null||last.SelfId!=view.SelfId||!last.Players.SequenceEqual(view.Players)){
             roster.Children.Clear();here.Text=view.Club+"  ·  "+view.Players.Length+" в сети";
             tabs[1].Content="Игроки · "+view.Players.Length;
             foreach(var p in view.Players){
-                var title=Portal.Text(p.Nick,15,strong:true);
+                var title=Portal.Text(p.Nick,15,strong:true);title.MaxLines=1;title.TextTrimming=TextTrimming.CharacterEllipsis;ToolTip.SetTip(title,p.Nick);
                 var identity=new StackPanel{Spacing=3,Children={title,Portal.Text(p.Station,12,NeonUi.Cyan)}};
                 var card=new StackPanel{Spacing=7,Children={Pair(identity,Relation(p.ProfileId,p.Nick,p.Friendship,view.SelfId))}};
                 if(p.Faceit!=null)card.Children.Add(Portal.Text("FACEIT  /  "+p.Faceit.Nick,12,Portal.Accent,true));
@@ -151,15 +174,14 @@ internal sealed class GuestClubPage:UserControl,IDisposable {
                 roster.Children.Add(NeonUi.Panel(card,p.ProfileId==view.SelfId?NeonUi.Selected():Portal.Field,11));
             }
         }
-        if(last==null||!last.Messages.SequenceEqual(view.Messages)){
+        if(last==null||last.SelfId!=view.SelfId||!last.Messages.SequenceEqual(view.Messages)){
             bool follow=last==null||timeline.Extent.Height-timeline.Viewport.Height-timeline.Offset.Y<64;
             feed.Children.Clear();
-            if(view.Messages.Length==0)feed.Children.Add(Portal.Text("Напишите первым. Здесь можно найти напарника и добавить его в друзья.",14,Portal.Muted));
+            welcome.IsVisible=view.Messages.Length==0;
             foreach(var m in view.Messages){
-                bool mine=m.ProfileId==view.SelfId;
-                var by=Portal.Text(m.Nick+"  ·  "+m.At.ToLocalTime().ToString("HH:mm"),13,mine?Portal.Accent:NeonUi.Cyan,true);
-                var tile=new StackPanel{Spacing=4,Children={Pair(by,Relation(m.ProfileId,m.Nick,m.Friendship,view.SelfId)),Portal.Text(m.Text)}};
-                feed.Children.Add(NeonUi.Panel(tile,mine?NeonUi.Selected():Portal.Field,10));
+                bool mine=!string.IsNullOrEmpty(view.SelfId)&&m.ProfileId==view.SelfId;
+                feed.Children.Add(GuestConversation.Bubble(timeline,mine,m.Nick,m.At,m.Text,
+                    mine?null:Relation(m.ProfileId,m.Nick,m.Friendship,view.SelfId)));
             }
             if(follow)Dispatcher.UIThread.Post(()=>{if(!closed)timeline.ScrollToEnd();},DispatcherPriority.Background);
         }

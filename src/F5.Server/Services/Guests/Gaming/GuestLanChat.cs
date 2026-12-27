@@ -8,7 +8,8 @@ internal sealed class GuestLanChat {
         var value=text?.Trim();
         return value is {Length:>0 and <=300}&&!value.Any(char.IsControl)?value:null;
     }
-    internal GuestLanChatMessage[] Read(string host)=>streams.TryGetValue(host,out var list)?list.Select(x=>x.Message).ToArray():[];
+    internal GuestLanChatMessage[] Read(string host,string viewer)=>streams.TryGetValue(host,out var list)?
+        list.Select(x=>x.Message with{FromThisStation=x.Sender==viewer}).ToArray():[];
     internal bool Send(string host,string sender,string station,string text,DateTimeOffset now){
         if(!streams.TryGetValue(host,out var list))streams[host]=list=new();
         if(list.Count(x=>now-x.Message.At<TimeSpan.FromSeconds(10))>=30||
@@ -23,10 +24,12 @@ internal sealed class GuestLanChat {
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest room chat contract failed");}
         Assert(Normalize("  Привет!  ")=="Привет!"&&Normalize(" ")==null&&Normalize(new string('a',301))==null&&Normalize("a\nb")==null);
         for(int i=0;i<5;i++)Assert(s.Send("A","x","PC-01","test",now));
-        Assert(!s.Send("A","x","PC-01","spam",now)&&s.Send("A","y","PC-02","hello",now));
-        Assert(s.Read("A").Length==6&&s.Read("B").Length==0);
+        Assert(!s.Send("A","x","PC-01","spam",now)&&s.Send("A","y","PC-01","test",now));
+        Assert(s.Read("A","x").Length==6&&s.Read("B","x").Length==0);
+        Assert(s.Read("A","x").Count(m=>m.FromThisStation)==5&&s.Read("A","y").Single(m=>m.FromThisStation).Id==s.Read("A","x").Last().Id);
+        Assert(!s.Read("A","z").Any(m=>m.FromThisStation));
         for(int i=0;i<100;i++)Assert(s.Send("B","x","PC-01","test",now.AddSeconds(i*11)));
-        Assert(s.Read("B").Length==60);s.Remove("A");Assert(s.Read("A").Length==0&&s.Read("B").Length==60);
+        Assert(s.Read("B","x").Length==60);s.Remove("A");Assert(s.Read("A","x").Length==0&&s.Read("B","x").Length==60);
         Console.WriteLine("PASS: bounded ephemeral guest chat, room isolation and rate limit");
     }
 }

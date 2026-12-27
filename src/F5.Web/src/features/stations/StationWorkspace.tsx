@@ -3,9 +3,11 @@ import { type Station } from '../../shared/stations/types';
 import { useMutation } from '../../shared/hooks/useMutation';
 import { timing } from '../../config/runtime';
 import { askConfirm } from '../../shared/ui/ActionDialog';
-import { setupActive, setupLabel } from '../ai/LocalAi';
+import { modelProgressView, setupActive, setupLabel, type AiModelProgress as Progress } from '../ai/LocalAi';
+import { AiModelProgress } from '../ai/AiModelProgress';
 import {
   Bot,
+  Users,
   MessageCircle,
   Network,
   AppWindow,
@@ -284,7 +286,11 @@ interface Profile {
 }
 function runtimeLabel(runtime: AiView['runtime']) {
   if (!runtime) return 'Нет свежего отчёта AI';
+  if (runtime.paused) return 'AI на паузе';
+  if (runtime.state === 'busy') { const current = modelProgressView(runtime.progress, runtime.at); if (current) return current.label; }
   if (setupLabel(runtime.setupStage)) return setupLabel(runtime.setupStage);
+  if (runtime.state === 'unloaded' && runtime.prepared === true) return 'Модель недавно проверена на диске · загрузка по запросу';
+  if (runtime.state === 'unloaded' && runtime.prepared === false) return 'Базовая модель на диске не подтверждена';
   const states: Record<string, string> = {
     loaded: 'Модель загружена',
     unloaded: 'Модель не загружена',
@@ -312,6 +318,9 @@ interface AiView {
     state: string;
     probeIssue?: string;
     setupStage?: string;
+    progress?: Progress | null;
+    prepared?: boolean | null;
+    paused?: boolean | null;
     profile?: string;
     last?: { durationMs: number; completionTokens: number | null };
   } | null;
@@ -325,14 +334,6 @@ const features = [
     'Круглая кнопка чата. Если её скрыть, чат останется в Агенте.',
     'enabled',
     MessageCircle,
-  ],
-  [
-    'networkTools',
-    'network',
-    'Сетевая диагностика',
-    'Разрешить гостю запуск Zapret, Zapret + WARP и переключение настроенного VPN LANGAME только на своём ПК.',
-    'enabled',
-    Network,
   ],
   [
     'uiAutomation',
@@ -372,24 +373,10 @@ const aiSections = [
   ['model', 'Модель и ресурсы', Cpu],
   ['request', 'Запрос гостю', Globe],
 ] as const;
-export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetails }) {
-  const linux = !!linuxMode(pc),
-    path = '/guest-support/' + encodeURIComponent(pc.id);
-  const options = linux
-    ? features.filter(([name]) => name === 'uiAutomation' || name === 'windowExploration')
-    : features;
-  const [tab, setTab] = useState<(typeof aiSections)[number][0]>('access');
-  const remote = useResource<{ sessionId: string | null; request: { id: string; state: string } | null }>(
-      tab === 'request' ? path + '/browser-request' : null,
-      props,
-      timing.poll.job,
-    ),
-    [browserKind, setBrowserKind] = useState('open_page'),
-    [browserValue, setBrowserValue] = useState('');
+function useStationGuestPolicy(pc: StationDetails, props: PageProps) {
+  const linux = !!linuxMode(pc), path = '/guest-support/' + encodeURIComponent(pc.id);
   const guest = useResource<GuestConfig>(path, props, timing.poll.operations),
-    ai = useResource<AiView>(tab === 'model' ? path + '/ai-profile' : null, props, timing.poll.job),
-    m = useMutation(props),
-    a = ai.data;
+    m = useMutation(props);
   const g = guest.data ? { desktopWidget: true, ...guest.data } : null;
   async function change(endpoint: string, enabled: boolean, title: string) {
     const warning = endpoint === 'accounts' && !enabled ? ' Открытый сеанс гостя F5 завершится.' : '';
@@ -415,6 +402,69 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
       );
     });
   }
+  const locked = m.busy || !!guest.error || guest.loading;
+  return { guest, g, m, locked, change };
+}
+
+/** Guest profiles and network access are distinct from the optional AI assistant. */
+export function StationGuestMode({ pc, ...props }: PageProps & { pc: StationDetails }) {
+  const { guest, g, m, locked, change } = useStationGuestPolicy(pc, props);
+  const networkAllowed = g && (g.enabled || g.accountsEnabled === true);
+  return (
+    <div className="settings-stack station-guest-mode">
+      <PanelCard icon={Users} title={'Гостевой режим · ' + pc.name}
+        description="Доступ к профилям игроков и игровым функциям не зависит от ИИ.">
+        {!pc.online && <p>Агент не в сети. Изменения вступят в силу при подключении.</p>}
+        <Feedback error={guest.error || m.error} notice={m.notice} />
+        {!g && !guest.error && <p role="status">Чтение настроек…</p>}
+        {g && (
+          <div className="permission-grid">
+            <article className="settings-card permission" data-on={g.accountsEnabled === true}>
+              <span className="surface-icon"><Users size={19} aria-hidden="true" /></span>
+              <div>
+                <strong>Гостевые аккаунты</strong>
+                <p>Вход в профиль F5 и игровые функции. При выключении текущий сеанс гостя F5 завершится.</p>
+                {g.accountsEnabled == null && <small>Состояние гостевых аккаунтов не подтверждено.</small>}
+              </div>
+              <FeatureSwitch label="Гостевые аккаунты"
+                checked={g.accountsEnabled === true} disabled={locked || g.accountsEnabled == null}
+                onChange={(v) => void change('accounts', v, 'Гостевые аккаунты')} />
+            </article>
+            <article className="settings-card permission" data-on={g.networkTools}>
+              <span className="surface-icon"><Network size={19} aria-hidden="true" /></span>
+              <div>
+                <strong>Сетевая диагностика</strong>
+                <p>Запуск Zapret, Zapret + WARP и переключение настроенного VPN LANGAME только на своём ПК.</p>
+                <small>{networkAllowed ? 'Для сетевых действий гостю нужно войти в профиль F5.' : 'Сначала включите гостевые аккаунты или гостевой AI.'}</small>
+              </div>
+              <FeatureSwitch label="Сетевая диагностика" checked={g.networkTools}
+                disabled={locked || !networkAllowed}
+                onChange={(v) => void change('network', v, 'Сетевые подключения для гостей')} />
+            </article>
+          </div>
+        )}
+      </PanelCard>
+    </div>
+  );
+}
+
+export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetails }) {
+  const linux = !!linuxMode(pc),
+    path = '/guest-support/' + encodeURIComponent(pc.id);
+  const options = linux
+    ? features.filter(([name]) => name === 'uiAutomation' || name === 'windowExploration')
+    : features;
+  const [tab, setTab] = useState<(typeof aiSections)[number][0]>('access');
+  const remote = useResource<{ sessionId: string | null; request: { id: string; state: string } | null }>(
+      tab === 'request' ? path + '/browser-request' : null,
+      props,
+      timing.poll.job,
+    ),
+    [browserKind, setBrowserKind] = useState('open_page'),
+    [browserValue, setBrowserValue] = useState('');
+  const { guest, g, m, locked, change } = useStationGuestPolicy(pc, props);
+  const ai = useResource<AiView>(tab === 'model' ? path + '/ai-profile' : null, props, timing.poll.job),
+    a = ai.data;
   async function aiChange(body: object) {
     await m.run(async () => {
       await writeAdmin(path + '/ai-profile', props.session, { confirm: true, ...body });
@@ -422,7 +472,6 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
       m.setNotice('Профиль AI сохранён.');
     });
   }
-  const locked = m.busy || !!guest.error || guest.loading;
   return (
     <div className="settings-stack guest-ai">
       <PanelCard
@@ -447,25 +496,7 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
           )
         }
       >
-        {g && !linux && (
-          <div>
-            <FeatureSwitch
-              label="Гостевые аккаунты"
-              checked={g.accountsEnabled ?? g.enabled}
-              disabled={locked || g.accountsEnabled == null}
-              onChange={(v) => void change('accounts', v, 'Гостевые аккаунты')}
-            />
-            <p>Профили игроков и игровые функции доступны независимо от ИИ.</p>
-            {!g.enabled && g.accountsEnabled && (
-              <FeatureSwitch
-                label="Сетевая диагностика"
-                checked={g.networkTools}
-                disabled={locked}
-                onChange={(v) => void change('network', v, 'Сетевые подключения для гостей')}
-              />
-            )}
-          </div>
-        )}
+        {!linux && <small>Аккаунты и сетевая диагностика настраиваются в разделе «Гостевой режим».</small>}
         <Feedback error={guest.error || m.error} notice={m.notice} />
         {!g && !guest.error && <p role="status">Чтение настроек…</p>}
         {g && !g.enabled && (
@@ -551,7 +582,8 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
                         role="status"
                         className="ai-runtime"
                         data-state={
-                          setupActive(a.runtime?.setupStage)
+                          !g.enabled ? 'disabled' : !pc.online ? 'unknown' : a.runtime?.paused ? 'waiting' :
+                          (a.runtime?.state === 'busy' && modelProgressView(a.runtime.progress, a.runtime.at)) || setupActive(a.runtime?.setupStage)
                             ? 'pending'
                             : a.runtime?.setupStage
                               ? 'warning'
@@ -560,9 +592,10 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
                                 : a.runtime?.state
                         }
                       >
-                        {runtimeLabel(a.runtime)}
+                        {!g.enabled ? 'AI выключен на станции' : !pc.online ? 'Нет связи' : runtimeLabel(a.runtime)}
                       </span>
                     </div>
+                    {g.enabled && pc.online && !a.runtime?.paused && a.runtime?.state === 'busy' && <AiModelProgress progress={a.runtime.progress} at={a.runtime.at}/>}
                     <Metrics
                       items={[
                         { label: 'Контекст', value: String(a.state.profile.context) },
@@ -596,7 +629,7 @@ export function StationFeatures({ pc, ...props }: PageProps & { pc: StationDetai
                           <p>Только при включённом гостевом помощнике и подходящем профиле.</p>
                         </div>
                         <FeatureSwitch
-                          label="Автозагрузка модели"
+                          label="Автозагрузка расширенной модели"
                           checked={a.state.autoDownload}
                           disabled={locked || !!ai.error || ai.loading || !g?.enabled}
                           onChange={(v) => void aiChange({ autoDownload: v })}

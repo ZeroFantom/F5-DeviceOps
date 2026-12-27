@@ -398,7 +398,8 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'admin/guest-support/ai-stations' and method == 'GET':
                     active=fixtures['admin/guest-support/'+pcid]['enabled']
                     ai_row={'id':pcid,'name':'LAB-01','online':True,'enabled':active,**fixtures['admin/guest-support/'+pcid+'/ai-profile']['state']}
-                    return route.fulfill(json=[{**ai_row,'runtime':'loaded','runtimeProfile':'standard'},
+                    current=fixtures['admin/guest-support/'+pcid+'/ai-profile']['runtime'] or {}
+                    return route.fulfill(json=[{**ai_row,'runtime':current.get('state','loaded'),'runtimeProfile':'standard','runtimeAt':current.get('at'),'progress':current.get('progress'),'prepared':current.get('prepared'),'paused':current.get('paused')},
                        {**ai_row,'id':'c'*32,'name':'LAB-03','online':False,'enabled':False}])
                 if path == 'admin/guest-support/'+pcid+'/ai-profile' and method == 'POST':
                     assert route.request.post_data_json=={'profile':'economy','automatic':False,'confirm':True}
@@ -624,11 +625,11 @@ with tempfile.TemporaryDirectory() as temp:
                         station['jobs']=[dict(id=job,kind='app-open-gta6',state='declined',created=now,result='Отказ запуска · нет доверия к сборке.'),
                                          dict(id='7'*32,kind='app-open-gta6',state='completed',created=now,result='Чужой результат.')]
                     return route.fulfill(json=[{'id':pcid,'status':'queued','jobId':job}])
-                permissions={'config':'enabled','desktop-widget':'desktopWidget','network':'networkTools','ui-automation':'uiAutomation','display-changes':'displayChanges','peripheral-changes':'peripheralChanges','window-exploration':'windowExploration'}
+                permissions={'config':'enabled','accounts':'accountsEnabled','desktop-widget':'desktopWidget','network':'networkTools','ui-automation':'uiAutomation','display-changes':'displayChanges','peripheral-changes':'peripheralChanges','window-exploration':'windowExploration'}
                 if method=='POST' and path.startswith('admin/guest-support/') and path.split('/')[-1] in permissions:
                     enabled=route.request.post_data_json['enabled']
                     assert type(enabled) is bool and route.request.post_data_json == {'agentIds':[pcid],'enabled':enabled,'confirmed':True}
-                    assert enabled or path in ('admin/guest-support/config','admin/guest-support/desktop-widget')
+                    assert enabled or path in ('admin/guest-support/config','admin/guest-support/accounts','admin/guest-support/network','admin/guest-support/desktop-widget')
                     fixtures['admin/guest-support/'+pcid][permissions[path.split('/')[-1]]]=enabled
                     fixtures['admin/guest-support/enabled-stations']=[{**station,**fixtures['admin/guest-support/'+pcid]}] if fixtures['admin/guest-support/'+pcid]['enabled'] else []
                     return route.fulfill(status=204)
@@ -921,7 +922,8 @@ with tempfile.TemporaryDirectory() as temp:
             picked(6)
             station_buttons.first.press('Escape')
             picked(0)
-            page.get_by_role('button',name='Группа или диапазон',exact=True).click()
+            expect(page.locator('.fleet-tools .target-scope')).to_have_count(0)
+            page.locator('.fleet-selected').get_by_role('button',name='Группа или диапазон',exact=True).click()
             recipients=page.get_by_role('dialog',name='Получатели')
             numbers=recipients.get_by_label('Номера ПК')
             numbers.fill('99')
@@ -1460,7 +1462,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.get_by_role('tab',name='Запрос гостю',exact=True)).to_have_count(0)
             page.get_by_role('tab',name='Модель и ресурсы',exact=True).click()
             expect(page.get_by_role('combobox',name='Профиль модели')).to_be_enabled()
-            expect(page.get_by_role('switch',name='Автозагрузка модели')).to_have_count(0)
+            expect(page.get_by_role('switch',name='Автозагрузка расширенной модели')).to_have_count(0)
             page.get_by_role('tab',name='Устройства',exact=True).click()
             page.get_by_role('tab',name='Подсветка',exact=True).click()
             expect(page.get_by_text('Подсветка · OpenRGB',exact=True)).to_be_visible()
@@ -1498,6 +1500,8 @@ with tempfile.TemporaryDirectory() as temp:
             scope.get_by_role('combobox',name='До',exact=True).select_option(label='LAB-01')
             scope.get_by_role('combobox',name='От',exact=True).select_option(label='LAB-01')
             scope.get_by_role('button',name='Выбрать · 1',exact=True).click()
+            fleet_recipients=page.locator('.fleet-selected')
+            assert fleet_recipients.locator('button.target-scope').evaluate("el=>getComputedStyle(el).whiteSpace==='nowrap'&&el.scrollWidth<=el.clientWidth+1&&[...el.parentElement.querySelectorAll(':scope>button')].every(b=>Math.abs(el.getBoundingClientRect().height-b.getBoundingClientRect().height)<2)")
             page.get_by_role('button',name='Назначить политику',exact=True).click()
             expect(page.get_by_role('tab',name='Политики',exact=True)).to_have_attribute('aria-selected','true')
             nav.get_by_role('link',name='Рабочие станции',exact=True).click()
@@ -1529,6 +1533,38 @@ with tempfile.TemporaryDirectory() as temp:
             stable_selection(fleet_tabs.get_by_role('tab',name='Команды',exact=True))
             stable_selection(page.locator('.command-card[aria-pressed=true]'))
             assert page.locator('.fleet-list').count()==0
+            expect(page.locator('.fleet-workspace-toolbar .target-scope')).to_have_count(0)
+            command_scope=page.locator('.operations-inspector .recipient-picker').get_by_role('button',name='Группа или диапазон',exact=True)
+            def recipient_geometry(control, forced_widths=()):
+                # Measure the actual shared control, not a mock DOM or viewport breakpoint.
+                expect(control).to_be_visible()
+                verify="""el=>{const d=el.querySelector(':scope>details'),s=d.querySelector('summary'), b=el.querySelector('button.target-scope');const a=d.getBoundingClientRect(), r=b.getBoundingClientRect(), outer=el.getBoundingClientRect();const range=document.createRange();range.selectNodeContents(b);const text=[...range.getClientRects()].filter(x=>x.width>0);return Math.abs(a.height-r.height)<2&&Math.abs(r.height-46)<2&&b.scrollWidth<=b.clientWidth+1&&s.scrollWidth<=s.clientWidth+1&&text.every(x=>x.left>=r.left-1&&x.right<=r.right+1&&x.top>=r.top-1&&x.bottom<=r.bottom+1)&&getComputedStyle(b).whiteSpace==='nowrap'&&((Math.abs(a.top-r.top)<2&&a.right<=r.left+1)||(a.bottom<=r.top+1&&Math.abs(a.width-r.width)<2&&Math.abs(a.width-outer.width)<2))}"""
+                assert control.evaluate(verify), control.evaluate('el=>el.outerHTML.slice(0,200)')
+                old=control.evaluate('el=>el.getAttribute("style")')
+                try:
+                    for w in forced_widths:
+                        control.evaluate('(el,w)=>el.style.width=w+"px"',w)
+                        assert control.evaluate(verify), f'recipient geometry at {w}px'
+                        if w==379:
+                            control.screenshot(path=str(root/'react-ux-recipient-card-379.png'),animations='disabled')
+                finally:
+                    control.evaluate('(el,old)=>old===null?el.removeAttribute("style"):el.setAttribute("style",old)',old)
+            recipients=page.locator('.operations-inspector .recipient-picker')
+            recipient_geometry(recipients,(320,379,450))
+            command_scope.focus()
+            command_scope.press('Enter')
+            expect(scope).to_be_visible()
+            scope.get_by_label('Номера ПК').fill('99')
+            expect(scope.get_by_role('button',name='Выбрать · 0')).to_be_disabled()
+            page.keyboard.press('Escape')
+            expect(scope).to_be_hidden()
+            expect(command_scope).to_be_focused()
+            expect(page.locator('.recipient-picker summary')).to_contain_text('1 выбрано')
+            command_scope.click()
+            scope.get_by_label('Номера ПК').fill('1')
+            scope.get_by_role('button',name='Выбрать · 1',exact=True).click()
+            expect(page.locator('.recipient-picker summary')).to_contain_text('1 выбрано')
+            assert not commands
             page.locator('.compact-station-picker summary').click()
             assert page.get_by_role('checkbox',name=re.compile('LAB-01')).is_checked()
             expect(page.get_by_role('checkbox',name=re.compile('LAB-03'))).to_be_disabled()
@@ -1616,9 +1652,23 @@ with tempfile.TemporaryDirectory() as temp:
             def command_bounds():
                 assert picker.locator('.command-card').evaluate_all("""nodes=>nodes.every(n=>{const box=n.getBoundingClientRect();return [...n.querySelectorAll('.command-text strong,.command-text small')].every(e=>{const r=e.getBoundingClientRect();return r.left>=box.left-1&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1})})""")
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
-            for width in (1440,1024,768,390,320):
-                page.set_viewport_size({'width':width,'height':850})
+            for width,height in ((1393,547),(1440,850),(992,850),(390,850),(320,850)):
+                page.set_viewport_size({'width':width,'height':height})
+                group_nav=picker.locator('.command-categories')
+                category_select=picker.get_by_role('combobox',name='Группа действий')
+                assert group_nav.is_visible() != category_select.is_visible()
+                if group_nav.is_visible():
+                    assert group_nav.bounding_box()['x']+group_nav.bounding_box()['width']<=picker.locator('.command-results').bounding_box()['x']+1
+                else:
+                    category_select.focus()
+                    category_select.select_option('health')
+                    expect(picker.locator('.command-list-title')).to_contain_text('Диагностика')
+                    category_select.select_option('all')
                 command_bounds()
+                recipient_geometry(page.locator('.operations-inspector .recipient-picker'))
+                assert picker.locator('.command-card').evaluate_all("nodes=>nodes.every((n,i)=>!nodes[i+1]||n.getBoundingClientRect().bottom<=nodes[i+1].getBoundingClientRect().top+1)")
+                page.evaluate("document.querySelectorAll('main,.page-content').forEach(e=>e.scrollTop=0);window.scrollTo(0,0)")
+                page.screenshot(path=str(root/f'react-ux-recipient-workflow-{width}.png'),animations='disabled')
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
@@ -1631,6 +1681,15 @@ with tempfile.TemporaryDirectory() as temp:
             toast=notice_ui.get_by_role('button',name='Обычное уведомление',exact=True)
             center=notice_ui.get_by_role('button',name='Важное уведомление',exact=True)
             toast.click()
+            notice_scope=notice_ui.locator('.notice-recipients .recipient-picker .target-scope')
+            expect(notice_scope).to_be_visible()
+            recipient_geometry(notice_ui.locator('.notice-recipients .recipient-picker'))
+            expect(page.locator('.fleet-workspace-toolbar .target-scope')).to_have_count(0)
+            notice_scope.click()
+            scope.get_by_label('Номера ПК').fill('1')
+            scope.get_by_role('button',name='Выбрать · 1',exact=True).click()
+            expect(notice_ui.locator('.recipient-picker summary')).to_contain_text('1 выбрано')
+            assert not notices and not commands
             page.locator('.compact-station-picker summary').click()
             expect(page.get_by_role('checkbox',name=re.compile('LAB-Service'))).to_be_disabled(timeout=8000)
             # A single mouse move can cross several cards. The final disabled card stays untouched.
@@ -2050,6 +2109,13 @@ with tempfile.TemporaryDirectory() as temp:
             nav.get_by_role('link',name='Настройки клуба',exact=True).click()
             page.get_by_role('link',name='Браузеры и сайты',exact=True).click()
             assert page.locator('.command-picker').count()==0
+            browser_targets=page.locator('.mode-targets .recipient-picker')
+            expect(browser_targets.get_by_role('button',name='Группа или диапазон')).to_be_visible()
+            recipient_geometry(browser_targets)
+            browser_targets.get_by_role('button',name='Группа или диапазон').click()
+            scope.get_by_label('Номера ПК').fill('1')
+            scope.get_by_role('button',name='Выбрать · 1',exact=True).click()
+            expect(browser_targets.locator('summary')).to_contain_text('1 выбрано')
             heading=page.locator('.browser-heading').first
             page.mouse.move(0,0)
             foreground=heading.evaluate('el=>getComputedStyle(el).color')
@@ -2236,6 +2302,9 @@ with tempfile.TemporaryDirectory() as temp:
             expect(policy.locator('.policy-machines button')).to_have_count(3)
             policy.locator('.policy-machines button').first.press('Escape')
             all_pcs=policy.get_by_role('button',name='Все ПК',exact=True)
+            expect(all_pcs).to_be_hidden()
+            policy.locator('.policy-scope-picker > summary').click()
+            expect(all_pcs).to_be_visible()
             all_pcs.click()
             all_pcs.click()
             policy.get_by_role('button',name='Зона карты · Основной зал',exact=True).click()
@@ -2437,10 +2506,12 @@ with tempfile.TemporaryDirectory() as temp:
             capture.click()
             page.get_by_text('Запрошены значки и пути',exact=False).wait_for()
             assert state['desktop_refreshed']
-            for name in ('Ремонт','Сетка'):
-                control=page.get_by_role('switch',name=name,exact=True)
-                assert control.evaluate('''b=>{let track=b.getBoundingClientRect(),thumb=b.firstElementChild.getBoundingClientRect();
-                  return track.width===40&&track.height===24&&thumb.width===16&&thumb.left>track.left&&thumb.right<track.right}''')
+            expect(desktop.get_by_role('switch',name='Ремонт',exact=True)).to_have_count(0)
+            expect(desktop.get_by_role('switch',name='Исправить пути',exact=True)).to_have_count(0)
+            expect(desktop.get_by_text('Пути проверит синхронизация',exact=True)).to_be_visible()
+            control=desktop.get_by_role('switch',name='Синхронизировать ярлыки по эталону',exact=True)
+            assert control.evaluate('''b=>{let track=b.getBoundingClientRect(),thumb=b.firstElementChild.getBoundingClientRect();
+              return track.width===40&&track.height===24&&thumb.width===16&&thumb.left>track.left&&thumb.right<track.right}''')
             page.get_by_role('button',name='Редактировать сетку').click()
             expect(desktop.get_by_role('switch',name='Применить к ПК')).to_have_count(0)
             stage=page.locator('.desktop-scroll')
@@ -2527,7 +2598,8 @@ with tempfile.TemporaryDirectory() as temp:
             expect(desktop.get_by_role('button',name='К получателям')).to_be_enabled()
             expect(align).to_be_enabled()
             expect(align).to_have_attribute('aria-checked','true')
-            expect(desktop.get_by_role('switch',name='Ремонт',exact=True)).to_be_disabled()
+            expect(desktop.get_by_role('switch',name='Исправить пути',exact=True)).to_have_count(0)
+            expect(desktop.get_by_text('Пути проверит синхронизация',exact=True)).to_be_visible()
             expect(desktop).to_contain_text('Лишние .lnk и .url')
             for size in (390,1440):
                 page.set_viewport_size({'width':size,'height':850})
@@ -2550,9 +2622,16 @@ with tempfile.TemporaryDirectory() as temp:
             # Repeating delivery or temporarily suspending the grid must not silently switch to copy.
             desktop.get_by_role('button',name='Новое задание',exact=True).click()
             expect(transfer).to_contain_text('Точная синхронизация')
-            grid_toggle=desktop.get_by_role('switch',name='Сетка',exact=True)
+            grid_toggle=desktop.get_by_role('switch',name='Синхронизировать ярлыки по эталону',exact=True)
             grid_toggle.click()
+            repair_toggle=desktop.get_by_role('switch',name='Исправить пути',exact=True)
+            expect(repair_toggle).to_be_enabled()
+            expect(repair_toggle).not_to_be_checked()
+            repair_toggle.click()
+            expect(desktop.get_by_role('switch',name='В карантин, если цель не найдена',exact=True)).to_be_enabled()
+            repair_toggle.click()
             grid_toggle.click()
+            expect(repair_toggle).to_have_count(0)
             expect(transfer).to_contain_text('Точная синхронизация')
             align.click()
             expect(align).to_have_attribute('aria-checked','false')
@@ -2638,7 +2717,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(policy_align).to_have_attribute('aria-checked','false')
             policy.get_by_role('combobox',name='Фоны из эталона').click()
             policy.get_by_role('option',name=re.compile('кадров — 7.*кадров — 13')).click()
-            policy_grid=policy.get_by_role('switch',name='Перенести сетку')
+            policy_grid=policy.get_by_role('switch',name='Синхронизировать ярлыки по эталону')
             policy_grid.click()
             policy_review=policy.get_by_role('button',name='Проверить назначение')
             expect(policy_review).to_be_enabled()
@@ -3106,9 +3185,43 @@ with tempfile.TemporaryDirectory() as temp:
             ai_switch.wait_for()
             assert ai_switch.get_attribute('aria-checked')=='false'
             fixtures['admin/guest-support/'+pcid]['accountsEnabled']=False
+            page.get_by_role('tab',name='Гостевой режим',exact=True).click()
+            guest_mode=page.locator('.station-guest-mode')
+            account=guest_mode.get_by_role('switch',name='Гостевые аккаунты',exact=True)
+            network=guest_mode.get_by_role('switch',name='Сетевая диагностика',exact=True)
+            expect(account).not_to_be_checked()
+            expect(network).to_be_disabled()
+            page.evaluate('window.reviewAction=true')
+            account.click()
+            expect(approval).to_contain_text('Гостевые аккаунты')
+            approval.get_by_role('button',name='Отмена').click()
+            expect(approval).to_have_count(0)
+            assert fixtures['admin/guest-support/'+pcid]['accountsEnabled'] is False
+            page.evaluate('window.reviewAction=false')
+            review_action(account.click,'Включить','Гостевые аккаунты','LAB-01')
+            expect(account).to_be_checked()
+            assert not fixtures['admin/guest-support/'+pcid]['enabled']
+            review_action(account.click,'Выключить','Гостевые аккаунты','сеанс гостя F5 завершится')
+            expect(account).not_to_be_checked()
+            page.get_by_role('tab',name='Гостевой AI',exact=True).click()
+            expect(account).to_have_count(0)
+            expect(network).to_have_count(0)
             ai_switch.click()
             page.get_by_role('switch',name='Гостевой AI',checked=True).wait_for()
             assert fixtures['admin/guest-support/'+pcid]['accountsEnabled'] is False
+            page.get_by_role('tab',name='Гостевой режим',exact=True).click()
+            expect(network).to_be_enabled()
+            network.click()
+            expect(network).to_be_checked()
+            expect(account).not_to_be_checked()
+            for width in (1393,1440,390):
+                page.set_viewport_size({'width':width,'height':547 if width==1393 else 850})
+                assert guest_mode.evaluate('el=>el.scrollWidth<=el.clientWidth+2'),width
+                page.screenshot(path=str(root/f'react-ux-guest-mode-{width}.png'),animations='disabled')
+            page.set_viewport_size({'width':1440,'height':850})
+            page.get_by_role('tab',name='Гостевой AI',exact=True).click()
+            expect(ai_switch).to_be_checked()
+            expect(page.get_by_role('switch',name='Сетевая диагностика',exact=True)).to_have_count(0)
             widget=page.get_by_role('switch',name='Виджет на рабочем столе',exact=True)
             expect(widget).to_be_checked()
             widget.click()
@@ -3117,7 +3230,7 @@ with tempfile.TemporaryDirectory() as temp:
             widget.click()
             expect(widget).to_be_checked()
             expect(page.get_by_role('switch',name='Настройки экрана')).to_be_disabled()
-            for title in ['Сетевая диагностика','Гостевые сценарии','Настройки экрана','Периферия','Окна и браузер']:
+            for title in ['Гостевые сценарии','Настройки экрана','Периферия','Окна и браузер']:
                 control=page.get_by_role('switch',name=title,exact=True)
                 control.click()
                 expect(control).to_be_checked()
@@ -3130,10 +3243,45 @@ with tempfile.TemporaryDirectory() as temp:
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             expect(page.locator('.ai-runtime')).to_contain_text('Устанавливаем LM Studio',timeout=8000)
             expect(page.locator('.ai-runtime')).to_have_attribute('data-state','pending')
+            progress_now=datetime.now(timezone.utc)
+            observed=progress_now.isoformat(); started=(progress_now-timedelta(seconds=12)).isoformat()
+            runtime_fixture=fixtures['admin/guest-support/'+pcid+'/ai-profile']
+            runtime_fixture['runtime']={'at':observed,'state':'busy','setupStage':'installing','progress':{'phase':'runtime-download','startedAt':started,'bytesReceived':25*1024**2,'totalBytes':100*1024**2}}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ai-runtime')).to_contain_text('Скачиваем LM Studio',timeout=8000)
+            expect(page.get_by_role('progressbar',name='Скачиваем LM Studio')).to_have_attribute('value','25')
+            expect(page.locator('.ai-model-progress')).to_contain_text('25 / 100 МиБ')
+            expect(page.locator('.ai-model-progress')).to_contain_text('12 с')
+            for width in (1440,390,320):
+                page.set_viewport_size({'width':width,'height':850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+                page.locator('.ai-profile-card').screenshot(path=str(root/f'react-ux-ai-progress-{width}.png'),animations='disabled')
+            page.set_viewport_size({'width':1440,'height':850})
+            runtime_fixture['runtime']={'at':observed,'state':'busy','progress':{'phase':'loading','startedAt':started}}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ai-runtime')).to_contain_text('Загружаем модель в память',timeout=8000)
+            expect(page.locator('.ai-model-progress')).to_contain_text('точное оставшееся время неизвестно')
+            expect(page.locator('.ai-model-progress progress')).to_have_count(0)
+            runtime_fixture['runtime']={'at':observed,'state':'busy','paused':True,'progress':{'phase':'loading','startedAt':started}}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ai-runtime')).to_contain_text('AI на паузе',timeout=8000)
+            expect(page.locator('.ai-model-progress')).to_have_count(0)
+            runtime_fixture['runtime']={'at':observed,'state':'unloaded','prepared':None}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ai-runtime')).to_contain_text('Модель не загружена',timeout=8000)
+            expect(page.locator('.ai-model-progress')).to_have_count(0)
+            runtime_fixture['runtime']={'at':observed,'state':'unloaded','prepared':True}
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(page.locator('.ai-runtime')).to_contain_text('Модель недавно проверена на диске · загрузка по запросу',timeout=8000)
+            expect(page.locator('.ai-model-progress')).to_have_count(0)
+            runtime_fixture['runtime']={'at':observed,'state':'busy','progress':{'phase':'runtime-download','startedAt':started,'bytesReceived':25*1024**2,'totalBytes':100*1024**2}}
             expect(page.get_by_role('switch',name='Автоподбор профиля')).to_be_checked()
+            expect(page.get_by_role('switch',name='Автозагрузка расширенной модели',exact=True)).not_to_be_checked()
+            expect(page.get_by_role('switch',name='Автозагрузка модели',exact=True)).to_have_count(0)
             station['jobs']=[]
             nav.get_by_role('link',name='Помощник ИИ',exact=True).click()
             page.get_by_role('tab',name='Гостевой AI').click()
+            expect(page.get_by_role('row').filter(has_text='LAB-01').get_by_role('progressbar',name='Скачиваем LM Studio')).to_have_attribute('value','25')
             assert page.locator('.page-content a:not(.destination)').count()==0
             expect(page.get_by_role('combobox',name='Модель на LAB-03')).to_be_disabled()
             expect(page.get_by_role('switch',name='Гостевой AI на LAB-03')).to_be_disabled()
@@ -4053,6 +4201,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Ниже',exact=True).click()
             page.get_by_role('button',name='Сохранить',exact=True).click()
             page.get_by_text('Сценарий сохранён',exact=True).wait_for()
+            scenario_scope=page.locator('.scenario-recipients .recipient-picker').get_by_role('button',name='Группа или диапазон',exact=True)
+            expect(scenario_scope).to_be_visible()
+            recipient_geometry(page.locator('.scenario-recipients .recipient-picker'))
+            scenario_scope.click()
+            scope.get_by_label('Номера ПК').fill('1')
+            scope.get_by_role('button',name='Выбрать · 1',exact=True).click()
+            expect(page.locator('.scenario-recipients .recipient-picker summary')).to_contain_text('Готовы · 1 из 1')
             page.get_by_role('button',name='Воспроизвести',exact=True).click()
             page.get_by_text('Воспроизведение завершено',exact=True).wait_for()
             page.get_by_role('button',name='К сценариям').click()
@@ -4060,6 +4215,46 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.locator('.rec-chain button .rec-app')).to_have_text(['Example · окно 2','Example'])
             expect(page.locator('.rec-chain button').first).to_contain_text('Открыть')
             page.get_by_role('button',name='К сценариям').click()
+            # Signed library scope uses replacement semantics; it may never dispatch or save before review.
+            assigned=[]
+            other='9'*32
+            old_scenario_groups=fixtures['admin/station-groups']
+            old_scenario_library=fixtures['admin/guest-scenario-library']
+            fixtures['admin/agents']=[station,{**station,'id':other,'name':'LAB-09'}]
+            fixtures['admin/station-groups']={'revision':91,'groups':[{'id':'b'*32,'name':'Fixture recipients','club':station['club'],'agentIds':[other]}]}
+            signed_row={'scenario':{'id':'c'*32,'name':'Fixture signed scenario','dialog':'sound','expiresAt':expires,'steps':[]},'agentIds':[pcid],'revoked':False,'verified':True,'keyId':'fixture'}
+            fixtures['admin/guest-scenario-library']={'keyId':'fixture','scenarios':[signed_row]}
+            assign_url='**/api/v1/admin/guest-scenario-library/'+signed_row['scenario']['id']+'/assign'
+            def assign_mock(route):
+                body=route.request.post_data_json
+                assert body=={'confirmed':True,'agentIds':[other],'expected':[pcid]},body
+                assigned.append(body);signed_row['agentIds']=[other];route.fulfill(status=204)
+            page.route(assign_url,assign_mock)
+            page.get_by_role('button',name='Публикации',exact=True).click()
+            page.get_by_role('button',name='Подписанные сценарии',exact=True).click()
+            page.get_by_role('button',name='Назначить ПК',exact=True).click()
+            assignment=page.locator('.scenario-recipients')
+            assignment.locator('.recipient-picker').get_by_role('button',name='Группа или диапазон',exact=True).click()
+            scope.get_by_role('button',name='Fixture recipients',exact=True).click()
+            expect(scope).to_contain_text('LAB-09')
+            scope.get_by_role('button',name='Выбрать · 1',exact=True).click()
+            assignment.locator('summary').click()
+            expect(assignment.get_by_role('checkbox',name=re.compile('LAB-09'))).to_be_checked()
+            expect(assignment.get_by_role('checkbox',name=re.compile('LAB-01'))).not_to_be_checked()
+            page.evaluate('window.reviewAction=true')
+            page.get_by_role('button',name='Сохранить',exact=True).click()
+            expect(approval).to_contain_text('Сохранить назначение на 1 ПК?')
+            approval.get_by_role('button',name='Отмена').click()
+            assert not assigned
+            page.get_by_role('button',name='Сохранить',exact=True).click()
+            approval.get_by_role('button',name='Подтвердить').click()
+            expect(page.get_by_text('Назначение сохранено.',exact=True)).to_be_visible()
+            assert len(assigned)==1
+            page.evaluate('window.reviewAction=false')
+            page.unroute(assign_url,assign_mock)
+            page.get_by_role('button',name='К сценариям').click()
+            fixtures['admin/station-groups']=old_scenario_groups
+            fixtures['admin/guest-scenario-library']=old_scenario_library
             fixtures['admin/agents']=[station]
             page.get_by_text('Создать вручную',exact=True).click()
             page.get_by_role('button',name='Получить элементы окна').click()

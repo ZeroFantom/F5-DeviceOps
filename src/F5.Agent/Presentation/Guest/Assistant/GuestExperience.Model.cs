@@ -17,7 +17,7 @@ internal sealed partial class GuestExperience {
     // Обновление знаний, приостановка и восстановление модели.
     DateTimeOffset retryPreparation;
     int preparationFailures;
-    internal string? SetupStage=>enabled&&!poolEnabled?model.SetupStage:null;
+    internal string? SetupStage=>model.ReportedSetupStage(enabled&&!poolEnabled,ReportModelProgress);
     async Task PrepareExtra(){
         if(extraPreparing||!LanAvailable)return;extraPreparing=true;preparing=true;extraCancel=new();UpdateButtons();
         try{if(!await model.PrepareExtra(profile,ClaimDownload,FinishDownload,receiveModelPart,extraCancel.Token))nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}catch(OperationCanceledException){nextExtraCheck=DateTimeOffset.UtcNow.AddMinutes(30);}finally{extraCancel.Dispose();extraCancel=null;extraPreparing=false;preparing=false;UpdateButtons();}
@@ -69,7 +69,19 @@ internal sealed partial class GuestExperience {
     }
 
     async Task RefreshKnowledge(){if(DateTimeOffset.UtcNow-checkedKnowledge<TimeSpan.FromMinutes(15))return;checkedKnowledge=DateTimeOffset.UtcNow;try{using var response=await send(HttpMethod.Get,"guest-knowledge",null);response.EnsureSuccessStatusCode();var next=await response.Content.ReadFromJsonAsync<GuestKnowledge>();if(next!=null){knowledge=next;File.WriteAllText(cache,JsonSerializer.Serialize(next,new JsonSerializerOptions(JsonSerializerDefaults.Web)));}}catch{}}
-    async Task Toggle(){if(manualPaused){manualPaused=false;UpdateButtons();if(!expanded||!enabled)return;await Resume();}else{manualPaused=true;UpdateButtons();await Suspend();}}
+    async Task Toggle(){
+        if(manualPaused){
+            manualPaused=false;
+            if(status!=null){status.Text=InitialChatStatus();status.Foreground=Violet;}
+            UpdateButtons();
+            if(!expanded||!enabled)return;
+            await Resume();
+        }else{
+            manualPaused=true;
+            UpdateButtons();
+            await Suspend();
+        }
+    }
     async Task Resume(){if(poolEnabled||working||preparing||unloading||!ChatAvailable||!expanded)return;working=true;active=new();UpdateButtons();try{await model.Resume(profile,Set,active.Token);}catch(OperationCanceledException){}catch{Set("Модель недоступна · обратитесь к администратору");manualPaused=true;}finally{working=false;active.Dispose();active=null;UpdateButtons();}}
     Task suspension=Task.CompletedTask;
     Task Suspend(){
@@ -85,7 +97,16 @@ internal sealed partial class GuestExperience {
                 var until=DateTime.UtcNow.AddSeconds(15);
                 while(working&&DateTime.UtcNow<until)await Task.Delay(100);
             }
-            await model.Pause(Set);
+            // A successful no-op (for example no CLI) does not prove memory was freed.
+            bool checkedModel=false;
+            await model.Pause(message=>{
+                if(message=="Выгружаем модель…")checkedModel=true;
+                Set(message);
+            });
+            if(manualPaused&&status!=null){
+                if(model.MayBeLoaded)Set("Выгрузка не подтверждена");
+                else if(checkedModel)status.Text="Помощник выключен. Его модель больше не занимает память.";
+            }
         }catch{Set("Выгрузка не подтверждена · сообщите администратору");}
         finally{unloading=false;UpdateButtons();}
     }

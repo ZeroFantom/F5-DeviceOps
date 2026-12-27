@@ -60,7 +60,15 @@ public sealed record AiRuntime(DateTimeOffset At,string State,string? Profile=nu
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? ProbeIssue=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? SetupStage=null);
+    string? SetupStage=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    AiModelProgress? Progress=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? Prepared=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? Paused=null);
+/// <summary>Текущий этап локальной модели, его начало и только измеренные байты известного файла; без путей и запросов.</summary>
+public sealed record AiModelProgress(string Phase,DateTimeOffset StartedAt,long? BytesReceived=null,long? TotalBytes=null);
 /// <summary>Отметка о стадии подготовки модели для конкретного профиля.</summary>
 public sealed record AiPreparation(DateTimeOffset At,string Profile,string State);
 /// <summary>Правила приёма отчётов ИИ и отбора замеров для сравнения производительности.</summary>
@@ -73,10 +81,19 @@ public static class AiRuntimePolicy {
         if(r.At==default||r.At>now.AddMinutes(2)||r.State is not ("disabled" or "unloaded" or "loaded" or "busy" or "unknown"))return false;
         if(r.SetupStage is not (null or "installing" or "starting" or "checking" or "model" or "storage" or
             "permissions" or "invalid-package" or "download-failed" or "setup-failed" or "model-failed"))return false;
+        if(r.Progress is {} progress&&(r.State!="busy"||r.Paused==true||!ValidProgress(progress,r.At)))return false;
+        if(r.Paused==true&&r.State=="disabled"||r.Prepared!=null&&r.State!="unloaded")return false;
         if(r.ProbeIssue!=null&&(r.State!="unknown"||r.ProbeIssue is not ("cli-missing" or "profile-unknown" or "timeout" or "invalid-response" or "probe-failed")))return false;
         if(r.State=="loaded"?!Profile(r.Profile):r.Profile!=null)return false;
         if(r.Preparation is {} p&&(p.At==default||p.At>r.At||p.Profile is not ("balanced" or "enhanced")||p.State is not ("checking" or "ready" or "downloading" or "waiting-slot" or "cache-transfer" or "cache-failed" or "blocked" or "failed" or "cancelled")))return false;
         return (r.Last==null||ValidInference(r.Last,r.At))&&(r.Recent==null||r.Recent.Length<=16&&r.Recent.All(x=>x!=null&&ValidInference(x,r.At))&&r.Recent.Select(x=>x.At).Distinct().Count()==r.Recent.Length);
+    }
+    /// <summary>Принимает только активные известные этапы, достоверный интервал и согласованную пару байтов одного файла.</summary>
+    public static bool ValidProgress(AiModelProgress progress,DateTimeOffset at){
+        if(progress.StartedAt==default||progress.StartedAt>at||at-progress.StartedAt>TimeSpan.FromHours(2)||
+            progress.Phase is not ("checking" or "runtime-download" or "verifying" or "extracting" or "bootstrap" or "starting" or "model-download" or "model-check" or "loading" or "inference" or "extra-model-download" or "cache-transfer"))return false;
+        return progress.BytesReceived==null&&progress.TotalBytes==null||progress.Phase=="runtime-download"&&
+            progress.BytesReceived is >=0&&progress.TotalBytes is >0 and <=16L*1024*1024*1024&&progress.BytesReceived<=progress.TotalBytes;
     }
     /// <summary>Проверяет длительность, профиль и число токенов относительно времени отчёта.</summary>
     static bool ValidInference(AiInference x,DateTimeOffset at)=>x.At!=default&&x.At<=at&&Profile(x.Profile)&&x.DurationMs is >=1 and <=180000

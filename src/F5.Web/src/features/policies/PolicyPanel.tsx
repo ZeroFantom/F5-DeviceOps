@@ -169,47 +169,6 @@ function Recipients({
           Получатели
         </h3>
       </div>
-      <button
-        className="secondary policy-all"
-        aria-label="Все ПК"
-        aria-pressed={count === rows.length && count > 0}
-        disabled={!all.length}
-        onClick={() => toggle(all)}
-      >
-        <Monitor size={18} />
-        Все ПК
-        <span>
-          {count} из {rows.length}
-        </span>
-      </button>
-      {!!targets.length && (
-        <div className="policy-zones">
-          {targets.map((t) => {
-            const Icon = icons[t.type],
-              n = t.ids.filter((id) => marked.has(id)).length;
-            return (
-              <button
-                key={t.key}
-                className="secondary"
-                title={zoneLabel[t.type] + ' · ' + t.label}
-                aria-label={zoneLabel[t.type] + ' · ' + t.label}
-                aria-pressed={n === t.ids.length ? true : n ? 'mixed' : false}
-                onClick={() => toggle(t.ids)}
-              >
-                <Icon size={16} />
-                <span>
-                  <b>{t.label}</b>
-                  <small>{zoneLabel[t.type]}</small>
-                </span>
-                <strong>
-                  {n ? n + '/' : ''}
-                  {t.ids.length}
-                </strong>
-              </button>
-            );
-          })}
-        </div>
-      )}
       {error && <small role="alert">Часть зон недоступна. Выберите ПК в списке.</small>}
       <div className="policy-search">
         <Search size={16} />
@@ -265,6 +224,55 @@ function Recipients({
           {!visible.length && <small>{only && !count ? 'Ни один ПК не выбран' : 'Нет подходящих ПК'}</small>}
         </div>
       </FleetSelection>
+      <details className="compact-station-picker policy-scope-picker">
+        <summary>
+          <span>Группы и зоны</span>
+          <small>{count} из {rows.length} ПК</small>
+        </summary>
+        <div className="policy-scope-body">
+          <button
+            className="secondary policy-all"
+            aria-label="Все ПК"
+            aria-pressed={count === rows.length && count > 0}
+            disabled={!all.length}
+            onClick={() => toggle(all)}
+          >
+            <Monitor size={18} />
+            Все ПК
+            <span>
+              {count} из {rows.length}
+            </span>
+          </button>
+          {!!targets.length && (
+            <div className="policy-zones">
+              {targets.map((t) => {
+                const Icon = icons[t.type],
+                  n = t.ids.filter((id) => marked.has(id)).length;
+                return (
+                  <button
+                    key={t.key}
+                    className="secondary"
+                    title={zoneLabel[t.type] + ' · ' + t.label}
+                    aria-label={zoneLabel[t.type] + ' · ' + t.label}
+                    aria-pressed={n === t.ids.length ? true : n ? 'mixed' : false}
+                    onClick={() => toggle(t.ids)}
+                  >
+                    <Icon size={16} />
+                    <span>
+                      <b>{t.label}</b>
+                      <small>{zoneLabel[t.type]}</small>
+                    </span>
+                    <strong>
+                      {n ? n + '/' : ''}
+                      {t.ids.length}
+                    </strong>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </details>
       <div className="policy-legend">
         <span>
           <i data-state="live" />В сети

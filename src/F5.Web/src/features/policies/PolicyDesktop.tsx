@@ -244,7 +244,7 @@ export function PolicyDesktop({
                 {value.profileBackgrounds && !!profile.grid.icons.length && (
                   <div className="policy-desktop-mode">
                     <FeatureSwitch
-                      label="Перенести сетку"
+                      label="Синхронизировать ярлыки по эталону"
                       checked={!value.skipGrid}
                       disabled={disabled}
                       onChange={(enabled) =>
@@ -254,7 +254,7 @@ export function PolicyDesktop({
                         }))
                       }
                     />
-                    Перенести сетку
+                    Синхронизировать ярлыки по эталону
                   </div>
                 )}
                 {value.skipGrid && <span>Только фоны</span>}

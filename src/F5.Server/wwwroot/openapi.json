@@ -30936,6 +30936,22 @@
                           }
                         ]
                       },
+                      "progress": {
+                        "anyOf": [
+                          {"$ref": "#/components/schemas/AiModelProgress"},
+                          {"type": "null"}
+                        ]
+                      },
+                      "runtimeAt": {
+                        "type": ["string", "null"],
+                        "format": "date-time"
+                      },
+                      "prepared": {
+                        "type": ["boolean", "null"]
+                      },
+                      "paused": {
+                        "type": ["boolean", "null"]
+                      },
                       "setupStage": {
                         "type": [
                           "string",
@@ -39323,6 +39339,53 @@
         ],
         "description": "Прогресс подготовки локальной модели и её окружения."
       },
+      "AiModelProgress": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "checking",
+              "runtime-download",
+              "verifying",
+              "extracting",
+              "bootstrap",
+              "starting",
+              "model-download",
+              "model-check",
+              "loading",
+              "inference",
+              "extra-model-download",
+              "cache-transfer"
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "bytesReceived": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 17179869184
+          },
+          "totalBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 17179869184
+          }
+        },
+        "required": [
+          "phase",
+          "startedAt"
+        ],
+        "description": "Активный этап локального ИИ с измеренными байтами пакета, если доступны; без текста и файловых путей."
+      },
       "AiRuntime": {
         "type": "object",
         "properties": {
@@ -39372,6 +39435,18 @@
               "probe-failed",
               null
             ]
+          },
+          "progress": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/AiModelProgress"},
+              {"type": "null"}
+            ]
+          },
+          "prepared": {
+            "type": ["boolean", "null"]
+          },
+          "paused": {
+            "type": ["boolean", "null"]
           },
           "profile": {
             "anyOf": [

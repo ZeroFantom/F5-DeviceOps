@@ -50,7 +50,7 @@ internal sealed partial class GuestExperience {
     /// <summary>Сохраняет ожидающее подтверждение с ограниченным сроком действия.</summary>
     void Offer(GuestAction action){
         if(mcp.RegionBlocks(action.Name)){
-            if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.RegionDenied;
+            if(history!=null)history.Add(GuestMcp.RegionDenied);
             return;
         }
         pendingAction = action;
@@ -62,7 +62,7 @@ internal sealed partial class GuestExperience {
             _ => ""
         };
         if (history != null)
-            history.Text += $"\n\nF5 · AI: {action.Label}? {warning}Пожалуйста, подтвердите действие.";
+            history.Add($"{action.Label}? {warning}Пожалуйста, подтвердите действие.");
         UpdateButtons();
     }
 
@@ -99,7 +99,7 @@ internal sealed partial class GuestExperience {
         try{
             using var target=GuestWindowExplorer.Start(request.Kind);uiTargetPid=target.Id;var pid=uiTargetPid;
             bool Allowed()=>CheckUiOnDispatcher(pid,ct);
-            if(history!=null)history.Text+="\n\nИсследуем окно. Если оно не активировалось, щёлкните по нему. Не переключайтесь на другие приложения.";
+            if(history!=null)history.Add("Исследуем окно. Если оно не активировалось, щёлкните по нему. Не переключайтесь на другие приложения.");
             var completed=new List<string>();var used=new HashSet<string>(StringComparer.Ordinal);var overall=Stopwatch.StartNew();
             for(int step=0;step<GuestWindowExplorer.MaxSteps&&overall.Elapsed<TimeSpan.FromMinutes(3);step++){
                 ct.ThrowIfCancellationRequested();
@@ -107,14 +107,14 @@ internal sealed partial class GuestExperience {
                 var snap=await Task.Run(()=>GuestUiaIsolation.Inspect(target,request.Kind,Allowed,ct),ct);
                 if(!SameChat(chat))return new(false,GuestMcp.Denied);
                 if(snap==null)return new(false,completed.Count==0?"Окно не удалось безопасно исследовать.":"Выполнено шагов: "+completed.Count+". Следующее окно не поддерживается или недоступно; цепочка остановлена.");
-                var summary=GuestWindowExplorer.Describe(snap);if(history!=null)history.Text+="\n\n"+summary;
+                var summary=GuestWindowExplorer.Describe(snap);if(history!=null)history.Add(summary);
                 if(string.IsNullOrWhiteSpace(request.Goal))return new(snap.Complete,summary);
                 var available=GuestWindowExplorer.Available(snap,used);
                 if(!snap.Complete||available.Items.Length==0)return new(false,"Подтверждённых шагов: "+completed.Count+". Больше нет однозначных доступных действий.");
                 var proposed=await model.PlanWindow(request.Goal,available,completed,profile,Set,ct);
                 if(!SameChat(chat)||proposed==null||!UiHandoffAllowed(pid))return new(false,completed.Count==0?"Не найдено однозначное разрешённое действие. Нажатия не было.":"Подтверждённых шагов: "+completed.Count+". Модель не предложила следующий шаг; итог задачи не подтверждён.");
                 await model.Pause(Set);ct.ThrowIfCancellationRequested();if(!SameChat(chat)||!UiHandoffAllowed(pid))return new(false,GuestMcp.Denied);
-                if(history!=null)history.Text+="\n\nШаг "+(step+1)+": «"+proposed.Name+"». После подтверждения вернитесь фокусом в исследованное окно в течение 8 секунд.";
+                if(history!=null)history.Add("Шаг "+(step+1)+": «"+proposed.Name+"». После подтверждения вернитесь фокусом в исследованное окно в течение 8 секунд.");
                 activityStage="Ожидаем подтверждения";
                 explorationConsent=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 bool approved=false;
@@ -150,7 +150,7 @@ internal sealed partial class GuestExperience {
     async Task<bool> ConfirmDisplay(ChatTarget chat,CancellationToken ct){
         if(!SameChat(chat)||!displayChanges||!CanPlan()||AssistantOwner==null)return false;
         PlaceChat();displayConsent=new(TaskCreationOptions.RunContinuationsAsynchronously);
-        if(history!=null)history.Text+="\n\nНовый режим применён временно. Если всё видно, нажмите «Сохранить». Иначе прежний режим будет восстановлен.";
+        if(history!=null)history.Add("Новый режим применён временно. Если всё видно, нажмите «Сохранить». Иначе прежний режим будет восстановлен.");
         try{UpdateButtons();return await displayConsent.Task.WaitAsync(ct);}
         finally{displayConsent=null;UpdateButtons();}
     }
@@ -225,19 +225,19 @@ internal sealed partial class GuestExperience {
     internal event Action? MouseLightingFailed;
     async Task RunAction(){
         var action=pendingAction;if(action==null||working||unloading)return;var expires=pendingUntil;ClearAction(false);if(DateTimeOffset.UtcNow>=expires)return;
-        if(mcp.RegionBlocks(action.Name)){if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.RegionDenied;return;}
-        if(!CanExecute(action)){if(history!=null)history.Text+="\n\nF5 · AI: "+GuestMcp.Denied;return;}
+        if(mcp.RegionBlocks(action.Name)){if(history!=null)history.Add(GuestMcp.RegionDenied);return;}
+        if(!CanExecute(action)){if(history!=null)history.Add(GuestMcp.Denied);return;}
         var chat=CaptureChat();
         working=true;ActionRunning=true;activityStage="Выполняем действие";active=new();UpdateButtons();
         try{
             if(action.RemoteId is {} remoteId&&(!await BrowserDecision(remoteId,"approved")||
                !SameChat(chat)||DateTimeOffset.UtcNow>=expires||!CanExecute(action))){
-                Reply(chat,"F5 · Запрос администратора больше не доступен.");
+                Reply(chat,"Запрос администратора больше не доступен.");
                 return;
             }
             if(!AdminChatOpen&&!AssistantNavigation.IsWorker(action.Name)&&action.RemoteId==null&&action.Name is not ("ticket_create" or "ticket_status" or "guest_idea")&&!action.Name.StartsWith("lan_",StringComparison.Ordinal)){
                 if(!await ApproveLocalMaintenance(action,expires,active.Token)){
-                    Reply(chat,"F5 · Для обслуживания на станции нужен PIN администратора. Действие отменено.");
+                    Reply(chat,"Для обслуживания на станции нужен PIN администратора. Действие отменено.");
                     return;
                 }
             }
@@ -250,9 +250,9 @@ internal sealed partial class GuestExperience {
             }
             if(action.RemoteId is {} remoteResult&&chat.Epoch==accountEpoch&&GuestSignedIn)
                 await BrowserDecision(remoteResult,result.Ok?(action.Name==ToolIds.WikiSections?"completed":"requested"):"failed");
-            Reply(chat,"F5 · AI: "+result.Message);
+            Reply(chat,result.Message);
         }catch(OperationCanceledException){}
-        catch{Reply(chat,"F5 · AI: "+GuestPrompt.UnknownReply);}
+        catch{Reply(chat,GuestPrompt.UnknownReply);}
         finally{working=false;ActionRunning=false;active.Dispose();active=null;UpdateButtons();}
     }
 }

@@ -9,8 +9,7 @@ namespace F5.AgentInternal;
 internal sealed partial class GuestExperience {
     // All choices are fixed. The account token travels in the existing scoped guest
     // header. A status poll can never enqueue another command.
-    StackPanel GuestConnections(Action back,out Action refresh){
-        var title=Portal.Text("Сетевые подключения",23,strong:true);
+    Control GuestConnections(Action back,out Action refresh){
         var hint=Portal.Text("Выберите подключение или проверку сервиса",14,Portal.Muted);
         var options=new Grid{ColumnDefinitions=new("*,*,*"),RowDefinitions=new("Auto,Auto"),ColumnSpacing=6,RowSpacing=6};
         string[] labels=["Zapret","Zapret + WARP","VPN LANGAME","Discord","YouTube"];
@@ -31,9 +30,21 @@ internal sealed partial class GuestExperience {
         var status=Portal.Text("",13,Portal.Accent);
         var vpnStatus=Portal.Text("",13,Portal.Muted);
         var run=Portal.Button("",primary:true);
-        var close=Portal.Button("‹   В профиль",quiet:true);
-        close.Click+=(_,_)=>{vpnConfirmed=false;back();};
-        var panel=new StackPanel{Spacing=12,IsVisible=false,Children={title,hint,options,detail,vpnStatus,run,status,close}};
+        var header=Portal.AppHeader("Сетевые подключения",()=>{vpnConfirmed=false;back();});
+        var details=NeonUi.Panel(new StackPanel{Spacing=12,Children={hint,options,detail,vpnStatus,run,status}});
+        details.VerticalAlignment=Avalonia.Layout.VerticalAlignment.Top;
+        var view=new ScrollViewer{Content=details,Margin=new(15,0,15,12),
+            HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
+        var panel=new Grid{IsVisible=false,RowDefinitions=new("Auto,*"),Children={header,view}};
+        Grid.SetRow(view,1);
+        panel.SizeChanged+=(_,e)=>{
+            int count=e.NewSize.Width>=765?5:e.NewSize.Width>=480?3:2;
+            options.ColumnDefinitions=new(string.Join(",",Enumerable.Repeat("*",count)));
+            options.RowDefinitions=new(string.Join(",",Enumerable.Repeat("Auto",(labels.Length+count-1)/count)));
+            for(int i=0;i<options.Children.Count;i++){
+                Grid.SetColumn(options.Children[i],i%count);Grid.SetRow(options.Children[i],i/count);
+            }
+        };
         void Update(){
             if(!panel.IsVisible||!LanAvailable||!networkTools||!GuestSignedIn||!GuestLeaseAvailable)vpnConfirmed=false;
             if(!panel.IsVisible)return;

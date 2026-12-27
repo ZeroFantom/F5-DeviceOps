@@ -113,13 +113,23 @@ internal sealed partial class GuestLanWindow {
         chatPicker.SelectionChanged+=(_,_)=>{if(switchingChat)return;ClearChat();RefreshPeerSelection();if(!busy)_=RefreshLive();};
         chatInput.TextChanged+=(_,_)=>RefreshPeerSelection();
         chatEmpty=Empty("Комнаты","Чат откроется в комнате","Присоединитесь к игре или пригласите друзей в свою комнату.",FindRooms(),NewRoom());
-        chatScroll.MinHeight=120;chatScroll.MaxHeight=double.PositiveInfinity;
+        GuestConversation.Configure(chatScroll,chatFeed,chatInput,"Чат комнаты");
+        Avalonia.Automation.AutomationProperties.SetName(chatPicker,"Выбрать комнату");
+        chatWelcome.IsVisible=false;
+        var messages=new Grid{Children={chatScroll,chatWelcome}};
         var composer=Row("*,Auto",chatInput,chatSendButton);
-        var grid=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto"),RowSpacing=14};
-        grid.Children.Add(Row("*,*",chatPicker,chatHint));Grid.SetRow(chatScroll,1);grid.Children.Add(chatScroll);
+        var grid=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto"),RowSpacing=8};
+        grid.Children.Add(Row("*,*",chatPicker,chatHint));Grid.SetRow(messages,1);grid.Children.Add(messages);
         Grid.SetRow(composer,2);grid.Children.Add(composer);
-        chatPanel=Card(grid);
-        viewport.SizeChanged+=(_,_)=>chatScroll.MaxHeight=Math.Max(120,viewport.Bounds.Height-142);
+        var frame=NeonUi.Panel(grid,padding:12);
+        chatPanel=frame;
+        viewport.SizeChanged+=(_,_)=>{
+            bool tight=viewport.Bounds.Height<180;
+            frame.Padding=tight?new(4,1):new(12);
+            grid.RowSpacing=tight?2:8;
+            chatHint.FontSize=tight?11:13;
+            chatSendButton.Padding=tight?new(8,4):new(15,9);
+        };
         return Fill(chatPanel,chatEmpty);
     }
     Control BuildFriends(){

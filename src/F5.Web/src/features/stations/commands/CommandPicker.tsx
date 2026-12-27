@@ -4,6 +4,7 @@ import { commandId } from '../../../config/commands.ts';
 import { minimum } from '../../../config/compatibility';
 import { appHelp, managedApp, mediaCommand } from './DesktopApps';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import './command-picker.css';
 type Entry = readonly [string, string];
 const categories = [
   ['all', 'Все команды', 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
@@ -172,12 +173,12 @@ export function CommandPicker({
   const q = query.trim().toLowerCase();
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (showAll && list.current) list.current.scrollTop = 0;
+    if (list.current) list.current.scrollTop = 0;
   }, [showAll, group, q]);
   // Reveal the chosen action inside the simple-mode list without scrolling past the PC selector.
   useLayoutEffect(() => {
     const grid = list.current;
-    if (!showAll || !grid) return;
+    if (!grid) return;
     const reveal = () => {
       const selected = grid.querySelector('[aria-pressed=true]');
       if (!selected) return;
@@ -245,7 +246,13 @@ export function CommandPicker({
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+        </>
+      )}
+      <div className="command-browser" data-linux={linuxOnly}>
+        {!linuxOnly && (
+          <>
           <div className="command-categories" role="group" aria-label="Категории команд">
+            <small className="command-category-heading">Группы действий</small>
             {categories
               .filter(([id]) => counts(id) > 0)
               .map(([id, label, path]) => (
@@ -267,12 +274,22 @@ export function CommandPicker({
                 </button>
               ))}
           </div>
-          <div className="command-list-title">
+          <div className="command-category-select">
+            <label>
+              Группа действий
+              <select aria-label="Группа действий" value={group} disabled={disabled}
+                onChange={(e) => {setGroup(e.target.value as Category);setQuery('');}}>
+                {categories.filter(([id]) => counts(id)>0).map(([id,label]) => <option key={id} value={id}>{label} · {counts(id)}</option>)}
+              </select>
+            </label>
+          </div>
+          </>
+        )}
+        <div className="command-results">
+          {!linuxOnly && <div className="command-list-title">
             <strong>{q ? 'Результаты поиска' : categories.find((x) => x[0] === group)?.[1]}</strong>
             <small>Найдено · {found.length}</small>
-          </div>
-        </>
-      )}
+          </div>}
       <div className="command-grid" ref={list} role="group" aria-label="Выбор команды">
         {found.map(([label, key]) => (
           <button
@@ -298,6 +315,8 @@ export function CommandPicker({
         ))}
       </div>
       {!found.length && <p>Ничего не найдено. Попробуйте другое название команды.</p>}
+        </div>
+      </div>
     </div>
   );
 }
