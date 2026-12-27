@@ -36,6 +36,7 @@ internal sealed partial class GuestLanWindow {
     }
     readonly TextBox friendCode=new(){IsReadOnly=true,IsUndoEnabled=false,PasswordChar='●'};
     Control friendAccess=null!,friendInvites=null!,playGuest=null!;
+    readonly TextBlock connectionPasswordLabel=Hint("");
     readonly StackPanel onlineFriends=new(){Spacing=6};
     Control BuildRooms(){
         filters=NeonUi.AdaptiveGrid(150,search,filter,access);
@@ -57,16 +58,17 @@ internal sealed partial class GuestLanWindow {
         launchButton=Button("Запустить CS2 и подключиться",LaunchJoin);launchButton.IsVisible=false;
         attendanceActions=Actions(Button("Я вошёл в матч",()=>ReportAttendance(true)),Button("Я вышел из комнаты",()=>ReportAttendance(false)));
         var copy=Button("Скопировать для входа",async()=>{
-            if(!CanCopyJoin()){ClearJoin();status.Text="Комната недоступна. Получите доступ снова.";return;}
+            if(!await FreshCopyJoin()){ClearJoin();status.Text="Комната недоступна. Получите доступ снова.";return;}
             if(Clipboard is {} clipboard){await clipboard.SetTextAsync(copyValue!);status.Text="Скопировано. Вставьте в игре (Ctrl+V).";}
         });
         var copyGuestPassword=Button("Копировать пароль",async()=>{
-            if(Clipboard is {} clipboard&&CanCopyJoin()&&HasGtaRoom()&&friendCode.Text is {Length:>0} secret){
+            if(!await FreshCopyJoin()){ClearJoin();status.Text="Комната недоступна. Получите доступ снова.";return;}
+            if(Clipboard is {} clipboard&&HasGtaRoom()&&friendCode.Text is {Length:>0} secret){
                 await clipboard.SetTextAsync(secret);
                 status.Text="Пароль скопирован. Вставьте его в поле Password в Vice Link.";
             }
         });
-        friendAccess=Stack(7,Hint("Друг открыл вам доступ к комнате. Пароль для Vice Link"),friendCode,copyGuestPassword);
+        friendAccess=Stack(7,connectionPasswordLabel,friendCode,copyGuestPassword);
         friendAccess.IsVisible=false;
         playGuest=Button("Запустить GTA 6",()=>PlayViceLink(false));
         playGuest.IsVisible=false;
@@ -179,8 +181,15 @@ internal sealed partial class GuestLanWindow {
         dota.Children.Add(Field("Сложность ботов",dotaDifficulty));dotaDifficulty.SelectedIndex=2;
         dota.Children.Add(Hint("Войдите в Steam и выберите Local Host, если он доступен."));
         var advanced=new Expander{Header="Параметры игры",Content=Stack(10,cs,mc,dota),HorizontalAlignment=HorizontalAlignment.Stretch};
-        var defaults=Card(Stack(14,Heading("Параметры комнаты"),Field("Название",name),
-            Row("*,*",Field("Порт",port),Field("Длительность, мин",duration)),locked,password,passwordHint,
+        var openHint=Hint("Если включить: любой активный гость клуба получит пароль Vice Link после входа в F5 и сможет передать его другим.");
+        var privateField=Field("Пароль закрытой комнаты GTA 6",gtaPrivatePassword);
+        var gtaAccess=Stack(7,openGta,openHint,privateField);
+        gtaAccess.IsVisible=false;
+        openGta.IsCheckedChanged+=(_,_)=>{privateField.IsVisible=gtaPrivatePassword.IsEnabled=openGta.IsChecked!=true;if(openGta.IsChecked==true)gtaPrivatePassword.Text="";};
+        var portField=Field("Порт",port);var durationField=Field("Длительность, мин",duration);
+        var timing=Row("*,*",portField,durationField);
+        var defaults=Card(Stack(14,Heading("Параметры комнаты"),Field("Название",name),gtaAccess,
+            timing,locked,password,passwordHint,
             Heading("Готовые режимы",16),quickPresets,advanced));
         var help=Button("Показать настройки",()=>{
             hostGuide.Text=GuestGamePresets.Guide(Selected(game),Preset());
@@ -201,12 +210,13 @@ internal sealed partial class GuestLanWindow {
         var startGta=Button("Запустить сервер и открыть комнату",Open);
         startGta.IsVisible=false;
         startGta.HorizontalAlignment=HorizontalAlignment.Stretch;
-        var passwordInfo=Hint("Сеть доступна только при включённом в клубе Vice Link. F5 создаст пароль для комнаты; передайте его друзьям.");
+        var passwordInfo=Hint("Сеть доступна только при включённом в клубе Vice Link. Транспорт всегда защищён паролем; в закрытой комнате сообщите пароль только участникам.");
         passwordInfo.IsVisible=false;
         game.SelectionChanged+=(_,_)=>{
             cs.IsVisible=steam.IsVisible=copy.IsVisible=Selected(game)=="cs2";
             mc.IsVisible=Selected(game)=="minecraft";dota.IsVisible=Selected(game)=="dota2";
             var gta=Selected(game)=="gta6";
+            gtaAccess.IsVisible=gta;locked.IsVisible=!gta;portField.IsVisible=!gta;timing.ColumnDefinitions=new(gta?"*":"*,*");Grid.SetColumn(durationField,gta?0:1);openGta.IsChecked=false;gtaPrivatePassword.Text="";
             port.Text=gta?GuestLanGames.ViceLinkPort.ToString():mc.IsVisible?"":"27015";
             port.IsReadOnly=startGta.IsVisible=passwordInfo.IsVisible=gta;
             sharing.IsVisible=advanced.IsVisible=help.IsVisible=confirmHost.IsVisible=publish.IsVisible=!gta;

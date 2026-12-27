@@ -668,6 +668,15 @@ try{
     await call(guestPath(a)+'game-rooms/open','POST',a.token,viceHost,400);
     await call(guestPath(b)+'game-rooms/join','POST',b.token,viceJoin,403,signedIn.token);
     await call(guestPath(b)+'game-rooms/join','POST',b.token,viceJoin,404);
+    const modernViceJoin={hostId:a.id,confirmed:true,openToClub:true,roomInstance:uuid()};
+    await call(guestPath(a)+'game-rooms/open','POST',a.token,{...viceHost,openToClub:true},403,null);
+    await call(guestPath(a)+'game-rooms/open','POST',a.token,{...viceHost,openToClub:true},400); // loopback is not a LAN host
+    await call(guestPath(b)+'game-rooms/join','POST',b.token,modernViceJoin,403,signedIn.token);
+    await call(guestPath(b)+'game-rooms/join','POST',b.token,modernViceJoin,403,null);
+    await call(guestPath(b)+'game-rooms/join','POST',b.token,{...modernViceJoin,roomInstance:null},400);
+    await call(guestPath(b)+'game-rooms/join','POST',b.token,{...modernViceJoin,password:viceHost.password},400);
+    await call(guestPath(b)+'game-rooms/join','POST',b.token,modernViceJoin,404);
+
     await call(clubChat(a),'GET',a.token,undefined,403,null);
     await call(clubChat(b),'POST',b.token,{text:'Stale token'},403,signedIn.token);
     await call(clubChat(a),'POST',a.token,{text:'  '},400);
