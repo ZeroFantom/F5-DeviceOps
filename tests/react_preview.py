@@ -2248,7 +2248,8 @@ with tempfile.TemporaryDirectory() as temp:
             for width in (1440,992,390):
                 page.set_viewport_size({'width':width,'height':825})
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
-                page.screenshot(path=str(root/f'react-ux-group-list-{width}.png'))
+                assert panel.locator('.record-table').evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+                page.screenshot(path=str(root/f'react-ux-group-list-{width}.png'),animations='disabled')
                 view.get_by_role('button',name='Карточки',exact=True).click()
                 expect(panel.locator('.record-grid tbody tr')).to_have_count(2)
                 expect(elite_row.get_by_role('button',name='Изменить',exact=True)).to_be_enabled()
@@ -2257,7 +2258,7 @@ with tempfile.TemporaryDirectory() as temp:
                     expect(page.get_by_role('dialog',name='Редактор группы')).to_be_visible()
                     page.get_by_role('dialog',name='Редактор группы').get_by_role('button',name='Отмена',exact=True).click()
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
-                page.screenshot(path=str(root/f'react-ux-group-cards-{width}.png'))
+                page.screenshot(path=str(root/f'react-ux-group-cards-{width}.png'),animations='disabled')
                 view.get_by_role('button',name='Список',exact=True).click()
             page.set_viewport_size({'width':1440,'height':850})
             fixtures['admin/station-groups']=group_previous

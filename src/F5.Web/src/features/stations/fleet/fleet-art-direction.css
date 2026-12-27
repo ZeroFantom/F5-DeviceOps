@@ -176,3 +176,7 @@
  .fleet-body .watch-stream .watch-line button.watch-read{grid-template-columns:minmax(0,1fr);gap:3px;text-align:left}
  .fleet-body .watch-line .watch-read small{justify-self:start;white-space:normal}
 }
+
+/* Primary keyboard focus uses the full row edge rather than a second overlapping button rim. */
+.fleet-body .watch-line:has(.watch-read:focus-visible){border-color:var(--ink-ice);box-shadow:inset 0 0 0 1px var(--ink-ice)}
+.fleet-body .watch-stream .watch-read:focus-visible{outline:none;box-shadow:none;background:transparent}
