@@ -153,29 +153,48 @@ internal sealed partial class LocalWindow {
     }
 }
 
-// The job may finish minutes or hours before the game. Keep the actual process
-// handle (never a PID lookup) and only the slot lease, not the launcher DLL locks.
+// The job may finish minutes or hours before the game. Keep proven process
+// handles and only the slot lease, not the launcher DLL locks.
 internal sealed class GtaPlaySession(GtaSaveSlots slots,Func<Task<bool>> current,Func<byte[],Task> save,
     Action release,Action<Exception> error) : IDisposable {
+    // One unresolved station session is intentionally held until Agent restart/manual recovery.
+    // Never let an exception release the exclusive slot lease and invite a second launch.
+    static GtaPlaySession? retainedForReview;
+    void RetainForReview()=>Interlocked.CompareExchange(ref retainedForReview,this,null);
     bool watching;
-    internal void Follow(Process process,bool confirmed){
+    internal void Follow(LocalGameWindow.Observation observation,bool confirmed){
         watching=true;
-        _=Finish(process,confirmed);
+        _=Finish(observation,confirmed);
     }
-    async Task Finish(Process process,bool confirmed){
-        byte[]? snapshot=null;
+    async Task Finish(LocalGameWindow.Observation observation,bool confirmed){
+        byte[]? snapshot=null;bool safeExit=false;
         try{
-            using(process){
-                await process.WaitForExitAsync().ConfigureAwait(false);
-                if(confirmed&&await current())snapshot=slots.SnapshotIfChanged();
+            using(observation){
+                while(true){
+                    var upload=await observation.WaitUntilInactive(confirmed).ConfigureAwait(false);
+                    if(upload&&await current()&&observation.InactiveNow(confirmed)&&observation.CanUpload(confirmed)){
+                        try{snapshot=slots.SnapshotIfChanged();}
+                        catch(Exception e) when(e is not OutOfMemoryException){observation.Unconfirm();error(e);}
+                    }
+                    // A new launch may appear while checking the profile or reading its slots. No
+                    // captured snapshot or cleanup is accepted until the negative fence is fresh again.
+                    if(!observation.InactiveNow(confirmed)){
+                        if(snapshot!=null){CryptographicOperations.ZeroMemory(snapshot);snapshot=null;}
+                        observation.Unconfirm();continue;
+                    }
+                    if(!observation.CanUpload(confirmed)&&snapshot!=null){CryptographicOperations.ZeroMemory(snapshot);snapshot=null;}
+                    // No await between the final absence check and restoration. Only a successful
+                    // reset permits disposal; never retry a destructive reset on an uncertain error.
+                    slots.Reset();safeExit=true;break;
+                }
             }
             // Do not leave personal files on a shared machine during consent or a network retry.
-            slots.Reset();
             if(snapshot!=null)await save(snapshot);
         }catch(Exception e) when(e is not OutOfMemoryException){error(e);}
         finally{
             if(snapshot!=null)CryptographicOperations.ZeroMemory(snapshot);
-            Close();
+            if(safeExit)Close();
+            else RetainForReview(); // never invoke Dispose/Reset on an unresolved game; existing restart recovery remains available
         }
     }
     void Close(){

@@ -191,14 +191,12 @@ internal static class LocalGameLaunch {
                 return child.HasExited?"game-exited":"opened";
             }
         }
-        if(advanced){
-            using var launcher=child;
-            child=await LocalGameWindow.Runner(launcher,app.Engine,ct);
-            if(child==null)return "game-window-unconfirmed";
-        }
+        // Observe the verified installation from the actual root process for both launch modes.
+        // A launcher/engine exit alone is not proof that its game descendant has stopped.
+        var observation=new LocalGameWindow.Observation(child,app,advanced);
         bool observed=false;
         try{
-            if(await LocalGameWindow.Wait(child,ct) is {} observation)return observation;
+            if(!await observation.Wait(ct))return "game-window-unconfirmed";
             observed=true;
             try{
                 bool first=LocalGameCache.MarkRunning(files.Digest);
@@ -206,8 +204,8 @@ internal static class LocalGameLaunch {
             }
             catch(Exception e) when(e is not OutOfMemoryException){return "game-no-record";}
         }finally{
-            if(session==null)child.Dispose();
-            else session.Follow(child,observed);
+            if(session==null)observation.Dispose();
+            else session.Follow(observation,observed);
         }
     }
     internal static void SelfTest(){
