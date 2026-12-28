@@ -19,7 +19,6 @@ sealed class GuestTickets {
         Database.Execute(c,t,"CREATE TABLE IF NOT EXISTS guest_tickets(id TEXT PRIMARY KEY NOT NULL,pc TEXT NOT NULL,category TEXT NOT NULL,status TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL); CREATE UNIQUE INDEX IF NOT EXISTS ix_guest_ticket_open ON guest_tickets(pc) WHERE status IN ('new','accepted'); CREATE INDEX IF NOT EXISTS ix_guest_ticket_updated ON guest_tickets(updated DESC,id DESC); CREATE INDEX IF NOT EXISTS ix_guest_ticket_pc ON guest_tickets(pc,updated DESC);");
         Database.Execute(c,t,"CREATE TABLE IF NOT EXISTS guest_ticket_owners(ticket TEXT PRIMARY KEY NOT NULL,actor TEXT NOT NULL,name TEXT NOT NULL);");
         Database.Execute(c,t,"CREATE TABLE IF NOT EXISTS guest_ticket_history(seq INTEGER PRIMARY KEY,ticket TEXT NOT NULL,at INTEGER NOT NULL,kind TEXT NOT NULL,status TEXT,actor TEXT,assignee TEXT); CREATE INDEX IF NOT EXISTS ix_guest_ticket_history ON guest_ticket_history(ticket,seq DESC);");
-        GuestTicketAlerts.Schema(c,t);
         Prune(c,t,DateTimeOffset.UtcNow);t.Commit();
     }
     internal static void Prune(SqliteConnection c,SqliteTransaction t,DateTimeOffset now){
@@ -27,7 +26,6 @@ sealed class GuestTickets {
         Database.Execute(c,t,"DELETE FROM guest_tickets WHERE status='closed' AND id IN (SELECT id FROM guest_tickets WHERE status='closed' ORDER BY updated DESC,id DESC LIMIT -1 OFFSET 10000)");
         Database.Execute(c,t,"DELETE FROM guest_ticket_owners WHERE NOT EXISTS(SELECT 1 FROM guest_tickets WHERE guest_tickets.id=guest_ticket_owners.ticket)");
         Database.Execute(c,t,"DELETE FROM guest_ticket_history WHERE NOT EXISTS(SELECT 1 FROM guest_tickets WHERE guest_tickets.id=guest_ticket_history.ticket)");
-        Database.Execute(c,t,"DELETE FROM guest_ticket_delivery WHERE NOT EXISTS(SELECT 1 FROM guest_tickets WHERE guest_tickets.id=guest_ticket_delivery.ticket)");
     }
     static GuestTicketState Read(SqliteDataReader r)=>new(r.GetString(0),r.GetString(1),r.GetString(2),DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3)),DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(4)));
     const string Columns="id,category,status,created,updated";
@@ -56,32 +54,6 @@ sealed class GuestTickets {
             Database.Execute(c,t,"INSERT INTO guest_tickets(id,pc,category,status,created,updated) VALUES($id,$pc,$category,'new',$at,$at)",("$id",row.Id),("$pc",pc),("$category",row.Category),("$at",Database.Time(now)));Record(c,t,row.Id,now,"created","new",null,null);t.Commit();
             Audit("guest ticket created "+row.Id);return Results.Ok(row);
         }
-    }
-    // Read-only, club-scoped counts. No ticket ID, guest identity, assignee or arbitrary text leaves the server.
-    internal string WidgetSummary(IEnumerable<string> clubIds,DateTimeOffset now){
-        var ids=clubIds.ToHashSet(StringComparer.Ordinal);int fresh=0,accepted=0,attention=0,high=0;
-        using var c=database.Open();
-        using var cmd=Database.Command(c,null,"SELECT t.pc,t.status,t.created FROM guest_tickets t JOIN agents a ON a.id=t.pc WHERE t.status IN ('new','accepted')");
-        using var r=cmd.ExecuteReader();
-        while(r.Read()){
-            if(!ids.Contains(r.GetString(0)))continue;
-            if(r.GetString(1)=="new")fresh++;else accepted++;
-            var age=now-DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(2));
-            if(age>=TimeSpan.FromMinutes(15))high++;
-            else if(age>=TimeSpan.FromMinutes(5))attention++;
-        }
-        return TelegramWidgets.TicketReply(fresh,accepted,attention,high);
-    }
-    internal record ChatTicket(string Id,string Station,string Category,string Status);
-    internal ChatTicket[] ChatOpen(IReadOnlyDictionary<string,string> stations){
-        using var c=database.Open();
-        using var cmd=Database.Command(c,null,"SELECT t.id,t.pc,t.category,t.status FROM guest_tickets t JOIN agents a ON a.id=t.pc WHERE t.status IN ('new','accepted') ORDER BY t.created,t.id");
-        using var r=cmd.ExecuteReader();var list=new List<ChatTicket>();
-        while(list.Count<5&&r.Read()){
-            if(!stations.TryGetValue(r.GetString(1),out var station)||!Guid.TryParseExact(r.GetString(0),"N",out _)||!GuestTicketCategories.Valid(r.GetString(2)))continue;
-            list.Add(new(r.GetString(0),CleanName(station),GuestTicketCategories.Label(r.GetString(2)),r.GetString(3)));
-        }
-        return list.ToArray();
     }
     internal IResult List(Store store,string? status,string? club=null){
         if(!string.IsNullOrEmpty(status)&&status is not ("new" or "accepted" or "closed"))return Results.BadRequest(new{error="Неизвестный статус."});
@@ -165,19 +137,6 @@ sealed class GuestTickets {
                 Database.Execute(c,t,"INSERT INTO guest_tickets VALUES($id,'pc-one','audio','new',$now,$now)",("$id",id),("$now",now));t.Commit();
             }
             void Assert(bool ok){if(!ok)throw new InvalidOperationException("Guest ticket shared admin contract failed");}
-            using(var c=db.Open())using(var t=c.BeginTransaction()){
-                Database.Put(c,t,"agents","pc-other","{}");
-                Database.Execute(c,t,"INSERT INTO guest_tickets VALUES($id,'pc-other','audio','accepted',$now,$now)",("$id",Guid.NewGuid().ToString("N")),("$now",now));t.Commit();
-            }
-            void Summary(string[] ids,int fresh,int accepted,int attention,int high){
-                using var result=System.Text.Json.JsonDocument.Parse(tickets.WidgetSummary(ids,DateTimeOffset.FromUnixTimeMilliseconds(now).AddMinutes(15)));
-                var r=result.RootElement;
-                Assert(r.GetProperty("fresh").GetInt32()==fresh&&r.GetProperty("accepted").GetInt32()==accepted&&r.GetProperty("attention").GetInt32()==attention&&r.GetProperty("high").GetInt32()==high);
-            }
-            var chat=tickets.ChatOpen(new Dictionary<string,string>{{"pc-one","PC-1"}});
-            Assert(chat.Length==1&&chat[0].Id==id&&chat[0].Station=="PC-1"&&chat[0].Status=="new");
-            Assert(tickets.ChatOpen(new Dictionary<string,string>()).Length==0);
-            Summary(["pc-one"],1,0,0,1);Summary(["pc-other"],0,1,0,1);Summary([],0,0,0,0);
             Assert(tickets.Update(id,new("new","accepted",true),a) is IStatusCodeHttpResult {StatusCode:204});
             Assert(tickets.Update(id,new("new","closed",true),b) is IStatusCodeHttpResult {StatusCode:409});
             Assert(tickets.AssignCore(id,"wrong",b,a) is IStatusCodeHttpResult {StatusCode:409});
@@ -185,8 +144,6 @@ sealed class GuestTickets {
             Assert(tickets.AssignCore(id,b.Key,a,b) is IStatusCodeHttpResult {StatusCode:204});
             Assert(tickets.Update(id,new("accepted","closed",true),b,new HashSet<string>{"other-pc"}) is IStatusCodeHttpResult {StatusCode:404});
             Assert(tickets.Update(id,new("accepted","closed",true),b,new HashSet<string>{"pc-one"}) is IStatusCodeHttpResult {StatusCode:204});
-            Summary(["pc-one"],0,0,0,0);
-            Assert(tickets.ChatOpen(new Dictionary<string,string>{{"pc-one","PC-1"}}).Length==0);
             using(var c=db.Open()){
                 using(var history=Database.Command(c,null,"SELECT COUNT(*) FROM guest_ticket_history WHERE ticket=$id",("$id",id)))Assert(Convert.ToInt64(history.ExecuteScalar())==4);
                 using var owner=Database.Command(c,null,"SELECT name FROM guest_ticket_owners WHERE ticket=$id",("$id",id));Assert((string?)owner.ExecuteScalar()=="A");

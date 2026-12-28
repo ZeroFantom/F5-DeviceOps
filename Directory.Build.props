@@ -1,9 +1,10 @@
 <Project>
   <PropertyGroup>
-    <Version>1.4.8</Version>
+    <Version>1.4.9</Version>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <NuGetAuditLevel>low</NuGetAuditLevel>
     <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904;NU1900;NU1905</WarningsAsErrors>
   </PropertyGroup>
+  <Import Project="integration/vice-link/LocalizedClient.targets" />
 </Project>

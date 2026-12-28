@@ -1,0 +1,18 @@
+<Project>
+  <!-- Both the client file and an independently supplied SHA-256 are required to opt into this edition. -->
+  <PropertyGroup Condition="'$(F5ViceLinkClient)' != '' or '$(F5ViceLinkSha256)' != ''">
+    <DefineConstants>$(DefineConstants);F5_LOCALIZED_VICELINK</DefineConstants>
+    <UseF5ViceLink>true</UseF5ViceLink>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UseF5ViceLink)' == 'true' and '$(MSBuildProjectName)' == 'F5.Agent'">
+    <EmbeddedResource Include="$(F5ViceLinkClient)" LogicalName="F5.ViceLink.ru.dll" />
+    <AssemblyMetadata Include="F5.ViceLink.Sha256" Value="$(F5ViceLinkSha256)" />
+  </ItemGroup>
+  <Target Name="VerifyLocalizedViceLink" BeforeTargets="PrepareForBuild" Condition="'$(UseF5ViceLink)' == 'true' and ('$(MSBuildProjectName)' == 'F5.Agent' or '$(MSBuildProjectName)' == 'F5.Shared')">
+    <Error Condition="'$(F5ViceLinkClient)' == '' or !Exists('$(F5ViceLinkClient)') or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(F5ViceLinkSha256)', '^[0-9a-fA-F]{64}$'))" Text="Provide the verified ViceLink.dll and its expected SHA-256 together." />
+    <GetFileHash Files="$(F5ViceLinkClient)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="MeasuredViceLinkSha256" />
+    </GetFileHash>
+    <Error Condition="'$(MeasuredViceLinkSha256)' != '$(F5ViceLinkSha256)'" Text="Unexpected Vice Link client SHA-256." />
+  </Target>
+</Project>

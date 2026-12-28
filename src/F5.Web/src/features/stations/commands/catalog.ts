@@ -25,7 +25,6 @@ export const usbScope =
 export const usbWarning =
   'Windows удалит узел каждого устройства и заново обнаружит его. Пакеты драйверов сохранятся, ПК не перезагрузится.';
 /** Identifiers are part of the wire contract. Command grouping changes only the UI. */
-export const vpnToggle = 'langame-network-vpn-toggle';
 export const commands = [
   ...appCommands,
   ['Проверить Chrome и Selenium', commandId.ChromeCheck],
@@ -48,7 +47,6 @@ export const commands = [
   ['Запустить Zapret', commandId.FixApexNetwork],
   ['Перезапустить утверждённый профиль Zapret', commandId.FixApexNetworkRestart],
   ['Zapret → WARP', commandId.FixApexWarp],
-  ['Переключить VPN (LANGAME)', vpnToggle],
   ['CHKDSK · чтение', commandId.FixWindowsChkdskRead],
   ['SFC · проверка', commandId.FixWindowsSfcVerify],
   ['DISM · быстрая проверка', commandId.FixWindowsDismCheck],
@@ -176,7 +174,7 @@ names.set(commandId.RgbMsiBoth, 'Подсветка платы и памяти')
 names.set(commandId.UpdateRgbSdk, 'Библиотеки подсветки');
 names.set(commandId.UpdateKeyboardCheck, 'Проверка клавиатуры и ПО Redragon');
 names.set(commandId.UpdateKeyboardCache, 'Загрузка пакетов клавиатуры в кэш');
-names.set(commandId.UpdateKeyboardInstall, 'Установка Redragon 2.0 для клавиатуры UCAL');
+names.set(commandId.UpdateKeyboardInstall, 'Установка ПО Redragon · UCAL и ELF K649PY-RGB');
 names.set(commandId.RgbKeyboard, 'Временный цвет клавиатуры');
 names.set(commandId.RgbKeyboardRestore, 'Возврат эффекта клавиатуры');
 export const browsers = [

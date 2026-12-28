@@ -47,7 +47,7 @@ try:
         data={'agents':[],'assets':{'packages':0,'bytes':0,'quota':0,'ttlHours':6,'scenarios':0},'scenarios':[],'storage':[],
               'releases':{'versions':[],'targets':[]},'desktop/layouts':{'profiles':[],'tasks':[]},'bootstrap':{'ready':False,'pending':[],'sshSetup':{'client':'missing','identity':'missing','hostTrust':'missing'}},
               'network-setup':{'interfaces':[{'name':'Ethernet','address':'192.168.10.2'}],'listeners':['http://127.0.0.1:5275'],'advertisedOrigin':None,'requestHttps':False,'loopback':True},'deployment/remote':{'ready':False},'lan':{'hosts':[],'approvals':[],'networks':[],'state':'mock'},'events':[],'diagnostics/stations':[{'id':'b'*32,'stationId':'a'*32,'component':'service','at':'2026-12-08T12:00:00Z','receivedAt':'2026-12-08T12:00:00Z','severity':'warning','code':'ipc-timeout','jobId':None,'recommendation':'Проверьте связь службы'}],'diagnostics/errors':{'entries':[{'at':'2026-12-08T12:00:00Z','severity':'error','code':'API_UNHANDLED','component':'server','context':'GET /api/test','errorId':'a'*32,'recommendation':'Проверьте журнал'}],'retentionDays':7,'maxEntries':5000,'droppedSinceStart':0},'accounts':[{'id':'d'*32,'login':'operator','name':'Администратор смены','role':'admin','enabled':True}],'accounts/me':{'personal':False},'guest-tickets':[{'agentId':'a'*32,'name':'LAB-01','ticket':{'id':'c'*32,'category':'audio','status':'new','created':'2026-12-08T12:00:00Z','updated':'2026-12-08T12:00:00Z'}}],'operations':[{'id':'a'*32,'kind':'remote-deployment','stage':'Сервер перезапущен','percent':45,'status':'unknown','updated':'2026-12-08T12:00:00Z'},{'id':'b'*32,'kind':'storage-upload','stage':'Завершено','percent':100,'status':'completed','updated':'2026-12-08T12:01:00Z'}],
-              'server-club':{'name':None,'conflict':False,'existingClubs':[]},'analytics':{'days':7,'from':'2026-01-01T00:00:00Z','stations':0,'games':[],'applications':[],'traffic':[],'activity':[],'gameStations':[]},'network-traffic':[],'website-rules':{'revision':0,'categories':[{'id':'casino','name':'Казино','domains':['example.com'],'enabled':False,'agentIds':[]}]},'website-rules/status':[],'station-groups':{'revision':0,'groups':[]},'telegram':[{'id':'one','club':'Test','username':'test_bot','baseUrl':'https://example.org','employees':[]}]}
+              'server-club':{'name':None,'conflict':False,'existingClubs':[]},'analytics':{'days':7,'from':'2026-01-01T00:00:00Z','stations':0,'games':[],'applications':[],'traffic':[],'activity':[],'gameStations':[]},'network-traffic':[],'website-rules':{'revision':0,'categories':[{'id':'casino','name':'Казино','domains':['example.com'],'enabled':False,'agentIds':[]}]},'website-rules/status':[],'station-groups':{'revision':0,'groups':[]}}
         session={'active':False}
         local_storage={'club':'Test','root':'Клуб / Локальная папка','user':'','local':True}
         data.update({'storage':[local_storage],
@@ -187,7 +187,7 @@ try:
         page.locator('#navFleet').click()
         page.locator('#stationPanel').wait_for()
 
-        screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navTraffic':'trafficPanel','navAnalytics':'analyticsPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navOperations':'operationsPanel','navTickets':'ticketsPanel','navStaff':'staffPanel','navEvents':'eventsPanel','navTelegram':'telegramPanel','navApi':'apiPage'}
+        screens={'navFleet':'stationPanel','navHardware':'hardwarePanel','navNetwork':'lanPanel','navWebRules':'webRulesPanel','navTraffic':'trafficPanel','navAnalytics':'analyticsPanel','navDeployment':'deploymentPanel','navStorage':'storagePanel','navJobs':'assetsPanel','navReleases':'releasePanel','navOperations':'operationsPanel','navTickets':'ticketsPanel','navStaff':'staffPanel','navEvents':'eventsPanel','navApi':'apiPage'}
         assert page.locator('#mainNav button').count()==len(screens)
         assert page.locator('#mainNav').evaluate("el=>getComputedStyle(el).scrollbarWidth==='none' && getComputedStyle(el).overflowY==='auto'")
         assert page.locator('#guestAiStatus').evaluate("el=>getComputedStyle(el).whiteSpace==='pre-line' && !el.hasAttribute('style')")
@@ -195,6 +195,8 @@ try:
         for nav,screen in screens.items():
             page.locator('#'+nav).click()
             page.locator('#'+screen).wait_for()
+            if nav=='navStaff':
+                page.locator('#staffAccountRows').get_by_text('Администратор смены',exact=True).wait_for()
             for other in screens.values():
                 if other!=screen: assert page.locator('#'+other).is_hidden(),(screen,other)
             assert page.locator('#'+nav).get_attribute('aria-current')=='page'
@@ -264,10 +266,7 @@ try:
         page.locator('#setupAuto').click()
         assert page.locator('#bootstrapDownload').is_visible()
         assert page.locator('#bootstrapAgentUser').evaluate('(e)=>document.activeElement===e')
-        page.locator('#navTelegram').click()
-        page.locator('#tgList').get_by_text('@test_bot',exact=True).wait_for()
-        assert page.locator('#tgList .tg-connection-title').count()==1
-        assert page.locator('#tgClub').get_attribute('readonly') is not None
+        assert page.locator('#mainNav [data-route="telegram"], #telegramPanel').count()==0
         # Three stations in one club; group only the first two.
         from datetime import datetime,timezone
         now=datetime.now(timezone.utc).isoformat()
@@ -549,6 +548,6 @@ try:
         assert staff.evaluate('document.documentElement.scrollWidth <= innerWidth + 2')
         assert not staff_errors,staff_errors
         staff.close();browser.close()
-        print('PASS: independent views, hash history, mobile menu, singleton Telegram card, logout')
+        print('PASS: independent views, hash history, mobile menu, local account list, logout')
 finally:
     server.shutdown();server.server_close()

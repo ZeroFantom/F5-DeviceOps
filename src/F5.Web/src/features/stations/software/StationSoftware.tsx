@@ -9,6 +9,7 @@ import { GtaClub } from '../../games/GtaClub';
 import { useSoftwareScan, type ScanSource } from './SoftwareScan';
 import {
   appReady,
+  tlauncherActions,
   launcherStatus,
   appHelp,
   appCommands,
@@ -764,6 +765,7 @@ export function StationSoftware({
     timing.poll.fleet,
   );
   const [section, setSection] = useState('Лаунчеры');
+  const [tlauncherAction, setTlauncherAction] = useState('app-refresh-tlauncher');
   const [query, setQuery] = useState(''),
     [filter, setFilter] = useState('all'),
     [page, setPage] = useState(0),
@@ -986,11 +988,11 @@ export function StationSoftware({
     const enabled = appReady(pc, 'app-open-' + c.key) && pc.online && pc.serviceOnline && !m.busy;
     const located = clientLocated(c);
     const observationOnly = /^[A-Z]:$/.test(c.installDrive || '') && !['C:', 'D:'].includes(c.installDrive || '');
-    const manual = c.key === 'tlauncher';
+    const portable = c.key === 'tlauncher';
     const native = c.key === 'steam' || c.key === 'riot';
     const client = names[c.key] || c.key;
-    const updateIssue = manual
-      ? (!pc.desktopAppsReady ? launcherStatus(pc) : '')
+    const updateIssue = portable
+      ? localLaunchIssue(pc)
       : observationOnly
       ? 'Этот диск доступен только для описи, запуск и обслуживание F5 не подтверждены.'
       : !pc.desktopAppsReady
@@ -1015,12 +1017,12 @@ export function StationSoftware({
           type="button"
           className="secondary"
           title={updateIssue || undefined}
-          aria-label={(manual ? 'Обновить вручную · ' : 'Обновить у издателя · ') + client}
+          aria-label={portable ? 'Проверить TLauncher' : 'Обновить у издателя · ' + client}
           disabled={!enabled || !!updateIssue}
-          onClick={() => void desktopApp('app-refresh-' + c.key)}
+          onClick={() => void desktopApp(portable ? commandId.AppCheckTlauncher : 'app-refresh-' + c.key)}
         >
-          <Download size={15} />
-          {manual ? 'Инструкция' : 'Обновить'}
+          {portable ? <ClipboardCheck size={15} /> : <Download size={15} />}
+          {portable ? 'Проверить' : 'Обновить'}
         </button>
         <button
           type="button"
@@ -1032,21 +1034,34 @@ export function StationSoftware({
           <Globe size={15} />
           Сайт
         </button>
-        <button
-          type="button"
-          className="secondary"
-          aria-label={'Обслужить клиент · ' + client}
-          title={
-            manual ? 'Версия Java-клиента не подтверждена. Переустановка заблокирована.'
-            : !canUpdate(c) ? 'Нужны версия клиента, подтверждённый путь и допуск к обслуживанию.' : undefined
-          }
-          disabled={m.busy || !canUpdate(c)}
-          onClick={() => void updateLauncher(c)}
-        >
-          <Wrench size={15} />
-          Профиль клуба
-        </button>
-        {manual && <small>Версия Java-клиента не подтверждена. Обновление доступно вручную.</small>}
+        {portable ? (
+          <div className="tlauncher-maintenance">
+            <SelectField
+              label="Действие с TLauncher"
+              options={tlauncherActions}
+              value={tlauncherAction}
+              onChange={setTlauncherAction}
+              disabled={m.busy}
+            />
+            <button type="button" className="secondary" title={updateIssue || undefined}
+              disabled={!enabled || !!updateIssue} onClick={() => void desktopApp(tlauncherAction)}>
+              <Wrench size={15} /> Выполнить
+            </button>
+            <small>{updateIssue || 'Только пускатель EXE. Версия Java-клиента проверяется в его окне.'}</small>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="secondary"
+            aria-label={'Обслужить клиент · ' + client}
+            title={!canUpdate(c) ? 'Нужны версия клиента, подтверждённый путь и допуск к обслуживанию.' : undefined}
+            disabled={m.busy || !canUpdate(c)}
+            onClick={() => void updateLauncher(c)}
+          >
+            <Wrench size={15} />
+            Профиль клуба
+          </button>
+        )}
       </div>
     );
   }

@@ -17,7 +17,7 @@ internal static partial class ViceLinkPackage {
         ("mods/ViceLink/rvas.json","mods/ViceLink/rvas.json",46190,"6AEED4AF0C9126F12DD0A8572249D5F256A22FBF26F5C148727D047EE16B814B"),
         ("server/vicelink-server.exe","vicelink-server.exe",9464832,Server)
     ];
-    internal static string Root(LocalGameFiles.Installation app)=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps","ViceLink-0.25.1");
+    internal static string Root(LocalGameFiles.Installation app)=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"F5-DeviceOps",ViceLinkEdition.Russian?"ViceLink-0.25.1-F5-ru":"ViceLink-0.25.1");
     internal static string Mods(LocalGameFiles.Installation app)=>Path.Combine(Root(app),"mods");
     static string Target(string root,string relative)=>Path.Combine(root,relative.Replace('/',Path.DirectorySeparatorChar));
 
@@ -27,8 +27,9 @@ internal static partial class ViceLinkPackage {
             var file=Target(root,part.Target);
             LauncherWorkflow.RequireOrdinaryFile(file);
             using var input=File.OpenRead(file);
-            if(input.Length!=part.Size||!LocalGameCache.SingleLink(input.SafeFileHandle)||
-                Convert.ToHexString(SHA256.HashData(input))!=part.Hash)throw new InvalidDataException();
+            var expected=Expected(part.Entry,part.Size,part.Hash);
+            if(input.Length!=expected.Size||!LocalGameCache.SingleLink(input.SafeFileHandle)||
+                Convert.ToHexString(SHA256.HashData(input))!=expected.Digest)throw new InvalidDataException();
         }
         foreach(var dir in new[]{root,Path.Combine(root,"mods"),Path.Combine(root,"mods","ViceLink")}){
             if(Directory.EnumerateFiles(dir).Any(file=>Path.GetExtension(file).ToLowerInvariant() is ".dll" or ".exe" or ".asi"&&
@@ -43,7 +44,9 @@ internal static partial class ViceLinkPackage {
             if(zip.GetEntry(part.Entry) is not {} item||item.Length!=part.Size)throw new InvalidDataException();
             var file=Target(stage,part.Target);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            using var source=item.Open();
+            using var original=item.Open();
+            if(Convert.ToHexString(SHA256.HashData(original))!=part.Hash)throw new InvalidDataException();
+            using var source=ViceLinkEdition.Russian&&part.Entry=="mods/ViceLink.dll"?OpenClient():item.Open();
             using var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None);
             source.CopyTo(output);
             output.Flush(true);

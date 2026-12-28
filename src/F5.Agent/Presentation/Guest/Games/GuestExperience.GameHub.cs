@@ -37,6 +37,7 @@ internal sealed partial class GuestExperience {
             !(Display()||GuestMouseTuning.Supports(action.Name)||action.Name==GuestGameDoctor.Action))return new(false,GuestMcp.Denied);
         ActionRunning=true;
         try{
+            if(action.Name==GuestMouseTuning.Speed)return await hubMouse.PreviewSpeed(action.Value,Allowed,confirm,ct);
             if(Display())return await GuestDisplayPreview.Run(action.Value,Allowed,confirm,ct);
             bool Check(){
                 var result=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

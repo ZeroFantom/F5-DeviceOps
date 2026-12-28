@@ -60,6 +60,13 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         }
         attendance.Prune(now,(host,target)=>rooms.TryGetValue(host,out var r)&&Ready(target,r.Club));}
     void RemoveHost(string host){matchResults.Remove(host);if(rooms.Remove(host)&&preparations.TryGetValue(host,out var plan)&&plan.State=="published")preparations[host]=plan with{State="closed"};chat.Remove(host);inviteHistory.RemoveHost(host);attendance.RemoveHost(host);foreach(var id in invites.Where(x=>x.Value.Host==host).Select(x=>x.Key).ToArray())invites.Remove(id);}
+    /// <summary>При автовыборе хост уточняет только версию проверенного мира. Все остальные правила плана сохраняются.</summary>
+    static bool MatchesPlan(GuestGamePreset plan,GuestGamePreset actual){
+        if(plan.Minecraft is {Version:null} mc&&actual.Minecraft?.Version is {} id&&GuestGamePresets.ValidMinecraftVersion(id))
+            plan=plan with{Minecraft=mc with{Version=id}};
+        return Database.Json(plan)==Database.Json(actual);
+    }
+
     internal IResult Open(string host,string? observed,GuestLanOpen req,bool verified=false){
         if(req.VerifyServer!=verified||req.OpenToClub&&req.Game!="gta6")return Results.BadRequest();
         var club=store.ClubOf(host);
@@ -72,11 +79,11 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
             if(req.Game=="gta6"&&!ViceLink)return Results.StatusCode(403);
             var now=DateTimeOffset.UtcNow;Prune(now);if(rooms.Count>=1000&&!rooms.ContainsKey(host))return Results.StatusCode(429);
             var pending=preparations.GetValueOrDefault(host);
-            if(verified&&(pending?.Plan.AutoStart!=true||pending.LaunchState!="steam-requested"))return Results.Conflict();
+            if(verified&&req.PlanId!=null&&(pending?.Plan.AutoStart!=true||pending.LaunchState!="steam-requested"))return Results.Conflict();
             if(req.PlanId!=null||pending?.State=="pending"){
                 if(pending?.State!="pending"||req.PlanId!=pending.Plan.Id||req.Game!=pending.Plan.Game||name!=pending.Plan.Name||
                     req.DurationMinutes!=pending.Plan.DurationMinutes||req.Password!=null||
-                    (req.Game!="minecraft"&&req.Port!=pending.Plan.Port)||Database.Json(preset)!=Database.Json(pending.Plan.Preset))
+                    (req.Game!="minecraft"&&!pending.Plan.AutoPort&&req.Port!=pending.Plan.Port)||!MatchesPlan(pending.Plan.Preset,preset))
                     return Results.Conflict(new{error="Параметры задания администратора изменились или срок подготовки истёк."});
             }
             var salt=req.Password==null?null:RandomNumberGenerator.GetBytes(32);var hash=salt==null?null:PasswordHash(req.Password!,salt);
@@ -102,19 +109,33 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
         if(!req.VerifyServer)return Open(host,observed,req);
         if(!req.Confirmed||!GuestLanGames.PrivateIPv4(observed)||req.Game!="cs2"||req.LocalAddresses is not {Length:<=16}||
             !req.LocalAddresses.Contains(observed!,StringComparer.Ordinal)||!GuestLanGames.Valid("cs2",req.Port))return Results.BadRequest();
-        string map;
+        string map;string session;
         lock(gate){
             var now=DateTimeOffset.UtcNow;Prune(now);
-            if(!preparations.TryGetValue(host,out var entry)||entry.State!="pending"||entry.LaunchState!="steam-requested"||
-                !entry.Plan.AutoStart||req.PlanId!=entry.Plan.Id||req.Port!=entry.Plan.Port||
-                store.ClubOf(host) is not {} club||!Ready(host,club))return Results.Conflict();
+            if(store.ClubOf(host) is not {} club||!Ready(host,club)||!previousPresence.TryGetValue(host,out var current))
+                return Results.Conflict();
+            session=current;
+            preparations.TryGetValue(host,out var entry);
+            if(req.PlanId==null){
+                if(entry?.State=="pending"||!GuestGamePresets.Valid("cs2",req.Preset))return Results.Conflict();
+                map=req.Preset!.Cs2!.Maps[0];
+            }else{
+                if(entry?.State!="pending"||entry.LaunchState!="steam-requested"||entry.Plan.Game!="cs2"||
+                    !entry.Plan.AutoStart||req.PlanId!=entry.Plan.Id||!entry.Plan.AutoPort&&req.Port!=entry.Plan.Port)
+                    return Results.Conflict();
+                map=entry.Plan.Preset.Cs2!.Maps[0];
+            }
             if(probing.Contains(host)||lastProbe.TryGetValue(host,out var last)&&now-last<TimeSpan.FromSeconds(3))return Results.StatusCode(429);
-            map=entry.Plan.Preset.Cs2!.Maps[0];probing.Add(host);lastProbe[host]=now;
+            probing.Add(host);lastProbe[host]=now;
         }
         try{
             if(!await Cs2RoomProbe.Check(observed!,req.Port,map,ct))return Results.StatusCode(425);
             // Revalidate the live preparation under the ordinary Open lock after the network round trip.
-            return Open(host,observed,req,true);
+            lock(gate){
+                Prune(DateTimeOffset.UtcNow);
+                if(previousPresence.GetValueOrDefault(host)!=session)return Results.Conflict();
+                return Open(host,observed,req,true);
+            }
         }finally{lock(gate)probing.Remove(host);}
     }
     IResult Extend(string host,string? observed,GuestLanExtend req){
@@ -204,7 +225,7 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
             if(club==null||!Ready(req.HostId,club)||req.TargetIds.Any(x=>!Ready(x,club)))return Results.BadRequest(new{error="Хост и участники должны быть в сети и войти в гостевые профили."});
             if(rooms.ContainsKey(req.HostId)||preparations.GetValueOrDefault(req.HostId)?.State=="pending")return Results.Conflict(new{error="У хоста уже есть комната или задание."});
             if(preparations.Count>=1000&&!preparations.ContainsKey(req.HostId))return Results.StatusCode(429);
-            var plan=new GuestLanHostPlan(Guid.NewGuid().ToString("N"),req.HostId,req.Game,req.Name,req.Port,req.DurationMinutes,req.Preset,req.TargetIds,now.AddMinutes(5),req.AutoStart,req.Teams);
+            var plan=new GuestLanHostPlan(Guid.NewGuid().ToString("N"),req.HostId,req.Game,req.Name,req.Port,req.DurationMinutes,req.Preset,req.TargetIds,now.AddMinutes(5),req.AutoStart,req.Teams,req.AutoPort);
             preparations[req.HostId]=new(plan,"pending",LaunchState:req.AutoStart?"waiting":"manual");return Results.Ok(plan);
         }
     }
@@ -270,8 +291,8 @@ sealed class GuestLanRooms(Store store,GuestSupport support,GamePresetLibrary li
     object Control(){
         lock(gate){
             Prune(DateTimeOffset.UtcNow);var stations=store.Views();
-            var eligible=stations.Where(x=>x.Online&&support.AccountsEnabled(x.Id)&&accounts.Current(x.Id)!=null).Select(x=>new{x.Id,x.Name,x.Club,x.Online,x.ServiceOnline,guest=accounts.Current(x.Id)}).ToArray();
-            return new{stations=eligible,rooms=List(null),preparations=preparations.Values.ToArray(),
+            var eligible=stations.Where(x=>x.Online&&support.AccountsEnabled(x.Id)&&accounts.Current(x.Id)!=null).Select(x=>new{x.Id,x.Name,x.Club,x.Online,x.ServiceOnline,guest=accounts.Current(x.Id),minecraftVersions=MinecraftVersions.Normalize(x.Snapshot?.MinecraftVersions),inventoryAt=x.Snapshot?.InventoryAt}).ToArray();
+            return new{stations=eligible,rooms=List(null),quick=new[]{"cs2","minecraft","dota2","gta6"}.SelectMany(GuestGamePresets.Quick),preparations=preparations.Values.ToArray(),
                 matchControls=rooms.Values.Where(r=>r.Game=="cs2").Select(r=>new{hostId=r.Host,instance=r.Instance,busy=matchBusy.Contains(r.Host),last=matchResults.GetValueOrDefault(r.Host)}).ToArray()};
         }
     }

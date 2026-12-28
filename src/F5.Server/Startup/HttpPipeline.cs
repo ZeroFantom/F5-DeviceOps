@@ -82,7 +82,7 @@ internal static class HttpPipeline
         response.Headers["Referrer-Policy"] = "no-referrer";
         response.Headers["X-Frame-Options"] = "DENY";
 
-        // Telegram использует виджеты Bot API. Старые маршруты Mini App закрыты даже до первого запуска.
+        // Старые файлы Mini App могут оставаться после обновления. Не выдаём их даже до первого запуска.
         if (request.Path.StartsWithSegments("/telegram", StringComparison.OrdinalIgnoreCase) ||
             request.Path.StartsWithSegments("/api/v1/telegram", StringComparison.OrdinalIgnoreCase))
         {

@@ -17,10 +17,10 @@ public static class StationAppChecks
     {
         if (code is not { Length: > 0 and <= 64 }) return null;
         if (kind == Id.AppCheckTlauncher)
-            return code switch
+            return TLauncherMaintenance.Receipt(kind,code) ?? code switch
             {
                 "starter-ready" => "Чтение starter в сеансе гостя доступно. Версия работающего клиента не проверена.",
-                "starter-missing" or "starter-access-denied" or "starter-unconfirmed" => DesktopApps.Explain(code),
+                "starter-missing" or "starter-access-denied" or "starter-unconfirmed" or "tl-invalid" or "tlauncher-ambiguous" => DesktopApps.Explain(code),
                 _ => null
             };
         if (kind is not (Id.AppCheckGta6 or Id.AppCheckGtaSession)) return null;
@@ -50,7 +50,7 @@ public static class StationAppChecks
             ["Файлы игры не найдены или найдены несколько копий.", "Обнаружена одна установка с игрой.", "Установка не проверена."],
             ["Пакет отсутствует. При создании комнаты понадобится загрузка.", "Пакет проверен.", "Пакет не проверен. Проверьте кэш."],
             ["Vice Link выключен в клубе.", "Vice Link разрешён.", "Проверьте связь с сервером F5."],
-            ["Нужен вход гостя.", "Профиль гостя активен.", "Гостевой вход недоступен."],
+            ["Нужен вход гостя.", "Профиль гостя активен.", "Гостевой доступ не подтверждён. Проверьте разрешение аккаунтов и сеанс Windows."],
             ["Местный хост не запущен.", "Хост работает, комната недавно была в каталоге.", "Хост или каталог не подтверждён."]
         ];
         for (int i = 0; i < readings.Length; i++)

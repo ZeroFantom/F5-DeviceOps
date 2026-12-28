@@ -92,15 +92,20 @@ public static partial class PeripheralNames {
         var bytes=new byte[512];
         return HidD_GetProductString(handle,bytes,(uint)bytes.Length)?Label(bytes,bytes.Length):null;
     }
+    static IEnumerable<string> HidInterfaces(string instance){
+        var hid=new Guid("4d1e55b2-f16f-11cf-88cb-001111000030");
+        if(CM_Get_Device_Interface_List_SizeW(out var size,ref hid,instance,0)!=0||size is <2 or >16384)yield break;
+        var list=new char[size];
+        if(CM_Get_Device_Interface_ListW(ref hid,instance,list,size,0)!=0)yield break;
+        foreach(var path in new string(list).Split('\0',StringSplitOptions.RemoveEmptyEntries).Take(8)){
+            if(!path.StartsWith(@"\\?\hid#",StringComparison.OrdinalIgnoreCase))continue;
+            yield return path;
+        }
+    }
     static string? HidModel(string instance)=>HidModel(instance,null,out _);
     static string? HidModel(string instance,string? keyboardId,out ushort revision){
         revision=0;
-        var hid=new Guid("4d1e55b2-f16f-11cf-88cb-001111000030");
-        if(CM_Get_Device_Interface_List_SizeW(out var size,ref hid,instance,0)!=0||size is <2 or >16384)return null;
-        var list=new char[size];
-        if(CM_Get_Device_Interface_ListW(ref hid,instance,list,size,0)!=0)return null;
-        foreach(var path in new string(list).Split('\0',StringSplitOptions.RemoveEmptyEntries).Take(8)){
-            if(!path.StartsWith(@"\\?\hid#",StringComparison.OrdinalIgnoreCase))continue;
+        foreach(var path in HidInterfaces(instance)){
             // Request no data access. This handle is used for descriptor metadata only.
             using var handle=CreateFileW(path,0,3,IntPtr.Zero,3,0,IntPtr.Zero);
             if(handle.IsInvalid)continue;
@@ -222,7 +227,7 @@ public static partial class PeripheralNames {
                 product=ParentKeyboard(id,Ancestors(instance,id,setRevision))??UcalModel(instance)??product;
             }
         }catch(Exception e) when(e is DllNotFoundException or EntryPointNotFoundException or ArgumentException or IOException or UnauthorizedAccessException){}
-        return KeyboardLabel(fallback,product,id,revision);
+        return ElfIdentity(instance,product)??KeyboardLabel(fallback,product,id,revision);
     }
     static string Display(string kind,string fallback,string? product,string? id){
         if(!string.IsNullOrEmpty(product)){
@@ -294,7 +299,9 @@ public static partial class PeripheralNames {
     }
     /// <summary>Проверяет распознавание моделей и исключение служебных интерфейсов составных устройств.</summary>
     public static void SelfTest(){
+        UsbIdentityTests();
         UcalSelfTest();
+        ElfTest();
         const string compositeMouse=@"HID\VID_258A&PID_0049&MI_01&COL02\TEST";
         if(!KeyboardMouse("Mouse",compositeMouse,"Gaming Keyboard")||
            !KeyboardMouse("mouse",@"\\?\hid#vid_258a&pid_0049&mi_02#test"," GAMING KEYBOARD ")||

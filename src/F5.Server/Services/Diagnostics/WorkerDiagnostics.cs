@@ -41,8 +41,6 @@ internal sealed class WorkerDiagnostics(ILogger logger, Action<string> audit, Di
 
     private static string Recommendation(string name) => name switch
     {
-        "telegram-health" or "telegram-guest" or "telegram-equipment" or "telegram-notices" =>
-            "Проверьте доступность Telegram и конфигурацию бота; сверяйте доставку до повторной отправки.",
         "station-transfer-cleanup" =>
             "Проверьте состояние станций и сервера; не повторяйте незавершённую передачу без сверки.",
         "ai-profile" => "Проверьте телеметрию, доступность базы и профиль AI.",
@@ -103,9 +101,9 @@ internal sealed class WorkerDiagnostics(ILogger logger, Action<string> audit, Di
     {
         var audits = new List<string>();
         var monitor = new WorkerDiagnostics(NullLogger.Instance, audits.Add);
-        monitor.Add("telegram-health");
+        monitor.Add("station-transfer-cleanup");
         int calls = 0;
-        await monitor.RunAsync("telegram-health", _ => { calls++; throw new IOException("synthetic-secret"); }, CancellationToken.None);
+        await monitor.RunAsync("station-transfer-cleanup", _ => { calls++; throw new IOException("synthetic-secret"); }, CancellationToken.None);
         var state = monitor.Snapshot().Single();
         if (calls != 1 || state.State != "failed" || state.LastCode != "WORKER_FAILED" ||
             state.FailureCount != 1 || state.Recommendation is null || audits.Count != 1 ||

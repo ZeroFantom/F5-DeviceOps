@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 /// <summary>История наблюдений PnP, отдельно от ручных физических паспортов.</summary>
 internal sealed class PeripheralPresenceStore(Database database){
     internal record Saved(DateTimeOffset At,DateTimeOffset Received,PeripheralObservation[] Devices,PeripheralPresenceChange[] Changes,PeripheralFaults.Active[]? ActiveFaults=null,PeripheralFaults.Fault[]? Faults=null,
-        PeripheralSignal? Signal=null,PeripheralLinkReport? Links=null);
+        PeripheralSignal? Signal=null,PeripheralLinkReport? Links=null,bool RegistrationPending=true,string? Club=null,bool CompleteAtReceipt=false);
     internal static string Key(string station)=>"peripheral-presence:"+station;
     static PeripheralLinkReport? Links(Saved? previous,PeripheralPresenceSample sample,DateTimeOffset now){
         // No connection contract on older services. A missing field is not a disconnection.
@@ -50,17 +50,24 @@ internal sealed class PeripheralPresenceStore(Database database){
         return new(sample.At,now,sample.Devices.OrderBy(x=>x.Instance,StringComparer.Ordinal).ToArray(),changes.TakeLast(200).ToArray(),faults.Active,faults.History,
             sample.Connections,Links(previous,sample,now));
     }
-    internal string Append(string id,PeripheralPresenceSample sample,DateTimeOffset now){
+    internal string Append(string id,PeripheralPresenceSample sample,DateTimeOffset now,string? club=null){
         if(!PeripheralPresencePolicy.Valid(sample,now))return "invalid";
         using var c=database.Open();using var t=c.BeginTransaction();
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",id)))if(check.ExecuteScalar()==null)return "missing";
         var old=EquipmentHistory.Read<Saved>(c,t,Key(id));
         if(old!=null&&sample.At<=old.At)return sample.At==old.At&&sample.Connections==old.Signal&&old.Devices.SequenceEqual(sample.Devices.OrderBy(x=>x.Instance,StringComparer.Ordinal))?"ok":"conflict";
-        Database.Put(c,t,"settings",Key(id),Database.Json(Merge(old,sample,now)));t.Commit();return "ok";
+        // An offline source can still prove a disconnection if its final inventory was complete and timely when received.
+        // Preserve the observation and fault log from pre-registration services, which carry no club field.
+        var sameClub=old?.Club==null||string.Equals(old.Club,club,StringComparison.OrdinalIgnoreCase);
+        var merged=Merge(sameClub?old:null,sample,now) with{Club=club,CompleteAtReceipt=sample.RegistrationReady&&
+            sample.At>=now.AddSeconds(-45)&&sample.At<=now.AddSeconds(15)};
+        if(sample.RegistrationReady)
+            merged=merged with{RegistrationPending=PeripheralAssets.Register(c,t,id,merged,old,now)};
+        Database.Put(c,t,"settings",Key(id),Database.Json(merged));t.Commit();return "ok";
     }
     internal PeripheralPresenceView View(string id,DateTimeOffset now){
         using var c=database.Open();var old=EquipmentHistory.Read<Saved>(c,null,Key(id));
-        return old==null?new(null,"unknown",[],[]):new(old.Received,now-old.Received<=TimeSpan.FromSeconds(120)&&old.Received<=now.AddSeconds(5)?"observed":"stale",old.Devices,old.Changes.Where(x=>x.At>=now.AddDays(-30)).ToArray());
+        return old==null?new(null,"unknown",[],[]):new(old.Received,now-old.Received<=TimeSpan.FromSeconds(120)&&old.Received<=now.AddSeconds(5)?"observed":"stale",old.Devices.Select(x=>x with{UsbIdentity=null}).ToArray(),old.Changes.Where(x=>x.At>=now.AddDays(-30)).Select(x=>x with{Device=x.Device with{UsbIdentity=null}}).ToArray());
     }
     internal static void SelfTest(){
         var now=DateTimeOffset.UtcNow;var a=new PeripheralObservation(new string('a',64),"mouse","Mouse",0);var b=a with{Instance=new string('b',64)};

@@ -19,7 +19,7 @@ public static class DesktopApps {
     /// <summary>Проверяет, что команда запрашивает обновление известного игрового клиента.</summary>
     public static bool Upgrade(string? id)=>Product(id)!=null&&id!.StartsWith("app-refresh-",StringComparison.Ordinal);
     /// <summary>Находит продукт по команде открытия клиента, его сайта или обновления.</summary>
-    public static LauncherWorkflow.Product? Product(string? id)=>id==null?null:LauncherWorkflow.Products.FirstOrDefault(p=>
+    public static LauncherWorkflow.Product? Product(string? id)=>TLauncherMaintenance.Kinds.Contains(id)?LauncherWorkflow.Find("tlauncher"):id==null?null:LauncherWorkflow.Products.FirstOrDefault(p=>
         id=="app-open-"+p.Key||id=="app-site-"+p.Key||id=="app-refresh-"+p.Key);
     // Shell handoff opens a fixed site or a verified client. Stop is handled entirely by the service.
     /// <summary>Проверяет возможность передать открытие сайта или клиента оболочке Windows.</summary>
@@ -27,10 +27,10 @@ public static class DesktopApps {
     /// <summary>Возвращает известное состояние сеанса станции и отбрасывает неизвестные значения.</summary>
     public static string? KnownStatus(string? value)=>value is "ready" or "shell" or "locked" or "busy" or "game" or "stale" or "paused" or "unavailable"?value:null;
     /// <summary>Проверяет принадлежность идентификатора каталогу команд приложений.</summary>
-    public static bool Valid(string? id)=>StationAppChecks.Includes(id)||LocalGame(id)||Network(id)||Product(id)!=null||ManagedApplications.Open(id)!=null;
+    public static bool Valid(string? id)=>id==LangameLaunch.Command||StationAppChecks.Includes(id)||LocalGame(id)||Network(id)||Product(id)!=null||ManagedApplications.Open(id)!=null;
     /// <summary>Перечисляет идентификаторы действий для всех поддерживаемых клиентов и медиасервисов.</summary>
     public static IEnumerable<string> Kinds=>LauncherWorkflow.Products.SelectMany(p=>new[]{"app-open-"+p.Key,"app-site-"+p.Key,"app-refresh-"+p.Key})
-        .Concat([Discord,Youtube,Stop,Vodka,Gta6,Gta6Plus]).Concat(ManagedApplications.OpenKinds).Concat(StationAppChecks.Kinds);
+        .Concat([Discord,Youtube,Stop,Vodka,Gta6,Gta6Plus,LangameLaunch.Command]).Concat(TLauncherMaintenance.Kinds).Concat(ManagedApplications.OpenKinds).Concat(StationAppChecks.Kinds);
     /// <summary>Проверяет источник задания, его идентификатор, вид команды и отсутствие постороннего параметра.</summary>
     public static bool Allowed(Job j)=>Valid(j.Kind)&&j.Origin==F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin&&j.Color==null&&Guid.TryParseExact(j.Id,"N",out _);
     /// <summary>Возвращает фиксированный адрес страницы издателя для выбранного продукта.</summary>
@@ -50,6 +50,11 @@ public static class DesktopApps {
         "starter-access-denied"=>@"TLauncher · Windows отказала гостю в доступе к .tlauncher\starter. Проверьте права на папку в обычном сеансе пользователя.",
         "starter-missing"=>@"TLauncher · нет папки .tlauncher\starter. Завершите первичную настройку клиента в профиле гостя и повторите запуск.",
         "starter-unconfirmed"=>@"TLauncher · доступ к .tlauncher\starter не подтверждён. Проверьте перенаправление папок и запустите агент без повышения прав.",
+        "tl-invalid"=>"TLauncher · не подтверждены подпись TLauncher Inc., имя файла или версия EXE. Проверьте копию на ПК.",
+        "tl-network"=>"TLauncher · не удалось получить проверенный EXE с сайта издателя. Проверьте HTTPS и повторите команду.",
+        "tl-storage"=>"TLauncher · не удалось безопасно заменить EXE. Закройте игру и проверьте доступ обычного пользователя к папке.",
+        "tl-downgrade"=>"TLauncher · на ПК более новая версия EXE. Откат отключён.",
+        "tl-unknown"=>"TLauncher · файл не совпадает с проверенной сборкой той же версии. Используйте «Восстановить пускатель» после проверки.",
         "tlauncher-ambiguous"=>"TLauncher · найдено несколько установок. Проверьте расположение клиента в профиле гостя и обновите опись.",
         "game-untrusted"=>"Старый агент требует игровое разрешение. Обновите Agent и Service до актуальной версии.",
         "game-mismatch"=>"Не удалось проверить игровые файлы или их набор изменился во время подготовки. Проверьте расположение файлов и DLL, затем повторите запуск.",

@@ -1,3 +1,4 @@
+import { cardWidth, cardHeight, cardBounds, connector, inputY, outletY } from './graphLayout';
 import './graph-card.css';
 
 export interface Step {
@@ -36,9 +37,6 @@ export const outgoing = (n: GraphNode): EdgeField[] =>
       : [];
 export const edgeTitle = (field: EdgeField) => edgeFields[field].label;
 
-const cardWidth = 220;
-const inputY = 53;
-const outletY = (index: number) => 101 + 24 * index;
 const resultLabel = (node: GraphNode) =>
   node.result === 'failure' ? 'Ошибка' : node.result === 'success' ? 'Успех' : 'Нет результата';
 
@@ -82,7 +80,7 @@ export function GraphCard({ card, number, entry }: {
   return (
     <>
       <title>{description}</title>
-      <rect width={cardWidth} height={end ? 106 : 95 + branches.length * 24} rx="14" />
+      <rect width={cardWidth} height={cardHeight(node)} rx="14" />
       <circle cx="0" cy={inputY} r="4" fill="var(--f5-accent)" />
       <text x="14" y="23" className="studio-node-meta">
         {number}. {nodeName(node)}{entry ? ' · вход' : ''}
@@ -112,32 +110,14 @@ export function GraphCard({ card, number, entry }: {
   );
 }
 
-// A link that skips a neighbour on the same row goes below the cards. Its caption stays on the source card.
-function connector(a: Position, b: Position, index: number) {
-  const dir = b.x >= a.x ? 1 : -1;
-  const x = a.x + (dir === 1 ? cardWidth : 0);
-  const y = a.y + outletY(index) - 5;
-  const to = b.x + (dir === 1 ? 0 : cardWidth);
-  const end = b.y + inputY;
-  const path = `M${x} ${y}`;
-  if (Math.abs(b.x - a.x) > 2 * cardWidth && Math.abs(a.y - b.y) < 40) {
-    // Stay in the gap between rows of the automatic layout, with separate tracks for parallel branches.
-    const lane = Math.min(1095, Math.max(a.y, b.y) + 175 + index * 10);
-    const turn = dir * (52 - index * 12);
-    const r = dir * 10;
-    return [
-      path, `h${turn - r} q${r} 0 ${r} 10 V${lane - 10} q0 10 ${r} 10`,
-      `H${to - turn - r} q${r} 0 ${r} -10 V${end + 10} q0 -10 ${r} -10 H${to}`,
-    ].join(' ');
-  }
-  const curve = dir * Math.max(50, Math.abs(to - x) * 0.45);
-  return `${path} C${x + curve} ${y} ${to - curve} ${end} ${to} ${end}`;
-}
-
 export function GraphConnections({ nodes, position }: {
   nodes: GraphNode[];
   position: (id: string) => Position | undefined;
 }) {
+  const boxes = nodes.flatMap(node => {
+    const p = position(node.id);
+    return p ? [cardBounds(p, node)] : [];
+  });
   return (
     <g aria-hidden="true">
       {nodes.map((node) => {
@@ -147,12 +127,17 @@ export function GraphConnections({ nodes, position }: {
           const id = node[field];
           const b = id && position(id);
           if (!b) return null;
+          const path = connector(a, b, index, boxes);
+          if (!path) return null;
           return (
             <path
               key={node.id + field}
               className="studio-edge"
               data-tone={edgeFields[field].tone}
-              d={connector(a, b, index)}
+              data-source={node.id}
+              data-target={id}
+              data-branch={index}
+              d={path}
             />
           );
         });

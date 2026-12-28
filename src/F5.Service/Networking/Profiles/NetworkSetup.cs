@@ -227,7 +227,7 @@ internal static class NetworkSetup {
         return result+" "+connected;
     }
     internal static Task<string> Run(Job job,CentralClient central,Action<string> progress,Func<bool> zapretAllowed,CancellationToken cancel,AltPlan plan){
-        if(job.Origin==GuestConnection.Origin)return Guest(job,progress,zapretAllowed,cancel,plan);
+        if(GuestConnection.IsGuest(job.Origin))return Guest(job,progress,zapretAllowed,cancel,plan);
         var common=MaintenanceJobs.ZapretNetworkFix(job.Kind)?MediaNetwork.AllowedTargets(WebsitePolicyAgent.AllowsMedia):null;
         bool media=false;string? verifiedCli=null;
         async Task Stage(bool warp,Action<string> log){

@@ -7,6 +7,7 @@ $version = ([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).P
 $svc = 'F5DeviceOpsService'
 $serviceRoot = Join-Path $env:ProgramFiles 'F5-DeviceOps-Service'
 if ((Test-Path $serviceRoot) -or (Get-Service -Name $svc,'F5DeviceOpsServer' -ErrorAction SilentlyContinue)) { throw 'Existing F5 installation: refusing test' }
+& (Join-Path $PSScriptRoot 'Test-GuestInternetWitness.ps1')
 $logs = Join-Path $env:RUNNER_TEMP "f5-kit-$version\service"
 $null = New-Item -ItemType Directory -Force -Path $logs
 $server = $null; $created = $false; $ownedRoot = $false
@@ -89,6 +90,12 @@ try {
     }
     Require $online 'Real client service heartbeat missing'
     Require ((Get-Service $svc).Status -eq 'Running') 'Client service is not running'
+    $controller = Get-Service -Name $svc
+    try {
+        $handle = $controller.ServiceHandle
+        try { Require ([F5GuestInternetWitnessScmFixture]::AcceptsSessionEvents($handle.DangerousGetHandle())) 'Running F5 service omitted SCM session-change notifications' }
+        finally { $handle.Dispose() }
+    } finally { $controller.Dispose() }
     Require ((PipeCall $a.id $a.token 'GET' 'software').Status -eq 200) 'Read-only IPC request failed'
     Require ((PipeCall $a.id $b.token 'GET' 'software').Status -eq 401) 'Other PC token accepted'
     Require ((PipeCall $b.id $b.token 'GET' 'software').Status -eq 403) 'Other PC ID accepted'

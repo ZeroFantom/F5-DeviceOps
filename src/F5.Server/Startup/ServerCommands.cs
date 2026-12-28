@@ -26,12 +26,6 @@ internal static class ServerCommands
             return true;
         }
 
-        if (args is ["--langame-vpn-self-test"])
-        {
-            await LangameVpnSwitch.SelfTest();
-            return true;
-        }
-
         if (args is ["--network-traffic-self-test"])
         {
             NetworkTrafficStore.SelfTest();
@@ -126,7 +120,6 @@ internal static class ServerCommands
         if (args is ["--software-status-self-test"])
         {
             NetworkPackages.SelfTest();
-            await LangameVpnSwitch.SelfTest();
             GameDiagnostics.SelfTest();GameInventoryCatalog.SelfTest();
             GameRepairCatalog.SelfTest();
             LauncherMaintenance.SelfTest();
@@ -257,25 +250,6 @@ internal static class ServerCommands
             GuestAccounts.SelfTest();
             GuestFriends.SelfTest();
             await FaceitLinks.SelfTest();
-            return true;
-        }
-
-        if (args is ["--telegram-self-test"])
-        {
-            TelegramWidgets.SelfTest();
-            TelegramClub.MenuSelfTest();
-            InitializationTelegram.SelfTest();
-            StaffInvitations.SelfTest();
-            HealthAlerts.PersistenceTest();
-            EquipmentAlerts.PersistenceTest();
-            GuestTicketAlerts.PersistenceTest();
-            if (!TelegramClub.SelfTest())
-            {
-                Environment.ExitCode = 1;
-                return true;
-            }
-
-            await TelegramClub.AccountsSelfTest();
             return true;
         }
 

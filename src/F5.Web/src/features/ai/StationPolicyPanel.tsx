@@ -1,3 +1,4 @@
+import { GuestInternetRule } from '../network/GuestInternetRule';
 import { useResource, type PageProps } from '../../shared/hooks/useResource';
 import { useMutation } from '../../shared/hooks/useMutation';
 import { timing } from '../../config/runtime';
@@ -62,16 +63,42 @@ function StationPolicyPanel({ mode, ...props }: PageProps & { mode: 'ai' | 'gues
       (filter === 'all' || (filter === 'enabled' ? state(pc) === true : pc.online)),
   );
   const blocked = (pc: GuestStation) => mutation.busy || !scopeReady || !supported(pc);
-  async function apply(targets: GuestStation[], enabled: boolean) {
+  async function verifySelection(targets: GuestStation[]) {
+    const ids = targets.map((pc) => pc.id);
+    const names = Object.fromEntries(targets.map((pc) => [pc.id, pc.name]));
+    if (!targets.length || new Set(ids).size !== targets.length)
+      throw new Error('Проверьте выбор ПК.');
+    // Re-read canonical scope immediately after confirmation. The server independently checks it too.
+    const [liveClub, liveRows] = await Promise.all([
+      readAdmin<ClubIdentity>('/server-club', props.session),
+      readAdmin<GuestStation[]>('/guest-support/ai-stations', props.session),
+    ]);
+    if (
+      liveClub.conflict !== false ||
+      liveClub.name !== currentClub ||
+      ids.some(
+        (id) =>
+          !liveRows.some(
+            (pc) => pc.id === id && pc.club === currentClub && pc.name === names[id] && supported(pc),
+          ),
+      )
+    )
+      throw new Error('Состав клуба или доступность ПК изменились. Проверьте выбор заново.');
+  }
+  async function apply(targets: GuestStation[], enabled: boolean, network = false) {
     if (!scopeReady || mutation.busy || !targets.length || targets.some(blocked)) return;
     const ids = targets.map((pc) => pc.id),
       names = Object.fromEntries(targets.map((pc) => [pc.id, pc.name]));
     if (new Set(ids).size !== ids.length) return;
+    if (network && enabled && targets.some((pc) => !pc.accountsEnabled)) {
+      mutation.setError('Сначала включите гостевые аккаунты на выбранных ПК.');
+      return;
+    }
     const offline = targets.filter((pc) => !pc.online).length;
     const message =
       (enabled ? 'Включить' : 'Выключить') +
       ' ' +
-      (guest ? 'гостевые аккаунты' : 'гостевой AI') +
+      (network ? 'сетевую диагностику' : guest ? 'гостевые аккаунты' : 'гостевой AI') +
       ' на ' +
       ids.length +
       ' ПК клуба «' +
@@ -80,31 +107,16 @@ function StationPolicyPanel({ mode, ...props }: PageProps & { mode: 'ai' | 'gues
       targets.map((pc) => pc.name).join(', ') +
       '.' +
       (offline ? ' Без связи: ' + offline + '. Настройка сохранится до подключения.' : '') +
-      (!enabled && guest ? ' Активные сеансы гостя F5 завершатся.' : '');
+      (network ? ' Это влияет на сетевые инструменты профиля и доступ до входа.' : !enabled && guest ? ' Активные сеансы гостя F5 завершатся.' : '');
     if (!(await askConfirm(message))) return;
     await mutation.run(async () => {
       setResult(null);
       try {
-        // Re-read canonical scope immediately after confirmation. The server independently checks it too.
-        const [liveClub, liveRows] = await Promise.all([
-          readAdmin<ClubIdentity>('/server-club', props.session),
-          readAdmin<GuestStation[]>('/guest-support/ai-stations', props.session),
-        ]);
-        if (
-          liveClub.conflict !== false ||
-          liveClub.name !== currentClub ||
-          ids.some(
-            (id) =>
-              !liveRows.some(
-                (pc) => pc.id === id && pc.club === currentClub && pc.name === names[id] && supported(pc),
-              ),
-          )
-        )
-          throw new Error('Состав клуба или доступность ПК изменились. Проверьте выбор заново.');
+        await verifySelection(targets);
         await saveGuestPolicy(
           ids,
           (chunk) =>
-            writeAdmin('/guest-support/' + (guest ? 'accounts' : 'config'), props.session, {
+            writeAdmin('/guest-support/' + (network ? 'network' : guest ? 'accounts' : 'config'), props.session, {
               agentIds: chunk,
               enabled,
               confirmed: true,
@@ -151,6 +163,17 @@ function StationPolicyPanel({ mode, ...props }: PageProps & { mode: 'ai' | 'gues
         )
       }
     >
+      {guest && currentClub && club.data?.conflict === false && (
+        <GuestInternetRule
+          key={currentClub} {...props} club={currentClub} locked={!scopeReady || mutation.busy}
+          selection={picked.length ? {
+            stations: chosen,
+            complete: chosen.length === picked.length,
+            verify: () => verifySelection(chosen),
+            network: (enabled) => void apply(chosen, enabled, true),
+          } : undefined}
+        />
+      )}
       <StationPolicyFilters
         guest={guest}
         search={search}

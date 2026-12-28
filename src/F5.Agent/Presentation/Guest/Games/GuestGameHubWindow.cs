@@ -12,7 +12,7 @@ using F5.Shared;
 namespace F5.AgentInternal;
 
 /// <summary>Гостевой редактор предпочтений и безопасных локальных действий. Без автоматического доступа к конфигам игры.</summary>
-internal sealed class GuestGameHubWindow:UserControl,IDisposable {
+internal sealed partial class GuestGameHubWindow:UserControl,IDisposable {
     internal bool IsActive=>IsEffectivelyVisible&&IsEffectivelyEnabled&&TopLevel.GetTopLevel(this) is Window{IsActive:true};
     Avalonia.Input.Platform.IClipboard? Clipboard=>TopLevel.GetTopLevel(this)?.Clipboard;
     readonly Func<bool> allowed;
@@ -47,6 +47,7 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         if(!automation){report.Text="";report.IsVisible=false;}
         foreach(var button in displayButtons)button.IsEnabled=automation&&display;
         foreach(var button in mouseButtons)button.IsEnabled=automation&&peripheral;
+        PermissionHints(automation,display,peripheral);
     }
 
     void ClearFeedback(){
@@ -132,31 +133,35 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         }
         Section("Справочник",BuildGameLibrary());
         game.ItemsSource=games.Select(g=>g.Title).ToArray();game.SelectedIndex=Array.FindIndex(games,g=>g.Id==Defaults.InitialGame);
-        var gameInfo=Label("Это желаемые настройки, а не текущие параметры ПК.",12);
+        form.Children.Add(NeonUi.AdaptiveGrid(290,Comparison("Сейчас на ПК",activeSummary),Comparison("Мой профиль",draftSummary)));
+        var gameInfo=Label("Предпочтения меняются в профиле. Для проверки на ПК выберите пробу.",13);
         gameInfo.VerticalAlignment=VerticalAlignment.Center;
         form.Children.Add(NeonUi.AdaptiveGrid(230,CompactField("Игра",game),gameInfo));
 
         var left=new StackPanel{Spacing=5};var right=new StackPanel{Spacing=5};
         left.Children.Add(NeonUi.IconLabel("Дисплей",Label("Экран",20)));
         left.Children.Add(displayPreference);
-        left.Children.Add(screen);
+        left.Children.Add(screenChoices);
+        left.Children.Add(displayReason);
+        var displayDetails=new StackPanel{Spacing=7};
+        displayDetails.Children.Add(screen);
         mode.PlaceholderText="Выберите режим этого ПК";
-        left.Children.Add(CompactField("Режим экрана этого ПК",mode));
+        displayDetails.Children.Add(CompactField("Режим экрана этого ПК",mode));
         preset.PlaceholderText="Выберите разрешение для игры";
         preset.ItemsSource=Defaults.Resolutions.Select(r=>$"{r.Width} × {r.Height} ({r.Note})").ToArray();
-        left.Children.Add(CompactField("Игровое разрешение",preset));
+        displayDetails.Children.Add(CompactField("Игровое разрешение",preset));
         preset.SelectionChanged+=(_,_)=>{
             if(preset.SelectedIndex<0||preset.SelectedIndex>=Defaults.Resolutions.Count)return;
             var resolution=Defaults.Resolutions[preset.SelectedIndex];
             width.Text=resolution.Width.ToString(CultureInfo.InvariantCulture);
             height.Text=resolution.Height.ToString(CultureInfo.InvariantCulture);
         };
-        mode.SelectionChanged+=(_,_)=>{if(mode.SelectedItem is ModeChoice m){width.Text=m.Width.ToString();height.Text=m.Height.ToString();hz.Text=m.Hz.ToString();}};
+        mode.SelectionChanged+=(_,_)=>{if(mode.SelectedItem is ModeChoice m)SetMode(m);};
         left.Children.Add(LocalAction(displayButtons,"Пробно изменить экран",ApplyDisplay,true));
         left.Children.Add(Label("Подтвердите за 15 секунд, иначе вернётся прежний режим.",12));
-        var displayDetails=new StackPanel{Spacing=7};
         displayDetails.Children.Add(Pair(CompactField("Желаемая ширина",width),CompactField("Желаемая высота",height)));
-        displayDetails.Children.Add(CompactField("Частота (Гц, 0 — текущая)",hz));
+        hz.Watermark="Как на ПК";
+        displayDetails.Children.Add(CompactField("Частота, Гц",hz));
         scale.ItemsSource=Defaults.Scales.Select(s=>s.Label).ToArray();
         displayDetails.Children.Add(CompactField("Масштабирование в игре",scale));
         displayDetails.Children.Add(Label("Масштабирование — только предпочтение. Настройте его на мониторе или в панели видеокарты.",12));
@@ -165,7 +170,11 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         left.Children.Add(Details("Display","Подробности экрана",displayDetails));
 
         right.Children.Add(NeonUi.IconLabel("Мышь",Label("Мышь",20)));
-        right.Children.Add(GuestPortalUi.Text("Мои предпочтения",14,GuestPortalUi.Accent,true));
+        right.Children.Add(PointerChoices());
+        right.Children.Add(pointerReason);
+        right.Children.Add(LocalAction(mouseButtons,"Пробно изменить скорость",ApplyPointer,true));
+        right.Children.Add(Label("До 15 секунд на пробу. Без подтверждения вернётся прежняя скорость.",12));
+        right.Children.Add(GuestPortalUi.Text("Предпочтения в игре",14,GuestPortalUi.Accent,true));
         right.Children.Add(Label("Значения с мыши или её программы. F5 не меняет DPI и опрос.",12));
         right.Children.Add(Pair(CompactField("DPI",dpi),CompactField("Опрос (Гц)",polling)));
         right.Children.Add(CompactField("Чувствительность в игре",sens));
@@ -173,7 +182,6 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         windowsMouse.Children.Add(mouseCurrent);
         windowsMouse.Children.Add(LocalAction(mouseButtons,"Проверить скорость указателя",ReadPointer));
         windowsMouse.Children.Add(CompactField("Желаемая скорость Windows (1–20)",pointer));
-        windowsMouse.Children.Add(LocalAction(mouseButtons,"Изменить скорость указателя Windows",ApplyPointer));
         windowsMouse.Children.Add(LocalAction(mouseButtons,"Выключить ускорение указателя",()=>MouseAction(GuestMouseTuning.AccelerationOff)));
         windowsMouse.Children.Add(LocalAction(mouseButtons,"Вернуть исходные параметры мыши F5",()=>MouseAction(GuestMouseTuning.Restore)));
         windowsMouse.Children.Add(Label("Эти кнопки меняют указатель Windows, не DPI мыши. Верните свои изменения перед уходом.",12));
@@ -208,7 +216,7 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         game.SelectionChanged+=(_,_)=>{report.Text="";report.IsVisible=false;ClearFeedback();};
         RefreshPermissions(false,false,false);
         diagnostics.Children.Add(Label($"Проверка сигнала микрофона ({Defaults.MicrophoneTestSeconds} секунд)",18));
-        diagnostics.Children.Add(Label("Измеряем пики без записи звука. Тест остановится при потере фокуса."));
+        diagnostics.Children.Add(Label("Говорите в микрофон. Измеряем пики без записи звука. Качество речи не оцениваем. Не переключайте окна до конца теста."));
         var micResult=Label("Тест не запущен.");diagnostics.Children.Add(Work("Начать тест сигнала",()=>CheckMicrophone(micResult)));diagnostics.Children.Add(micResult);
         var export=new StackPanel{Spacing=10};
         var transferIntro=new StackPanel{Spacing=4,Children={Label("Настройки с собой",20),
@@ -224,7 +232,14 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         destination.Children.Add(NeonUi.IconLabel("Дисплей",Label("Получить с другого ПК",19)));
         destination.Children.Add(Label("На этом ПК введите код, который создали в Game Hub на другом ПК клуба.",13));
         destination.Children.Add(CompactField("Код с другого ПК",transferCode));
-        destination.Children.Add(CompactWork("Получить настройки",RedeemCode,true));
+        var redeem=CompactWork("Получить настройки",RedeemCode,true);
+        void ValidateTransfer(){
+            redeem.IsEnabled=ValidTransferCode(transferCode.Text?.Trim());
+            AutomationProperties.SetHelpText(redeem,redeem.IsEnabled?"":"Введите 24 символа кода с другого ПК. Дефисы между группами необязательны.");
+        }
+        transferCode.PropertyChanged+=(_,e)=>{if(e.Property==TextBox.TextProperty)ValidateTransfer();};
+        ValidateTransfer();
+        destination.Children.Add(redeem);
         destination.Children.Add(Label("После получения откроется редактор. Проверьте предпочтения — ничего не применяется автоматически.",12));
         export.Children.Add(NeonUi.AdaptiveGrid(290,PreferenceCard(source),PreferenceCard(destination)));
         var jsonDetails=new StackPanel{Spacing=7};
@@ -245,7 +260,7 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         Section("Перенос",export);
         tabs.SelectedIndex=0;
         tabs.SelectionChanged+=(_,e)=>{if(ReferenceEquals(e.Source,tabs))ClearFeedback();};
-        confirmation.Children.Add(Label("Новый режим временно установлен. Видите изображение?",18));
+        confirmation.Children.Add(confirmationTitle);
         var accept=new WrapPanel();accept.Children.Add(Btn("Сохранить",()=>decision?.TrySetResult(true)));accept.Children.Add(Btn("Вернуть",()=>decision?.TrySetResult(false)));confirmation.Children.Add(accept);confirmation.Margin=new Thickness(16,12);status.Margin=new Thickness(16,8);
         // Confirmation is fixed above the scrollable editor, not below the fold.
         var layout=new Grid{RowDefinitions=new RowDefinitions("Auto,Auto,*,Auto")};layout.Children.Add(header);
@@ -254,11 +269,7 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         game.SelectionChanged+=(_,_)=>Update();target.SelectionChanged+=(_,_)=>Update();scale.SelectionChanged+=(_,_)=>Update();
         foreach(var box in new[]{width,height,hz,dpi,polling,pointer,sens,targetDpi})box.TextChanged+=(_,_)=>Update();
         Fill(GuestGameHubCatalog.Default(Defaults.InitialGame));
-        AttachedToVisualTree+=async(_,_)=>{try{
-            var data=await Task.Run(()=>global::DisplayInventory.SupportedGuestModes());if(lifetime.IsCancellationRequested)return;
-            mode.ItemsSource=data.Select(m=>new ModeChoice(m.Width,m.Height,m.Hz)).ToArray();
-            screen.Text=data.Length==0?"Режимы ПК не подтверждены. Нужен один физический монитор.":$"Режимы этого ПК: {data.Length}. Это варианты, не текущие настройки.";
-        }catch{screen.Text="Режимы ПК не подтверждены.";}};
+        AttachedToVisualTree+=async(_,_)=>await ReadActual();
     }
     public void Dispose(){
         if(lifetime.IsCancellationRequested)return;
@@ -330,7 +341,7 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
     GameProfileDraft Draft() => new(
         games.ElementAtOrDefault(game.SelectedIndex)?.Id,
         Defaults.Scales.ElementAtOrDefault(scale.SelectedIndex).Key,
-        width.Text, height.Text, hz.Text, dpi.Text, polling.Text, pointer.Text, sens.Text,
+        width.Text, height.Text, string.IsNullOrEmpty(hz.Text)?"0":hz.Text, dpi.Text, polling.Text, pointer.Text, sens.Text,
         games.FirstOrDefault(g => g.Title == target.SelectedItem as string)?.Id, targetDpi.Text);
 
     /// <summary>Повторно проверяет поля непосредственно перед экспортом, переносом или предварительным просмотром.</summary>
@@ -345,7 +356,7 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         scale.SelectedItem = Defaults.Scales.FirstOrDefault(s => s.Key == profile.Scaling).Label;
         width.Text = profile.Width.ToString(culture);
         height.Text = profile.Height.ToString(culture);
-        hz.Text = profile.Hz.ToString(culture);
+        hz.Text = profile.Hz==0?"":profile.Hz.ToString(culture);
         dpi.Text = profile.Dpi.ToString(culture);
         polling.Text = profile.PollingRate.ToString(culture);
         pointer.Text = profile.PointerSpeed.ToString(culture);
@@ -358,8 +369,10 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         editor.Update(Draft());
         var w=string.IsNullOrWhiteSpace(width.Text)?"—":width.Text;
         var h=string.IsNullOrWhiteSpace(height.Text)?"—":height.Text;
-        var rate=hz.Text=="0"?"частота ПК":string.IsNullOrWhiteSpace(hz.Text)?"частота не указана":hz.Text+" Гц";
-        displayPreference.Text=$"Предпочтение: {w} × {h} · {rate}";
+        var rate=hz.Text is null or "" or "0"?"частота ПК":hz.Text+" Гц";
+        displayPreference.Text=$"{w} × {h} · {rate}";
+        draftSummary.Text=displayPreference.Text+"\nУказатель Windows · "+pointer.Text+"/20";
+        MarkChoices();
     }
     /// <summary>Открывает редактор предпочтений без применения настроек к устройствам.</summary>
     internal void ShowPreferences()=>tabs.SelectedItem=preferences;
@@ -375,7 +388,9 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
     }
     async Task<bool> Confirm(CancellationToken ct){
         if(!IsActive||lifetime.IsCancellationRequested||ct.IsCancellationRequested)return false;
-        FitScreen();decision=new(TaskCreationOptions.RunContinuationsAsynchronously);confirmation.IsVisible=true;status.Text="Подтвердите новый режим; иначе произойдёт откат.";
+        if(!pointerTrial)FitScreen();
+        confirmationTitle.Text=pointerTrial?"Оставить новую скорость указателя?":"Оставить новый режим экрана?";
+        decision=new(TaskCreationOptions.RunContinuationsAsynchronously);confirmation.IsVisible=true;status.Text="Без подтверждения настройки вернутся автоматически.";
         try{return await decision.Task.WaitAsync(ct);}
         catch(OperationCanceledException){return false;}
         finally{confirmation.IsVisible=false;decision=null;}
@@ -383,7 +398,7 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
     async Task ApplyDisplay(){
         var p=Profile();var value=$"{p.Width},{p.Height},{p.Hz}";
         if(GuestDisplayPreview.Parse(value)==null){status.Text="Этот размер доступен только как предпочтение в игре; безопасный режим рабочего стола начинается с 1024×720.";return;}
-        var result=await run(new(GuestPlanner.DisplayPreview,value,"Пробный режим экрана"),Confirm,lifetime.Token);if(CurrentAction)status.Text=result.Message;
+        var result=await run(new(GuestPlanner.DisplayPreview,value,"Пробный режим экрана"),Confirm,lifetime.Token);if(CurrentAction){status.Text=result.Message;_=ReadActual();}
     }
     async Task CheckMicrophone(TextBlock result){
         var check=new MicrophoneSignalCheck();var clock=System.Diagnostics.Stopwatch.StartNew();
@@ -393,14 +408,14 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
                 var sample=await Task.Run(()=>GuestAudio.Meter(true),lifetime.Token);
                 if(!CurrentAction||!IsActive)break;
                 if(sample?.Muted==true)muted++;
-                if(sample is {Muted:false,Peak:not null})observed++;
+                if(sample is {Muted:false,Peak:>0})observed++;
                 high|=check.Observe(sample,clock.ElapsedMilliseconds);
                 result.Text="Тест · "+Math.Min(Defaults.MicrophoneTestSeconds,(int)clock.Elapsed.TotalSeconds)+$"/{Defaults.MicrophoneTestSeconds} с · "+(sample==null?"устройство недоступно":sample.Muted?"Mute включён":sample.Peak is {} p?"пик "+(100*p).ToString("0.#")+"%":"пик неизвестен")+(high?" · серия высоких пиков: проверьте усиление микрофона.":"");
                 await Task.Delay(TimeSpan.FromSeconds(1),lifetime.Token);
             }
-            if(!CurrentAction||!IsActive){result.Text="Тест прерван.";return;}
-            result.Text=observed==0?(muted>0?"Сигнал не подтверждён: зарегистрирован Mute.":"Активный сигнал не подтверждён."):high?"Зафиксирована серия высоких цифровых пиков. Проверьте усиление и расстояние до микрофона.":"Серия высоких цифровых пиков не выявлена.";
-            result.Text+=" Это не измерение шума в помещении; данные не сохранены и не переданы.";
+            if(!CurrentAction||!IsActive){result.Text="Тест прерван при смене окна или сеанса. Вернитесь в F5 и запустите проверку заново.";return;}
+            result.Text=observed==0?(muted>0?"Сигнал не подтверждён: зарегистрирован Mute.":"Сигнал не обнаружен. Проверьте подключение и активный вход Windows."):high?"Зафиксирована серия высоких цифровых пиков. Проверьте усиление и расстояние до микрофона.":"Серия высоких цифровых пиков не выявлена.";
+            result.Text+=" Качество речи не оценивалось. Данные не сохранены и не переданы.";
         }catch(OperationCanceledException){result.Text="Тест отменён.";}
     }
     async Task IssueCode(){
@@ -411,8 +426,12 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         if(code==null){status.Text="Код не подтверждён.";return;}
         issuedCode.Text=code.Code;status.Text="Код действует до "+code.Expires.ToLocalTime().ToString("HH:mm:ss")+". Введите его на другом ПК клуба.";
     }
+    static bool ValidTransferCode(string? code)=>code is {Length:Defaults.MinCodeLength}&&code.All(Uri.IsHexDigit)||
+        code is {Length:Defaults.MaxCodeLength}&&code.Split('-') is {Length:6} groups&&
+            groups.All(group=>group.Length==4&&group.All(Uri.IsHexDigit));
+
     async Task RedeemCode(){
-        var code=transferCode.Text?.Trim()??"";if(code.Length is <Defaults.MinCodeLength or >Defaults.MaxCodeLength){status.Text=$"Код переноса должен содержать от {Defaults.MinCodeLength} до {Defaults.MaxCodeLength} символов.";transferCode.Focus();return;}
+        var code=transferCode.Text?.Trim()??"";if(!ValidTransferCode(code)){status.Text="Введите код с другого ПК целиком.";transferCode.Focus();return;}
         using var r=await send(HttpMethod.Post,Defaults.RedeemCode,new GuestGamingRedeem(code,true));
         if(!CurrentAction)return;
         if(!r.IsSuccessStatusCode){status.Text="Код недействителен, уже использован, истёк или недоступен в этом клубе.";return;}
@@ -424,12 +443,17 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         var m=await Task.Run(()=>global::DisplayInventory.SavedGuestMode());
         if(!CurrentAction)return;
         if(m==null){status.Text="Сохранённый режим Windows не подтверждён.";return;}
-        var result=await run(new(GuestPlanner.DisplayPreview,$"{m.Width},{m.Height},{m.Hz}","Вернуть режим Windows"),Confirm,lifetime.Token);if(CurrentAction)status.Text=result.Message;
+        var result=await run(new(GuestPlanner.DisplayPreview,$"{m.Width},{m.Height},{m.Hz}","Вернуть режим Windows"),Confirm,lifetime.Token);if(CurrentAction){status.Text=result.Message;_=ReadActual();}
     }
+    bool pointerTrial;
     async Task MouseAction(string action,string? value=null){
-        var result=await run(new(action,value,"Настройка указателя"),Confirm,lifetime.Token);
+        GuestActionResult result;
+        pointerTrial=action==GuestMouseTuning.Speed;
+        try{result=await run(new(action,value,"Настройка указателя"),Confirm,lifetime.Token);}
+        finally{pointerTrial=false;}
         if(!CurrentAction)return;
         status.Text=result.Message;
+        _=ReadActual();
         mouseCurrent.Text=result.Ok?"Последняя проверка · "+result.Message:"Текущие параметры Windows не подтверждены.";
     }
     Task ReadPointer()=>MouseAction(GuestMouseTuning.Check);

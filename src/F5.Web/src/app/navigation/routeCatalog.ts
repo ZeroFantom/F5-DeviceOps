@@ -73,8 +73,6 @@ export const routeSettings: Record<string, RouteLink[]> = {
     ['staff', 'Администраторы', 'Users'],
     ['deployment', 'Развёртывание F5', 'Download'],
     ['storage', 'Хранилище', 'FolderClosed'],
-    ['telegram', 'Telegram', 'Send'],
-    ['langame-vpn', 'VPN LANGAME', 'Network'],
     ['api', 'Документация API', 'ScrollText'],
   ],
 };
@@ -149,7 +147,7 @@ export function searchIndex(descriptions: Record<string, string>) {
 
 export const descriptions: Record<string, string> = {
   club: 'Группы, зоны, PIN и правила доступа.',
-  admin: 'Администраторы, установка F5, NAS, Telegram и VPN LANGAME.',
+  admin: 'Администраторы, установка F5, NAS и документация API.',
   parts: 'Комплектующие, модели и распределение по ПК.',
   compare: 'Сравнить оборудование и производительность двух ПК.',
   segments: 'Подключения к шлюзам, каналы, нагрузка локальной сети и пропускная способность.',
@@ -179,9 +177,7 @@ export const descriptions: Record<string, string> = {
   guests: 'Учётные записи клуба, текущие ПК и гостевые сеансы.',
   tickets: 'Запросы гостей и очередь обслуживания.',
   events: 'Аудит и события компонентов.',
-  telegram: 'Уведомления и команды локального бота.',
-  'langame-vpn': 'Локальная настройка API-токена переключателя VPN.',
-  staff: 'Личные аккаунты, доступ и привязка Telegram.',
+  staff: 'Личные аккаунты и права доступа.',
   ai: 'Admin AI · локальный помощник и настройки AI.',
   guestai: 'Модели и доступ на станциях; массовое изменение текущих ПК.',
   guestmode: 'Гостевые аккаунты на станциях клуба, независимые от AI.',

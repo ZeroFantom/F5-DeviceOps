@@ -111,7 +111,8 @@ sealed partial class Store
         bool confirmGHubBeforeMouse = false,
         bool confirmNvidiaAppTerms = false,
         bool waitForDesktop = false,
-        bool managedConfirmed = false)
+        bool managedConfirmed = false,
+        string? elfInstance = null)
     {
         lock (gate)
         {
@@ -119,6 +120,8 @@ sealed partial class Store
             if (a == null)
                 return null;
             a = ExpiredCopy(a);
+            if (RetiredOrigin(origin))
+                return new("", kind, DateTimeOffset.UtcNow, "not-ready");
             if (PendingConflict(a, kind) || RecordingActive?.Invoke(id) == true)
                 return new("", kind, DateTimeOffset.UtcNow, "busy");
             if (kind == BrowserModes.OverrideCommand && (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || !ServiceOnline(a) ||
@@ -142,13 +145,15 @@ sealed partial class Store
                     return new("", kind, DateTimeOffset.UtcNow, "service-offline");
                 if (a.ServiceVersion != ReleaseVersion.Current)
                     return new("", kind, DateTimeOffset.UtcNow, "old-service");
-                if (kind == MaintenanceJobs.KeyboardInstall && (!UcalReady(a) || PolicyPending(a, k => k == kind)))
+                if (kind == MaintenanceJobs.KeyboardInstall &&
+                    (!KeyboardReady(a, InstallKeyboard(a), elfInstance) || PolicyPending(a, k => k == kind)))
                     return new("", kind, DateTimeOffset.UtcNow, "not-ready");
             }
 
-            if (origin == GuestConnection.Origin)
+            if (GuestConnection.IsGuest(origin))
             {
-                if (GuestConnection.Command(actor) != kind || color != null || LinuxStation(a) || !ServiceOnline(a) ||
+                if (origin == GuestConnection.ConsoleOrigin && (!GuestConnection.ConsoleTarget(actor) || !CurrentConsoleAgent(a)) ||
+                    GuestConnection.Command(actor) != kind || color != null || LinuxStation(a) || !ServiceOnline(a) ||
                     !a.FixesReady || a.ServiceVersion != ReleaseVersion.Current || !a.ApexNetworkReady ||
                     kind == CommandId.FixApexWarp && !a.WarpFallbackReady)
                     return new("", kind, DateTimeOffset.UtcNow, "not-ready");
@@ -166,7 +171,7 @@ sealed partial class Store
 
             if (OpenRgbMachine.ColorJob(kind))
             {
-                if (origin is not (F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin or "telegram") || LinuxStation(a) || !PolicyRgbReady(a) ||
+                if (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || LinuxStation(a) || !PolicyRgbReady(a) ||
                     !MaintenanceJobs.Valid(kind, color))
                     return new("", kind, DateTimeOffset.UtcNow, "not-ready");
                 if (a.Snapshot?.Rgb?.PcLighting == null)
@@ -187,7 +192,7 @@ sealed partial class Store
 
             if (MaintenanceJobs.MsiColor(kind))
             {
-                if (origin is not (F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin or "telegram") || LinuxStation(a) || !PolicyRgbReady(a) ||
+                if (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || LinuxStation(a) || !PolicyRgbReady(a) ||
                     !MaintenanceJobs.Valid(kind, color))
                     return new("", kind, DateTimeOffset.UtcNow, "not-ready");
                 if (!BoardZonesAvailable(a))
@@ -207,7 +212,7 @@ sealed partial class Store
 
             if (MaintenanceJobs.LightingSetup(kind))
             {
-                if (origin is not (F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin or "telegram") || color != null || LinuxStation(a) || !PolicyRgbReady(a))
+                if (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || color != null || LinuxStation(a) || !PolicyRgbReady(a))
                     return new("", kind, DateTimeOffset.UtcNow, "not-ready");
                 if (a.Snapshot?.Rgb?.SetupAvailable != true)
                     return new("", kind, DateTimeOffset.UtcNow, "old-agent");
@@ -236,7 +241,7 @@ sealed partial class Store
 
             if (kind == MaintenanceJobs.Faceit)
             {
-                if (origin is not (F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin or "telegram") || color != null || LinuxStation(a) || !ServiceOnline(a))
+                if (origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin || color != null || LinuxStation(a) || !ServiceOnline(a))
                     return new("", kind, DateTimeOffset.UtcNow, "not-ready");
                 if (a.ServiceVersion != ReleaseVersion.Current)
                     return new("", kind, DateTimeOffset.UtcNow, "old-service");
@@ -274,7 +279,7 @@ sealed partial class Store
                 !LauncherPilotAllowed(a, kind)))
                 return new("", kind, DateTimeOffset.UtcNow, "not-ready");
             var consent = MaintenanceJobs.Restart(kind) &&
-                origin is (F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin or "telegram") ? (silentRestart ? "silent" : urgentRestart ? "urgent" : "ask") : null;
+                origin == F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin ? (silentRestart ? "silent" : urgentRestart ? "urgent" : "ask") : null;
             if (consent == "ask" && !a.RestartConsentReady)
                 return new("", kind, DateTimeOffset.UtcNow, "old-service");
             if (silentRestart && (!a.RestartConsentReady || !Version.TryParse(a.ServiceVersion, out var serviceVersion) ||
@@ -375,6 +380,8 @@ sealed partial class Store
                 ConfirmNvidiaBundle: confirmNvidiaBundle,
                 ConfirmNvidiaAppTerms: confirmNvidiaAppTerms,
                 WaitForDesktop: waitForDesktop,
+                KeyboardModel: kind == MaintenanceJobs.KeyboardInstall ? InstallKeyboard(a) : null,
+                KeyboardInstance: kind == MaintenanceJobs.KeyboardInstall ? elfInstance : null,
                 Progress: waitForDesktop ? DesktopWaitProgress : null);
             if (waitForDesktop && (!MaintenanceJobs.AuthorizedDesktopWait(j) || confirmGHubBeforeMouse ||
                 DesktopWaitBlock(a) != null))

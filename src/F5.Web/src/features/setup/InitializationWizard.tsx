@@ -7,12 +7,6 @@ import type { ClipboardEvent, FormEvent, ReactNode } from 'react';
 import { HardDrive, Server } from 'lucide-react';
 import './initialization.css';
 import {
-  TelegramProxyFields,
-  readTelegramProxy,
-  telegramProxyError,
-  botTokenError,
-} from '../notifications/TelegramProxyFields';
-import {
   adminPasswordBounds,
   adminPasswordHint,
   UNC_EXAMPLE,
@@ -26,31 +20,17 @@ interface Grant {
   token: string;
   expiresAt: string;
 }
-interface LinkStatus {
-  id: string;
-  expires: string;
-  userId: number | null;
-  username: string | null;
-  delivered: boolean;
-}
 interface State {
   club: { name: string | null; conflict: boolean };
-  owner: { id: string; login: string; name: string; telegramLinked: boolean } | null;
+  owner: { id: string; login: string; name: string } | null;
   existingAccounts: number;
   pin: string | null;
   https: { origin: string; fingerprint: string } | null;
   ssh: { client: string; identity: string; reason: string };
-  telegram: { id: string; username: string; botId: number }[];
-  link: LinkStatus | null;
   nas: string | null;
   storageLocal: boolean;
 }
-interface Challenge {
-  id: string;
-  command: string;
-  expires: string;
-}
-type Step = 'club' | 'https' | 'ssh' | 'owner' | 'pin' | 'telegram' | 'link' | 'nas' | 'review';
+type Step = 'club' | 'https' | 'ssh' | 'owner' | 'pin' | 'nas' | 'review';
 const steps: { id: Step; title: string; description: string }[] = [
   { id: 'club', title: 'Клуб', description: 'Единственный клуб, обслуживаемый этим сервером.' },
   { id: 'https', title: 'HTTPS', description: 'Проверка защищённого подключения к серверу.' },
@@ -61,12 +41,6 @@ const steps: { id: Step; title: string; description: string }[] = [
     description: 'Создание или подтверждение личного аккаунта.',
   },
   { id: 'pin', title: 'Единый PIN', description: 'Локальный вход администратора на всех игровых ПК.' },
-  { id: 'telegram', title: 'Telegram', description: 'Необязательное подключение бота клуба.' },
-  {
-    id: 'link',
-    title: 'Подтверждение Telegram',
-    description: 'Необязательная привязка владельца через личный чат бота.',
-  },
   {
     id: 'nas',
     title: 'Хранилище',
@@ -88,9 +62,8 @@ async function setup<T>(
   method: 'GET' | 'POST',
   token?: string,
   body?: unknown,
-  signal?: AbortSignal,
 ): Promise<T> {
-  const response = await jsonResponse(routes.setup + '/' + path, { method, signal, token, body });
+  const response = await jsonResponse(routes.setup + '/' + path, { method, token, body });
   const raw = await response.text();
   let data: unknown = null;
   if (raw) {
@@ -210,16 +183,6 @@ function ActionForm({
     const form = e.currentTarget;
     const data = new FormData(form);
     const fail = (name: string, error: string) => fieldError(form, name, error);
-    if (data.has('proxyMode')) {
-      const issue = telegramProxyError(data);
-      if (issue && fail(issue.field, issue.message)) return;
-      const token = form.elements.namedItem('token');
-      if (
-        token instanceof HTMLInputElement &&
-        fail('token', botTokenError(str(data, 'token'), token.required))
-      )
-        return;
-    }
     if (
       data.has('root') &&
       (fail('root', uncRootError(str(data, 'root'))) || fail('user', smbUserError(str(data, 'user'))))
@@ -257,7 +220,6 @@ function ActionForm({
   );
 }
 const str = (data: FormData, key: string) => String(data.get(key) || '');
-const checked = (data: FormData, key: string) => data.has(key);
 
 export function InitializationWizard({ onComplete }: { onComplete: () => void }) {
   const [grant, setGrant] = useState<Grant | null>(null),
@@ -266,8 +228,6 @@ export function InitializationWizard({ onComplete }: { onComplete: () => void })
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
-    [challenge, setChallenge] = useState<Challenge | null>(null),
-    [link, setLink] = useState<LinkStatus | null>(null),
     [verified, setVerified] = useState<string[]>([]),
     [missing, setMissing] = useState<string[] | null>(null),
     [sshKey, setSshKey] = useState(''),
@@ -281,8 +241,6 @@ export function InitializationWizard({ onComplete }: { onComplete: () => void })
     setEditNas(false);
     setGrant(null);
     setState(null);
-    setChallenge(null);
-    setLink(null);
     setVerified([]);
     setMissing(null);
     setSshKey('');
@@ -293,7 +251,6 @@ export function InitializationWizard({ onComplete }: { onComplete: () => void })
   async function refresh(token: string) {
     const next = await setup<State>('state', 'GET', token);
     setState(next);
-    setLink(next.link);
     setExisting(next.existingAccounts > 0);
     return next;
   }
@@ -305,35 +262,6 @@ export function InitializationWizard({ onComplete }: { onComplete: () => void })
     );
     return () => clearTimeout(timer);
   }, [grant]);
-  useEffect(() => {
-    if (!grant || step !== 'link') return;
-    const c = new AbortController();
-    let polling = false;
-    const tick = async () => {
-      if (polling || active.current) return;
-      polling = true;
-      try {
-        const result = await setup<LinkStatus | null>(
-          'telegram/link',
-          'GET',
-          grant.token,
-          undefined,
-          c.signal,
-        );
-        if (!c.signal.aborted) setLink(result);
-      } catch (e) {
-        if (!c.signal.aborted && e instanceof SetupError && e.status === 401) reset('Сеанс мастера истёк.');
-      } finally {
-        polling = false;
-      }
-    };
-    void tick();
-    const timer = window.setInterval(tick, 2500);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [grant, step]);
   async function run(action: () => Promise<void>) {
     if (active.current) return;
     active.current = true;
@@ -599,120 +527,6 @@ export function InitializationWizard({ onComplete }: { onComplete: () => void })
             />
             <Confirm>Подтверждаю PIN для всех ПК клуба.</Confirm>
           </ActionForm>
-        </>
-      );
-      break;
-    case 'telegram':
-      content = (
-        <>
-          <p>
-            {state.telegram.length === 1
-              ? 'Подключён @' +
-                state.telegram[0].username +
-                '. Для повторной проверки можно оставить токен пустым.'
-              : 'Создайте отдельного бота через BotFather.'}
-          </p>
-          <ActionForm
-            busy={busy}
-            submit="Проверить и подключить бота"
-            onSubmit={(d) =>
-              operation(
-                'telegram',
-                {
-                  token: str(d, 'token'),
-                  removeWebhook: checked(d, 'removeWebhook'),
-                  proxy: readTelegramProxy(d),
-                  confirm: true,
-                },
-                'Бот подключён.',
-              )
-            }
-          >
-            <Field
-              label="Токен BotFather"
-              name="token"
-              type="password"
-              required={state.telegram.length !== 1}
-              maxLength={128}
-            />
-            <TelegramProxyFields
-              key={String(state.telegram.length)}
-              existing={state.telegram.length === 1}
-              busy={busy}
-            />
-            <label className="setup-confirm">
-              <input type="checkbox" name="removeWebhook" />
-              Разрешаю отключить существующий webhook этого бота.
-            </label>
-            <Confirm>Подтверждаю подключение бота клуба.</Confirm>
-          </ActionForm>
-          <button className="secondary" disabled={busy} onClick={() => navigate('nas')}>
-            Пропустить Telegram — настроить позднее
-          </button>
-        </>
-      );
-      break;
-    case 'link':
-      content = (
-        <>
-          <p>
-            {state.owner?.telegramLinked
-              ? 'У аккаунта есть привязка. Финальная проверка требует подтверждения именно этим ботом.'
-              : 'Подтвердите личный аккаунт владельца.'}
-          </p>
-          <ActionForm
-            busy={busy}
-            submit="Получить одноразовый код"
-            onSubmit={async (d) => {
-              await run(async () => {
-                const c = await setup<Challenge>('telegram/link', 'POST', grant.token, {
-                  target: str(d, 'target'),
-                });
-                setChallenge(c);
-                setLink(null);
-                setMissing(null);
-                setNotice('Откройте личный чат бота и отправьте команду.');
-              });
-            }}
-          >
-            <Field
-              label="Telegram ID или @username (необязательно)"
-              name="target"
-              required={false}
-              maxLength={40}
-            />
-          </ActionForm>
-          {challenge && (
-            <section className="setup-proof">
-              <p>Отправьте боту команду до {new Date(challenge.expires).toLocaleTimeString()}.</p>
-              <pre>{challenge.command}</pre>
-            </section>
-          )}
-          {link?.delivered && link.userId != null ? (
-            <ActionForm
-              busy={busy}
-              submit="Подтвердить привязку"
-              onSubmit={() =>
-                operation(
-                  'telegram/confirm',
-                  { challengeId: link.id, userId: link.userId, confirm: true },
-                  'Telegram владельца подтверждён.',
-                  'telegram',
-                )
-              }
-            >
-              <Confirm>
-                Подтверждаю Telegram {link.username ? '@' + link.username : ''} (ID {link.userId}).
-              </Confirm>
-            </ActionForm>
-          ) : (
-            <p role="status">
-              {link?.userId ? 'Ожидается подтверждение доставки.' : 'Ожидается сообщение в личном чате бота.'}
-            </p>
-          )}
-          <button className="secondary" disabled={busy} onClick={() => navigate('nas')}>
-            Пропустить привязку
-          </button>
         </>
       );
       break;

@@ -29,7 +29,7 @@ internal sealed class AdminAccountEndpoints(
         var id = access.StaffActor(ctx);
         var a = id == null ? null : accounts.FindActive(id);
         return a == null ? Results.Ok(new { personal = false, owner = false }) : Results.Ok(new { personal = true,
-            owner = initialization.IsOwner(a.Id), a.Id, a.Login, a.Name, a.TelegramId, role = "admin" });
+            owner = initialization.IsOwner(a.Id), a.Id, a.Login, a.Name, role = "admin" });
     }
 
     /// <summary>Журнал текущей именованной учётной записи.</summary>
@@ -113,7 +113,7 @@ internal sealed class AdminAccountEndpoints(
             return Results.Unauthorized();
         if (!access.CanManageStaff(ctx))
             return Results.StatusCode(403);
-        // Local accounts do not require Telegram; only the personal owner may create them.
+        // Only the personal owner may create local accounts.
         if (!accounts.AllowAttempt(ctx))
             return Results.StatusCode(429);
         var account = accounts.Create(req);

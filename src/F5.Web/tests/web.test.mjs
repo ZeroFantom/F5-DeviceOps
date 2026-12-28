@@ -337,6 +337,10 @@ test('contextual learning covers every canonical section without exposing statio
     assert.notEqual(getRoute('#' + id), undefined);
   }
   assert.equal(fragment('commands'), 'stations?view=commands');
+  for (const removed of ['langame-vpn', 'telegram']) {
+    assert.equal(getRoute('#' + removed), 'stations');
+    assert.ok(!entries.some(row => row.id === removed));
+  }
   assert.equal(getRoute('#assets'), 'studio');
   assert.equal(getRoute('#releases'), 'releases');
   assert.equal(getRoute('#deployment?pc=example'), 'remote');
@@ -354,7 +358,7 @@ test('contextual learning covers every canonical section without exposing statio
 test('operator help search accepts natural Russian questions, never executes a command', async () => {
   const { findHelp } = await import('../src/features/help/helpSearch.ts');
   assert.equal(findHelp('Как отправить сообщение гостю?')[0]?.id, 'guide-notices');
-  assert.equal(findHelp('где импортировать VPN токен')[0]?.id, 'guide-vpn');
+  assert.ok(!findHelp('').some(row => ['guide-vpn', 'langame-vpn', 'telegram'].includes(row.id)));
   assert.ok(findHelp('нет связи со станцией').some(row => row.id === 'guide-diagnostics'));
   assert.ok(findHelp('журнал событий').some(row => row.id === 'events'));
   assert.equal(findHelp('zzzzzzzyyy').length, 0);

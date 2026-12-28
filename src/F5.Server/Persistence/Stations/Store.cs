@@ -33,7 +33,10 @@ sealed partial class Store
                 records.Add(Database.Decode<AgentRecord>(r.GetString(0)));
         clubPin = ReadClubPin();
         if (recovery == null)
+        {
+            RetireBotWork();
             return;
+        }
         var saved = recovery.Read();
         var generation = ReadIdentityGeneration();
         var equal = saved != null && SameIdentities(saved.Stations, records);
@@ -82,6 +85,7 @@ sealed partial class Store
         }
 
         recovery.Complete(records, identityGeneration);
+        RetireBotWork();
     }
 
     const string IdentityGenerationKey = "station-identity-generation:v1";

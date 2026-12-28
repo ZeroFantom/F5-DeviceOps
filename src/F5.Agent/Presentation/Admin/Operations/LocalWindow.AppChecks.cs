@@ -6,7 +6,8 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience
 {
-    internal char GuestCheck => !GuestEntryAvailable ? '2' : GuestSignedIn ? '1' : '0';
+    /// <summary>Диагностика сама занимает очередь действий. Профиль проверяем независимо от очереди, режима администратора и ИИ.</summary>
+    internal char GuestCheck => !GuestLeaseAvailable ? '2' : GuestSignedIn ? '1' : '0';
     internal char HostCheck => viceLinkRoom?.Active != true ? '0' : viceLinkRoom.RecentlyListed ? '1' : '2';
 }
 
@@ -40,7 +41,7 @@ internal sealed partial class LocalWindow
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { }
             if (station != null)
             {
-                try { lan = await ReadGtaLanPolicy(station, stop) switch { true => '1', false => '0', _ => '2' }; }
+                try { lan = (await ReadGtaLanPolicy(station, stop))?.ViceLink switch { true => '1', false => '0', _ => '2' }; }
                 catch (Exception e) when (!stop.IsCancellationRequested &&
                     e is IOException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
             }

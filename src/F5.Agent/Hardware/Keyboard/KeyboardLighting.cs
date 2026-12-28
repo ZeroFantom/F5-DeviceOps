@@ -47,7 +47,7 @@ internal static class KeyboardLighting {
         var job=new Job(Guid.NewGuid().ToString("N"),Apply,DateTimeOffset.UtcNow,"delivered",Color:"#00cDEF",Origin:F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin);
         var reset=job with{Kind=Restore,Color=null};
         var persistent=job with{Kind=Persist};
-        if(!Valid(job)||!Valid(reset)||!Valid(persistent)||!Valid(persistent with{Origin="telegram"}))throw new Exception("Keyboard lighting catalog");
+        if(!Valid(job)||!Valid(reset)||!Valid(persistent)||Valid(persistent with{Origin="telegram"}))throw new Exception("Keyboard lighting catalog");
         foreach(var bad in new[]{job with{Origin=null},job with{Origin="guest"},reset with{Origin="telegram"},job with{Origin="telegram"},
             job with{State="queued"},job with{Color=null},job with{Color="#00000G"},reset with{Color="#FFFFFF"},
             persistent with{Color=null},persistent with{Origin="guest"},persistent with{ConfirmNvidiaAppTerms=true},

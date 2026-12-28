@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.4.8",
+    "version": "1.4.9",
     "description": "Контракты REST для панели администратора, агента и службы Windows. Способы авторизации приведены для каждого метода. Идентификатор непредвиденной ошибки доступен в поле errorId и заголовке X-F5-Error-Id, если ответ ещё не начат. Старые операции со статусом 410 оставлены для совместимости."
   },
   "paths": {
@@ -139,7 +139,7 @@
                 },
                 "example": {
                   "status": "ok",
-                  "version": "1.4.8"
+                  "version": "1.4.9"
                 }
               }
             }
@@ -452,18 +452,95 @@
         "responses": {
           "200": {
             "description": "Актуальные гостевые разрешения без уведомлений и признак конфликтующей операции.",
-            "content": {"application/json": {"schema": {"type": "object", "properties": {"guest": {"$ref": "#/components/schemas/HeartbeatGuest"}, "conflict": {"type": "boolean"}}, "required": ["guest", "conflict"], "additionalProperties": false}}}
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "guest": {
+                      "$ref": "#/components/schemas/HeartbeatGuest"
+                    },
+                    "conflict": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "guest",
+                    "conflict"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           },
-          "400": {"description": "Недопустимый идентификатор попытки или формат запроса."},
-          "401": {"description": "Требуется токен Agent данной станции."},
-          "403": {"description": "Гостевые аккаунты отключены либо переданный существующий сеанс отозван или не соответствует станции."},
-          "409": {"description": "Нет свежего подтверждения Service, обычного heartbeat, непрерывности либо срок попытки истёк. Запуск не разрешён."},
-          "500": {"description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."}
+          "400": {
+            "description": "Недопустимый идентификатор попытки или формат запроса."
+          },
+          "401": {
+            "description": "Требуется токен Agent данной станции."
+          },
+          "403": {
+            "description": "Гостевые аккаунты отключены либо переданный существующий сеанс отозван или не соответствует станции."
+          },
+          "409": {
+            "description": "Нет свежего подтверждения Service, обычного heartbeat, непрерывности либо срок попытки истёк. Запуск не разрешён."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
         },
-        "security": [{"bearerAuth": []}],
-        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "ID зарегистрированной станции."}, {"name": "X-F5-Guest-Session", "in": "header", "required": false, "schema": {"type": "string"}, "description": "Только действующий ранее выданный гостевой сеанс; проверка без продления, выдачи или повторной авторизации."}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"attempt": {"type": "string", "pattern": "^[a-fA-F0-9]{32}$"}, "advanced": {"type": "boolean", "default": false}}, "required": ["attempt"], "additionalProperties": false}}}},
-        "tags": ["Задания и связь"],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID зарегистрированной станции."
+          },
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Только действующий ранее выданный гостевой сеанс; проверка без продления, выдачи или повторной авторизации."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "attempt": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "advanced": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                },
+                "required": [
+                  "attempt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "tags": [
+          "Задания и связь"
+        ],
         "operationId": "post_v1_agent_id_guest_warmup_status",
         "x-access": "Токен агента этой станции."
       }
@@ -1321,6 +1398,15 @@
                       }
                     },
                     "description": "Только для browser-overrides. Не более одного изменения на браузер."
+                  },
+                  "elfStations": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": {
+                      "type": "string",
+                      "pattern": "^[A-F0-9]{64}$"
+                    },
+                    "description": "Только для установки ПО Redragon ELF K649PY-RGB. Каждому ID выбранного ПК с проверенной маркировкой соответствует отметка elfInstance из его снимка."
                   }
                 }
               },
@@ -1422,6 +1508,16 @@
               "type": "string"
             },
             "description": "Идентификатор зарегистрированной станции."
+          },
+          {
+            "name": "X-F5-Guest-Console",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Одноразовая привязка текущего задания от службы Windows. Не публикуйте и не записывайте её в журнал."
           }
         ],
         "description": "Тело: {version, jobId, progress}; версия службы и текущий этап операции. Авторизация отдельным токеном службы.",
@@ -2447,7 +2543,10 @@
             "name": "X-F5-Rollback-Verified",
             "in": "header",
             "required": false,
-            "schema": {"type": "string", "const": "1"},
+            "schema": {
+              "type": "string",
+              "const": "1"
+            },
             "description": "Поддержка нового протокола подтверждённого отката."
           },
           {
@@ -4824,230 +4923,6 @@
         "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
       }
     },
-    "/api/v1/admin/telegram": {
-      "get": {
-        "summary": "Конфигурации ботов без токенов",
-        "responses": {
-          "200": {
-            "description": "Успешно"
-          },
-          "401": {
-            "description": "Нет доступа"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "parameters": [],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "description": "Возвращает сведения об интеграции клуба и подключённых сотрудниках. Для проверки связи доступна отдельная диагностика.",
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "get_v1_admin_telegram",
-        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
-      },
-      "post": {
-        "summary": "Подключить или обновить единственного Telegram-бота сервера",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "club",
-                  "token",
-                  "userIds"
-                ],
-                "properties": {
-                  "club": {
-                    "type": "string"
-                  },
-                  "token": {
-                    "type": "string",
-                    "format": "password",
-                    "writeOnly": true,
-                    "description": "Пустая строка сохраняет существующий токен"
-                  },
-                  "userIds": {
-                    "type": "array",
-                    "maxItems": 100,
-                    "items": {
-                      "type": "integer",
-                      "format": "int64"
-                    }
-                  },
-                  "removeWebhook": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Явное согласие на отключение уже настроенного webhook"
-                  },
-                  "proxy": {
-                    "$ref": "#/components/schemas/TelegramProxySettings"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Успешно"
-          },
-          "401": {
-            "description": "Нет доступа"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "parameters": [],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "description": "Обновляет конфигурацию бота клуба и список допущенных пользователей. Переданный токен должен оставаться конфиденциальным.",
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_telegram",
-        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
-      }
-    },
-    "/api/v1/admin/telegram/{id}": {
-      "delete": {
-        "summary": "Отключить бота клуба",
-        "responses": {
-          "200": {
-            "description": "Успешно"
-          },
-          "401": {
-            "description": "Нет доступа"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Идентификатор конфигурации бота Telegram."
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "description": "Отключает указанную интеграцию Telegram на сервере клуба. Внешняя учётная запись бота сохраняется.",
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "delete_v1_admin_telegram_id",
-        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
-      }
-    },
-    "/api/v1/admin/telegram/{id}/employees": {
-      "post": {
-        "summary": "Управление сотрудниками Telegram и их индивидуальными разрешениями",
-        "description": "Только администратор F5. Полная замена списка сотрудников конкретного бота. Пустой список отзывает все доступы.",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Идентификатор конфигурации бота Telegram."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "employees"
-                ],
-                "properties": {
-                  "employees": {
-                    "type": "array",
-                    "maxItems": 100,
-                    "items": {
-                      "type": "object",
-                      "required": [
-                        "userId",
-                        "name",
-                        "role",
-                        "permissions"
-                      ],
-                      "properties": {
-                        "userId": {
-                          "type": "integer",
-                          "format": "int64"
-                        },
-                        "name": {
-                          "type": "string"
-                        },
-                        "role": {
-                          "type": "string"
-                        },
-                        "permissions": {
-                          "type": "array",
-                          "items": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Сохранено"
-          },
-          "400": {
-            "description": "Некорректный список"
-          },
-          "404": {
-            "description": "Бот не найден"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          },
-          "401": {
-            "description": "Требуется авторизация администратора."
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_telegram_id_employees",
-        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
-      }
-    },
     "/api/v1/agent/{id}/software": {
       "get": {
         "summary": "Инвентаризация ПО и игр только собственного ПК (токен агента)",
@@ -5507,174 +5382,6 @@
           "Развёртывание и версии"
         ],
         "operationId": "get_v1_admin_deployment_acceptance_id",
-        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
-      }
-    },
-    "/api/v1/admin/telegram/{id}/equipment-alerts": {
-      "post": {
-        "summary": "Настроить уведомления о комплектации ПК клуба",
-        "description": "Отключены по умолчанию. Только новые события после сохранения. Получатели с правом hardware. Попытки сохраняются до отправки.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Идентификатор конфигурации бота Telegram."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "enabled",
-                  "cooldownMinutes",
-                  "recipients"
-                ],
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "cooldownMinutes": {
-                    "type": "integer",
-                    "minimum": 5,
-                    "maximum": 60
-                  },
-                  "recipients": {
-                    "type": "array",
-                    "maxItems": 10,
-                    "uniqueItems": true,
-                    "items": {
-                      "type": "integer",
-                      "format": "int64"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Политика сохранена"
-          },
-          "400": {
-            "description": "Некорректная политика или получатели"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "404": {
-            "description": "Клуб не найден"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_telegram_id_equipment_alerts",
-        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
-      }
-    },
-    "/api/v1/admin/telegram/{id}/health-alerts": {
-      "post": {
-        "summary": "Настроить уведомления о здоровье ПК для бота клуба",
-        "description": "Только администратор. Рассылка отключена по умолчанию. Получатели — сотрудники с правом hardware. Интервал между попытками сохраняется в SQLite.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Идентификатор конфигурации бота Telegram."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "enabled",
-                  "threshold",
-                  "minimumCoverage",
-                  "cooldownMinutes",
-                  "recipients"
-                ],
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "threshold": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 85
-                  },
-                  "minimumCoverage": {
-                    "type": "integer",
-                    "minimum": 40,
-                    "maximum": 100
-                  },
-                  "cooldownMinutes": {
-                    "type": "integer",
-                    "minimum": 30,
-                    "maximum": 1440
-                  },
-                  "recipients": {
-                    "type": "array",
-                    "maxItems": 10,
-                    "uniqueItems": true,
-                    "items": {
-                      "type": "integer",
-                      "format": "int64"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Политика сохранена"
-          },
-          "400": {
-            "description": "Некорректная политика или получатели"
-          },
-          "401": {
-            "description": "Нет доступа"
-          },
-          "404": {
-            "description": "Бот не найден"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_telegram_id_health_alerts",
         "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
       }
     },
@@ -6314,7 +6021,10 @@
             "name": "provisionedAt",
             "in": "query",
             "required": false,
-            "schema": { "type": "string", "format": "date-time" },
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
             "description": "Успешное завершение ранее разрешённого управляемого SSH: точное время исходного отчёта. Одноразовое подтверждение; вход всё равно проверяется с закреплённым ключом."
           },
           {
@@ -7120,7 +6830,7 @@
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
         },
-        "description": "Создание локальной учётной записи только старшим администратором. Telegram не обязателен.",
+        "description": "Старший администратор создаёт локальную учётную запись сотрудника на сервере клуба.",
         "tags": [
           "Вход и сотрудники"
         ],
@@ -9622,50 +9332,6 @@
         "x-access": "Токен агента этой станции. Дополнительно требуется активный гостевой сеанс на ней."
       }
     },
-    "/api/v1/admin/accounts/{id}/unlink-telegram": {
-      "post": {
-        "summary": "Отвязать Telegram от аккаунта администратора",
-        "description": "Требует административной авторизации и проверки источника запроса. При наличии приглашения для прежнего Telegram ID вернёт конфликт; при успешной отвязке отзывает сессии аккаунта.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "Идентификатор",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Связь удалена"
-          },
-          "401": {
-            "description": "Нет авторизации или недопустимый источник"
-          },
-          "404": {
-            "description": "Нет активной привязки"
-          },
-          "409": {
-            "description": "Приглашение ещё существует либо привязка изменена"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_accounts_id_unlink_telegram",
-        "x-access": "Администратор с правом управления персоналом. Учитываются ограничения для учётной записи владельца."
-      }
-    },
     "/api/v1/admin/storage/defaults": {
       "get": {
         "summary": "Получить профиль NAS по умолчанию",
@@ -10035,11 +9701,17 @@
                     "description": "SshProfile; см. BOOTSTRAP.md и SshManagement.cs"
                   },
                   "autoRefreshSshLogin": {
-                    "type": ["boolean", "null"],
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
                     "description": "Разрешить периодическую проверку входа после прежней успешной проверки; только при свежей привязке и текущей политике, не чаще 5 минут, без автоматического повтора неудачи. Отсутствие или null сохраняет существующий выбор, а для новой политики означает true."
                   },
                   "autoLegacyMigration": {
-                    "type": ["boolean", "null"],
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
                     "description": "Автоматический подписанный переход только ранее доверенных старых станций. Отсутствие или null сохраняет существующий выбор, для новой политики означает true."
                   }
                 },
@@ -12801,6 +12473,11 @@
                       }
                     ],
                     "default": 5
+                  },
+                  "track": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Вернуть для поставленных в очередь объявлений идентификатор пакета для чтения отчёта о показе."
                   }
                 },
                 "required": [
@@ -12852,6 +12529,10 @@
                           "cooldown",
                           "skipped"
                         ]
+                      },
+                      "batch": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
                       }
                     },
                     "required": [
@@ -12991,6 +12672,22 @@
                   "id": {
                     "type": "string",
                     "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "shown",
+                      "blocked",
+                      "denied",
+                      "focus",
+                      "desktop",
+                      "scroll",
+                      "unavailable",
+                      "timeout",
+                      "released",
+                      "release-unknown"
+                    ],
+                    "description": "Без статуса подтверждается только показ. Отчёт привязан к своей станции и объявлению."
                   }
                 },
                 "required": [
@@ -13525,7 +13222,10 @@
                     "default": false
                   },
                   "roomInstance": {
-                    "type": ["string", "null"],
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "pattern": "^[a-fA-F0-9]{32}$"
                   }
                 },
@@ -14174,80 +13874,6 @@
         ],
         "operationId": "post_v1_agent_id_game_rooms_invitations_inviteId",
         "x-access": "Токен агента этой станции. Дополнительно требуется активный гостевой сеанс на ней."
-      }
-    },
-    "/api/v1/admin/telegram/{id}/guest-alerts": {
-      "post": {
-        "summary": "Настроить уведомления об обращениях",
-        "description": "Изменяет политику уведомлений указанного Telegram-клуба.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Идентификатор конфигурации бота Telegram."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "recipients": {
-                    "type": "array",
-                    "items": {
-                      "type": "integer",
-                      "format": "int64"
-                    }
-                  },
-                  "since": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "format": "date-time"
-                  }
-                },
-                "required": []
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Успешный ответ; структура зависит от указанного контракта."
-          },
-          "400": {
-            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
-          },
-          "401": {
-            "description": "Требуемая авторизация не подтверждена."
-          },
-          "404": {
-            "description": "Объект не найден в допустимой области."
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
-          }
-        },
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_telegram_id_guest_alerts",
-        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
       }
     },
     "/api/v1/admin/desktop/layouts": {
@@ -15917,82 +15543,6 @@
         "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
       }
     },
-    "/api/v1/admin/telegram/{id}/accounts/{accountId}/bind": {
-      "post": {
-        "summary": "Привязать приглашённый Telegram ID к локальному аккаунту",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Идентификатор конфигурации бота Telegram."
-          },
-          {
-            "name": "accountId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Идентификатор учётной записи сотрудника."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "telegramId",
-                  "confirm"
-                ],
-                "properties": {
-                  "telegramId": {
-                    "type": "integer",
-                    "format": "int64"
-                  },
-                  "confirm": {
-                    "type": "boolean"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Привязка сохранена"
-          },
-          "400": {
-            "description": "Нет подтверждения или приглашения"
-          },
-          "401": {
-            "description": "Нет доступа"
-          },
-          "409": {
-            "description": "Конфликт аккаунта"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка."
-          }
-        },
-        "description": "Связывает подтверждённого пользователя Telegram с выбранной локальной записью сотрудника. Проверьте оба идентификатора.",
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_telegram_id_accounts_accountId_bind",
-        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
-      }
-    },
     "/api/v1/admin/deployment/remote/execute": {
       "post": {
         "summary": "Развернуть доступный локальный ПК",
@@ -16414,13 +15964,6 @@
                     "ssh": {
                       "type": "object"
                     },
-                    "telegram": {
-                      "type": "array",
-                      "items": {
-                        "type": "object"
-                      }
-                    },
-                    "link": {},
                     "nas": {
                       "description": "Ревизия подключённого NAS или null при локальном хранении."
                     },
@@ -16561,16 +16104,12 @@
                     },
                     "name": {
                       "type": "string"
-                    },
-                    "telegramLinked": {
-                      "type": "boolean"
                     }
                   },
                   "required": [
                     "id",
                     "login",
-                    "name",
-                    "telegramLinked"
+                    "name"
                   ]
                 }
               }
@@ -16856,290 +16395,6 @@
           "Первая настройка"
         ],
         "operationId": "post_v1_setup_ssh",
-        "x-access": "Отдельный сеанс мастера первоначальной настройки."
-      }
-    },
-    "/api/v1/setup/telegram": {
-      "post": {
-        "summary": "Подключить или перепроверить локального бота",
-        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
-        "security": [
-          {
-            "setupSession": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Этап выполнен",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректные данные или отсутствует подтверждение"
-          },
-          "401": {
-            "description": "Нет действующего допуска мастера"
-          },
-          "403": {
-            "description": "Запрос не с разрешённого локального адреса или origin"
-          },
-          "404": {
-            "description": "Мастер завершён или пока не активирован"
-          },
-          "409": {
-            "description": "Проверка не завершена или конфликт настроек"
-          },
-          "429": {
-            "description": "Операция уже выполняется или превышен лимит"
-          },
-          "500": {
-            "description": "Не удалось выполнить этап настройки; без секретов"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "token": {
-                    "type": "string",
-                    "format": "password",
-                    "writeOnly": true
-                  },
-                  "removeWebhook": {
-                    "type": "boolean"
-                  },
-                  "confirm": {
-                    "type": "boolean"
-                  },
-                  "proxy": {
-                    "$ref": "#/components/schemas/TelegramProxySettings"
-                  }
-                },
-                "required": [
-                  "removeWebhook",
-                  "confirm"
-                ]
-              }
-            }
-          }
-        },
-        "tags": [
-          "Первая настройка"
-        ],
-        "operationId": "post_v1_setup_telegram",
-        "x-access": "Отдельный сеанс мастера первоначальной настройки."
-      }
-    },
-    "/api/v1/setup/telegram/link": {
-      "post": {
-        "summary": "Выдать одноразовый challenge владельца",
-        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
-        "security": [
-          {
-            "setupSession": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Этап выполнен",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "pattern": "^[a-fA-F0-9]{32}$"
-                    },
-                    "command": {
-                      "type": "string"
-                    },
-                    "expires": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "command",
-                    "expires"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректные данные или отсутствует подтверждение"
-          },
-          "401": {
-            "description": "Нет действующего допуска мастера"
-          },
-          "403": {
-            "description": "Запрос не с разрешённого локального адреса или origin"
-          },
-          "404": {
-            "description": "Мастер завершён или пока не активирован"
-          },
-          "409": {
-            "description": "Проверка не завершена или конфликт настроек"
-          },
-          "429": {
-            "description": "Операция уже выполняется или превышен лимит"
-          },
-          "500": {
-            "description": "Не удалось выполнить этап настройки; без секретов"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "target": {
-                    "type": "string"
-                  }
-                },
-                "required": []
-              }
-            }
-          }
-        },
-        "tags": [
-          "Первая настройка"
-        ],
-        "operationId": "post_v1_setup_telegram_link",
-        "x-access": "Отдельный сеанс мастера первоначальной настройки."
-      },
-      "get": {
-        "summary": "Получить состояние подтверждения Telegram",
-        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
-        "security": [
-          {
-            "setupSession": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Этап выполнен",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "204": {
-            "description": "Нет активного challenge"
-          },
-          "400": {
-            "description": "Некорректные данные или отсутствует подтверждение"
-          },
-          "401": {
-            "description": "Нет действующего допуска мастера"
-          },
-          "403": {
-            "description": "Запрос не с разрешённого локального адреса или origin"
-          },
-          "404": {
-            "description": "Мастер завершён или пока не активирован"
-          },
-          "409": {
-            "description": "Проверка не завершена или конфликт настроек"
-          },
-          "429": {
-            "description": "Операция уже выполняется или превышен лимит"
-          },
-          "500": {
-            "description": "Не удалось выполнить этап настройки; без секретов"
-          }
-        },
-        "tags": [
-          "Первая настройка"
-        ],
-        "operationId": "get_v1_setup_telegram_link",
-        "x-access": "Отдельный сеанс мастера первоначальной настройки."
-      }
-    },
-    "/api/v1/setup/telegram/confirm": {
-      "post": {
-        "summary": "Подтвердить проверенного получателя",
-        "description": "Локальный API мастера. Проектный контракт: включается только вместе с обязательным шлюзом и готовым интерфейсом. Только loopback, точные Host/Origin для записи, отдельный одноразовый допуск, без admin.key. Ответы не кэшируются.",
-        "security": [
-          {
-            "setupSession": []
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Операция выполнена без тела ответа"
-          },
-          "400": {
-            "description": "Некорректные данные или отсутствует подтверждение"
-          },
-          "401": {
-            "description": "Нет действующего допуска мастера"
-          },
-          "403": {
-            "description": "Запрос не с разрешённого локального адреса или origin"
-          },
-          "404": {
-            "description": "Мастер завершён или пока не активирован"
-          },
-          "409": {
-            "description": "Проверка не завершена или конфликт настроек"
-          },
-          "429": {
-            "description": "Операция уже выполняется или превышен лимит"
-          },
-          "500": {
-            "description": "Не удалось выполнить этап настройки; без секретов"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "challengeId": {
-                    "type": "string",
-                    "pattern": "^[a-fA-F0-9]{32}$"
-                  },
-                  "userId": {
-                    "type": "integer",
-                    "format": "int64",
-                    "minimum": 1,
-                    "maximum": 4503599627370495
-                  },
-                  "confirm": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "challengeId",
-                  "userId",
-                  "confirm"
-                ]
-              }
-            }
-          }
-        },
-        "tags": [
-          "Первая настройка"
-        ],
-        "operationId": "post_v1_setup_telegram_confirm",
         "x-access": "Отдельный сеанс мастера первоначальной настройки."
       }
     },
@@ -17684,60 +16939,60 @@
                                       "$ref": "#/components/schemas/UpdatePersistenceContext"
                                     },
                                     "ssh": {
-                              "anyOf": [
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "state": {
-                                      "type": "string",
-                                      "enum": [
-                                        "unknown",
-                                        "conflict",
-                                        "likely-protected",
-                                        "likely-unprotected",
-                                        "transition-pending"
-                                      ]
-                                    },
-                                    "observedAt": {
-                                      "type": "string",
-                                      "format": "date-time"
-                                    },
-                                    "bootAt": {
                                       "anyOf": [
                                         {
-                                          "type": "string",
-                                          "format": "date-time"
+                                          "type": "object",
+                                          "properties": {
+                                            "state": {
+                                              "type": "string",
+                                              "enum": [
+                                                "unknown",
+                                                "conflict",
+                                                "likely-protected",
+                                                "likely-unprotected",
+                                                "transition-pending"
+                                              ]
+                                            },
+                                            "observedAt": {
+                                              "type": "string",
+                                              "format": "date-time"
+                                            },
+                                            "bootAt": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string",
+                                                  "format": "date-time"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "transitionAt": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string",
+                                                  "format": "date-time"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "state",
+                                            "observedAt",
+                                            "bootAt",
+                                            "transitionAt"
+                                          ]
                                         },
                                         {
                                           "type": "null"
                                         }
                                       ]
                                     },
-                                    "transitionAt": {
-                                      "anyOf": [
-                                        {
-                                          "type": "string",
-                                          "format": "date-time"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    }
-                                  },
-                                  "required": [
-                                    "state",
-                                    "observedAt",
-                                    "bootAt",
-                                    "transitionAt"
-                                  ]
-                                },
-                                {
-                                  "type": "null"
-                                }
-                              ]
-                            },
-                            "revision": {
+                                    "revision": {
                                       "type": "integer",
                                       "format": "int64",
                                       "minimum": 0
@@ -18430,53 +17685,6 @@
         "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
       }
     },
-    "/api/v1/admin/telegram/{id}/diagnose": {
-      "post": {
-        "summary": "Проверить Telegram без изменения настроек",
-        "responses": {
-          "200": {
-            "description": "Успешно"
-          },
-          "401": {
-            "description": "Нет доступа"
-          },
-          "404": {
-            "description": "Бот не найден"
-          },
-          "409": {
-            "description": "Конфигурация изменилась во время проверки"
-          },
-          "429": {
-            "description": "Проверка уже выполняется или слишком частая"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Идентификатор конфигурации бота Telegram."
-          }
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "description": "getMe, getWebhookInfo, последние состояния получения обновлений и ответа в чат. URL webhook, токены и исходные ответы Telegram не возвращаются.",
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_telegram_id_diagnose",
-        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
-      }
-    },
     "/api/v1/admin/club-admin-pin": {
       "get": {
         "summary": "Состояние единого PIN клуба",
@@ -18628,306 +17836,6 @@
         ],
         "operationId": "post_v1_agent_id_admin_pin_logout",
         "x-access": "Токен агента этой станции."
-      }
-    },
-    "/api/v1/admin/accounts/invitations": {
-      "get": {
-        "summary": "Незавершённые приглашения персонала",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Приглашения",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "type": "string"
-                      },
-                      "login": {
-                        "type": "string"
-                      },
-                      "name": {
-                        "type": "string"
-                      },
-                      "target": {
-                        "type": "string"
-                      },
-                      "expires": {
-                        "type": "string",
-                        "format": "date-time"
-                      },
-                      "userId": {
-                        "type": "integer",
-                        "format": "int64",
-                        "nullable": true
-                      },
-                      "username": {
-                        "type": "string",
-                        "nullable": true
-                      },
-                      "delivered": {
-                        "type": "boolean"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Нет действующего сеанса"
-          },
-          "403": {
-            "description": "Требуется личный сеанс старшего администратора"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "description": "Возвращает приглашения персонала, ожидающие завершения. Для активации приглашённого сотрудника нужно отдельное подтверждение.",
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "get_v1_admin_accounts_invitations",
-        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
-      },
-      "post": {
-        "summary": "Создать приглашение администратора",
-        "description": "Только старший администратор; аккаунт не активируется до подтверждения Telegram. Код возвращается один раз.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "login": {
-                    "type": "string"
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "password": {
-                    "type": "string",
-                    "minLength": 6,
-                    "maxLength": 128,
-                    "format": "password",
-                    "writeOnly": true
-                  },
-                  "target": {
-                    "type": "string"
-                  },
-                  "confirm": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "login",
-                  "name",
-                  "password",
-                  "target",
-                  "confirm"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Одноразовое приглашение",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "command": {
-                      "type": "string"
-                    },
-                    "expires": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Нет действующего сеанса"
-          },
-          "403": {
-            "description": "Требуется личный сеанс старшего администратора"
-          },
-          "409": {
-            "description": "Некорректное или дублирующее приглашение, бот недоступен"
-          },
-          "429": {
-            "description": "Лимит попыток"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_accounts_invitations",
-        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
-      }
-    },
-    "/api/v1/admin/accounts/invitations/{id}/confirm": {
-      "post": {
-        "summary": "Активировать подтверждённого администратора",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Идентификатор конкретного приглашения."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "userId": {
-                    "type": "integer",
-                    "format": "int64"
-                  },
-                  "confirm": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "userId",
-                  "confirm"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Активированный аккаунт",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "login": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "telegramId": {
-                      "type": "integer",
-                      "format": "int64"
-                    },
-                    "role": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Нет подтверждения"
-          },
-          "401": {
-            "description": "Нет действующего сеанса"
-          },
-          "403": {
-            "description": "Требуется личный сеанс старшего администратора"
-          },
-          "409": {
-            "description": "Подтверждённое приглашение отсутствует или истекло"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "description": "Завершает регистрацию приглашённого администратора после проверки подтверждения. Требуется персональная сессия владельца.",
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_accounts_invitations_id_confirm",
-        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
-      }
-    },
-    "/api/v1/admin/accounts/invitations/{id}": {
-      "delete": {
-        "summary": "Отменить незавершённое приглашение",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Идентификатор конкретного приглашения."
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Приглашение отменено"
-          },
-          "401": {
-            "description": "Нет действующего сеанса"
-          },
-          "403": {
-            "description": "Требуется личный сеанс старшего администратора"
-          },
-          "404": {
-            "description": "Приглашение не найдено"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
-          }
-        },
-        "description": "Отзывает ещё не завершённое приглашение. Для уже созданной учётной записи используйте управление сотрудниками.",
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "delete_v1_admin_accounts_invitations_id",
-        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
       }
     },
     "/api/v1/admin/guest-accounts/stations/{id}/session": {
@@ -19198,7 +18106,27 @@
                     ]
                   },
                   "preset": {
-                    "type": "object"
+                    "type": "object",
+                    "description": "Для Minecraft в minecraft.version укажите идентификатор клиента, например 1.21.4. Без версии хост уточнит её по LAN-миру.",
+                    "properties": {
+                      "minecraft": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "minLength": 1,
+                            "maxLength": 64,
+                            "pattern": "^(?!.*\\.\\.)[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?$"
+                          }
+                        }
+                      }
+                    }
                   },
                   "targetIds": {
                     "type": "array",
@@ -19238,6 +18166,11 @@
                         }
                       }
                     }
+                  },
+                  "autoPort": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Хост проверяет фактический порт игрового процесса. Поле port остаётся предпочтением для прежних агентов."
                   }
                 }
               }
@@ -22020,7 +20953,7 @@
     "/api/v1/admin/gta6": {
       "get": {
         "summary": "Проверить настройки GTA 6 владельца клуба",
-        "description": "Только личный сеанс владельца. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link.",
+        "description": "Только личный сеанс владельца. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link. Язык меню применяется перед следующим запуском мультиплеера. Значение keep сохраняет выбор игрока на ПК, ru доступен в русской сборке. Укажите stationId, чтобы получить также особое правило ПК и итоговый язык. Поле viceLinkLanguage всегда отражает выбор клуба.",
         "security": [
           {
             "bearerAuth": []
@@ -22035,7 +20968,9 @@
                   "type": "object",
                   "required": [
                     "baseSha256",
-                    "viceLink"
+                    "viceLink",
+                    "viceLinkLanguage",
+                    "viceLinkRussian"
                   ],
                   "properties": {
                     "baseSha256": {
@@ -22048,6 +20983,45 @@
                     "viceLink": {
                       "type": "boolean",
                       "default": false
+                    },
+                    "viceLinkLanguage": {
+                      "type": "string",
+                      "enum": [
+                        "keep",
+                        "ru",
+                        "en",
+                        "ar"
+                      ]
+                    },
+                    "viceLinkRussian": {
+                      "type": "boolean",
+                      "description": "Сборка сервера поддерживает русское меню Vice Link."
+                    },
+                    "stationId": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{32}$",
+                      "description": "Идентификатор зарегистрированной станции клуба."
+                    },
+                    "stationLanguage": {
+                      "type": "string",
+                      "enum": [
+                        "inherit",
+                        "keep",
+                        "ru",
+                        "en",
+                        "ar"
+                      ],
+                      "description": "inherit следует выбору клуба. keep оставляет настройку на ПК без изменения."
+                    },
+                    "effectiveLanguage": {
+                      "type": "string",
+                      "enum": [
+                        "keep",
+                        "ru",
+                        "en",
+                        "ar"
+                      ],
+                      "description": "Правило следующего запуска. Применение подтверждает агент отдельно."
                     }
                   }
                 }
@@ -22068,13 +21042,32 @@
           },
           "503": {
             "description": "Хранилище недоступно или сохранённый архив повреждён."
+          },
+          "400": {
+            "description": "Требуется один корректный идентификатор станции."
+          },
+          "404": {
+            "description": "Станция не зарегистрирована в текущем клубе."
           }
         },
         "tags": [
           "Игры и лаунчеры"
         ],
         "operationId": "get_v1_admin_gta6",
-        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
+        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет.",
+        "parameters": [
+          {
+            "name": "stationId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$",
+              "description": "Идентификатор зарегистрированной станции клуба."
+            },
+            "description": "Запросить настройку одного ПК."
+          }
+        ]
       },
       "post": {
         "summary": "Загрузить начальное сохранение GTA 6",
@@ -22144,8 +21137,8 @@
     },
     "/api/v1/admin/gta6/lan": {
       "post": {
-        "summary": "Разрешить или запретить комнаты Vice Link",
-        "description": "Только личный сеанс владельца. По умолчанию выключено. При отключении сервер снимает с публикации комнаты GTA 6.",
+        "summary": "Изменить доступность или язык меню Vice Link",
+        "description": "Только личный сеанс владельца. Передайте enabled для переключения комнат или language и expectedLanguage для изменения языка меню всего клуба. При выключении сервер закрывает каталог GTA 6. Смена языка не затрагивает активные комнаты и игры. Значение ru доступно только в русской сборке.",
         "security": [
           {
             "bearerAuth": []
@@ -22158,12 +21151,162 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "enabled",
                   "confirmed"
                 ],
                 "properties": {
                   "enabled": {
                     "type": "boolean"
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "language": {
+                    "type": "string",
+                    "enum": [
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
+                  },
+                  "expectedLanguage": {
+                    "type": "string",
+                    "enum": [
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "enabled"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "language"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "expectedLanguage"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "language",
+                      "expectedLanguage"
+                    ],
+                    "not": {
+                      "required": [
+                        "enabled"
+                      ]
+                    }
+                  }
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Настройка сохранена."
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          },
+          "503": {
+            "description": "Хранилище недоступно или сохранённый архив повреждён."
+          },
+          "409": {
+            "description": "Язык изменился с момента подтверждения. Обновите настройки и повторите выбор."
+          }
+        },
+        "tags": [
+          "Игры и лаунчеры"
+        ],
+        "operationId": "post_v1_admin_gta6_lan",
+        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
+      }
+    },
+    "/api/v1/admin/gta6/lan/station": {
+      "post": {
+        "summary": "Назначить или отменить язык меню Vice Link для одного ПК",
+        "description": "Только владелец клуба. Повторите stationLanguage и viceLinkLanguage из GET /admin/gta6?stationId=… в полях expectedLanguage и expectedClubLanguage. Значение inherit возвращает ПК к настройке клуба. keep оставляет текущий язык ПК, даже если изменится правило клуба. ru доступен в русской сборке. Назначение не меняет запущенную игру и не означает, что агент применил язык.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "stationId",
+                  "language",
+                  "expectedLanguage",
+                  "expectedClubLanguage",
+                  "confirmed"
+                ],
+                "properties": {
+                  "stationId": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$",
+                    "description": "Идентификатор зарегистрированной станции клуба."
+                  },
+                  "language": {
+                    "type": "string",
+                    "enum": [
+                      "inherit",
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
+                  },
+                  "expectedLanguage": {
+                    "type": "string",
+                    "enum": [
+                      "inherit",
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
+                  },
+                  "expectedClubLanguage": {
+                    "type": "string",
+                    "enum": [
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
                   },
                   "confirmed": {
                     "type": "boolean",
@@ -22195,19 +21338,25 @@
           },
           "503": {
             "description": "Хранилище недоступно или сохранённый архив повреждён."
+          },
+          "409": {
+            "description": "Правило клуба или ПК изменилось после чтения. Получите актуальные значения и подтвердите выбор снова."
+          },
+          "404": {
+            "description": "Станция не зарегистрирована в текущем клубе."
           }
         },
         "tags": [
           "Игры и лаунчеры"
         ],
-        "operationId": "post_v1_admin_gta6_lan",
+        "operationId": "post_v1_admin_gta6_lan_station",
         "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
       }
     },
     "/api/v1/agent/{id}/gta6-settings": {
       "get": {
         "summary": "Проверить настройки GTA 6 на станции",
-        "description": "Нужен токен станции. Вход в профиль гостя не требуется. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link.",
+        "description": "Нужен токен станции. Вход в профиль гостя не требуется. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link. Язык меню применяется перед следующим запуском мультиплеера. Значение keep сохраняет выбор игрока на ПК, ru доступен в русской сборке. Поле viceLinkLanguage содержит итоговое правило только этой станции. Факт применения известен только из отчёта поддерживающего агента.",
         "security": [
           {
             "bearerAuth": []
@@ -22234,7 +21383,9 @@
                   "type": "object",
                   "required": [
                     "baseSha256",
-                    "viceLink"
+                    "viceLink",
+                    "viceLinkLanguage",
+                    "viceLinkRussian"
                   ],
                   "properties": {
                     "baseSha256": {
@@ -22247,6 +21398,19 @@
                     "viceLink": {
                       "type": "boolean",
                       "default": false
+                    },
+                    "viceLinkLanguage": {
+                      "type": "string",
+                      "enum": [
+                        "keep",
+                        "ru",
+                        "en",
+                        "ar"
+                      ]
+                    },
+                    "viceLinkRussian": {
+                      "type": "boolean",
+                      "description": "Сборка сервера поддерживает русское меню Vice Link."
                     }
                   }
                 }
@@ -22846,6 +22010,14 @@
               "type": "string"
             },
             "description": "Метка для отбора результатов."
+          },
+          {
+            "name": "history",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Включить устройства, побывавшие на станции. Без stationId возвращает историю по клубу без счётчиков и записей об обслуживании."
           }
         ],
         "responses": {
@@ -28650,202 +27822,6 @@
         "x-access": "Токен агента этой станции."
       }
     },
-    "/api/v1/admin/telegram/owner/link": {
-      "get": {
-        "summary": "Получить состояние подтверждения Telegram",
-        "description": "Только личная сессия старшего администратора после завершения настройки. Для записи требуется SameOrigin. Подтверждение через проверенный личный чат Telegram.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Этап выполнен",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "204": {
-            "description": "Нет активного challenge"
-          },
-          "400": {
-            "description": "Некорректные данные или отсутствует подтверждение"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "403": {
-            "description": "Не старший администратор или недопустимый origin"
-          },
-          "409": {
-            "description": "Проверка не завершена или конфликт настроек"
-          },
-          "429": {
-            "description": "Операция уже выполняется или превышен лимит"
-          },
-          "500": {
-            "description": "Не удалось выполнить этап настройки; без секретов"
-          }
-        },
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "get_v1_admin_telegram_owner_link",
-        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
-      },
-      "post": {
-        "summary": "Выдать одноразовый challenge владельца",
-        "description": "Только личная сессия старшего администратора после завершения настройки. Для записи требуется SameOrigin. Подтверждение через проверенный личный чат Telegram.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Этап выполнен",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "pattern": "^[a-fA-F0-9]{32}$"
-                    },
-                    "command": {
-                      "type": "string"
-                    },
-                    "expires": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "command",
-                    "expires"
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректные данные или отсутствует подтверждение"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "403": {
-            "description": "Не старший администратор или недопустимый origin"
-          },
-          "409": {
-            "description": "Проверка не завершена или конфликт настроек"
-          },
-          "429": {
-            "description": "Операция уже выполняется или превышен лимит"
-          },
-          "500": {
-            "description": "Не удалось выполнить этап настройки; без секретов"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "target": {
-                    "type": "string"
-                  }
-                },
-                "required": []
-              }
-            }
-          }
-        },
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_telegram_owner_link",
-        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
-      }
-    },
-    "/api/v1/admin/telegram/owner/confirm": {
-      "post": {
-        "summary": "Подтвердить проверенного получателя",
-        "description": "Только личная сессия старшего администратора после завершения настройки. Для записи требуется SameOrigin. Подтверждение через проверенный личный чат Telegram.",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Операция выполнена без тела ответа"
-          },
-          "400": {
-            "description": "Некорректные данные или отсутствует подтверждение"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "403": {
-            "description": "Не старший администратор или недопустимый origin"
-          },
-          "409": {
-            "description": "Проверка не завершена или конфликт настроек"
-          },
-          "429": {
-            "description": "Операция уже выполняется или превышен лимит"
-          },
-          "500": {
-            "description": "Не удалось выполнить этап настройки; без секретов"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "challengeId": {
-                    "type": "string",
-                    "pattern": "^[a-fA-F0-9]{32}$"
-                  },
-                  "userId": {
-                    "type": "integer",
-                    "format": "int64",
-                    "minimum": 1,
-                    "maximum": 4503599627370495
-                  },
-                  "confirm": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "challengeId",
-                  "userId",
-                  "confirm"
-                ]
-              }
-            }
-          }
-        },
-        "tags": [
-          "Вход и сотрудники"
-        ],
-        "operationId": "post_v1_admin_telegram_owner_confirm",
-        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
-      }
-    },
     "/api/v1/agent/{id}/admin-pin/peripheral-report": {
       "post": {
         "summary": "Сохранить итог локальной проверки периферии",
@@ -29953,7 +28929,7 @@
     "/api/v1/agent/{id}/guest-network": {
       "post": {
         "summary": "Запросить подключение в гостевом профиле или узнать результат",
-        "description": "Только собственная станция и активный профиль F5 при разрешении сетевых инструментов. Для Zapret и WARP передайте цель или ID своего задания. Для VPN LANGAME передайте подтверждение и уникальный ID однократного переключения; оно не является заданием службы и не подтверждает состояние VPN.",
+        "description": "Только свой ПК с активным гостевым профилем и разрешением на сетевые действия. Передайте цель для запуска или ID для проверки результата.",
         "security": [
           {
             "bearerAuth": []
@@ -30035,32 +29011,6 @@
                         "const": false
                       }
                     }
-                  },
-                  {
-                    "required": [
-                      "target",
-                      "requestId",
-                      "confirm"
-                    ],
-                    "properties": {
-                      "target": {
-                        "type": "string",
-                        "enum": [
-                          "langame-vpn"
-                        ]
-                      },
-                      "requestId": {
-                        "type": "string",
-                        "pattern": "^[a-fA-F0-9]{32}$"
-                      },
-                      "confirm": {
-                        "type": "boolean",
-                        "const": true
-                      },
-                      "jobId": {
-                        "type": "null"
-                      }
-                    }
                   }
                 ]
               }
@@ -30069,7 +29019,7 @@
         },
         "responses": {
           "200": {
-            "description": "Статус гостевого задания или однократной отправки VPN LANGAME (sent не означает, что VPN включён).",
+            "description": "Состояние задания текущего гостя.",
             "content": {
               "application/json": {
                 "schema": {
@@ -30108,13 +29058,16 @@
             "description": "Нет такого запроса в текущей сессии"
           },
           "409": {
-            "description": "ПК или профиль недоступен, VPN не настроен либо идентификатор уже использован."
+            "description": "Станция занята или профиль не готов."
           },
           "429": {
             "description": "Повторный запуск"
           },
           "500": {
             "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          },
+          "410": {
+            "description": "Команда выведена из эксплуатации. Обновите клиент."
           }
         },
         "tags": [
@@ -31002,7 +29955,10 @@
                         "description": "Независимая сохранённая политика гостевых аккаунтов."
                       },
                       "guestModeSupported": {
-                        "type": ["boolean", "null"],
+                        "type": [
+                          "boolean",
+                          "null"
+                        ],
                         "description": "Windows по последнему снимку агента; null — ОС не подтверждена."
                       },
                       "automatic": {
@@ -31036,19 +29992,32 @@
                       },
                       "progress": {
                         "anyOf": [
-                          {"$ref": "#/components/schemas/AiModelProgress"},
-                          {"type": "null"}
+                          {
+                            "$ref": "#/components/schemas/AiModelProgress"
+                          },
+                          {
+                            "type": "null"
+                          }
                         ]
                       },
                       "runtimeAt": {
-                        "type": ["string", "null"],
+                        "type": [
+                          "string",
+                          "null"
+                        ],
                         "format": "date-time"
                       },
                       "prepared": {
-                        "type": ["boolean", "null"]
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
                       },
                       "paused": {
-                        "type": ["boolean", "null"]
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
                       },
                       "setupStage": {
                         "type": [
@@ -32366,483 +31335,6 @@
         "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
       }
     },
-    "/api/v1/admin/langame-vpn": {
-      "get": {
-        "summary": "Состояние локальной настройки переключателя VPN",
-        "description": "Список разрешённых имён, признаки импорта и настройки. Ключ не возвращается; сетевой запрос не отправляется.",
-        "responses": {
-          "200": {
-            "description": "Настройка",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "configured",
-                    "canChange",
-                    "targets",
-                    "guestTargets",
-                    "imported",
-                    "mediaField"
-                  ],
-                  "properties": {
-                    "configured": {
-                      "type": "boolean"
-                    },
-                    "canChange": {
-                      "type": "boolean"
-                    },
-                    "targets": {
-                      "type": "array",
-                      "maxItems": 100,
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "guestTargets": {
-                      "type": "array",
-                      "maxItems": 100,
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "imported": {
-                      "type": "boolean"
-                    },
-                    "mediaField": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "enum": [
-                        "mediaIds",
-                        "SEMiaIds",
-                        null
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка."
-          }
-        },
-        "operationId": "get_v1_admin_langame_vpn",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "tags": [
-          "Сеть и SSH"
-        ],
-        "x-access": "Авторизация администратора клуба. Токен VPN локален серверу."
-      }
-    },
-    "/api/v1/admin/langame-vpn/toggle": {
-      "post": {
-        "summary": "Переключить VPN на выбранных ПК через LANChat",
-        "description": "Отправляет одну команду для каждого зарегистрированного уникального имени из конфигурации. Учитывает HTTP-код и ограниченный ответ API; sent не является доказательством фактического состояния VPN. Повторный идентификатор отклоняется, автоматических повторов нет.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "requestId",
-                  "agentIds",
-                  "confirm"
-                ],
-                "properties": {
-                  "requestId": {
-                    "type": "string",
-                    "pattern": "^[a-fA-F0-9]{32}$"
-                  },
-                  "agentIds": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 100,
-                    "uniqueItems": true,
-                    "items": {
-                      "type": "string",
-                      "pattern": "^[a-fA-F0-9]{32}$"
-                    }
-                  },
-                  "confirm": {
-                    "type": "boolean"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Отдельный результат каждого ПК; состояние VPN неизвестно.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "minItems": 1,
-                  "maxItems": 100,
-                  "items": {
-                    "type": "object",
-                    "required": [
-                      "id",
-                      "status",
-                      "jobId",
-                      "detail"
-                    ],
-                    "properties": {
-                      "id": {
-                        "type": "string"
-                      },
-                      "status": {
-                        "type": "string",
-                        "enum": [
-                          "sent",
-                          "uncertain",
-                          "declined",
-                          "not-ready",
-                          "busy",
-                          "not-found",
-                          "skipped"
-                        ]
-                      },
-                      "jobId": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      },
-                      "detail": {
-                        "type": "string"
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Неверный или неподтверждённый запрос"
-          },
-          "401": {
-            "description": "Требуется авторизация"
-          },
-          "409": {
-            "description": "Ключ не настроен, операция занята или повторный запрос"
-          },
-          "500": {
-            "description": "Непредвиденная серверная ошибка."
-          }
-        },
-        "operationId": "post_v1_admin_langame_vpn_toggle",
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "tags": [
-          "Сеть и SSH"
-        ],
-        "x-access": "Авторизация администратора клуба. Токен VPN локален серверу."
-      }
-    },
-    "/api/v1/admin/langame-vpn/config": {
-      "post": {
-        "summary": "Сохранить токен переключателя VPN",
-        "description": "Только старший администратор. Заменяет локальный защищённый ключ, сохраняя проверенный список ПК и формат команды. При первичной ручной настройке применяется совместимый список по умолчанию. Не обращается к внешнему API.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "token",
-                  "confirm"
-                ],
-                "properties": {
-                  "token": {
-                    "type": "string",
-                    "minLength": 16,
-                    "maxLength": 512,
-                    "writeOnly": true
-                  },
-                  "confirm": {
-                    "type": "boolean"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Ключ сохранён",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "configured",
-                    "canChange",
-                    "targets",
-                    "guestTargets",
-                    "imported",
-                    "mediaField"
-                  ],
-                  "properties": {
-                    "configured": {
-                      "type": "boolean"
-                    },
-                    "canChange": {
-                      "type": "boolean"
-                    },
-                    "targets": {
-                      "type": "array",
-                      "maxItems": 100,
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "guestTargets": {
-                      "type": "array",
-                      "maxItems": 100,
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "imported": {
-                      "type": "boolean"
-                    },
-                    "mediaField": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "enum": [
-                        "mediaIds",
-                        "SEMiaIds",
-                        null
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Некорректный ключ или отсутствует подтверждение"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "403": {
-            "description": "Нужен старший администратор и запрос с того же источника"
-          },
-          "409": {
-            "description": "Выполняется переключение"
-          },
-          "500": {
-            "description": "Не удалось сохранить локальную настройку"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "tags": [
-          "Сеть и SSH"
-        ],
-        "operationId": "post_v1_admin_langame_vpn_config",
-        "x-access": "Только старший администратор клуба."
-      }
-    },
-    "/api/v1/admin/langame-vpn/import": {
-      "post": {
-        "summary": "Проверить или заменить переключатель VPN из EXE",
-        "description": "Только старший администратор. Передаются байты выбранного файла известного формата до 256 КБ, не путь на Server. confirm=false возвращает список имён, формат и SHA-256 без токена и без изменения настройки; confirm=true требует SHA-256 предпросмотра, проверяет совпадение имён с зарегистрированными ПК и сохраняет зашифрованные параметры. EXE не запускается и не сохраняется. Внешний API не вызывается.",
-        "parameters": [
-          {
-            "name": "confirm",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "boolean"
-            },
-            "description": "false — только предпросмотр; true — подтверждённое сохранение."
-          },
-          {
-            "name": "sha256",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-fA-F0-9]{64}$"
-            },
-            "description": "Обязателен при confirm=true; точный SHA-256 из предпросмотра."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/octet-stream": {
-              "schema": {
-                "type": "string",
-                "format": "binary",
-                "maxLength": 262144
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Предпросмотр или сохранённая конфигурация без токена",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "required": [
-                        "sha256",
-                        "targets",
-                        "guestTargets",
-                        "mediaField",
-                        "matched",
-                        "registered"
-                      ],
-                      "properties": {
-                        "sha256": {
-                          "type": "string",
-                          "pattern": "^[a-fA-F0-9]{64}$"
-                        },
-                        "targets": {
-                          "type": "array",
-                          "maxItems": 100,
-                          "items": {
-                            "type": "string"
-                          }
-                        },
-                        "guestTargets": {
-                          "type": "array",
-                          "maxItems": 100,
-                          "items": {
-                            "type": "string"
-                          }
-                        },
-                        "mediaField": {
-                          "type": "string",
-                          "enum": [
-                            "mediaIds",
-                            "SEMiaIds"
-                          ]
-                        },
-                        "matched": {
-                          "type": "integer",
-                          "minimum": 0
-                        },
-                        "registered": {
-                          "type": "integer",
-                          "minimum": 0
-                        }
-                      }
-                    },
-                    {
-                      "type": "object",
-                      "required": [
-                        "configured",
-                        "canChange",
-                        "targets",
-                        "guestTargets",
-                        "imported",
-                        "mediaField"
-                      ],
-                      "properties": {
-                        "configured": {
-                          "type": "boolean"
-                        },
-                        "canChange": {
-                          "type": "boolean"
-                        },
-                        "targets": {
-                          "type": "array",
-                          "maxItems": 100,
-                          "items": {
-                            "type": "string"
-                          }
-                        },
-                        "guestTargets": {
-                          "type": "array",
-                          "maxItems": 100,
-                          "items": {
-                            "type": "string"
-                          }
-                        },
-                        "imported": {
-                          "type": "boolean"
-                        },
-                        "mediaField": {
-                          "type": [
-                            "string",
-                            "null"
-                          ],
-                          "enum": [
-                            "mediaIds",
-                            "SEMiaIds",
-                            null
-                          ]
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Неподдерживаемый EXE или ошибочные параметры"
-          },
-          "401": {
-            "description": "Нет авторизации"
-          },
-          "403": {
-            "description": "Нужен старший администратор и исходный сайт"
-          },
-          "409": {
-            "description": "Файл изменился, нет совпадений с ПК или занято переключение"
-          },
-          "413": {
-            "description": "Файл больше 256 КБ"
-          },
-          "415": {
-            "description": "Нужен application/octet-stream"
-          },
-          "500": {
-            "description": "Не удалось сохранить конфигурацию"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "tags": [
-          "Сеть и SSH"
-        ],
-        "operationId": "post_v1_admin_langame_vpn_import",
-        "x-access": "Только старший администратор клуба."
-      }
-    },
     "/api/v1/admin/hardware/seat-preferences": {
       "get": {
         "summary": "Подбор места",
@@ -33427,6 +31919,388 @@
           },
           "500": {
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/guest-support/notice/{batch}": {
+      "get": {
+        "summary": "Проверить показ объявления на выбранных ПК",
+        "description": "Временная сводка без текста. Без повторной доставки. Отчёт Windows о вводе не проверяет физическую клавиатуру в игре.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "ИИ и модели"
+        ],
+        "operationId": "get_v1_admin_guest_support_notice_batch",
+        "parameters": [
+          {
+            "name": "batch",
+            "description": "Идентификатор отчёта, полученный при отправке с track.",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояния станций до истечения срока хранения. После перезапуска список пуст.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "queued",
+                          "expired",
+                          "shown",
+                          "blocked",
+                          "denied",
+                          "focus",
+                          "desktop",
+                          "scroll",
+                          "unavailable",
+                          "timeout",
+                          "released",
+                          "release-unknown"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "status"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        },
+        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
+      }
+    },
+    "/api/v1/service/{id}/guest-internet": {
+      "post": {
+        "summary": "Запросить Zapret или Zapret + WARP до входа",
+        "description": "Только через HTTPS с проверенной физической консоли и без активного профиля. Служба получает статус по ID только с привязкой к исходному сеансу. Выключено по умолчанию.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Идентификатор зарегистрированной станции."
+          },
+          {
+            "name": "X-F5-Guest-Console",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            },
+            "description": "Одноразовая привязка текущего задания от службы Windows. Не публикуйте и не записывайте её в журнал."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "oneOf": [
+                  {
+                    "required": [
+                      "target"
+                    ],
+                    "properties": {
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "zapret",
+                          "zapret-warp"
+                        ]
+                      },
+                      "jobId": {
+                        "type": "null"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "required": [
+                      "jobId"
+                    ],
+                    "properties": {
+                      "jobId": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
+                      },
+                      "target": {
+                        "type": "null"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Текущий статус запроса на этом ПК.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "jobId",
+                    "state",
+                    "message"
+                  ],
+                  "properties": {
+                    "jobId": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{32}$"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверная цель или формат"
+          },
+          "401": {
+            "description": "Неверная регистрация службы."
+          },
+          "403": {
+            "description": "Доступ запрещён, компоненты не готовы или сеанс изменился."
+          },
+          "404": {
+            "description": "Задание недоступно для этого сеанса."
+          },
+          "409": {
+            "description": "Маркер уже использован или станция занята."
+          },
+          "429": {
+            "description": "Перед повторным запуском подождите 10 секунд."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        },
+        "tags": [
+          "Профили гостей"
+        ],
+        "operationId": "post_v1_service_id_guest_internet",
+        "x-access": "Токен службы Windows именно этой станции. Он выдаётся отдельно от токена агента."
+      }
+    },
+    "/api/v1/admin/guest-support/internet": {
+      "get": {
+        "tags": [
+          "Профили гостей"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Прочитать настройки интернета без входа",
+        "description": "По умолчанию доступ закрыт. Явное исключение станции важнее настройки клуба. Для работы также нужны активные гостевые профили и сетевые инструменты.",
+        "operationId": "get_v1_admin_guest_support_internet",
+        "responses": {
+          "200": {
+            "description": "Текущее правило клуба и право редактирования.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "enabled": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "overrides": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "boolean"
+                      },
+                      "description": "Идентификаторы станций текущего клуба. Для наследования удалите ключ."
+                    },
+                    "canEdit": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "enabled",
+                    "overrides",
+                    "canEdit"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Необходима авторизация."
+          },
+          "409": {
+            "description": "Проверьте привязку к клубу или версию настройки."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        },
+        "x-access": "Авторизованный администратор клуба."
+      },
+      "post": {
+        "tags": [
+          "Профили гостей"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Установить правило клуба и исключения для ПК",
+        "description": "Передайте текущий номер ревизии и полный набор исключений. При конфликте обновите данные перед повторным сохранением.",
+        "operationId": "post_v1_admin_guest_support_internet",
+        "responses": {
+          "200": {
+            "description": "Текущее правило клуба и право редактирования.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "enabled": {
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "overrides": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "boolean"
+                      },
+                      "description": "Идентификаторы станций текущего клуба. Для наследования удалите ключ."
+                    },
+                    "canEdit": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "enabled",
+                    "overrides",
+                    "canEdit"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Необходима авторизация."
+          },
+          "409": {
+            "description": "Проверьте привязку к клубу или версию настройки."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          },
+          "400": {
+            "description": "Проверьте подтверждение и список ПК."
+          },
+          "403": {
+            "description": "Нет прав владельца или неверный источник запроса."
+          }
+        },
+        "x-access": "Только личный сеанс владельца на этом сервере.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "overrides": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "boolean"
+                    },
+                    "description": "Идентификаторы станций текущего клуба. Для наследования удалите ключ."
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "revision",
+                  "enabled",
+                  "overrides",
+                  "confirm"
+                ]
+              }
+            }
           }
         }
       }
@@ -34283,7 +33157,10 @@
             "description": "Service supports explicit read-only preparation recheck."
           },
           "preparationAutomatic": {
-            "type": ["boolean", "null"],
+            "type": [
+              "boolean",
+              "null"
+            ],
             "description": "Service periodically refreshes the read-only preparation report; older services omit this."
           }
         },
@@ -38156,6 +37033,55 @@
         ],
         "description": "Наблюдения об использовании программ с порядковым номером пакета."
       },
+      "ViceLinkMenuReport": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "enum": [
+              "0.25.1",
+              "0.25.1-F5-ru.1"
+            ],
+            "description": "Версия проверенного клиентского модуля."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "written",
+              "error",
+              "unsupported"
+            ],
+            "description": "written означает совпадение проверенного файла с выбранным языком. error означает, что подтвердить запись не удалось. unsupported означает запрос русского языка для оригинального клиента."
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "en",
+                  "ar",
+                  "ru"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Подтверждённое значение настройки при written. Русский язык доступен только в 0.25.1-F5-ru.1. При ошибке и несовместимости значение отсутствует."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Время последней попытки настройки по часам агента."
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "at"
+        ],
+        "description": "Результат проверки параметра language в разделе [mp] файла mp.ini. Не подтверждает запуск игры и язык интерфейса в игре."
+      },
       "HeartbeatSnapshot": {
         "type": "object",
         "properties": {
@@ -38260,6 +37186,37 @@
           "targetGameUpdateReady": {
             "type": "boolean",
             "default": false
+          },
+          "viceLinkMenu": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViceLinkMenuReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Последняя попытка настройки языка Vice Link в текущем сеансе агента. До первой попытки поле отсутствует."
+          },
+          "elfInstance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-F0-9]{64}$",
+            "description": "Отметка текущего подключения ELF для разовой установки ПО. Не используется для учёта переносов между ПК."
+          },
+          "minecraftVersions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "description": "Проверенные локальные идентификаторы версий без имён игроков, путей и токенов."
           }
         },
         "required": [
@@ -39183,6 +38140,13 @@
             "type": "boolean",
             "default": false,
             "description": "Отдельно разрешённые выборочные переходы фиксированных контролов; старые агенты игнорируют поле."
+          },
+          "guestInternet": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Сервер разрешает показать вход в сетевые действия физической консоли без гостевого профиля. При отсутствии значения доступ закрыт. Служба проверит сеанс повторно."
           }
         },
         "required": [
@@ -39636,15 +38600,25 @@
           },
           "progress": {
             "anyOf": [
-              {"$ref": "#/components/schemas/AiModelProgress"},
-              {"type": "null"}
+              {
+                "$ref": "#/components/schemas/AiModelProgress"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "prepared": {
-            "type": ["boolean", "null"]
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "paused": {
-            "type": ["boolean", "null"]
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "profile": {
             "anyOf": [
@@ -44019,7 +42993,8 @@
             "enum": [
               "mouse",
               "keyboard",
-              "headset"
+              "headset",
+              "monitor"
             ]
           },
           "model": {
@@ -44077,6 +43052,15 @@
                     "string",
                     "null"
                   ]
+                },
+                "basis": {
+                  "type": "string",
+                  "enum": [
+                    "manual",
+                    "observed",
+                    "serial"
+                  ],
+                  "description": "Основание записи о назначении или перемещении."
                 }
               },
               "required": [
@@ -44117,6 +43101,38 @@
             "items": {
               "$ref": "#/components/schemas/PeripheralMaintenanceEntry"
             }
+          },
+          "identity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "local",
+              "serial",
+              "duplicate",
+              null
+            ],
+            "description": "Способ сопоставления по экземпляру Windows либо по USB или EDID. Одинаковые серийные номера остаются локальными."
+          },
+          "automatic": {
+            "type": "boolean",
+            "description": "Временная запись F5 без ручной подписи."
+          },
+          "possibleFromStation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Гипотеза по времени исчезновения той же модели. Не изменяет привязку."
+          },
+          "possibleAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Когда было замечено возможное перемещение."
           }
         },
         "required": [
@@ -44141,7 +43157,8 @@
             "enum": [
               "mouse",
               "keyboard",
-              "headset"
+              "headset",
+              "monitor"
             ]
           },
           "model": {
@@ -44195,6 +43212,34 @@
           "clearLink": {
             "type": "boolean",
             "default": false
+          },
+          "editLabel": {
+            "type": "boolean",
+            "description": "Обновить подпись текущего устройства. Пустая модель возвращает название из наблюдения."
+          },
+          "newTag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 48,
+            "description": "Новая уникальная метка паспорта при editLabel."
+          },
+          "replaceAutoTag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 48,
+            "description": "Метка заменяемой временной записи на принимающей станции."
+          },
+          "replaceAutoRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Текущая версия временной записи."
           }
         },
         "required": [
@@ -44234,6 +43279,19 @@
             ],
             "minimum": 0,
             "maximum": 65535
+          },
+          "usbHeadset": {
+            "type": "boolean",
+            "default": false,
+            "description": "Единственный активный выход физической USB-гарнитуры. Микрофон не учитывается повторно."
+          },
+          "usbIdentity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Необязательный обезличенный отпечаток USB или EDID только от службы. Не возвращается панели."
           }
         },
         "required": [
@@ -44292,6 +43350,10 @@
                 "type": "boolean"
               }
             }
+          },
+          "registrationReady": {
+            "type": "boolean",
+            "description": "Служба поддерживает автоматический учёт клавиатур, мышей и мониторов."
           }
         },
         "required": [
@@ -44917,7 +43979,7 @@
                 "amt-reset"
               ]
             },
-            "description": "Available admin API transitions at observation; not authorization for Telegram."
+            "description": "Available admin API transitions at observation."
           },
           "dashConfigured": {
             "type": "boolean",
@@ -44952,7 +44014,7 @@
                 "dash-reset"
               ]
             },
-            "description": "Available admin API transitions at observation; not authorization for Telegram."
+            "description": "Available admin API transitions at observation."
           },
           "redfishConfigured": {
             "type": "boolean",
@@ -44986,7 +44048,7 @@
                 "redfish-reset"
               ]
             },
-            "description": "Available admin API transitions at observation; not authorization for Telegram."
+            "description": "Available admin API transitions at observation."
           },
           "ipmiConfigured": {
             "type": "boolean",
@@ -45018,7 +44080,7 @@
                 "ipmi-reset"
               ]
             },
-            "description": "Configured and state-compatible admin API transitions at observation; not proof of BMC capability or authorization for Telegram."
+            "description": "Configured and state-compatible admin API transitions at observation; not proof of BMC capability."
           },
           "consoleUrl": {
             "anyOf": [
@@ -45292,43 +44354,6 @@
           "acceptOriginalRollback"
         ],
         "description": "Подтверждение восстановления установки с указанной версией."
-      },
-      "TelegramProxySettings": {
-        "type": "object",
-        "required": [
-          "mode"
-        ],
-        "properties": {
-          "mode": {
-            "type": "string",
-            "enum": [
-              "system",
-              "direct",
-              "http",
-              "https",
-              "socks4",
-              "socks4a",
-              "socks5"
-            ]
-          },
-          "address": {
-            "type": "string",
-            "maxLength": 512,
-            "description": "URI прокси без реквизитов и пути"
-          },
-          "user": {
-            "type": "string",
-            "maxLength": 256,
-            "writeOnly": true
-          },
-          "password": {
-            "type": "string",
-            "format": "password",
-            "maxLength": 256,
-            "writeOnly": true
-          }
-        },
-        "description": "Настройки подключения Telegram через прокси."
       },
       "PoolPolicy": {
         "type": "object",

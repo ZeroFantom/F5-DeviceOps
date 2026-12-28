@@ -17,6 +17,16 @@ sealed class GuestAccounts(Database db){
     sealed record RequestScope(string Station,string Token);
     readonly AsyncLocal<RequestScope?> requestScope=new();
     readonly object gate=new();
+    readonly Dictionary<string,long> profileGenerations=new(StringComparer.Ordinal);
+
+    /// <summary>Сериализует проверку отсутствия профиля и выдачу локального разрешения с новым входом гостя.</summary>
+    internal T ObserveConsole<T>(string station,Func<bool,long,T> observe){
+        lock(gate){
+            Prune(DateTimeOffset.UtcNow);
+            return observe(!active.ContainsKey(station),profileGenerations.GetValueOrDefault(station));
+        }
+    }
+
     readonly Dictionary<string,Session> active=new(StringComparer.Ordinal);
     readonly Dictionary<string,(DateTimeOffset At,int Count)> attempts=new(StringComparer.Ordinal);
     readonly Dictionary<string,(DateTimeOffset At,int Count)> loginAttempts=new(StringComparer.Ordinal);
@@ -64,6 +74,7 @@ sealed class GuestAccounts(Database db){
         foreach(var id in active.Where(x=>x.Value.Profile.Id==account.Id).Select(x=>x.Key).ToArray())active.Remove(id);
         var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var profile=new GuestAccountView(account.Id,account.Nick);var expires=now.AddSeconds(90);
+        profileGenerations[station]=profileGenerations.GetValueOrDefault(station)+1;
         active[station]=new(station,profile,TokenHash(token),expires,now.AddHours(12),Guid.NewGuid().ToString("N"),now);return new(profile,token,expires);
     }
     // Serialize policy changes and station removal with issuance and renewal of guest leases.
@@ -77,7 +88,7 @@ sealed class GuestAccounts(Database db){
     internal bool RemoveStation(string station,Func<bool> remove){
         lock(gate){
             if(!remove())return false;
-            active.Remove(station);attempts.Remove(station);return true;
+            active.Remove(station);attempts.Remove(station);profileGenerations.Remove(station);return true;
         }
     }
     IResult Authorized(Func<bool> authorized,Func<IResult> operation){

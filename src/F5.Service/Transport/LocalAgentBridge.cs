@@ -108,7 +108,7 @@ internal static class LocalAgentBridge {
             return (!console||client.SessionId>0&&client.SessionId==WTSGetActiveConsoleSessionId())&&string.Equals(client.MainModule?.FileName,expected,StringComparison.OrdinalIgnoreCase);
         }catch(Exception e) when(e is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException){return false;}
     }
-    internal static async Task Run(Uri server,string id,string serviceToken,HttpClient http,LocalWake wake,CancellationToken stop,ILogger log,Action<string> record,bool lab){
+    internal static async Task Run(Uri server,string id,string serviceToken,HttpClient http,LocalWake wake,GuestConsoleBridge internet,CancellationToken stop,ILogger log,Action<string> record,bool lab){
         var acl=new PipeSecurity();acl.SetAccessRuleProtection(true,false);
         acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier("S-1-5-2"),PipeAccessRights.FullControl,AccessControlType.Deny));
         foreach(var sid in new[]{"S-1-5-18","S-1-5-32-544"})acl.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(sid),PipeAccessRights.FullControl,AccessControlType.Allow));
@@ -176,6 +176,15 @@ internal static class LocalAgentBridge {
                 await LocalTransport.Write(pipe,new LocalAgentReply((int)result.StatusCode,resultBody,WorkerJob:localStart),ct);continue;
             }
             if(request.Id!=id||!LocalTransport.Valid(request)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
+            if(request.Path==LocalTransport.GuestInternetPath){
+                if(!InstalledAgent(pipe,true,out var callerIdentity)||callerIdentity.Pid!=Volatile.Read(ref consolePid)||
+                    File.Exists(Path.Combine(Operations.Root,"migration.json"))){
+                    await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;
+                }
+                var connection=await internet.Relay(http,server,id,serviceToken,callerIdentity,request,ct);
+                await LocalTransport.Write(pipe,connection,ct);
+                continue;
+            }
             // This policy-only path never enters the normal heartbeat offer/worker dispatch below.
             if(request.Path==LocalTransport.GuestWarmupPath&&(!InstalledAgent(pipe,true)||!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var warmupClient)||
                 warmupClient!=Volatile.Read(ref consolePid)||File.Exists(Path.Combine(Operations.Root,"migration.json")))){
@@ -187,6 +196,7 @@ internal static class LocalAgentBridge {
             if(worker&&!InstalledAgent(pipe)){await LocalTransport.Write(pipe,new LocalAgentReply(403,null),ct);continue;}
             string scope=worker?"service":"agent";
             using var msg=new HttpRequestMessage(new HttpMethod(request.Method),$"{server.GetLeftPart(UriPartial.Authority)}/api/v1/{scope}/{id}/{request.Path}");msg.Headers.Authorization=new("Bearer",worker?serviceToken:request.Token);if(request.GuestToken!=null)msg.Headers.Add(LocalTransport.GuestSessionHeader,request.GuestToken);if(request.Body!=null)msg.Content=new StringContent(request.Body,Encoding.UTF8,"application/json");
+            var consoleGeneration=internet.Generation;
             using var response=await http.SendAsync(msg,ct);var body=await response.Content.ReadAsStringAsync(ct);
             // Only a successful authenticated agent heartbeat advertises this session's address.
             var confirmed=request.Method=="POST"&&request.Path=="heartbeat"&&response.IsSuccessStatusCode?server.AbsoluteUri:null;
@@ -194,6 +204,7 @@ internal static class LocalAgentBridge {
             bool trusted=confirmed!=null&&request.WorkerAvailable!=null&&InstalledAgent(pipe,true,out identity);
             uint installedPid=0;
             if(trusted&&GetNamedPipeClientProcessId(pipe.SafePipeHandle,out installedPid)){
+                internet.Observe(identity,request.Token,consoleGeneration,body);
                 Volatile.Write(ref consolePid,installedPid);Volatile.Write(ref lastConsoleHeartbeat,Environment.TickCount64);
             }
             ManagedInstallerOffer? offer=null;

@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 export const ownerFixture={id:'11111111111111111111111111111111',login:'fixture-owner',password:'Fixture-owner-password-123',name:'Fixture owner',telegramId:123456};
 export const staffFixture={id:'22222222222222222222222222222222',login:'fixture-staff',password:'Fixture-staff-password-123',name:'Fixture staff',telegramId:123457};
+// Keep an older receipt and legacy IDs here to verify upgrades while exercising the local account flow.
 function row(a){const salt=randomBytes(32);return {Id:a.id,Login:a.login,Name:a.name,Salt:salt.toString('hex'),Hash:pbkdf2Sync(a.password,salt,600000,32,'sha256').toString('hex'),TelegramId:a.telegramId,Disabled:false};}
 export async function initializedFixture(path,club='LAB'){
  const root=resolve(path),parent=process.env.RUNNER_TEMP?resolve(process.env.RUNNER_TEMP):null;

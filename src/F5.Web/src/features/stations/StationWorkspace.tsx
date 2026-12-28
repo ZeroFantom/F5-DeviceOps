@@ -1,3 +1,4 @@
+import { GuestInternetRule } from '../network/GuestInternetRule';
 import type { Pc } from './types';
 import { StationCheckup } from './checkup/StationCheckup';
 import { PeripheralLights } from './lighting/PeripheralLights';
@@ -452,14 +453,18 @@ export function StationGuestMode({ pc, ...props }: PageProps & { pc: StationDeta
               <span className="surface-icon"><Network size={19} aria-hidden="true" /></span>
               <div>
                 <strong>Сетевая диагностика</strong>
-                <p>Запуск Zapret, Zapret + WARP и переключение настроенного VPN LANGAME только на своём ПК.</p>
-                <small>{networkAllowed ? 'Для сетевых действий гостю нужно войти в профиль F5.' : 'Сначала включите гостевые аккаунты или гостевой AI.'}</small>
+                <p>Запуск Zapret или Zapret + WARP на этом ПК.</p>
+                {!networkAllowed && <small>Сначала включите гостевые аккаунты или гостевой AI.</small>}
               </div>
               <FeatureSwitch label="Сетевая диагностика" checked={g.networkTools}
                 disabled={locked || !networkAllowed}
                 onChange={(v) => void change('network', v, 'Сетевые подключения для гостей')} />
             </article>
           </div>
+        )}
+        {g && (
+          <GuestInternetRule {...props} club={pc.club} locked={locked}
+            station={{ id: pc.id, name: pc.name, accounts: g.accountsEnabled === true, network: g.networkTools }} />
         )}
       </PanelCard>
     </div>

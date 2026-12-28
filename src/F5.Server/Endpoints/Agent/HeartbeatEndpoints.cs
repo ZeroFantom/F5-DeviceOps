@@ -19,7 +19,8 @@ internal sealed class AgentHeartbeatEndpoints(
     GuestAccounts guestAccounts,
     StationGroups stationGroups,
     StationTransfers stationTransfers,
-    DeviceUseStore deviceUse)
+    DeviceUseStore deviceUse,
+    GuestInternetAccess guestInternet)
 {
     /// <summary>Регистрирует операции модуля в существующей группе маршрутов.</summary>
     internal void Map(RouteGroupBuilder agent)
@@ -73,7 +74,8 @@ internal sealed class AgentHeartbeatEndpoints(
             d == null || d.Name == null || d.Name.Length > 256 || d.Code?.Length > 128 || d.Width is < 1 or > 32768 ||
             d.Height is < 1 or > 32768 || d.Hertz is < 2 or > 1000) == true ||
             s.InventoryAt > DateTimeOffset.UtcNow.AddMinutes(2) || !RgbControllers.Valid(s.Rgb, DateTimeOffset.UtcNow) ||
-            !AiRuntimePolicy.Valid(s.Ai, DateTimeOffset.UtcNow)))
+            !AiRuntimePolicy.Valid(s.Ai, DateTimeOffset.UtcNow) ||
+            !ViceLinkMenuReport.Valid(s.ViceLinkMenu, DateTimeOffset.UtcNow)))
             return Results.BadRequest();
         var pause = releases.Target(id)?.State == "applying";
         Job? job = null;
@@ -142,6 +144,7 @@ internal sealed class AgentHeartbeatEndpoints(
             NetworkBadges: badges,
             RgbRefresh: store.RgbRefresh(id),
             ClubGameDigest: clubGameDigest,
-            DeviceTransitionEnabled: deviceUse.TransitionEnabled(id)));
+            DeviceTransitionEnabled: deviceUse.TransitionEnabled(id),
+            GuestInternet: ctx.Request.IsHttps && !pause && guestInternet.Visible(id) ? true : null));
     }
 }

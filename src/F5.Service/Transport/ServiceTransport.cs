@@ -42,13 +42,15 @@ internal static class ServiceTransport
     /// <param name="path">Доверенный относительный маршрут, определённый вызывающим кодом.</param>
     /// <param name="body">Тело JSON.</param>
     /// <param name="ct">Токен остановки или отмены.</param>
+    /// <param name="console">Привязка физической консоли только для heartbeat службы.</param>
     /// <returns>Ответ сервера; вызывающий код освобождает его и проверяет статус.</returns>
     /// <exception cref="HttpRequestException">Ошибка передачи HTTP.</exception>
     /// <exception cref="OperationCanceledException">Отмена или таймаут передачи.</exception>
-    internal static async Task<HttpResponseMessage> Post(HttpClient http,Uri u,ServiceSettings cfg,string path,object body,CancellationToken ct)
+    internal static async Task<HttpResponseMessage> Post(HttpClient http,Uri u,ServiceSettings cfg,string path,object body,CancellationToken ct,string? console=null)
     {
         using var req=new HttpRequestMessage(HttpMethod.Post,$"{u.GetLeftPart(UriPartial.Authority)}/api/v1/service/{cfg.Id}/{path}");
         req.Headers.Authorization=new("Bearer",cfg.Token);
+        if(path=="heartbeat"&&console!=null)req.Headers.Add(GuestConnection.ConsoleHeader,console);
         req.Content=JsonContent.Create(body);
         return await http.SendAsync(req,ct);
     }

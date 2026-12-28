@@ -3,6 +3,35 @@ using static F5.Shared.DeviceOpsDefaults.Server;
 
 sealed partial class Store
 {
+    /// <summary>Проверяет обновление сервера с ранее выданной командой, очередью и ожидающей политикой.</summary>
+    static void CheckRetiredJobs(Store store, Database database, string id, ServiceHeartbeat ready)
+    {
+        var now = DateTimeOffset.UtcNow;
+        const string kind = "update-software-scan";
+        const string channel = "telegram";
+        var completed = new Job(Guid.NewGuid().ToString("N"), kind, now, "completed", "ok", Origin: channel);
+        var pending = new Job(Guid.NewGuid().ToString("N"), kind, now, Origin: channel);
+        var sent = new Job(Guid.NewGuid().ToString("N"), kind, now, "delivered", Origin: channel);
+        var policy = new StationPolicyPlan(Guid.NewGuid().ToString("N"), now, "prior",
+            [new("rgb-mouse", "#123456")], Telegram: true);
+        store.Save(store.FindStation(id)! with { Jobs = [completed, pending, sent], Policy = policy });
+        var migrated = new Store(database);
+        if (migrated.Poll(id, null, true, ready) != null || migrated.PendingCancellation(id, true) != sent.Id ||
+            migrated.PendingCancellation(id, false) != null)
+            throw new Exception("Retired job redelivery or missing cancellation");
+        var recorded = migrated.FindStation(id)!;
+        if (recorded.Jobs[0] != completed || recorded.Jobs[1].State != "cancelled" ||
+            recorded.Policy?.Steps.Single().State != "cancelled")
+            throw new Exception("Retired channel history or policy lost");
+        var restarted = new Store(database);
+        if (restarted.FindStation(id)!.Jobs[2] != recorded.Jobs[2] ||
+            !restarted.Complete(id, sent.Id, new("completed", "finished before cancellation"), true) ||
+            restarted.Queue(id, kind, origin: channel)?.State != "not-ready" ||
+            restarted.Batch(new BatchJob([id], kind), channel).Single().Status != "not-ready" ||
+            restarted.Poll(id, null, true, ready) != null)
+            throw new Exception("Retired channel accepted new work or lost a late receipt");
+    }
+
     /// <summary>Проверяет границы явного пилота и независимую обработку отказов внутри одного пакета.</summary>
     internal static void BatchSelfTest()
     {
@@ -44,6 +73,8 @@ sealed partial class Store
             if (repeated is not [{ Status: "queued" }] ||
                 store.Views().Single(station => station.Id == ids[2]).Jobs.Length != 1)
                 throw new Exception("Duplicate station dispatch");
+            CheckRetiredJobs(store, database, ids[1], ready);
+            Console.WriteLine("PASS: retired channel queue cancellation and history");
             Console.WriteLine("PASS: explicit pilot scope, independent station failures, duplicate and origin guards");
         }
         finally

@@ -81,9 +81,8 @@ public static class MaintenanceJobs
     public static bool KeyboardLight(string? kind) =>
         kind is CommandId.RgbKeyboard or CommandId.RgbKeyboardPersist or CommandId.RgbKeyboardRestore;
 
-    /// <summary>Ограничивает допустимые источники команд клавиатуры. Telegram может только сохранить цвет.</summary>
-    public static bool KeyboardLightOrigin(string? kind, string? origin) => origin == F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin && KeyboardLight(kind) ||
-        origin == "telegram" && kind == CommandId.RgbKeyboardPersist;
+    /// <summary>Разрешает удалённое управление подсветкой клавиатуры только администратору.</summary>
+    public static bool KeyboardLightOrigin(string? kind, string? origin) => origin == F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin && KeyboardLight(kind);
 
     /// <summary>Сверяет цвет, количество уникальных станций и отсутствие посторонних параметров в запросе подсветки.</summary>
     public static bool KeyboardLightRequest(BatchJob request) =>

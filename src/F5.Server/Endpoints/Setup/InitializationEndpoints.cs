@@ -9,17 +9,14 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 /// Регистрировать в production только вместе со шлюзом и готовой локальной страницей.
 /// Все запросы и выдача нового локального кода сериализованы, включая длительные проверки.</summary>
 internal sealed class InitializationEndpoints(ServerInitialization initialization,InitializationSession sessions,Store store,
-    InitializationOwner owner,AdminAccounts accounts,InitializationTelegram binding,TelegramClub telegram,ClubStorage storage,InitializationTls? tls){
+    InitializationOwner owner,AdminAccounts accounts,ClubStorage storage,InitializationTls? tls){
     readonly SemaphoreSlim operation=new(1,1);
-    readonly InitializationReadiness readiness=new(store,owner,binding,telegram,storage,tls);
+    readonly InitializationReadiness readiness=new(store,owner,storage,tls);
     internal sealed record CodeRequest(string Code);
     internal sealed record ClubRequest(string Name,bool Confirm);
     internal sealed record OwnerRequest(string Login,string Password,string? Name,string? RepeatPassword,bool Existing,bool Confirm);
     internal sealed record PinRequest(string Pin,string RepeatPin,bool Confirm);
     internal sealed record ConfirmRequest(bool Confirm);
-    internal sealed record BotRequest(string? Token,bool RemoveWebhook,bool Confirm,TelegramClub.ProxySettings? Proxy=null);
-    internal sealed record LinkRequest(string? Target);
-    internal sealed record LinkConfirm(string ChallengeId,long UserId,bool Confirm);
     internal sealed record NasRequest(string Root,string User,string Password,bool Confirm);
 
     static IResult Error(string message,int code=400)=>Results.Json(new{error=message},statusCode:code);
@@ -35,7 +32,7 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
     internal bool CanCopy(string code)=>sessions.CanCopy(code);
     internal async Task<string> IssueLocalCode(CancellationToken ct){
         await operation.WaitAsync(ct);
-        try{binding.Revoke();return sessions.IssueLocalCode();}
+        try{return sessions.IssueLocalCode();}
         finally{operation.Release();}
     }
     async Task<IResult> Exchange(HttpContext ctx,CodeRequest req){
@@ -70,8 +67,7 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
         return Results.Ok(new{club,owner=selected,existingAccounts=accounts.List().Length,
             pin=club.Name==null?null:store.InitializationPinRevision(club.Name),
             https=tls==null?null:new{origin=tls.Origin,fingerprint=tls.Fingerprint},
-            ssh=DeploymentTrust.Status(),telegram=telegram.List(),
-            link=telegram.OwnerLinkStatus(binding),
+            ssh=DeploymentTrust.Status(),
             storageLocal,nas=storageLocal?null:revision});
     }
     internal void Map(WebApplication app){
@@ -104,22 +100,6 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
             var fingerprint=await SshDeployment.VerifyInitializationIdentity(ct);
             return fingerprint==null?Error("SSH-пара не подтверждена. Проверьте OpenSSH Client и права.",409):Results.Ok(new{publicKey=SshDeployment.SuggestedPublicKey(),fingerprint});
         }));
-        setup.MapPost("/telegram",(HttpContext ctx,BotRequest req)=>Run(ctx,true,async ct=>{
-            if(!req.Confirm)return Error("Подтвердите подключение бота.");
-            binding.Revoke();
-            try{return Results.Ok(await telegram.Configure(new(store.RequireClub(),req.Token??"",null,[],req.RemoveWebhook,req.Proxy),ct));}
-            catch(InvalidDataException e){return Error(e.Message,409);}
-        }));
-        setup.MapPost("/telegram/link",(HttpContext ctx,LinkRequest req)=>Run(ctx,true,async ct=>{
-            var challenge=await telegram.BeginOwnerLink(binding,req.Target,ct);
-            return challenge==null?Error("Сначала выберите владельца и подключите бота. Проверьте Telegram ID или @username.",409):Results.Ok(challenge);
-        }));
-        setup.MapGet("/telegram/link", Task<IResult> (HttpContext ctx)=>Run(ctx,false,_=>Task.FromResult<IResult>(
-            telegram.OwnerLinkStatus(binding) is {} status?Results.Ok(status):Results.NoContent())));
-        setup.MapPost("/telegram/confirm",(HttpContext ctx,LinkConfirm req)=>Run(ctx,true,async ct=>{
-            if(!req.Confirm||!Guid.TryParseExact(req.ChallengeId,"N",out _))return Error("Подтвердите полученный Telegram ID.");
-            return await telegram.ConfirmOwnerLink(binding,req.ChallengeId,req.UserId,ct)?Results.NoContent():Error("Код истёк, получатель не совпадает или доставка не подтверждена.",409);
-        }));
         setup.MapPost("/nas",(HttpContext ctx,NasRequest req)=>Run(ctx,true,async ct=>{
             if(!req.Confirm)return Error("Подтвердите настройку NAS.");
             if(ClubStorage.ConfigurationError(req.Root,req.User,req.Password) is {} reason)return Error(reason);
@@ -147,21 +127,21 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
             // The grant may expire while the live dependency probes are running.
             if(!sessions.Authorize(ctx,Token(ctx)))return Results.Unauthorized();
             var receipt=initialization.Complete(result.Evidence);
-            sessions.Revoke();binding.Revoke();
+            sessions.Revoke();
             return Results.Ok(new{ready=true,receipt.CompletedUtc});
         }));
     }
 
-    /// <summary>Реальный изолированный HTTP-тест без сети Telegram, NAS и создания ключей SSH.
+    /// <summary>Реальный изолированный HTTP-тест без NAS и создания ключей SSH.
     /// Не является альтернативным режимом запуска рабочего сервера.</summary>
     internal static async Task SelfTest(){
         var root=Path.Combine(Path.GetTempPath(),"f5-setup-http-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         try{
             var init=new ServerInitialization(root);var db=new Database(root);
             var store=new Store(db);var accounts=new AdminAccounts(root);var owner=new InitializationOwner(db,accounts,init);
-            var sessions=new InitializationSession(init);var binding=new InitializationTelegram(init,owner,accounts,database:db);
-            var protection=new EphemeralDataProtectionProvider();var telegram=new TelegramClub(root,protection,accounts);
-            var controller=new InitializationEndpoints(init,sessions,store,owner,accounts,binding,telegram,new ClubStorage(root,protection),null);
+            var sessions=new InitializationSession(init);
+            var protection=new EphemeralDataProtectionProvider();
+            var controller=new InitializationEndpoints(init,sessions,store,owner,accounts,new ClubStorage(root,protection),null);
             var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=[],ContentRootPath=root});
             builder.WebHost.UseUrls("http://127.0.0.1:0");builder.Logging.ClearProviders();
             await using var app=builder.Build();var gate=new InitializationGate(init);
@@ -233,12 +213,13 @@ internal sealed class InitializationEndpoints(ServerInitialization initializatio
                 await Call("pin",HttpMethod.Post,204,new{pin="123456",repeatPin="123456",confirm=true});
                 var state=await Call("state",HttpMethod.Get,200);
                 if(state.GetProperty("owner").GetProperty("id").GetString()!=selected.GetProperty("id").GetString()||
-                   state.GetProperty("pin").ValueKind!=JsonValueKind.String||state.GetRawText().Contains(ownerPassword))
+                   state.GetProperty("pin").ValueKind!=JsonValueKind.String||state.GetRawText().Contains(ownerPassword)||
+                   state.TryGetProperty("telegram",out _)||state.TryGetProperty("link",out _)||selected.TryGetProperty("telegramLinked",out _))
                     throw new Exception("Setup state not restored or leaked password");
                 _=await controller.IssueLocalCode(timeout.Token);await Call("state",HttpMethod.Get,401);
                 // Synthetic proof is used ONLY inside this isolated self-test host. No production bypass.
-                var receipt=init.Complete(new ServerInitialization.Evidence("CI",selected.GetProperty("id").GetString()!,0,0,
-                    new string('A',64),new string('B',64),verified.GetProperty("revision").GetString()!,true,true,true,true,false,false,true,state.GetProperty("pin").GetString(),true));
+                var receipt=init.Complete(new ServerInitialization.Evidence("CI",selected.GetProperty("id").GetString()!,
+                    new string('A',64),new string('B',64),verified.GetProperty("revision").GetString()!,true,true,true,true,true,state.GetProperty("pin").GetString(),true));
                 await worker;
                 if(!workerRan||receipt.Schema!=3||!ClubStorage.LocalRevision(receipt.StorageRevision))throw new Exception("Operational worker did not resume");
                 await Expect("/api/v1/admin/agents",HttpMethod.Get,200);

@@ -61,13 +61,25 @@ sealed partial class Store {
           Version.TryParse(v,out var version)&&version>=new Version(1,1,24)
         : (a.RemoteCommands||a.Snapshot?.MaintenanceAllowed==true)&&
           (a.Snapshot?.AgentVersion=="0.3.0"||DeviceTests.Supports(a.Snapshot?.AgentVersion));
-    static bool UcalReady(AgentRecord a){
+    static string? InstallKeyboard(AgentRecord a) =>
+        a.Snapshot?.Devices?.Where(d => d.Class == "Keyboard").Take(2).ToArray() is [{Status:"OK",Name:var name}] ? name : null;
+
+    // Existing UCAL policies are never allowed to install a different product.
+    static bool UcalReady(AgentRecord a)=>KeyboardReady(a,null);
+    /// <summary>Проверяет формат отметки текущего подключения, не раскрывая исходный PnP-путь.</summary>
+    internal static bool ValidElfInstance(string? value) =>
+        value is { Length: 64 } && value.All(char.IsAsciiHexDigitUpper);
+
+    static bool KeyboardReady(AgentRecord a,string? approved,string? instance = null){
         if(LinuxStation(a)||a.ServerHost||!a.RemoteCommands||a.AppsStatus!="ready"||
            !ServiceOnline(a)||a.ServiceVersion!=ReleaseVersion.Current||
            a.LastSeen is not {} last||DateTimeOffset.UtcNow-last>=TimeSpan.FromSeconds(45)||
            a.Snapshot is not {InventoryError:null,Devices:{} devices}||a.Snapshot.AgentVersion!=ReleaseVersion.Current)return false;
-        var keyboards=devices.Where(d=>d.Class=="Keyboard"&&d.Status=="OK").Take(2).ToArray();
-        return keyboards is [{Name:"Redragon Ucal Pro · K673RGB-PRO" or "Redragon Ucal Pro · K673RGB-PRO-MAX"}];
+        var model=InstallKeyboard(a);
+        if(approved!=null&&approved!=model)return false;
+        if (approved is PeripheralNames.ElfCandidate or PeripheralNames.ElfModel)
+            return ValidElfInstance(instance) && instance == a.Snapshot.ElfInstance;
+        return instance == null && model is "Redragon Ucal Pro · K673RGB-PRO" or "Redragon Ucal Pro · K673RGB-PRO-MAX";
     }
     static bool BoardZonesAvailable(AgentRecord a)=>a.Snapshot is {AgentVersion:{} v,Rgb.SetupAvailable:true}&&
         ReleaseVersion.StableV1(v)&&Version.TryParse(v,out var version)&&version>=new Version(1,1,26);
@@ -109,7 +121,7 @@ sealed partial class Store {
 
     // One transaction for the whole accepted subset. The in-memory records are replaced only
     // after commit, and the same gate protects dispatch, cancellation and result processing.
-    internal PolicyReceipt[] AssignPolicies(string[] ids,PolicyStep[] steps,string actor,bool telegram=false){
+    internal PolicyReceipt[] AssignPolicies(string[] ids,PolicyStep[] steps,string actor){
         lock(gate){
             var now=DateTimeOffset.UtcNow;
             var updates=new Dictionary<string,AgentRecord>();
@@ -117,11 +129,11 @@ sealed partial class Store {
                 var current=records.Find(x=>x.Id==id);
                 if(current==null)return new PolicyReceipt(id,"not-found");
                 var a=ExpiredCopy(current);
-                if(steps.Any(s=>s.Kind==MaintenanceJobs.KeyboardInstall)&&(telegram||steps.Length!=1))
+                if(steps.Any(s=>s.Kind==MaintenanceJobs.KeyboardInstall)&&steps.Length!=1)
                     return new PolicyReceipt(id,"not-ready");
                 if(PolicyPending(a))return new PolicyReceipt(id,"busy");
                 if(!steps.All(x=>PolicyReady(a,x)))return new PolicyReceipt(id,"not-ready");
-                var plan=new StationPolicyPlan(Guid.NewGuid().ToString("N"),now,actor,steps,telegram);
+                var plan=new StationPolicyPlan(Guid.NewGuid().ToString("N"),now,actor,steps);
                 updates.Add(id,a with{Policy=plan});
                 return new PolicyReceipt(id,"accepted",plan.PlanId);
             }).ToArray();
@@ -152,7 +164,7 @@ sealed partial class Store {
     // Materialize at most one ordinary job at a time, on the matching authenticated poll.
     // Poll has already copied Jobs, updated the live capabilities and checked maintenance pause.
     AgentRecord DispatchPolicy(AgentRecord a,bool service){
-        if(a.Policy is not {} plan||!plan.Steps.Any(s=>s.State=="waiting")||
+        if(a.Policy is not {} plan||plan.Telegram||!plan.Steps.Any(s=>s.State=="waiting")||
             a.Jobs.Any(j=>j.State is "queued" or "delivered")||RecordingActive?.Invoke(a.Id)==true)return a;
         var now=DateTimeOffset.UtcNow;
         var steps=plan.Status(a,now);
@@ -160,7 +172,7 @@ sealed partial class Store {
         if(index<0)return a with{Policy=plan with{Steps=steps}};
         var step=steps[index];
         if(step.Kind==MaintenanceJobs.KeyboardInstall){
-            if(plan.Telegram||steps.Length!=1||!step.Valid()){
+            if(steps.Length!=1||!step.Valid()){
                 steps[index]=step with{State="declined"};
                 return a with{Policy=plan with{Steps=steps}};
             }
@@ -172,7 +184,7 @@ sealed partial class Store {
             // A policy targets the board, never the independent DRAM zone.
             var kind=step.Kind==CommandId.RgbPc&&!LinuxStation(a)?
                 MaintenanceJobs.MsiBoard:step.Kind;
-            var job=new Job(Guid.NewGuid().ToString("N"),kind,now,Color:step.Color,Origin:plan.Telegram?"telegram":F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin,Actor:plan.Actor);
+            var job=new Job(Guid.NewGuid().ToString("N"),kind,now,Color:step.Color,Origin:F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin,Actor:plan.Actor);
             a.Jobs.Add(job);
             TrimJobs(a.Jobs);
             steps[index]=step with{State="queued",JobId=job.Id};

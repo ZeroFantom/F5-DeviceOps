@@ -43,6 +43,8 @@ import {
 import { StationConsole } from '../network/SshConsole';
 import {
   appReady,
+  tlauncherActions,
+  tlauncherMaintenance,
   closeApp,
   managedApp,
   managedAppIssue,
@@ -98,7 +100,6 @@ import {
   NetworkBadges,
   NetworkFilters,
   networkDescription,
-  langameVpnLabel,
   networkMatch,
   type NetworkFilter,
 } from '../network/NetworkBadges';
@@ -142,7 +143,6 @@ import {
 } from './commands/approval';
 import { zapretChecks } from './commands/zapretChecks';
 import {
-  vpnToggle,
   keyboardColors,
   keyboardService,
   usbOptions,
@@ -702,8 +702,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       ? 'Звук и микрофон временно отключатся. Windows может изменить громкость и устройство по умолчанию. Проверьте их после подключения.'
       : 'Ввод с переподключаемого устройства может ненадолго прерваться.';
   const nvidiaApp = kind === commandId.UpdateNvidiaApp;
-  const vpn = useResource<{ configured: boolean; targets: string[] }>(view === 'commands' && kind === vpnToggle ? '/langame-vpn' : null, props, timing.poll.fleet);
-  const [vpnBefore, setVpnBefore] = useState<Record<string, string | null>>({});
   const targets = rows.filter((p) => ids.includes(p.id));
   const [brightness, setBrightness] = useState(75);
   const [devicesForColor, setDevicesForColor] = useState<Record<string, string>>({});
@@ -870,12 +868,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   /** Объясняет первую причину недоступности выбранной команды на конкретном ПК. */
   function channelIssue(p: Pc, picking = false) {
     if (!kind) return stationAvailable(p) ? null : 'Нет связи';
-    if (kind === vpnToggle) {
-      if (!vpn.data?.configured || vpn.error) return 'Настройте переключатель в разделе «Администрирование → VPN LANGAME».';
-      if (!vpn.data.targets?.some(name => name.toUpperCase() === p.name.toUpperCase()) || rows.filter(x => x.name.toUpperCase() === p.name.toUpperCase()).length !== 1)
-        return 'ПК не входит в список переключателя VPN или его имя неоднозначно.';
-      return null;
-    }
     if (kind === commandId.RgbSetupGhub || kind === commandId.RgbSetupMsi) {
       if (!p.snapshot?.rgb?.setupAvailable) return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
       if (!p.policyRgbReady) return 'Проверьте разрешение на настройку подсветки.';
@@ -920,7 +912,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     }
     if (kind.startsWith('restart-')) return restartIssue(p, kind === commandId.RestartFirmware, restartMode);
     if (kind.startsWith('app-') && !appReady(p, kind)) {
-      if (localLaunch(kind) || appCheck(kind)) return localLaunchIssue(p);
+      if (localLaunch(kind) || appCheck(kind) || tlauncherMaintenance(kind)) return localLaunchIssue(p);
       if (kind === commandId.AppStopMedia && p.appsStatus !== 'paused') return 'Обновите службу Windows';
       if (kind.startsWith('app-refresh-') && p.launcherOpenReady && p.appsStatus === 'shell')
         return 'Доступен только запуск через Проводник. Проверьте, что агент запущен без повышения прав.';
@@ -1155,23 +1147,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       (installKeyboard && !keyboardConsent.accepted)
     )
       return;
-    if (kind === vpnToggle) {
-      if (!(await askConfirm('Переключить VPN: ' + plan.names + '?\nКаждая станция изменит текущее состояние на противоположное. Связь может прерваться. Команда отправляется только один раз.' + plan.omitted))) return;
-      await submitReviewed(async () => {
-        setResult([]);
-        setVpnBefore(Object.fromEntries(targets.filter(p => ids.includes(p.id)).map(p => [p.id, p.networkBadges?.publicIp || null])));
-        const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
-        const response = await writeAdmin<BatchResult[]>('/langame-vpn/toggle', props.session, { requestId, agentIds: ids, confirm: true });
-        const expected = new Set(ids);
-        if (!Array.isArray(response) || response.length !== ids.length || response.some(row => !row || !expected.delete(row.id) || typeof row.detail !== 'string'))
-          throw new Error('Ответ неполный. Проверьте VPN перед повтором.');
-        setResult([...response, ...plan.skipped]);
-        fleet.refresh();
-        if (!action.scope.active) return;
-        if (!response.some(r => r.status === 'sent')) m.setError('Отправка не подтверждена. Проверьте состояние VPN перед повтором.');
-      });
-      return;
-    }
     if (scopedCommand(kind)) {
       const detail =
         kind === commandId.PreparationRecheck
@@ -1208,7 +1183,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       return;
     }
     const special = installKeyboard
-      ? ' Установщик Redragon 2.0 без цифровой подписи. F5 сверит SHA-256 архива и установщика. Разрешение только на эту установку.'
+      ? ' Установщик Redragon для выбранной модели без цифровой подписи. F5 сверит SHA-256 архива и установщика. Разрешение только на эту установку.'
       : keyboardService.has(kind) || kind === commandId.UpdateRgbSdk || kind === commandId.FixBrowserPrivacy
         ? ' ' + commandDescription(kind)
         : usbReconnect
@@ -1313,13 +1288,13 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
             : keyboardColors.has(kind)
               ? { agentIds: ids, kind, ...(colorJob(kind) ? { color } : {}) }
               : managedApp(kind)
-                ? { agentIds: ids, kind, ...(closeApp(kind) ? { confirmServicing: true } : {}) }
+                ? { agentIds: ids, kind, ...(closeApp(kind) || kind === commandId.AppLangameCs2 ? { confirmServicing: true } : {}) }
                 : keyboardService.has(kind) || usbReconnect
                   ? {
                       agentIds: ids,
                       kind,
                       confirmServicing: true,
-                      ...(installKeyboard ? { confirmInstallation: true } : {}),
+                      ...(installKeyboard ? { confirmInstallation: true, elfStations: keyboardConsent.elfStations } : {}),
                     }
                   : {
                       agentIds: ids,
@@ -1482,9 +1457,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       <div className="settings-card batch-results">
         <h3>Результат отправки</h3>
         {receipt && <small>{names.get(receipt.command)} · Ответ получен {date(receipt.receivedAt)}</small>}
-        {resultRows.some(row => row.state === 'sent' || row.state === 'uncertain')
-          ? <small>Передано: {resultRows.filter(row => row.state === 'sent').length} из {resultRows.length} · VPN не подтверждён</small>
-          : <BatchProgress states={resultRows.map((row) => row.state)} />}
+        <BatchProgress states={resultRows.map((row) => row.state)} />
         <div className="batch-outcomes">
           {resultRows.map(({ r, station, job, state, first }) => (
             <article key={r.id} className="batch-result" data-state={state}
@@ -1507,16 +1480,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                     : jobStates[state] || state}
               </p>
               {r.detail && <small>{r.detail}</small>}
-              {kind === vpnToggle && ['sent', 'uncertain'].includes(r.status) && (
-                <small className="vpn-by-ip-result">
-                  {langameVpnLabel(fresh ? station?.networkBadges : null)}
-                  {fresh && vpnBefore[r.id] && station?.networkBadges?.publicIp
-                    ? vpnBefore[r.id] === station.networkBadges.publicIp
-                      ? ' · Внешний IP пока не изменился'
-                      : ' · Внешний IP изменился'
-                    : ''}
-                </small>
-              )}
               {r.status === 'queued' && (
                 <>
                   {fresh && first?.mouseAfterGHub && (
@@ -2007,12 +1970,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                         <strong>{availableCommand ? names.get(kind) : 'Выберите действие в каталоге'}</strong>
                         {availableCommand && !simple && <p>{commandDescription(kind)}</p>}
                       </div>
-                      {kind === vpnToggle && targets.length > 0 && (
-                        <section aria-label="VPN LANGAME по внешнему IP" className="batch-preflight">
-                          <small>Оценка по последнему IP, не подтверждение VPN от API.</small>
-                          {targets.map(p => <p key={p.id}>{p.name} · {langameVpnLabel(fresh ? p.networkBadges : null)}</p>)}
-                        </section>
-                      )}
                       {usbReconnect ? (
                         <>
                           <SelectField
@@ -2049,13 +2006,15 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                                         ? 'Компонент'
                                         : 'Лаунчер'
                             }
-                            value={kind === gtaPlus ? gtaModes[0].value : kind}
+                            value={kind === gtaPlus ? gtaModes[0].value : tlauncherMaintenance(kind) ? 'app-refresh-tlauncher' : kind}
                             onChange={chooseKind}
                             disabled={m.busy}
                             options={commands
                               .filter(
                                 ([, key]) =>
                                   key !== gtaPlus &&
+                                  key !== 'update-launcher-tlauncher' &&
+                                  (!tlauncherMaintenance(key) || key === 'app-refresh-tlauncher') &&
                                   representative(key) === group &&
                                   clubLauncher === key.startsWith('update-launcher-'),
                               )
@@ -2066,7 +2025,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                                     : value === commandId.UpdateNvidiaDriver
                                       ? 'Драйвер NVIDIA'
                                       : label.replace(
-                                          /^(Закрыть · |Запустить · |Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,
+                                          /^(Закрыть · |Запустить · |Открыть · |Сайт издателя · |Обновить у издателя · |Обновить пускатель · |Обслужить |Обновление )/,
                                           '',
                                         ),
                                 value,
@@ -2111,7 +2070,16 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                         </p>
                       )}
                       {simple && localLaunch(kind) && <small>{appHelp(kind)}</small>}
-                      {group === 'app-refresh-steam' && (
+                      {tlauncherMaintenance(kind) && (
+                        <SelectField
+                          label="Действие с TLauncher"
+                          value={kind}
+                          disabled={m.busy}
+                          options={tlauncherActions}
+                          onChange={chooseKind}
+                        />
+                      )}
+                      {group === 'app-refresh-steam' && !tlauncherMaintenance(kind) && (
                         <SelectField
                           label="Источник обновления"
                           value={launcherOrigin}
@@ -2463,7 +2431,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
               <div>
                 <strong>Единый PIN клуба</strong>
                 <small>
-                  Для ручных команд на ПК. Веб-панель, Telegram и автоматические задания работают без PIN.
+                  Для ручных команд на ПК. Веб-панель и автоматические задания работают без PIN.
                 </small>
               </div>
               <button

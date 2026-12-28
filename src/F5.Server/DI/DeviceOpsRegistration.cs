@@ -61,17 +61,12 @@ internal static class DeviceOpsRegistration
         var initializationSessions = new InitializationSession(initialization);
         services.AddSingleton(initializationGate);
         var initializationOwner = new InitializationOwner(database, accounts, initialization);
-        var initializationTelegram = new InitializationTelegram(initialization, initializationOwner, accounts,
-            database: database);
-        var staffInvitations = new StaffInvitations(initialization, accounts);
         var access = new RequestAccess(adminSessions, initialization);
         services.AddSingleton(accounts);
         services.AddSingleton(adminSessions);
         services.AddSingleton(initialization);
         services.AddSingleton(initializationSessions);
         services.AddSingleton(initializationOwner);
-        services.AddSingleton(initializationTelegram);
-        services.AddSingleton(staffInvitations);
         services.AddSingleton<IRequestAccess>(access);
         return (initializationGate, adminSessions);
     }

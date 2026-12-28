@@ -1,3 +1,4 @@
+import type { Asset } from '../../hardware/peripherals/PeripheralAssetsPanel';
 import { commandId } from '../../../config/commands.ts';
 import { submitBatch } from '../commands/batch';
 import { useMutation } from '../../../shared/hooks/useMutation';
@@ -7,12 +8,13 @@ import { panelVersion } from '../../../config/compatibility';
 import { releaseVersion } from '../../../config/release';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Download, Keyboard, PackageCheck, Palette, RotateCcw, ScanLine } from 'lucide-react';
-import { UcalPackage } from './UcalPackage';
+import { UcalPackage, elfInstance, isElf, missingElfInstance } from './UcalPackage';
 import { askConfirm } from '../../../shared/ui/ActionDialog';
 import { Feedback } from '../../../shared/ui/AdminUi';
 import { date } from '../../../shared/stations/TelemetryUi';
 import { linuxMode } from '../../../shared/stations/LinuxStation';
 import {
+  matchesPassport,
   recentObservation,
   ucalKeyboard,
   type Observation,
@@ -23,13 +25,13 @@ const tasks = [
     kind: commandId.UpdateKeyboardCheck,
     icon: ScanLine,
     label: 'Проверить клавиатуру',
-    detail: 'Определить модель UCAL по USB и проверить программу Redragon 2.0 и её профиль по SHA-256.',
+    detail: 'Определить модель UCAL или ELF по USB и проверить программу Redragon и её профиль по SHA-256.',
   },
   {
     kind: commandId.UpdateKeyboardCache,
     icon: Download,
     label: 'Загрузить в кэш',
-    detail: 'Архив Redragon для UCAL PRO / PRO-MAX и подходящий драйвер Windows Update. Без установки.',
+    detail: 'Архив Redragon для UCAL или ELF K649 и подходящий драйвер Windows Update. Без установки.',
   },
 ] as const;
 const install = commandId.UpdateKeyboardInstall;
@@ -58,7 +60,7 @@ export interface KeyboardStation extends Station {
   remoteCommands?: boolean;
   appsStatus?: string | null;
   jobs: Job[];
-  snapshot?: { agentVersion?: string | null; os?: string; inventoryError?: string | null } | null;
+  snapshot?: { agentVersion?: string | null; os?: string; inventoryError?: string | null; elfInstance?: string | null } | null;
 }
 const labels: Record<string, string> = {
   queued: 'В очереди',
@@ -108,10 +110,11 @@ function JobStatus({ job, fresh }: { job: Job; fresh: boolean }) {
 export function KeyboardTasks({
   station,
   observation,
+  assets,
   stale,
   refresh,
   ...props
-}: PageProps & { station: KeyboardStation; observation: Observation; stale: boolean; refresh: () => void }) {
+}: PageProps & { station: KeyboardStation; observation: Observation; assets: Asset[] | null; stale: boolean; refresh: () => void }) {
   const m = useMutation(props);
   const [waiting, setWaiting] = useState<{ id: string; kind: Kind } | null>(null);
   const [color, setColor] = useState('#AC9BFF');
@@ -145,7 +148,13 @@ export function KeyboardTasks({
   const keys = recentObservation(observation)
     ? observation.data?.devices.filter((d) => d.kind === 'keyboard')
     : null;
+  const records = keys?.length === 1 && assets ? assets.filter(a => matchesPassport(id, keys[0], a)) : [];
+  const passport = records.length === 1 ? records[0] : null;
   const model = keys?.length === 1 && keys[0].errorCode === 0 && ucalKeyboard(keys[0]) ? keys[0].name : null;
+  const elf = keys?.length === 1 && keys[0].errorCode === 0 && isElf(keys[0].name);
+  const instance = elf ? elfInstance(station.snapshot?.elfInstance) : null;
+  const softwareModel = elf ? keys[0].name : model;
+  const product = elf ? 'Redragon ELF 1.6.6' : 'Redragon 2.0';
   const modelIssue = !keys
     ? 'Ожидаем свежий список USB-устройств.'
     : keys.length > 1
@@ -169,15 +178,15 @@ export function KeyboardTasks({
             ? 'Для установки нужен свободный ПК с доступным рабочим столом.'
             : station.snapshot.inventoryError
               ? 'Дождитесь успешной проверки оборудования.'
-              : '';
+              : elf && !instance ? missingElfInstance : '';
   const device =
-    model && keys?.[0].instance && /^[a-f0-9]{64}$/.test(keys[0].instance) ? keys[0].instance : null;
+    softwareModel && keys?.[0].instance && /^[a-f0-9]{64}$/.test(keys[0].instance) ? keys[0].instance : null;
   // A draft for the next explicit Apply action, never a claim about the stored device profile.
   const supportsPersist = release === releaseVersion && station.snapshot?.agentVersion === release && !!model;
   const [temporary, setTemporary] = useState(false);
   const persist = supportsPersist && !temporary;
   useLayoutEffect(() => setTemporary(false), [id, model, device, supportsPersist, props.session.token]);
-  const installScope = canService && !installIssue && device ? id + ':' + device + ':' + model : null;
+  const installScope = canService && !installIssue && device ? JSON.stringify([id, device, softwareModel, instance]) : null;
   const [approved, setApproved] = useState(false);
   const installGeneration = useRef(0);
   useLayoutEffect(() => {
@@ -214,10 +223,10 @@ export function KeyboardTasks({
         const generation = installGeneration.current;
         if (
           !(await askConfirm(
-            'Установить Redragon 2.0 на ' +
+            'Установить ' + product + ' на ' +
               name +
               '?\n\n' +
-              model +
+              softwareModel +
               '\n\nУстановщик без цифровой подписи. F5 сверит SHA-256 архива и установщика, установит утилиту только при её отсутствии и проверит результат. Разрешение действует на одно задание.',
           ))
         )
@@ -234,14 +243,14 @@ export function KeyboardTasks({
         !(await askConfirm(
           'Загрузить пакеты для клавиатуры в кэш на ' +
             name +
-            '?\n\nДля UCAL PRO / PRO-MAX служба проверит SHA-256 официального архива Redragon 2.0 и установщика. Драйвер Windows Update загрузится только при точном совпадении и разрешении политики.\n\nУстановка и запуск программ не выполняются.',
+            '?\n\nДля UCAL и ELF служба проверит SHA-256 официального архива Redragon и установщика. Драйвер Windows Update загрузится только при точном совпадении и разрешении политики.\n\nУстановка и запуск программ не выполняются.',
         ))
       )
         return;
       if (!lighting(kind) && !serviceReady.current) return;
       const request =
         kind === install
-          ? { agentIds: [id], kind, confirmServicing: true, confirmInstallation: true }
+          ? { agentIds: [id], kind, confirmServicing: true, confirmInstallation: true, elfStations: instance ? { [id]: instance } : undefined }
           : coloring(kind)
             ? { agentIds: [id], kind, color }
             : kind === commandId.RgbKeyboardRestore
@@ -287,6 +296,11 @@ export function KeyboardTasks({
         </h3>
         <small>Служба Windows · {serviceVersion || 'версия неизвестна'}</small>
       </header>
+      {passport && (
+        <small>Паспорт · {passport.tag}{!passport.automatic && passport.model ? ' · ' + passport.model : ''}
+          {keys?.[0] && ' · Windows · ' + keys[0].name}
+        </small>
+      )}
       {(reason || serviceIssue) && <small role="status">{reason || serviceIssue}</small>}
       <div className="hw-keyboard-tasks">
         {tasks.map(({ kind, icon: Icon, label, detail }) => (
@@ -306,15 +320,15 @@ export function KeyboardTasks({
         ))}
       </div>
       {(device || waiting?.kind === install || jobs.some((j) => j.kind === install)) && (
-        <section className="hw-keyboard-install" aria-label="Установка Redragon 2.0">
-          <strong>Установка Redragon 2.0</strong>
+        <section className="hw-keyboard-install" aria-label={'Установка ' + product}>
+          <strong>Установка {product}</strong>
           {device && (
             <>
               <small>
-                F5 повторно проверит {model} по USB, подготовит кэш и установит утилиту, если она отсутствует.
+                F5 повторно проверит {softwareModel} по USB, подготовит кэш и установит утилиту, если она отсутствует.
                 Затем проверит программу и профиль клавиатуры.
               </small>
-              <UcalPackage />
+              <UcalPackage elf={elf} />
               {installIssue && <small className="hw-keyboard-issue">{installIssue}</small>}
               <div className="hw-keyboard-approval">
                 <label className="ucal-check">
@@ -326,7 +340,7 @@ export function KeyboardTasks({
                     onChange={(e) => setApproved(e.target.checked)}
                   />
                   <span>
-                    Разрешаю один запуск неподписанного установщика Redragon 2.0 на {name} после проверки
+                    {elf && 'Сверил наклейку K649PY-RGB. '}Разрешаю один запуск неподписанного установщика {product} на {name} после проверки
                     SHA-256.
                   </span>
                 </label>
@@ -336,7 +350,7 @@ export function KeyboardTasks({
                   onClick={() => void send(install)}
                 >
                   <PackageCheck size={16} aria-hidden />
-                  Установить Redragon 2.0
+                  Установить {product}
                 </button>
               </div>
             </>

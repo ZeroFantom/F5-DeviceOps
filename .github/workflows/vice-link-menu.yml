@@ -1,0 +1,41 @@
+name: Vice Link localized client
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/vice-link-menu-ru]
+    paths:
+      - integration/vice-link/**
+      - .github/workflows/vice-link-menu.yml
+      - src/F5.Agent/Games/Gta/ViceLink*
+      - src/F5.Shared/Guests/Games/ViceLinkEdition.cs
+permissions:
+  contents: read
+jobs:
+  localized:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test menu and compile the client from pinned source
+        shell: pwsh
+        run: ./integration/vice-link/build.ps1 -OutputDirectory "$env:RUNNER_TEMP/vice-f5"
+      - name: Check packaging and digest rejection without starting a game
+        shell: pwsh
+        run: |
+          $dll = "$env:RUNNER_TEMP/vice-f5/ViceLink.dll"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $dll).Hash
+          dotnet build src/F5.Agent -c Release "-p:F5ViceLinkClient=$dll" "-p:F5ViceLinkSha256=$hash"
+          if ($LASTEXITCODE) { exit 1 }
+          $log = dotnet msbuild src/F5.Shared -t:VerifyLocalizedViceLink "-p:F5ViceLinkClient=$dll" "-p:F5ViceLinkSha256=$('0' * 64)" 2>&1
+          if (!$LASTEXITCODE -or !($log -match 'Unexpected Vice Link client SHA-256')) { throw 'Digest rejection not verified' }
+          "0.25.1-F5-ru.1 SHA-256 $hash" >> $env:GITHUB_STEP_SUMMARY
+          "Based on GotTwoApples by TideOPL and contributors: https://github.com/TideOPL/GotTwoApples" >> $env:GITHUB_STEP_SUMMARY
+          exit 0
