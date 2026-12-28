@@ -706,7 +706,7 @@ with tempfile.TemporaryDirectory() as temp:
                     enabled=route.request.post_data_json['enabled']
                     ids=route.request.post_data_json['agentIds']
                     assert type(enabled) is bool and route.request.post_data_json == {'agentIds':ids,'enabled':enabled,'confirmed':True}
-                    assert ids==[pcid] or (state.get('bulk_guest_fixture') and set(ids)<=set([pcid,'c'*32]) and len(set(ids))==len(ids) and path in ('admin/guest-support/config','admin/guest-support/accounts'))
+                    assert ids==[pcid] or (state.get('bulk_guest_fixture') and set(ids)<=set([pcid,'c'*32]) and len(set(ids))==len(ids) and path in ('admin/guest-support/config','admin/guest-support/accounts','admin/guest-support/network'))
                     assert enabled or path in ('admin/guest-support/config','admin/guest-support/accounts','admin/guest-support/network','admin/guest-support/desktop-widget')
                     guest_policy_requests.append((path,route.request.post_data_json))
                     for target in ids:
@@ -3667,6 +3667,37 @@ with tempfile.TemporaryDirectory() as temp:
             expect(page.get_by_role('switch',name='Гостевые аккаунты на LAB-01')).to_be_checked()
             expect(page.get_by_role('switch',name='Гостевые аккаунты на LAB-03')).to_be_checked()
             assert guest_policy_requests[-1]==('admin/guest-support/accounts',{'agentIds':[pcid,'c'*32],'enabled':True,'confirmed':True})
+            batch_internet=page.get_by_role('combobox',name='Интернет без входа на выбранных ПК')
+            batch_network=page.get_by_role('combobox',name='Сетевая диагностика на выбранных ПК')
+            expect(batch_internet).to_be_disabled()
+            expect(batch_network).to_be_disabled()
+            fixtures[internet_path]['canEdit']=True
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(batch_internet).to_be_enabled()
+            review_action(lambda:batch_network.select_option('allow'),'сетевую диагностику','2 ПК','LAB-01','LAB-03')
+            expect(page.locator('.guest-policy-results')).to_contain_text('Сохранено на сервере')
+            assert guest_policy_requests[-1]==('admin/guest-support/network',{'agentIds':[pcid,'c'*32],'enabled':True,'confirmed':True})
+            page.evaluate('window.reviewAction=true')
+            batch_internet.select_option('allow')
+            approval.get_by_role('button',name='Отмена').click()
+            expect(approval).to_have_count(0)
+            assert len(internet_requests)==6
+            for index,(action,label,overrides) in enumerate([
+                ('allow','Разрешить',{pcid:True,'c'*32:True}),
+                ('deny','Запретить',{pcid:False,'c'*32:False}),
+                ('inherit','Как в клубе',{}),
+            ]):
+                review_action(lambda:batch_internet.select_option(action),'2 ПК','LAB-01','LAB-03',label)
+                expect(page.locator('.guest-internet')).to_contain_text('Сохранено · 2 ПК')
+                assert internet_requests[-1]==dict(revision=6+index,enabled=True,overrides=overrides,confirm=True)
+                permitted=0 if action=='deny' else 2
+                expect(page.locator('.guest-internet-batch')).to_contain_text(f'По правилу разрешено · {permitted} из 2 ПК')
+                expect(club_internet).to_be_checked()
+            for width in (1440,390,320):
+                page.set_viewport_size({'width':width,'height':845})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
+                page.locator('.guest-policy-fleet').screenshot(path=str(root/f'react-ux-internet-bulk-{width}.png'))
+            page.set_viewport_size({'width':1440,'height':845})
             page.get_by_role('button',name='Снять выбор').click()
             review_action(page.get_by_role('switch',name='Гостевые аккаунты на LAB-03').click,'1 ПК','LAB-03','Активные сеансы гостя F5 завершатся')
             expect(page.get_by_role('switch',name='Гостевые аккаунты на LAB-03')).not_to_be_checked()

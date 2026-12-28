@@ -18,6 +18,12 @@ interface InternetPolicy {
 interface RuleProps extends PageProps {
   club: string;
   locked: boolean;
+  selection?: {
+    stations: { id: string; name: string }[];
+    complete: boolean;
+    verify: () => Promise<void>;
+    network: (enabled: boolean) => void;
+  };
   station?: { id: string; name: string; accounts: boolean; network: boolean };
 }
 type Choice = 'inherit' | 'allow' | 'deny';
@@ -32,7 +38,7 @@ function valid(policy: InternetPolicy | null): policy is InternetPolicy {
 }
 
 /** One revision covers both the club default and the exceptions. Never merge a stale edit automatically. */
-export function GuestInternetRule({ station, locked, club, ...props }: RuleProps) {
+export function GuestInternetRule({ station, selection, locked, club, ...props }: RuleProps) {
   const policy = useResource<InternetPolicy>(path, props, timing.poll.operations);
   const change = useMutation(props);
   const { data } = policy;
@@ -59,26 +65,33 @@ export function GuestInternetRule({ station, locked, club, ...props }: RuleProps
     : 'Zapret и Zapret + WARP на ПК с гостевыми аккаунтами и сетевой диагностикой.' +
       (count ? ' Исключений · ' + count : '');
 
-  function save(next: Choice) {
+  const permitted = selection?.stations.filter(({ id }) => data.overrides[id] ?? data.enabled).length;
+  const batchLocked = disabled || !selection?.complete || !selection.stations.length;
+  function save(next: Choice, batch = false) {
     if (disabled || !data) return;
     const { revision, overrides: current } = data;
     const overrides = { ...current };
-    const enabled = station ? data.enabled : next === 'allow';
-    if (station) {
-      if (next === 'inherit') delete overrides[station.id];
-      else overrides[station.id] = next === 'allow';
+    if (batch && batchLocked) return;
+    const targets = station ? [station] : batch && selection ? selection.stations : [];
+    const enabled = targets.length ? data.enabled : next === 'allow';
+    for (const { id } of targets) {
+      if (next === 'inherit') delete overrides[id];
+      else overrides[id] = next === 'allow';
     }
-    const question = station
-      ? 'Интернет без входа на ' + station.name + ' · «' + labels[next] + '»? Остальные ПК сохранят свои настройки.'
+    const question = targets.length
+      ? 'Интернет без входа на ' + (batch ? targets.length + ' ПК · ' : '') +
+        targets.map((pc) => pc.name).join(', ') + ' · «' + labels[next] + '»? Остальные ПК сохранят свои настройки.'
       : (enabled ? 'Разрешить' : 'Запретить') + ' интернет без входа в клубе «' + club + '»? Исключения для отдельных ПК сохранятся.';
     const currentPage = location.hash;
     void change.run(async () => {
       if (!(await askConfirm(question)) || currentPage !== location.hash) return;
       try {
+        if (batch && selection) await selection.verify();
+        if (currentPage !== location.hash) return;
         const saved = await writeAdmin<InternetPolicy>(path, props.session, { revision, enabled, overrides, confirm: true });
-        if (!valid(saved) || saved.enabled !== enabled || (station && saved.overrides[station.id] !== overrides[station.id]))
+        if (!valid(saved) || saved.enabled !== enabled || targets.some(({ id }) => saved.overrides[id] !== overrides[id]))
           throw new Error('Сохранение не подтверждено. Проверьте настройку.');
-        setNotice('Сохранено');
+        setNotice(batch ? 'Сохранено · ' + targets.length + ' ПК' : 'Сохранено');
       } catch (e) {
         if (e instanceof ApiError && e.status === 409)
           throw new Error('Настройки изменились. Проверьте обновлённое правило и повторите выбор.');
@@ -106,6 +119,22 @@ export function GuestInternetRule({ station, locked, club, ...props }: RuleProps
         ) : (
           <FeatureSwitch label="Интернет без входа в клубе" checked={data.enabled} disabled={disabled}
             onChange={(value) => save(value ? 'allow' : 'deny')} />
+        )}
+        {selection && (
+          <div className="guest-internet-batch">
+            <strong>По правилу разрешено · {permitted} из {selection.stations.length} ПК</strong>
+            <select aria-label="Сетевая диагностика на выбранных ПК" value="" disabled={batchLocked}
+              onChange={(e) => selection.network(e.target.value === 'allow')}>
+              <option value="" disabled>Сетевая диагностика</option>
+              <option value="allow">Включить</option>
+              <option value="deny">Выключить</option>
+            </select>
+            <select aria-label="Интернет без входа на выбранных ПК" value="" disabled={batchLocked}
+              onChange={(e) => save(e.target.value as Choice, true)}>
+              <option value="" disabled>Интернет без входа</option>
+              {Object.entries(labels).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+            </select>
+          </div>
         )}
       </section>
       <Feedback error={change.error} />
