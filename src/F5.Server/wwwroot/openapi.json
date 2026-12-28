@@ -20953,7 +20953,7 @@
     "/api/v1/admin/gta6": {
       "get": {
         "summary": "Проверить настройки GTA 6 владельца клуба",
-        "description": "Только личный сеанс владельца. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link.",
+        "description": "Только личный сеанс владельца. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link. Язык меню применяется перед следующим запуском мультиплеера. Значение keep сохраняет выбор игрока на ПК, ru доступен в русской сборке. Укажите stationId, чтобы получить также особое правило ПК и итоговый язык. Поле viceLinkLanguage всегда отражает выбор клуба.",
         "security": [
           {
             "bearerAuth": []
@@ -20968,7 +20968,9 @@
                   "type": "object",
                   "required": [
                     "baseSha256",
-                    "viceLink"
+                    "viceLink",
+                    "viceLinkLanguage",
+                    "viceLinkRussian"
                   ],
                   "properties": {
                     "baseSha256": {
@@ -20981,6 +20983,45 @@
                     "viceLink": {
                       "type": "boolean",
                       "default": false
+                    },
+                    "viceLinkLanguage": {
+                      "type": "string",
+                      "enum": [
+                        "keep",
+                        "ru",
+                        "en",
+                        "ar"
+                      ]
+                    },
+                    "viceLinkRussian": {
+                      "type": "boolean",
+                      "description": "Сборка сервера поддерживает русское меню Vice Link."
+                    },
+                    "stationId": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{32}$",
+                      "description": "Идентификатор зарегистрированной станции клуба."
+                    },
+                    "stationLanguage": {
+                      "type": "string",
+                      "enum": [
+                        "inherit",
+                        "keep",
+                        "ru",
+                        "en",
+                        "ar"
+                      ],
+                      "description": "inherit следует выбору клуба. keep оставляет настройку на ПК без изменения."
+                    },
+                    "effectiveLanguage": {
+                      "type": "string",
+                      "enum": [
+                        "keep",
+                        "ru",
+                        "en",
+                        "ar"
+                      ],
+                      "description": "Правило следующего запуска. Применение подтверждает агент отдельно."
                     }
                   }
                 }
@@ -21001,13 +21042,32 @@
           },
           "503": {
             "description": "Хранилище недоступно или сохранённый архив повреждён."
+          },
+          "400": {
+            "description": "Требуется один корректный идентификатор станции."
+          },
+          "404": {
+            "description": "Станция не зарегистрирована в текущем клубе."
           }
         },
         "tags": [
           "Игры и лаунчеры"
         ],
         "operationId": "get_v1_admin_gta6",
-        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
+        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет.",
+        "parameters": [
+          {
+            "name": "stationId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$",
+              "description": "Идентификатор зарегистрированной станции клуба."
+            },
+            "description": "Запросить настройку одного ПК."
+          }
+        ]
       },
       "post": {
         "summary": "Загрузить начальное сохранение GTA 6",
@@ -21077,8 +21137,8 @@
     },
     "/api/v1/admin/gta6/lan": {
       "post": {
-        "summary": "Разрешить или запретить комнаты Vice Link",
-        "description": "Только личный сеанс владельца. По умолчанию выключено. При отключении сервер снимает с публикации комнаты GTA 6.",
+        "summary": "Изменить доступность или язык меню Vice Link",
+        "description": "Только личный сеанс владельца. Передайте enabled для переключения комнат или language и expectedLanguage для изменения языка меню всего клуба. При выключении сервер закрывает каталог GTA 6. Смена языка не затрагивает активные комнаты и игры. Значение ru доступно только в русской сборке.",
         "security": [
           {
             "bearerAuth": []
@@ -21091,12 +21151,162 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "enabled",
                   "confirmed"
                 ],
                 "properties": {
                   "enabled": {
                     "type": "boolean"
+                  },
+                  "confirmed": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "language": {
+                    "type": "string",
+                    "enum": [
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
+                  },
+                  "expectedLanguage": {
+                    "type": "string",
+                    "enum": [
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
+                  }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "enabled"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "language"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "expectedLanguage"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "language",
+                      "expectedLanguage"
+                    ],
+                    "not": {
+                      "required": [
+                        "enabled"
+                      ]
+                    }
+                  }
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Настройка сохранена."
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "403": {
+            "description": "Операция запрещена действующей политикой или правами."
+          },
+          "429": {
+            "description": "Достигнут лимит запросов или ёмкости."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка."
+          },
+          "503": {
+            "description": "Хранилище недоступно или сохранённый архив повреждён."
+          },
+          "409": {
+            "description": "Язык изменился с момента подтверждения. Обновите настройки и повторите выбор."
+          }
+        },
+        "tags": [
+          "Игры и лаунчеры"
+        ],
+        "operationId": "post_v1_admin_gta6_lan",
+        "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
+      }
+    },
+    "/api/v1/admin/gta6/lan/station": {
+      "post": {
+        "summary": "Назначить или отменить язык меню Vice Link для одного ПК",
+        "description": "Только владелец клуба. Повторите stationLanguage и viceLinkLanguage из GET /admin/gta6?stationId=… в полях expectedLanguage и expectedClubLanguage. Значение inherit возвращает ПК к настройке клуба. keep оставляет текущий язык ПК, даже если изменится правило клуба. ru доступен в русской сборке. Назначение не меняет запущенную игру и не означает, что агент применил язык.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "stationId",
+                  "language",
+                  "expectedLanguage",
+                  "expectedClubLanguage",
+                  "confirmed"
+                ],
+                "properties": {
+                  "stationId": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$",
+                    "description": "Идентификатор зарегистрированной станции клуба."
+                  },
+                  "language": {
+                    "type": "string",
+                    "enum": [
+                      "inherit",
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
+                  },
+                  "expectedLanguage": {
+                    "type": "string",
+                    "enum": [
+                      "inherit",
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
+                  },
+                  "expectedClubLanguage": {
+                    "type": "string",
+                    "enum": [
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
                   },
                   "confirmed": {
                     "type": "boolean",
@@ -21128,19 +21338,25 @@
           },
           "503": {
             "description": "Хранилище недоступно или сохранённый архив повреждён."
+          },
+          "409": {
+            "description": "Правило клуба или ПК изменилось после чтения. Получите актуальные значения и подтвердите выбор снова."
+          },
+          "404": {
+            "description": "Станция не зарегистрирована в текущем клубе."
           }
         },
         "tags": [
           "Игры и лаунчеры"
         ],
-        "operationId": "post_v1_admin_gta6_lan",
+        "operationId": "post_v1_admin_gta6_lan_station",
         "x-access": "Персональная сессия владельца клуба. Ключ сервера её не заменяет."
       }
     },
     "/api/v1/agent/{id}/gta6-settings": {
       "get": {
         "summary": "Проверить настройки GTA 6 на станции",
-        "description": "Нужен токен станции. Вход в профиль гостя не требуется. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link.",
+        "description": "Нужен токен станции. Вход в профиль гостя не требуется. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link. Язык меню применяется перед следующим запуском мультиплеера. Значение keep сохраняет выбор игрока на ПК, ru доступен в русской сборке. Поле viceLinkLanguage содержит итоговое правило только этой станции. Факт применения известен только из отчёта поддерживающего агента.",
         "security": [
           {
             "bearerAuth": []
@@ -21167,7 +21383,9 @@
                   "type": "object",
                   "required": [
                     "baseSha256",
-                    "viceLink"
+                    "viceLink",
+                    "viceLinkLanguage",
+                    "viceLinkRussian"
                   ],
                   "properties": {
                     "baseSha256": {
@@ -21180,6 +21398,19 @@
                     "viceLink": {
                       "type": "boolean",
                       "default": false
+                    },
+                    "viceLinkLanguage": {
+                      "type": "string",
+                      "enum": [
+                        "keep",
+                        "ru",
+                        "en",
+                        "ar"
+                      ]
+                    },
+                    "viceLinkRussian": {
+                      "type": "boolean",
+                      "description": "Сборка сервера поддерживает русское меню Vice Link."
                     }
                   }
                 }
@@ -36802,6 +37033,55 @@
         ],
         "description": "Наблюдения об использовании программ с порядковым номером пакета."
       },
+      "ViceLinkMenuReport": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "enum": [
+              "0.25.1",
+              "0.25.1-F5-ru.1"
+            ],
+            "description": "Версия проверенного клиентского модуля."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "written",
+              "error",
+              "unsupported"
+            ],
+            "description": "written означает совпадение проверенного файла с выбранным языком. error означает, что подтвердить запись не удалось. unsupported означает запрос русского языка для оригинального клиента."
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "en",
+                  "ar",
+                  "ru"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Подтверждённое значение настройки при written. Русский язык доступен только в 0.25.1-F5-ru.1. При ошибке и несовместимости значение отсутствует."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Время последней попытки настройки по часам агента."
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "at"
+        ],
+        "description": "Результат проверки параметра language в разделе [mp] файла mp.ini. Не подтверждает запуск игры и язык интерфейса в игре."
+      },
       "HeartbeatSnapshot": {
         "type": "object",
         "properties": {
@@ -36906,6 +37186,17 @@
           "targetGameUpdateReady": {
             "type": "boolean",
             "default": false
+          },
+          "viceLinkMenu": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViceLinkMenuReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Последняя попытка настройки языка Vice Link в текущем сеансе агента. До первой попытки поле отсутствует."
           },
           "elfInstance": {
             "type": [

@@ -13,7 +13,7 @@ internal static class GuestGtaRoomLaunch {
         (fresh.RoomInstance!=null||fresh.Name==expected.Name&&fresh.Expires==expected.Expires);
 
     internal static string? Guidance(bool started,bool currentRoom)=>started&&currentRoom
-        ?GuestLanGames.PlayerSteps("gta6")
+        ?GuestLanGames.ViceLinkGuidance
         :null;
 
     internal static void SelfTest(){

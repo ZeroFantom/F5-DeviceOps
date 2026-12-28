@@ -41,7 +41,7 @@ internal sealed partial class LocalWindow
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { }
             if (station != null)
             {
-                try { lan = await ReadGtaLanPolicy(station, stop) switch { true => '1', false => '0', _ => '2' }; }
+                try { lan = (await ReadGtaLanPolicy(station, stop))?.ViceLink switch { true => '1', false => '0', _ => '2' }; }
                 catch (Exception e) when (!stop.IsCancellationRequested &&
                     e is IOException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { }
             }

@@ -45,6 +45,7 @@ internal sealed partial class LocalWindow {
     string? lastRgbRefresh;
     bool refreshRgb;
     PeripheralLight? sentMouse, sentKeyboard;
+    ViceLinkMenuReport? sentMenu;
     void StartRgbProbe(){
         if(rgbProbe!=null){refreshRgb=true;return;}
         refreshRgb=false;
@@ -112,12 +113,13 @@ internal sealed partial class LocalWindow {
         var heartbeatRgb=rgbWatch==null?null:RgbLocal.WithNativeColors(rgbWatch,Lighting.AcceptedMouse,UcalLighting.ActiveColor);
         bool lightingChanged=heartbeatRgb?.Mouse!=sentMouse||heartbeatRgb?.Keyboard!=sentKeyboard;
         // A slow WMI inventory should not hold back the first RGB and AI reports.
-        var current=snapshot??(heartbeatRgb!=null?new Snapshot(Environment.MachineName,Environment.OSVersion.VersionString,[],"Идёт проверка устройств."):null);
+        var heartbeatMenu = ViceLinkMenu.Last;
+        var current=snapshot??(heartbeatRgb!=null||heartbeatMenu!=null?new Snapshot(Environment.MachineName,Environment.OSVersion.VersionString,[],"Идёт проверка устройств."):null);
         var heartbeatStation=cfg;
-        bool full=current!=null&&(!delta||!ReferenceEquals(snapshot,sent)||lightingChanged||
+        bool full=current!=null&&(!delta||!ReferenceEquals(snapshot,sent)||lightingChanged||heartbeatMenu!=sentMenu||
             heartbeatRgb?.At!=rgbSent||(aiRuntime?.At??default)!=aiSent||DateTimeOffset.UtcNow-sentAt>TimeSpan.FromMinutes(5));
         heartbeatPending=true;
-        using var resp=await Send(HttpMethod.Post,"heartbeat",new Heartbeat(full?current! with{AgentVersion=ReleaseVersion.Current,MaintenanceAllowed=false,Elevated=AgentElevated(),GameRecoveryReady=true,TargetGameUpdateReady=true,Rgb=heartbeatRgb,Ai=aiRuntime,PeripheralHealthReady=true}:null,heartbeatSession,PinProtection:true,StationTools:true,Usage:usage,AudioStatus:audioReport,RemoteCommands:true,RecordingDeclined:recordingDeclined,GameBuild:ReportGameBuild(heartbeatStation),ServiceScmState:ObserveServiceScm()));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:lifetime.Token)??throw new InvalidDataException("Empty heartbeat response");if(exiting)return;heartbeatPending=false;
+        using var resp=await Send(HttpMethod.Post,"heartbeat",new Heartbeat(full?current! with{AgentVersion=ReleaseVersion.Current,MaintenanceAllowed=false,Elevated=AgentElevated(),GameRecoveryReady=true,TargetGameUpdateReady=true,Rgb=heartbeatRgb,Ai=aiRuntime,PeripheralHealthReady=true,ViceLinkMenu=heartbeatMenu}:null,heartbeatSession,PinProtection:true,StationTools:true,Usage:usage,AudioStatus:audioReport,RemoteCommands:true,RecordingDeclined:recordingDeclined,GameBuild:ReportGameBuild(heartbeatStation),ServiceScmState:ObserveServiceScm()));resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:lifetime.Token)??throw new InvalidDataException("Empty heartbeat response");if(exiting)return;heartbeatPending=false;
         ObserveClubGame(heartbeatStation,data);
         if(data.RgbRefresh is {} refresh&&refresh!=lastRgbRefresh){
             lastRgbRefresh=refresh;
@@ -149,6 +151,7 @@ internal sealed partial class LocalWindow {
             rgbSent=heartbeatRgb?.At??default;
             sentMouse=heartbeatRgb?.Mouse;
             sentKeyboard=heartbeatRgb?.Keyboard;
+            sentMenu=heartbeatMenu;
             aiSent=aiRuntime?.At??default;
             sentAt=DateTimeOffset.UtcNow;
         }

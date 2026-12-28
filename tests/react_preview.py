@@ -95,6 +95,8 @@ with tempfile.TemporaryDirectory() as temp:
             trust_path='admin/game-trust/'+pcid
             game_trust_requests=[]
             gta_changes=[]
+            vice_station_languages={}
+            vice_station_writes=[]
             # Synthetic v3 slot. The browser sends the ZIP itself, with no station paths or account data.
             slot=BytesIO()
             with ZipFile(slot,'w') as archive:
@@ -113,7 +115,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/download-alerts':[{'id':pcid,'name':'LAB-01','game':'Dota 2','reason':'Umbrella','extension':'.exe','at':now,'browserRename':True,'evidence':43,'count':1}],
                 'admin/device-care':[{'id':pcid,'name':'LAB-01','enabled':False,'samples':0,'controls':[],'alerts':[{'priority':'urgent','control':'test-F2','reason':'Проверьте F2','evidence':1741700000000}]}],
                 'admin/agents':[station],
-                'admin/gta6':dict(baseSha256=None,viceLink=False),
+                'admin/gta6':dict(baseSha256=None,viceLink=False,viceLinkLanguage='keep',viceLinkRussian=False),
                 trust_path:dict(owner=True,observed='A'*64,approved=None,sourceId=None,configured=False,matched=False),
                 'admin/station-policies':[],
                 'admin/desktop/layouts':{'profiles':[{'sourceId':pcid,'sourceName':'LAB-01','capturedAt':now,'contentCount':0,'grid':{'width':1280,'height':720,'stepX':80,'stepY':80,'icons':[{'key':'Steam.lnk','x':0,'y':0},{'key':'Apex.lnk','x':80,'y':80}]}}],'tasks':[]},
@@ -577,6 +579,30 @@ with tempfile.TemporaryDirectory() as temp:
                     return route.fulfill(json={})
                 if path == 'admin/gta6' and method=='GET' and state.get('deny_gta_settings'):
                     return route.fulfill(status=403)
+                if path=='admin/gta6' and method=='GET' and urlparse(route.request.url).query:
+                    key=parse_qs(urlparse(route.request.url).query)['stationId'][0]
+                    assert key in (pcid,'b'*32)
+                    options=fixtures['admin/gta6']
+                    if state.get('old_menu_api'):
+                        return route.fulfill(json=options)
+                    language=vice_station_languages.get(key,'inherit')
+                    return route.fulfill(json={**options,'stationId':key,'stationLanguage':language,
+                        'effectiveLanguage':options['viceLinkLanguage'] if language=='inherit' else language})
+                if path=='admin/gta6/lan/station' and method=='POST':
+                    assert fixtures[trust_path]['owner']
+                    payload=route.request.post_data_json
+                    options=fixtures['admin/gta6']
+                    key=payload['stationId']
+                    language=payload['language']
+                    assert key in (pcid,'b'*32)
+                    assert language in ('inherit','keep','en','ar') or (language=='ru' and options['viceLinkRussian'])
+                    assert payload=={'stationId':key,'language':language,'expectedLanguage':vice_station_languages.get(key,'inherit'),
+                        'expectedClubLanguage':options['viceLinkLanguage'],'confirmed':True}
+                    if state.get('menu_conflict'):
+                        return route.fulfill(status=409)
+                    vice_station_writes.append((key,language))
+                    vice_station_languages[key]=language
+                    return route.fulfill(status=204)
                 if path in ('admin/gta6','admin/gta6/lan') and method=='POST':
                     assert fixtures[trust_path]['owner']
                     options=fixtures['admin/gta6']
@@ -584,6 +610,11 @@ with tempfile.TemporaryDirectory() as temp:
                         assert route.request.headers['content-type']=='application/zip'
                         assert route.request.post_data_buffer==starter
                         options['baseSha256']=slot_sha
+                    elif 'language' in route.request.post_data_json:
+                        code=route.request.post_data_json['language']
+                        assert code in ('keep','en','ar') or (code=='ru' and options['viceLinkRussian'])
+                        assert route.request.post_data_json=={'language':code,'expectedLanguage':options['viceLinkLanguage'],'confirmed':True}
+                        options['viceLinkLanguage']=code
                     else:
                         enabled=not options['viceLink']
                         assert route.request.post_data_json=={'enabled':enabled,'confirmed':True}
@@ -4316,9 +4347,62 @@ with tempfile.TemporaryDirectory() as temp:
             nav.get_by_role('link',name='Гости',exact=True).click()
             page.get_by_role('tab',name='Игровые комнаты',exact=True).click()
             expect(page.get_by_role('region',name='Каталог игровых комнат')).to_be_visible()
-            # Vice Link is a single owner-authorized club setting, not a station switch.
+            # LAN activation remains club-wide. The language can be tried at one station without starting the game.
+            original_menu_fleet=fixtures['admin/agents']
+            report=dict(version='0.25.1-F5-ru.1',status='written',language='en',at=now)
+            release=re.search(r"releaseVersion = '([^']+)'",(root/'src/config/release.ts').read_text()).group(1)
+            menu_pc={**station,'online':True,'club':'Fixture','snapshot':{**station['snapshot'],'agentVersion':release,'viceLinkMenu':report}}
+            fixtures['admin/agents']=[menu_pc,{**menu_pc,'id':'b'*32,'name':'LAB-02','online':False,
+                'snapshot':{**menu_pc['snapshot'],'agentVersion':'1.4.0'}},{**menu_pc,'id':'c'*32,'name':'FOREIGN','club':'Other'}]
             page.get_by_role('button',name='Настройки мультиплеера',exact=True).click()
             vice=page.get_by_role('switch',name='Мультиплеер GTA · Vice Link',exact=True)
+            expect(vice).not_to_be_checked()
+            menu=page.get_by_role('combobox',name='Язык меню в клубе',exact=True)
+            expect(menu).to_have_value('keep')
+            expect(menu.locator('option[value=ru]')).to_have_count(0)
+            pc_menu=page.get_by_role('region',name='Язык Vice Link на одном ПК')
+            seat=pc_menu.get_by_role('combobox',name='Язык на одном ПК',exact=True)
+            expect(seat.locator('option')).to_have_count(3)
+            expect(pc_menu.get_by_role('combobox')).to_have_count(1)
+            assert menu.bounding_box()['y'] < seat.bounding_box()['y']
+            expect(page.locator('.gta-global-settings').get_by_role('switch')).to_have_count(1)
+            expect(seat).not_to_contain_text('FOREIGN')
+            seat.select_option(pcid)
+            override=pc_menu.get_by_role('combobox',name='Язык на LAB-01',exact=True)
+            expect(override).to_have_value('inherit')
+            expect(override.locator('option[value=ru]')).to_have_count(0)
+            expect(pc_menu).to_contain_text('Агент подтвердил · English')
+            review_action(lambda: override.select_option('ar'),'только для LAB-01','العربية','Остальные ПК не изменятся')
+            expect(override).to_have_value('ar')
+            expect(pc_menu).to_contain_text('Сохранено для следующего запуска')
+            expect(pc_menu.locator('.gta-menu-report')).to_have_attribute('data-verified','previous')
+            page.screenshot(path=str(root/'react-ux-gta-multiplayer-station.png'),animations='disabled')
+            expect(pc_menu).to_contain_text('Агент подтвердил · English')
+            expect(menu).to_have_value('keep')
+            state['menu_conflict']=True
+            review_action(lambda: override.select_option('keep'),'только для LAB-01')
+            expect(pc_menu).to_contain_text('Язык ПК или клуба уже изменился')
+            expect(override).to_have_value('ar')
+            state['menu_conflict']=False
+            review_action(lambda: override.select_option('inherit'),'Вернуть настройку клуба','LAB-01')
+            expect(override).to_have_value('inherit')
+            state['old_menu_api']=True
+            seat.select_option('b'*32)
+            expect(pc_menu).to_contain_text('Обновите сервер')
+            expect(pc_menu.get_by_role('combobox')).to_have_count(1)
+            state['old_menu_api']=False
+            seat.select_option('')
+            seat.select_option('b'*32)
+            offline_menu=pc_menu.get_by_role('combobox',name='Язык на LAB-02',exact=True)
+            expect(offline_menu).to_have_value('inherit')
+            expect(pc_menu).to_contain_text('проверьте обновление F5')
+            expect(pc_menu).not_to_contain_text('Агент подтвердил')
+            review_action(lambda: offline_menu.select_option('en'),'LAB-02','English')
+            expect(offline_menu).to_have_value('en')
+            assert vice_station_writes==[(pcid,'ar'),(pcid,'inherit'),('b'*32,'en')]
+            expect(vice).not_to_be_checked()
+            review_action(lambda: menu.select_option('ar'),'العربية','следующего запуска мультиплеера')
+            expect(menu).to_have_value('ar')
             expect(vice).not_to_be_checked()
             previous_gta_changes=len(gta_changes)
             page.evaluate('window.reviewAction=true')
@@ -4330,6 +4414,8 @@ with tempfile.TemporaryDirectory() as temp:
             assert len(gta_changes)==previous_gta_changes
             review_action(vice.click,'Vice Link 0.25.1','SHA-256','паролем')
             expect(vice).to_be_checked()
+            seat.select_option('')
+            expect(pc_menu.get_by_role('combobox')).to_have_count(1)
             for width in (1440,390,320):
                 page.set_viewport_size({'width':width,'height':845})
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2'),width
@@ -4338,11 +4424,32 @@ with tempfile.TemporaryDirectory() as temp:
             review_action(vice.click,'для всего клуба','Все комнаты GTA 6 в каталоге будут закрыты','не завершает')
             expect(vice).not_to_be_checked()
             assert gta_changes[-2:]==['admin/gta6/lan','admin/gta6/lan']
+            expect(menu).to_have_value('ar')
+            fixtures['admin/gta6']['viceLinkRussian']=True
+            page.get_by_role('button',name='Каталог комнат',exact=True).click()
+            page.get_by_role('button',name='Настройки мультиплеера',exact=True).click()
+            expect(menu.locator('option[value=ru]')).to_have_count(1)
+            review_action(lambda: menu.select_option('ru'),'Русский','следующего запуска мультиплеера')
+            expect(menu).to_have_value('ru')
+            report.update(status='unsupported',version='0.25.1',language=None)
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            seat.select_option(pcid)
+            expect(override).to_have_value('inherit')
+            expect(override.locator('option[value=ru]')).to_have_count(1)
+            expect(pc_menu).to_contain_text('Модуль не поддерживает русский язык')
+            report.update(status='error')
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(pc_menu).to_contain_text('Запись не подтверждена')
+            menu_pc['snapshot']['viceLinkMenu']=None
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(pc_menu).to_contain_text('Отчёта пока нет')
+            fixtures['admin/agents']=original_menu_fleet
             state['deny_gta_settings']=True
             page.get_by_role('button',name='Каталог комнат',exact=True).click()
             page.get_by_role('button',name='Настройки мультиплеера',exact=True).click()
             expect(page.get_by_text('Настройка недоступна. Требуется доступ владельца клуба.')).to_be_visible()
             expect(vice).to_have_count(0)
+            expect(menu).to_have_count(0)
             state['deny_gta_settings']=False
             # Ordinary launch uses explicit recipients, readiness and actual software evidence.
             original_mass_fleet=fixtures['admin/agents']

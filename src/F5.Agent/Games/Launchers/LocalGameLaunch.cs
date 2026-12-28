@@ -143,6 +143,7 @@ internal static class LocalGameLaunch {
         bool Ready()=>guard()&&GuestUiAutomation.GuestDesktop();
         if(!Idle())return LocalGameCache.BusyReason();
         bool Allowed()=>Ready()&&Idle()&&Verify(true)==null;
+        GtaLanPolicy? policy=null;
         bool lan=false;
         if(play){
             if(hooks==null)return "game-setup";
@@ -151,7 +152,8 @@ internal static class LocalGameLaunch {
                 // Legacy administrative jobs retain their existing behaviour. The guest
                 // portal explicitly separates solo from multiplayer, independent of save mode.
                 if(UsesLan(advanced,hooks.Multiplayer)){
-                    lan=await hooks.Lan();
+                    policy=await hooks.Lan();
+                    lan=policy?.ViceLink==true;
                     if(hooks.Multiplayer==true&&!lan)return "game-lan";
                     if(lan)await ViceLinkPackage.Ensure(app,Allowed,ct);
                 }
@@ -187,12 +189,26 @@ internal static class LocalGameLaunch {
         if(lan){
             // A room launch may never quietly fall back to solo after a late policy change.
             if(hooks?.Multiplayer==true){
-                try{if(!await hooks.Lan())return "game-lan";}
+                try{
+                    policy=await hooks.Lan();
+                    if(policy?.ViceLink!=true)return "game-lan";
+                }
                 catch(Exception e) when(e is not OutOfMemoryException){return "game-lan";}
                 ct.ThrowIfCancellationRequested();
                 if(!Ready()||!Idle()||Verify(true)!=null)return "declined";
             }
             ViceLinkPackage.Verify(ViceLinkPackage.Root(app));
+            // Do not touch mp.ini during setup or shader warm-up. It belongs to the interactive client.
+            bool ClientIdle()=>Idle()&&!AlreadyRunning(Path.GetFileNameWithoutExtension(app.Game!));
+            if(!ClientIdle())return LocalGameCache.BusyReason();
+            try{
+                ViceLinkMenu.Apply(app,policy?.ViceLinkLanguage,()=>!ct.IsCancellationRequested&&Allowed()&&ClientIdle());
+            }catch(Exception e) when(e is not OutOfMemoryException){
+                ct.ThrowIfCancellationRequested();
+                return ClientIdle()?"game-lan":LocalGameCache.BusyReason();
+            }
+            ct.ThrowIfCancellationRequested();
+            if(!Ready()||!ClientIdle()||Verify(true)!=null)return "declined";
         }
         var child=Process.Start(start);
         if(child==null)return "failed";
@@ -233,6 +249,7 @@ internal static class LocalGameLaunch {
         GtaProgressClient.SelfTest().GetAwaiter().GetResult();
         VodkaProfile.SelfTest();
         ViceLinkPackage.DownloadSelfTest().GetAwaiter().GetResult();
+        ViceLinkMenu.SelfTest();
         ViceLinkHost.SelfTest();
         ClubGameTrust.SelfTest();
         LocalGameCache.SelfTest();

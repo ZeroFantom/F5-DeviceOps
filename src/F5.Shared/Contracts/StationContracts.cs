@@ -21,7 +21,9 @@ public record Snapshot(
     bool TargetGameUpdateReady = false,
     bool LinuxLightingCommands = false,
     string[]? MinecraftVersions = null,
-    string? ElfInstance = null);
+    string? ElfInstance = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        ViceLinkMenuReport? ViceLinkMenu = null);
 
 /// <summary>Сообщение агента интерактивного сеанса со снимком при изменениях и дополнительными измерениями.</summary>
 public record Heartbeat(
