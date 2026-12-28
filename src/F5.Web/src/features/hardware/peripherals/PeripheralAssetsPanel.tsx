@@ -1,9 +1,10 @@
 import { useResource, type PageProps } from '../../../shared/hooks/useResource';
 import { type Station } from '../../../shared/stations/types';
 import { askConfirm } from '../../../shared/ui/ActionDialog';
-import { useState, useEffect } from 'react';
-import { assetNames as labels, identityLabel, MovementJournal, PassportEditor } from './PassportEditor';
-import { Tags } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { MovementJournal } from './MovementJournal';
+import { AssetIcon, assetNames as labels, identityLabel, PassportEditor } from './PassportEditor';
+import { Tags, Pencil, RefreshCw } from 'lucide-react';
 import { DataTable } from '../../../shared/ui/DataTable';
 import { writeAdmin, ApiError, messageOf } from '../../../shared/api/api';
 import { date, number } from '../../../shared/stations/TelemetryUi';
@@ -82,6 +83,7 @@ export function PeripheralAssetsPanel(
     [counterSource, setCounterSource] = useState(''),
     [note, setNote] = useState('');
   const { list, observation } = props;
+  const manual = useRef<HTMLDetailsElement>(null);
   const [editing, setEditing] = useState('');
   const [club, setClub] = useState(false);
   const [notice, setNotice] = useState('');
@@ -215,13 +217,16 @@ export function PeripheralAssetsPanel(
     }
   }
   return (
-    <section className="panel hw-panel">
+    <section className="panel hw-panel hw-passports">
       <header className="hw-heading">
         <h3>
           <Tags size={18} aria-hidden />
           Паспорта периферии
         </h3>
-        <small>Клавиатуры, мыши и мониторы · автоматический учёт</small>
+        <button type="button" className="secondary asset-action" disabled={list.loading || journal.loading}
+          aria-label="Обновить паспорта и журнал" title="Обновить" onClick={() => { list.refresh(); if (club) all.refresh(); }}>
+          <RefreshCw size={16} aria-hidden />
+        </button>
       </header>
       {list.error && <p role="alert">{list.error}</p>}
       {list.loading && !list.data && <p role="status">Получаем паспорта устройств…</p>}
@@ -229,65 +234,56 @@ export function PeripheralAssetsPanel(
       {unregistered && unregistered.length > 0 && (
         <section aria-label="Незарегистрированные устройства">
           <h4>Без регистрации · {unregistered.length}</h4>
-          <small>Паспорта ещё не сопоставлены с последним списком Windows.</small>
           {unregistered.map(d => (
             <p key={d.instance}>{labels[d.usbHeadset ? 'headset' : d.kind]} · {d.name} · <code>{d.instance.slice(0, 12)}</code></p>
           ))}
         </section>
       )}
       {current.length > 0 && (
-        <DataTable listOnly columns={['Устройство', 'Связь с Windows', 'Паспорт']}>
-          {current.map((x) => (
-            <tr key={x.tag}>
-              <td>
-                <strong>
-                  {x.tag} · {labels[x.kind]} · {x.model}
-                </strong>
-                <small>{identityLabel(x.identity)}</small>
-                <small>{x.automatic ? 'Автоматически' : 'По паспорту'} · {date(x.updatedAt)}</small>
-                {x.nominalPerSwitch != null && (
-                  <small>
-                    Ресурс свитча {number(x.nominalPerSwitch)} · с показаниями{' '}
-                    {x.wear?.filter((w) => w.count !== null).length || 0}
-                  </small>
-                )}
-              </td>
-              <td>
-                {x.instance ? (
-                  <>
-                    {fresh
-                      ? observation.data?.devices.some((d) => matchesPassport(props.stationId, d, x))
-                        ? 'Экземпляр найден'
-                        : 'Привязка не подтверждена'
-                      : 'Нет данных'}
-                    <small>{x.instance.slice(0, 12)}</small>
-                  </>
-                ) : (
-                  '—'
-                )}
-              </td>
-              <td>
-                <button
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => {
-                    setTag(x.tag);
-                    setLookup(x.tag);
-                  }}
-                >
-                  Открыть паспорт
-                </button>
-                {['mouse','keyboard','monitor','headset'].includes(x.kind) && fresh && !list.error && !list.loading &&
-                  observation.data?.devices.some(d => matchesPassport(props.stationId, d, x)) && (
-                  <button type="button" className="secondary" disabled={busy}
-                    aria-label={'Название в клубе · ' + x.tag}
-                    onClick={() => { setEditing(x.tag); setNotice(''); }}>
-                    {x.automatic ? 'Указать название' : 'Изменить название'}
+        <DataTable listOnly columns={['Устройство', 'Паспорт', 'Состояние', 'Название']}>
+          {current.map(x => {
+            const active = fresh && observation.data?.devices.some(d => matchesPassport(props.stationId, d, x));
+            const canName = active && !list.error && !list.loading;
+            const unidentified = x.automatic && x.kind === 'keyboard' && /generic|gaming keyboard|HID|проверить|стандартн/i.test(x.model);
+            return (
+              <tr key={x.tag}>
+                <td>
+                  <button type="button" className="asset-device asset-open" disabled={busy}
+                    aria-label={'Открыть паспорт · ' + x.model + ' · ' + x.tag} title={'Открыть паспорт · ' + x.tag}
+                    onClick={() => {
+                      setTag(x.tag);
+                      setLookup(x.tag);
+                      if (manual.current) {
+                        manual.current.open = true;
+                        manual.current.querySelector('summary')?.focus();
+                        manual.current.scrollIntoView({ block: 'nearest' });
+                      }
+                    }}>
+                    <AssetIcon kind={x.kind} />{x.model}
                   </button>
-                )}
-              </td>
-            </tr>
-          ))}
+                </td>
+                <td>
+                  <details className="asset-reason">
+                    <summary>{x.tag}</summary>
+                    <small>{identityLabel(x.identity)} · {date(x.updatedAt)}</small>
+                    {x.instance && <small>Windows · {x.instance.slice(0, 12)}</small>}
+                    {x.nominalPerSwitch != null && <small>Ресурс свитча {number(x.nominalPerSwitch)} · с показаниями {x.wear?.filter(w => w.count !== null).length || 0}</small>}
+                  </details>
+                </td>
+                <td>{!x.instance ? 'Не привязан' : !fresh ? 'Нет данных' : active ? 'На месте' : 'Не обнаружено'}</td>
+                <td>
+                  {canName && (
+                    <button type="button" className="secondary asset-action" disabled={busy}
+                      title="Название в клубе" aria-label={'Название в клубе · ' + x.tag}
+                      onClick={() => { setEditing(x.tag); setNotice(''); }}>
+                      <Pencil size={15} aria-hidden />
+                      {unidentified && 'Указать название'}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </DataTable>
       )}
       {selected && !list.loading && !list.error && (
@@ -303,22 +299,18 @@ export function PeripheralAssetsPanel(
           }}
         />
       )}
-      <div className="toolbar">
-        <label>Показать перемещения
-          <select value={club ? 'all' : 'pc'} onChange={e => setClub(e.target.value === 'all')}>
+      {club && journal.error && <p role="alert">{journal.error}</p>}
+      {journal.loading && !journal.data && <p role="status">Загружаем журнал…</p>}
+      <MovementJournal stationId={club ? '' : props.stationId} station={station}
+        unavailable={!!journal.error || !journal.data} assets={journal.data ?? []}
+        scope={
+          <select aria-label="Показать перемещения" value={club ? 'all' : 'pc'} onChange={e => setClub(e.target.value === 'all')}>
             <option value="pc">Этот ПК · {station(props.stationId)}</option>
             <option value="all">Весь клуб</option>
           </select>
-        </label>
-        <button type="button" className="secondary" disabled={journal.loading} onClick={journal.refresh}>
-          Обновить журнал
-        </button>
-      </div>
-      {club && journal.error && <p role="alert">{journal.error}</p>}
-      {journal.loading && !journal.data && <p role="status">Загружаем журнал…</p>}
-      {journal.data && !journal.error && (
-        <MovementJournal stationId={club ? '' : props.stationId} station={station} assets={journal.data} />
-      )}
+        } />
+      <details className="hw-expand asset-manual" ref={manual}>
+        <summary>Паспорт по ID и обслуживание</summary>
       <div className="toolbar">
         <label>
           Инвентарный ID <input value={tag} maxLength={48} onChange={(e) => setTag(e.target.value)} />
@@ -525,6 +517,7 @@ export function PeripheralAssetsPanel(
           )}
         </>
       )}
+      </details>
     </section>
   );
 }
