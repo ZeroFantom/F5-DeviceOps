@@ -141,12 +141,20 @@ internal sealed partial class GuestExperience {
         }
         var cover=GtaCover.Banner();
         cover.Height=double.NaN;
-        cover.MaxHeight=724;
         cover.MinHeight=72;
         var layout=new Grid{RowDefinitions=new("*,Auto"),Children={cover,details}};
         Grid.SetRow(details,1);
+        // Keep the illustration flush with the controls. Limit the whole card so QHD
+        // does not stretch the bundled 2172 × 724 artwork to the height of the desktop.
+        var card=new Border{Child=layout,CornerRadius=new(14),ClipToBounds=true,
+            Background=NeonUi.Gradient("#232D3D","#282538")};
+        void FitCard(){
+            if(layout.Bounds.Width>0&&details.Bounds.Height>0)
+                card.MaxHeight=Math.Clamp(layout.Bounds.Width/2.25,230,724)+details.Bounds.Height+details.Margin.Top+details.Margin.Bottom;
+        }
+        details.SizeChanged+=(_,_)=>FitCard();
         layout.SizeChanged+=(_,e)=>{
-            cover.MaxHeight=Math.Clamp(e.NewSize.Width/2.5,160,724);
+            FitCard();
             bool compact=e.NewSize.Height<460,narrow=e.NewSize.Width<306;
             details.Margin=compact?new(12,7,12,11):new(22,16,22,20);
             details.Spacing=compact?5:10;
@@ -163,8 +171,7 @@ internal sealed partial class GuestExperience {
                 button.FontSize=compact?13:15;
             }
         };
-        return new Border{Child=layout,CornerRadius=new(14),ClipToBounds=true,
-            Background=NeonUi.Gradient("#232D3D","#282538")};
+        return card;
     }
 
     // All guest lease reads (including renewals) are confined to the UI thread.

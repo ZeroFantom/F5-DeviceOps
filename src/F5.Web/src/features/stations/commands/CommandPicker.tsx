@@ -215,6 +215,11 @@ export function CommandPicker({
     });
   }
   const found = matches(q, group);
+  // A mention in another action's help must not shadow a unique command title.
+  // Enter selects the form only. Two matching titles still require an explicit choice.
+  const terms = searchTerms(q);
+  const titleMatches = terms.length ? found.filter(entry => includesTerms(entry.label, terms)) : [];
+  const keyboardChoice = found.length === 1 ? found[0] : titleMatches.length === 1 ? titleMatches[0] : null;
   function filter(query: string, category: Category) {
     setQuery(query);
     setGroup(category);
@@ -255,9 +260,9 @@ export function CommandPicker({
               disabled={disabled}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') filter('', group);
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing && found.length === 1) {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && keyboardChoice) {
                   e.preventDefault();
-                  onChange(found[0].target);
+                  onChange(keyboardChoice.target);
                   setQuery('');
                 }
               }}

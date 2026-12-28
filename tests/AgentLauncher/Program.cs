@@ -121,7 +121,7 @@ void CheckHit(string label){
 void Matrix(string state){
     // Exercise actual fit calculations, then reserve the station title, badges and notices.
     var fit=type.Assembly.GetType("F5.AgentInternal.Ui")!.GetMethod("FitBounds",BindingFlags.Static|BindingFlags.NonPublic)!;
-    foreach(var (w,h) in new[]{(640,480),(849,547),(1280,720),(1920,1080)})
+    foreach(var (w,h) in new[]{(640,480),(849,547),(1280,720),(1366,768),(1920,1080),(2560,1440)})
     foreach(double scale in new[]{1,1.25,1.5}){
         var rect=new PixelRect(0,0,w,h);
         var result=fit.Invoke(null,[rect,scale,1210d,796d,640d,400d,new PixelPoint(0,0)])!;
@@ -129,6 +129,8 @@ void Matrix(string state){
         var width=Size("Width");var height=Size("Height");
         Require(width*scale<=w&&height*scale<=h,"Window larger than work area");
         Resize((int)width,(int)height-145,$"{state}-{w}-{(int)(scale*100)}");
+        if(w is 1366 or 2560)
+            Resize((int)(w/scale),(int)(h/scale)-145,$"{state}-max-{w}-{(int)(scale*100)}");
     }
     Resize(768,364,state+"-768");
     void Resize(int width,int height,string name){
