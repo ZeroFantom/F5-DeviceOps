@@ -22,6 +22,7 @@ internal sealed partial class GuestExperience {
     DateTimeOffset gtaNetworkAt;
     DateTimeOffset? gtaNetworkLastReply;
     Action<bool>? pollGta;
+    DateTimeOffset nextGtaCheck;
     long gtaNetworkRevision;
     Action? refreshGtaAvailability;
     bool? CurrentGtaNetworkPolicy=>LanAvailable&&gtaNetworkToken==guestAccount?.Token&&
@@ -100,11 +101,10 @@ internal sealed partial class GuestExperience {
         if(GuestSignedIn&&guestAccount is {} owner){
             int revision=0;
             bool? wasActive=null;
-            DateTimeOffset nextRefresh=default;
             var epoch=accountEpoch;
             async Task Refresh(bool background=false){
                 if(!OwnsGta(owner)||epoch!=accountEpoch)return;
-                nextRefresh=DateTimeOffset.UtcNow.AddSeconds(10);
+                nextGtaCheck=DateTimeOffset.UtcNow.AddSeconds(10);
                 var request=++revision;var policyRevision=++gtaNetworkRevision;
                 check.IsEnabled=false;
                 if(!background)status.Text="Проверяем сохранения…";
@@ -132,7 +132,7 @@ internal sealed partial class GuestExperience {
                 active=active&&details.IsEffectivelyVisible&&LanAvailable;
                 bool resumed=wasActive==false&&active;
                 wasActive=active;
-                if(active&&check.IsEnabled&&(resumed||DateTimeOffset.UtcNow>=nextRefresh))
+                if(active&&check.IsEnabled&&(resumed||DateTimeOffset.UtcNow>=nextGtaCheck))
                     _=Refresh(background:true);
             };
             refreshGta=()=>_ = Refresh();

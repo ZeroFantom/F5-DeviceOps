@@ -248,12 +248,12 @@ internal static partial class PcLighting {
             throw new Exception("OpenRGB before MSI stop");
         if(FuryApps.Any(app=>actions.Contains(app)||PauseStartup(app,true)))
             throw new Exception("OpenRGB must not close FURY CTRL or change its startup");
-        if(MsiSettings.ZoneBlock(false,[ToggleState.Off])!=null||
-            MsiSettings.ZoneBlock(true,[ToggleState.Off])!="zone-linked"||
-            MsiSettings.ZoneBlock(false,[ToggleState.On])!="zone-linked"||
-            MsiSettings.ZoneBlock(false,[])!="zone-unknown"||
-            MsiSettings.ZoneBlock(false,[ToggleState.Off,ToggleState.Off])!="zone-unknown"||
-            MsiSettings.ZoneBlock(false,[ToggleState.Indeterminate])!="zone-unknown")
+        if(global::F5.AgentInternal.MsiSettings.ZoneBlock(false,[ToggleState.Off])!=null||
+            global::F5.AgentInternal.MsiSettings.ZoneBlock(true,[ToggleState.Off])!="zone-linked"||
+            global::F5.AgentInternal.MsiSettings.ZoneBlock(false,[ToggleState.On])!="zone-linked"||
+            global::F5.AgentInternal.MsiSettings.ZoneBlock(false,[])!="zone-unknown"||
+            global::F5.AgentInternal.MsiSettings.ZoneBlock(false,[ToggleState.Off,ToggleState.Off])!="zone-unknown"||
+            global::F5.AgentInternal.MsiSettings.ZoneBlock(false,[ToggleState.Indeterminate])!="zone-unknown")
             throw new Exception("Mystic Light single-zone isolation");
         int attempts=0;
         try{

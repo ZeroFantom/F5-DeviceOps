@@ -3,7 +3,7 @@ using F5.Network;
 
 // The installed Agent acknowledges one delivered job on its own authenticated heartbeat.
 // Never start interactive applications from session zero or forward a launcher login to F5.
-internal static class AppDispatch {
+internal static partial class AppDispatch {
     // State is private to a single delivered GTA 6 job. A late heartbeat cannot
     // rewind a stage, invent a cache hit after preparation or reset counters.
     sealed class GameUpdates(bool enhanced=false) {
@@ -192,7 +192,8 @@ internal static class AppDispatch {
             if(job.Kind==DeviceOpsDefaults.Commands.AppCheckProfile)return NetworkStop.ProfileReport();
             if(job.Kind==DeviceOpsDefaults.Commands.AppCheckInstallation)return ClientProcesses.InstallationStatus();
             var observed=await RequestOpen(job.Id,TimeSpan.FromSeconds(45),cancel,check:job.Kind);
-            if(StationAppChecks.Explain(job.Kind,observed) is {} report)return report;
+            if(StationAppChecks.Explain(job.Kind,observed) is {} report)
+                return job.Kind==DeviceOpsDefaults.Commands.AppCheckTlauncher?TLauncherDiagnostic(report):report;
             throw new InvalidOperationException("Состояние не подтверждено. Проверьте сеанс Windows.");
         }
         if(job.Kind==DesktopApps.Stop)return MediaNetwork.Stop();
@@ -231,6 +232,7 @@ internal static class AppDispatch {
     }
 
     internal static async Task SelfTest(){
+        TLauncherDiagnosticSelfTest();
         await GameProgressSelfTest();
         const string nvidia=DeviceOpsDefaults.Commands.AppOpenNvidiaApp;
         if(ReceiptText(nvidia,"failed")?.Contains("окно")!=true||ReceiptText(nvidia,"missing")?.Contains("папке")!=true||
@@ -297,7 +299,7 @@ internal static class AppDispatch {
         foreach(var kind in DesktopApps.Kinds){
             var installer=kind.StartsWith("app-refresh-",StringComparison.Ordinal);
             if(kind==DesktopApps.Stop)continue;
-            if(DesktopApps.LocalGame(kind)){
+            if(DesktopApps.LocalGame(kind)||StationAppChecks.Includes(kind)){
                 if(DesktopApps.OpenOnly(kind)||DesktopApps.Upgrade(kind)||DesktopApps.Network(kind))
                     throw new Exception("Local game requires an ordinary session");
                 continue;

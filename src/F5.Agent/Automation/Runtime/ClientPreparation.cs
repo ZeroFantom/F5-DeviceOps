@@ -121,8 +121,15 @@ internal static class ClientPreparation
         {
             foreach (var process in clients)
             {
-                if (process.SessionId == session && process.MainWindowHandle != IntPtr.Zero &&
-                    GuestAppPilot.Trusted(process, key, true)) return new(process.Id, process.MainWindowHandle);
+                // CEF has several background processes. Only an unambiguous, verified window belongs here.
+                if (process.SessionId != session || process.MainWindowHandle == IntPtr.Zero) continue;
+                if (found.Ready) return new(0,IntPtr.Zero,true);
+                if (!GuestAppPilot.Trusted(process, key, true))
+                {
+                    Automation.FreeWindowPolicy.Allowed(process,out var elevated);
+                    return new VendorWindow(0,IntPtr.Zero,true){Elevated=elevated};
+                }
+                found = new(process.Id,process.MainWindowHandle);
             }
             return found;
         }

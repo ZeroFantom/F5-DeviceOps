@@ -52,9 +52,12 @@ GuestLanRoomView[] roomDirectory=[new("host-cs","Pixel","cs2",now.AddHours(1),"�
     new(openHost,"Fox","gta6",now.AddHours(1),"Открытая GTA",true,OpenToClub:true,RoomInstance:openInstance),
     new("expired","Old","cs2",now.AddSeconds(-1),"Закрыта")];
 GuestLanChatMessage[] roomMessages=[new("1","Pixel","Встречаемся у входа?",now),new("2","NightFox","Иду!",now){FromThisStation=true}];
+int statusChecks=0;
 Task<HttpResponseMessage> Send(HttpMethod method,string path,object? body,string? token){
-    if(path=="gaming-profile/gta6/status"&&method==HttpMethod.Get)
+    if(path=="gaming-profile/gta6/status"&&method==HttpMethod.Get){
+        statusChecks++;
         return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new{saved=false,viceLink=viceLinkPolicy})});
+    }
     if(path=="guest-club"&&method==HttpMethod.Get)
         return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestClubView("Арена","fixture",players,clubMessages,new(false,null,false)))});
     if(path=="game-rooms/lobby"&&method==HttpMethod.Get)
@@ -77,7 +80,11 @@ var guest=Activator.CreateInstance(type,(Func<HttpMethod,string,object?,string?,
     (Func<string,int,string,CancellationToken,Task>)((_,_,_,_)=>throw new InvalidOperationException()))!;
 void Set(string name,object value)=>type.GetField(name,flags)!.SetValue(guest,value);
 void Call(string name,params object[] values)=>type.GetMethod(name,flags)!.Invoke(guest,values);
-Set("policyAt",DateTimeOffset.UtcNow);
+// The headless coordinator has no authenticated heartbeat loop. Supply a fresh synthetic
+// policy at frame boundaries so slow rendering does not consume the 30-second guest lease.
+// Explicit expiry cases below run without rendering a new frame until the refusal is checked.
+void PolicyHeartbeat()=>Set("policyAt",DateTimeOffset.UtcNow);
+PolicyHeartbeat();
 Set("accountsEnabled",true);
 Set("networkTools",true);
 Set("enabled",true);
@@ -91,6 +98,7 @@ var host=(Grid)type.GetProperty("GuestHost",flags)!.GetValue(guest)!;
 if(args.Length>0)Directory.CreateDirectory(args[0]);
 var window=new Window{Content=host,Width=768,Height=364};
 void Frame(string name){
+    PolicyHeartbeat();
     Dispatcher.UIThread.RunJobs();
     using var layout=window.CaptureRenderedFrame();
     Dispatcher.UIThread.RunJobs();
@@ -125,6 +133,7 @@ void Matrix(string state){
     Resize(768,364,state+"-768");
     void Resize(int width,int height,string name){
         window.Width=width;window.Height=height;
+        if(state=="home")((Action<bool>)type.GetField("pollGta",flags)!.GetValue(guest)!)(true);
         Frame(name);
         var scrolls=Visible<ScrollViewer>().Count(v=>v.Extent.Height>v.Viewport.Height+1);
         Require(scrolls<=1&&Visible<ScrollViewer>().All(v=>v.Extent.Width<=v.Viewport.Width+1),"Nested or horizontal scroll");
@@ -185,6 +194,7 @@ void CheckGamePrompt(int width, int height)
 }
 CheckGamePrompt(392, 290);
 CheckGamePrompt(508, 680);
+PolicyHeartbeat();
 Call("OpenProfile",false);
 window.Show();
 Frame("initial-gta-actions");
@@ -233,6 +243,14 @@ RefreshPolicy(null);Require(!Find("Мультиплеер").IsEnabled&&Visible<T
 RefreshPolicy(true);Require(Find("Мультиплеер").IsEnabled,"Enabled setting hidden");
 Set("gtaNetworkAt",DateTimeOffset.UtcNow.AddSeconds(-16));((Action)type.GetField("refreshGtaAvailability",flags)!.GetValue(guest)!)();
 Require(!Find("Мультиплеер").IsEnabled,"Stale setting exposed multiplayer");
+var pollGame=(Action<bool>)type.GetField("pollGta",flags)!.GetValue(guest)!;
+int beforeCheck=statusChecks;
+Set("nextGtaCheck",DateTimeOffset.UtcNow.AddSeconds(-31));pollGame(true);Frame("gta-background-status");
+Require(statusChecks==beforeCheck+1&&Find("Мультиплеер").IsEnabled&&
+    Visible<TextBlock>().Any(x=>x.Text?.Contains("Последний ответ в ")==true),"Visible card failed to renew a stale policy");
+pollGame(true);pollGame(false);Require(statusChecks==beforeCheck+1,"Duplicate refresh or hidden poll");
+viceLinkPolicy=false;pollGame(true);Frame("gta-focus-refresh");
+Require(statusChecks==beforeCheck+2&&!Find("Мультиплеер").IsEnabled,"Policy remained enabled on focus return");
 RefreshPolicy(true);
 Open("Мультиплеер");Frame("gta-multiplayer-catalog");
 var gtaLan=type.GetField("lanWindow",flags)!.GetValue(guest)!;
@@ -240,7 +258,13 @@ Require((int)gtaLan.GetType().GetField("current",flags)!.GetValue(gtaLan)! == 1,
 Require(((ComboBox)gtaLan.GetType().GetField("filter",flags)!.GetValue(gtaLan)!).SelectedItem as string==GuestLanGames.Label("gta6"),"Multiplayer catalog not filtered to GTA");
 Require(playModes.Count==2,"Opening multiplayer catalog launched a game");
 Require(!Visible<Button>().Any(b=>AutomationProperties.GetName(b)=="Найти мир Minecraft Java"||b.Content as string=="Найти мир Minecraft Java"),"Minecraft action leaked into GTA catalog");
+Set("policyAt",DateTimeOffset.UtcNow-DeviceOpsDefaults.Agent.Timing.GuestPolicyLifetime);
+Call("OpenProfile",false);
+Require(type.GetField("accountPage",flags)!.GetValue(guest)==null&&
+    ReferenceEquals(type.GetField("lanWindow",flags)!.GetValue(guest),gtaLan),"Expired policy allowed leaving the lobby for the guest profile");
+PolicyHeartbeat();
 Open("Мой профиль");
+Frame("profile-after-lobby");
 Open("Подключения");
 Frame("network");
 Open("‹   Назад");

@@ -35,6 +35,7 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
     readonly TabItem preferences;
     readonly List<Button> displayButtons=[],mouseButtons=[];
     readonly Button doctor;
+    readonly TextBox report=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=58,MaxHeight=280,IsVisible=false};
     readonly TextBlock doctorHint=Label("Проверка компьютера отключена правилами клуба. Справочник и тест микрофона доступны отдельно.",13);
     int revision,operation;
     bool CurrentAction=>!lifetime.IsCancellationRequested&&revision==operation&&allowed();
@@ -43,6 +44,7 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
     internal void RefreshPermissions(bool automation,bool display,bool peripheral){
         doctor.IsEnabled=automation;
         doctorHint.IsVisible=!automation;
+        if(!automation){report.Text="";report.IsVisible=false;}
         foreach(var button in displayButtons)button.IsEnabled=automation&&display;
         foreach(var button in mouseButtons)button.IsEnabled=automation&&peripheral;
     }
@@ -189,20 +191,21 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         diagnosticGame.SelectionChanged+=(_,_)=>{if(diagnosticGame.SelectedIndex>=0)game.SelectedIndex=diagnosticGame.SelectedIndex;};
         game.SelectionChanged+=(_,_)=>diagnosticGame.SelectedIndex=game.SelectedIndex;
         diagnostics.Children.Add(Label("Game Doctor",20));Field(diagnostics,"Игра",diagnosticGame);
-        var report=new TextBox{IsReadOnly=true,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=120,MaxHeight=280};
         AutomationProperties.SetName(report,"Результат проверки компьютера");
         doctor=Work("Проверить компьютер",async()=>{
-            if(!doctor.IsEnabled||game.SelectedIndex<0||game.SelectedIndex>=games.Length)return;
+            if(doctor is not {IsEnabled:true}||game.SelectedIndex<0||game.SelectedIndex>=games.Length)return;
             var id=games[game.SelectedIndex].Id;
-            report.Text="";
+            report.Text="";report.IsVisible=false;
             var result=await run(new(GuestGameDoctor.Action,id,"Локальная диагностика"),Confirm,lifetime.Token);
-            if(CurrentAction&&doctor.IsEnabled&&games.ElementAtOrDefault(game.SelectedIndex)?.Id==id)
+            if(CurrentAction&&doctor.IsEnabled&&games.ElementAtOrDefault(game.SelectedIndex)?.Id==id){
                 report.Text=result.Message;
+                report.IsVisible=true;
+            }
         });
         diagnostics.Children.Add(doctorHint);
         diagnostics.Children.Add(doctor);
         diagnostics.Children.Add(report);
-        game.SelectionChanged+=(_,_)=>{report.Text="";ClearFeedback();};
+        game.SelectionChanged+=(_,_)=>{report.Text="";report.IsVisible=false;ClearFeedback();};
         RefreshPermissions(false,false,false);
         diagnostics.Children.Add(Label($"Проверка сигнала микрофона ({Defaults.MicrophoneTestSeconds} секунд)",18));
         diagnostics.Children.Add(Label("Измеряем пики без записи звука. Тест остановится при потере фокуса."));
@@ -303,8 +306,9 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
             var current=await GuestGameAvailability.Read(refresh:true);
             if(!CurrentAction||choice.SelectedItem is not GuestGameLibrary.Game selected)return;
             inventory=current;
-            availability.Text=GuestGameAvailability.Label(GuestGameAvailability.Rank(selected,inventory),inventory)+
-                $" · проверено в {DateTime.Now:HH:mm:ss}";
+            var rank=GuestGameAvailability.Rank(selected,inventory);
+            availability.Text=GuestGameAvailability.Label(rank,inventory)+$" · проверено в {DateTime.Now:HH:mm:ss}."+
+                (rank==0?"":" Проверьте библиотеку лаунчера или обратитесь к администратору.");
         }));
         void Select(){
             if(choice.SelectedItem is not GuestGameLibrary.Game g)return;
@@ -423,7 +427,9 @@ internal sealed class GuestGameHubWindow:UserControl,IDisposable {
         var result=await run(new(GuestPlanner.DisplayPreview,$"{m.Width},{m.Height},{m.Hz}","Вернуть режим Windows"),Confirm,lifetime.Token);if(CurrentAction)status.Text=result.Message;
     }
     async Task MouseAction(string action,string? value=null){
-        var result=await run(new(action,value,"Настройка указателя"),Confirm,lifetime.Token);if(CurrentAction)status.Text=result.Message;
+        var result=await run(new(action,value,"Настройка указателя"),Confirm,lifetime.Token);
+        if(!CurrentAction)return;
+        status.Text=result.Message;
         mouseCurrent.Text=result.Ok?"Последняя проверка · "+result.Message:"Текущие параметры Windows не подтверждены.";
     }
     Task ReadPointer()=>MouseAction(GuestMouseTuning.Check);

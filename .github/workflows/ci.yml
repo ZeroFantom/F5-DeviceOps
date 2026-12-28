@@ -387,6 +387,22 @@ jobs:
           DRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
         run: dotnet run --project tests/WikiBrowser -- "$CHROME" "$DRIVER"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify command selection, confirmation and history in isolated Selenium fixtures
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          DRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+        run: |
+          npm ci --prefix src/F5.Web --no-audit --ignore-scripts
+          npm run build --prefix src/F5.Web
+          python -m pip install selenium==4.55.0
+          python tests/selenium_commands.py
+
   browser-navigation:
     runs-on: ubuntu-latest
     timeout-minutes: 10

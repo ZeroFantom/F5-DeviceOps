@@ -22,8 +22,12 @@ var runType=ctor.GetParameters()[2].ParameterType;
 var invoke=runType.GetMethod("Invoke")!;
 var parameters=invoke.GetParameters().Select(p=>Expression.Parameter(p.ParameterType)).ToArray();
 int runCalls=0;
-Action neverRun=()=>{runCalls++;throw new InvalidOperationException("No device operation in UI fixture");};
-var run=Expression.Lambda(runType,Expression.Block(Expression.Invoke(Expression.Constant(neverRun)),Expression.Default(invoke.ReturnType)),parameters).Compile();
+const string denied="Синтетический отказ проверки";
+Action recordAction=()=>runCalls++;
+var resultType=invoke.ReturnType.GetGenericArguments().Single();
+var fakeResult=Activator.CreateInstance(resultType,false,denied)!;
+var reply=typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(resultType).Invoke(null,[fakeResult])!;
+var run=Expression.Lambda(runType,Expression.Block(Expression.Invoke(Expression.Constant(recordAction)),Expression.Constant(reply,invoke.ReturnType)),parameters).Compile();
 var incoming=GuestGameHubCatalog.Default("cs2") with {Width=1280,Height=960,Hz=144,Dpi=1600,PollingRate=500,PointerSpeed=8,Sensitivity=0.75};
 const string code="ABCD-ABCD-ABCD-ABCD-ABCD-ABCD";
 int issue=0,redeem=0;bool allowed=true;
@@ -106,5 +110,30 @@ var second=incoming with{Dpi=800,Width=1920,Height=1080};json.Text=GuestGameHubC
 Click("Импорт JSON");PumpUntil(()=>tabs.SelectedIndex==1);
 Require(Profile()==second&&runCalls==0,"JSON import must only fill preferences");
 Require(issue==1&&redeem==1,"Unexpected transfer replay");
+void Permissions(bool automation,bool display,bool peripheral){
+    type.GetMethod("RefreshPermissions",flags)!.Invoke(hub,[automation,display,peripheral]);Frame();
+}
+Select(0);
+Require(FindButton("Проверить наличие игры").IsEffectivelyEnabled,"Game inventory action missing");
+Select(2);
+Permissions(false,false,false);
+Require(!FindButton("Проверить компьютер").IsEffectivelyEnabled&&FindButton("Начать тест сигнала").IsEffectivelyEnabled&&
+    Visible<TextBlock>().Any(t=>t.Text?.Contains("отключена правилами клуба")==true),"Known denial must not disable independent microphone");
+Permissions(true,false,false);
+Click("Проверить компьютер");
+var report=Box("Результат проверки компьютера");
+Require(report.Text==denied&&runCalls==1&&!Visible<TextBlock>().Any(t=>t.Text==denied),"Doctor refusal duplicated or missing");
+var diagnosticGame=Visible<ComboBox>().Single(b=>Name(b)=="Игра");
+diagnosticGame.SelectedIndex=diagnosticGame.SelectedIndex==0?1:0;Frame();
+Require(string.IsNullOrEmpty(report.Text),"Doctor result leaked to another game");
+allowed=false;Click("Проверить компьютер");allowed=true;
+Select(3);
+Require(!Visible<TextBlock>().Any(t=>t.Text?.Contains("Нет свежего разрешения")==true||t.Text==denied),"Status leaked across tabs");
+Select(1);
+Require(!FindButton("Пробно изменить экран").IsEffectivelyEnabled,"Display permission ignored");
+Permissions(true,true,false);
+Require(FindButton("Пробно изменить экран").IsEffectivelyEnabled,"Live permission change ignored");
+var ids=Visible<Expander>().Select(AutomationProperties.GetAutomationId).ToArray();
+Require(ids.Length==4&&ids.Distinct().Count()==4&&ids.All(id=>id?.StartsWith("GameHub.")==true),"Duplicate expandable section ids");
 ((IDisposable)hub).Dispose();window.Close();
 Console.WriteLine("PASS: Game Hub responsive preferences, optional technical fields and JSON, synthetic transfer review without device actions");
