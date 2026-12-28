@@ -109,6 +109,21 @@ internal static class PeripheralLinks {
         Add(capture,@"SWD\MMDEVAPI\{0.0.1.00000000}.");
         return new(headsets,adapters);
     }
+    /// <summary>Привязывает только единственный активный выход USB-гарнитуры. Не создаёт второй паспорт микрофона.</summary>
+    internal static Dictionary<string,string> HeadsetPlayback()
+    {
+        try { return HeadsetPlayback(Endpoints("Render"), Endpoints("Capture").ToArray()); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return []; }
+    }
+
+    static Dictionary<string,string> HeadsetPlayback(IEnumerable<Endpoint> render, Endpoint[] capture) =>
+        render.Where(d => d.State == 1 && d.Adapter.StartsWith(@"{1}.USB\VID_", StringComparison.OrdinalIgnoreCase) &&
+                Guid.TryParseExact(d.Id, "B", out _) && Classify([d], capture).Attached == true)
+            .GroupBy(d => d.Adapter, StringComparer.OrdinalIgnoreCase)
+            .Where(outputs => outputs.Count() == 1)
+            .ToDictionary(outputs => @"SWD\MMDEVAPI\{0.0.0.00000000}." + outputs.Single().Id,
+                outputs => outputs.Key[4..], StringComparer.OrdinalIgnoreCase);
+
     internal static bool? Connected(IEnumerable<PeripheralObservation> physical,string kind){
         var matching=physical.Where(x=>x.Kind==kind);
         if(matching.Any(x=>x.ErrorCode is null or 0))return true;
@@ -129,6 +144,13 @@ internal static class PeripheralLinks {
         var microphone=new Endpoint(1,4,"Микрофон USB Audio Device",usb);
         const string testId="{12345678-90AB-CDEF-1234-567890ABCDEF}";
         const string outId=@"SWD\MMDEVAPI\{0.0.0.00000000}."+testId,inId=@"SWD\MMDEVAPI\{0.0.1.00000000}."+testId;
+        var output = speaker with { Id = testId };
+        if (HeadsetPlayback([output], [microphone]).GetValueOrDefault(outId) != usb[4..] ||
+            HeadsetPlayback([output], []).Count != 0 ||
+            HeadsetPlayback([output, output with {Id=Guid.NewGuid().ToString("B")}], [microphone]).Count != 0 ||
+            HeadsetPlayback([output with {State=8}], [microphone]).Count != 0 ||
+            HeadsetPlayback([output with {Form=3, Adapter=@"{1}.HDAUDIO\FUNC_01"}], []).Count != 0)
+            throw new Exception("USB headset playback selection");
         if(!ActiveAudioEndpoint(outId,d=>d=="Render"?[speaker with{Id=testId}]:[])||
            !ActiveAudioEndpoint(inId,d=>d=="Capture"?[microphone with{Id=testId}]:[])||
            ActiveAudioEndpoint(outId,_=>[speaker with{Id=testId,State=2}])||

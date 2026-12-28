@@ -167,7 +167,7 @@ export function PeripheralAssetsPanel(
   }
   const fresh = recentObservation(observation);
   const unregistered = fresh && list.data && !list.loading && !list.error
-    ? observation.data!.devices.filter(d => ['keyboard', 'mouse', 'monitor'].includes(d.kind) &&
+    ? observation.data!.devices.filter(d => (d.usbHeadset || ['keyboard', 'mouse', 'monitor'].includes(d.kind)) &&
         !current.some(a => matchesPassport(props.stationId, d, a))) : null;
   const candidates = fresh
     ? observation.data!.devices.filter((d) => d.kind === (kind === 'headset' ? 'audio-endpoint' : kind))
@@ -231,7 +231,7 @@ export function PeripheralAssetsPanel(
           <h4>Без регистрации · {unregistered.length}</h4>
           <small>Паспорта ещё не сопоставлены с последним списком Windows.</small>
           {unregistered.map(d => (
-            <p key={d.instance}>{labels[d.kind]} · {d.name} · <code>{d.instance.slice(0, 12)}</code></p>
+            <p key={d.instance}>{labels[d.usbHeadset ? 'headset' : d.kind]} · {d.name} · <code>{d.instance.slice(0, 12)}</code></p>
           ))}
         </section>
       )}
@@ -277,7 +277,7 @@ export function PeripheralAssetsPanel(
                 >
                   Открыть паспорт
                 </button>
-                {['mouse','keyboard','monitor'].includes(x.kind) && fresh && !list.error && !list.loading &&
+                {['mouse','keyboard','monitor','headset'].includes(x.kind) && fresh && !list.error && !list.loading &&
                   observation.data?.devices.some(d => matchesPassport(props.stationId, d, x)) && (
                   <button type="button" className="secondary" disabled={busy}
                     aria-label={'Название в клубе · ' + x.tag}

@@ -29,6 +29,7 @@ internal static partial class PeripheralInventory {
     static PeripheralPresenceSample Read(string station,string club,CancellationToken ct){
         var rows=new List<Candidate>();
         var monitors=MonitorIdentities(club,ct);
+        var playback=PeripheralLinks.HeadsetPlayback();
         using var search=new ManagementObjectSearcher(new ManagementScope("root\\CIMV2"),new ObjectQuery("SELECT PNPDeviceID,PNPClass,Name,ConfigManagerErrorCode,Present FROM Win32_PnPEntity WHERE Present=TRUE AND (PNPClass='Mouse' OR PNPClass='Keyboard' OR PNPClass='AudioEndpoint' OR PNPClass='Monitor')"),new System.Management.EnumerationOptions{Timeout=TimeSpan.FromSeconds(10),ReturnImmediately=true,Rewindable=false});
         using var result=search.Get();
         foreach(ManagementObject item in result){using(item){
@@ -46,6 +47,8 @@ internal static partial class PeripheralInventory {
                 projected=projected with{UsbIdentity=PeripheralNames.UsbIdentity(club,instance!,projected.Kind)};
             else if(projected.Kind=="monitor"&&monitors.TryGetValue(instance!,out var monitor))
                 projected=projected with{UsbIdentity=monitor};
+            else if(projected.Kind=="audio-endpoint"&&playback.TryGetValue(instance!,out var adapter))
+                projected=projected with{UsbHeadset=true,UsbIdentity=PeripheralNames.UsbIdentity(club,adapter,"headset")};
             rows.Add(new(projected,instance!,projected.Kind=="keyboard"?PeripheralNames.ContainerId(instance):null));
         }}
         // A keyboard mouse collection must neither appear in inventory nor keep the mouse badge green.

@@ -12,18 +12,24 @@ public static partial class PeripheralNames
     [return: MarshalAs(UnmanagedType.U1)]
     static extern bool HidD_GetSerialNumberString(SafeFileHandle device, [Out] byte[] value, uint bytes);
 
-    /// <summary>Сопоставляет USB-родителя с HID и хеширует серийный номер в области клуба. Сырые дескрипторы не покидают ПК.</summary>
+    /// <summary>Сопоставляет USB-родителя с HID или аудиовыходом и хеширует серийный номер в области клуба. Сырые дескрипторы не покидают ПК.</summary>
     public static string? UsbIdentity(string club, string instance, string kind)
     {
-        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(club) || kind is not ("keyboard" or "mouse") ||
-            !instance.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase) || Id(instance) is not { } pair) return null;
+        bool usbAudio = kind == "headset";
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(club) || kind is not ("keyboard" or "mouse" or "headset") ||
+            !instance.StartsWith(usbAudio ? @"USB\VID_" : @"HID\", StringComparison.OrdinalIgnoreCase) ||
+            Id(instance) is not { } pair) return null;
         try
         {
             if (CM_Locate_DevNodeW(out var node, instance, 0) != 0) return null;
             for (int level = 0; level < 6; level++)
             {
-                if (CM_Get_Parent(out var parent, node, 0) != 0) return null;
-                node = parent;
+                // MMDevices supplies the USB function itself. A non-composite device has no MI_ parent.
+                if (level != 0 || !usbAudio)
+                {
+                    if (CM_Get_Parent(out var parent, node, 0) != 0) return null;
+                    node = parent;
+                }
                 var text = new StringBuilder(512);
                 if (CM_Get_Device_IDW(node, text, 512, 0) != 0) return null;
                 var path = text.ToString().ToUpperInvariant();
@@ -36,7 +42,7 @@ public static partial class PeripheralNames
                 bool unique = CM_Get_DevNode_PropertyW(node, ref key, out var type, capabilities, ref size, 0) == 0 &&
                     type == 7 && size == 4 && (BitConverter.ToUInt32(capabilities) & 0x10) != 0;
                 var usb = unique ? path.Split('\\')[2] : null;
-                return Fingerprint(club, kind, pair, usb, SerialDescriptors(instance, pair));
+                return Fingerprint(club, kind, pair, usb, usbAudio ? [] : SerialDescriptors(instance, pair));
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ExternalException or EntryPointNotFoundException) { }
@@ -93,6 +99,8 @@ public static partial class PeripheralNames
             MonitorIdentity("a", "AAA", "1234", "000000000") != null ||
             fingerprint != Fingerprint("a", "keyboard", "1234:5678", null, [sample]) ||
             fingerprint == Fingerprint("b", "keyboard", "1234:5678", sample, []) ||
+            fingerprint == Fingerprint("a", "headset", "1234:5678", sample, []) ||
+            Fingerprint("a", "headset", "1234:5678", "6&7A2FB01C&0&3", []) != null ||
             Fingerprint("a", "keyboard", "1234:5678", sample, ["OTHER-84902"]) != null ||
             new[] { "6&7A2FB01C&0&3", "0123456789", "FFFFFFFF", "00000001", "TEST12345", "UNKNOWN", "1234567890" }.Any(PlausibleSerial))
             throw new Exception("USB serial, HID conflict and placeholder classification");

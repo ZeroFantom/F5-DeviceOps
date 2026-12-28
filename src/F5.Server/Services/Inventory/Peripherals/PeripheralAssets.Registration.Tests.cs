@@ -67,6 +67,18 @@ internal sealed partial class PeripheralAssets
         if (presence.Append(b, new(later, [changed, monitor, unknown], RegistrationReady: true), later, "Other") != "ok" ||
             registry.List(b, null).Any(x => x.Instance == unknown.Instance && x.PossibleFromStation != null))
             throw new Exception("Peripheral hint crossed a club boundary");
+        var output = new PeripheralObservation(new string('6',64), "audio-endpoint", "USB headset", 0, new string('7',64), true);
+        var microphone = new PeripheralObservation(new string('9',64), "audio-endpoint", "USB microphone", 0);
+        if (PeripheralPresencePolicy.Valid(new(now, [output with {UsbHeadset=false}], RegistrationReady:true), now) ||
+            PeripheralPresencePolicy.Valid(new(now, [output with {Kind="monitor"}], RegistrationReady:true), now))
+            throw new Exception("Invalid USB headset metadata");
+        Send(a, 40, output, microphone);
+        var headset = registry.List(a, null).Single(x => x.Kind == "headset");
+        Send(a, 45);
+        Send(b, 47, output with {Instance=new string('a',64)}, microphone);
+        var destination = registry.List(b, null).Single(x => x.Kind == "headset");
+        if (destination.Tag != headset.Tag || destination.History.Last() != new Move(now.AddSeconds(47), a, b, "serial"))
+            throw new Exception("USB headset movement without duplicate microphone");
         MovementTests(db, now.AddMinutes(2), a, b);
         Console.WriteLine("PASS: automatic peripheral registration, serial move, duplicate isolation, tentative location and label transfer");
     }

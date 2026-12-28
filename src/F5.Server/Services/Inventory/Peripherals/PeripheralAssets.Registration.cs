@@ -13,7 +13,7 @@ internal sealed partial class PeripheralAssets
     {
         if (!Fresh(current, now)) return true;
         if (prior is { RegistrationPending: false } && current.Club == prior.Club && current.Devices.SequenceEqual(prior.Devices) && Fresh(prior, now)) return false;
-        var devices = current.Devices.Where(d => d.Kind is "mouse" or "keyboard" or "monitor" && d.ErrorCode == 0).ToArray();
+        var devices = current.Devices.Where(d => (d.UsbHeadset || d.Kind is "mouse" or "keyboard" or "monitor") && d.ErrorCode == 0).ToArray();
         if (devices.Length == 0 && prior?.Devices.Length is null or 0) return false;
         var assets = new Dictionary<string, Asset>(StringComparer.Ordinal);
         using (var command = Database.Command(c, t, "SELECT payload FROM settings WHERE id LIKE 'peripheral-asset:%' LIMIT 5001"))
@@ -37,9 +37,10 @@ internal sealed partial class PeripheralAssets
         bool pending = false;
         foreach (var device in devices)
         {
-            var local = assets.Values.FirstOrDefault(x => x.StationId == station && x.Instance == device.Instance && x.Kind == device.Kind);
+            string kind = device.UsbHeadset ? "headset" : device.Kind;
+            var local = assets.Values.FirstOrDefault(x => x.StationId == station && x.Instance == device.Instance && x.Kind == kind);
             var fingerprint = device.UsbIdentity;
-            var known = fingerprint == null ? [] : assets.Values.Where(x => x.Fingerprint == fingerprint && x.Kind == device.Kind).ToArray();
+            var known = fingerprint == null ? [] : assets.Values.Where(x => x.Fingerprint == fingerprint && x.Kind == kind).ToArray();
             bool duplicate = known.Length > 1 || known.Any(x => x.Identity == "duplicate") ||
                 fingerprint != null && current.Devices.Count(d => d.UsbIdentity == fingerprint) > 1;
             var origin = !duplicate && known.Length == 1 ? known[0] : null;
@@ -80,7 +81,7 @@ internal sealed partial class PeripheralAssets
             }
 
             var identity = duplicate ? "duplicate" : fingerprint != null ? "serial" : "local";
-            bool arrived = identity == "local" && prior is { CompleteAtReceipt: true } && Fresh(prior, now) &&
+            bool arrived = !device.UsbHeadset && identity == "local" && prior is { CompleteAtReceipt: true } && Fresh(prior, now) &&
                 SameClub(current.Club, prior.Club) && current.Changes.Count(x => x.At == now && x.Device.Kind == device.Kind) == 1 &&
                 !prior.Devices.Any(d => d.Instance == device.Instance);
             var possible = arrived ? PossibleSource(c, t, station, current.Club, device, now) : null;
@@ -112,10 +113,10 @@ internal sealed partial class PeripheralAssets
                 continue;
             }
             if (assets.Count >= Capacity) continue;
-            var prefix = device.Kind switch { "keyboard" => "F5-K-", "mouse" => "F5-M-", _ => "F5-D-" };
+            var prefix = kind switch { "headset" => "F5-H-", "keyboard" => "F5-K-", "mouse" => "F5-M-", _ => "F5-D-" };
             string tag;
             do tag = prefix + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(); while (assets.ContainsKey(tag));
-            Save(new Asset(tag, device.Kind, device.Name, 1, station, now, null, null, [new(now, null, station, "observed")],
+            Save(new Asset(tag, kind, device.Name, 1, station, now, null, null, [new(now, null, station, "observed")],
                 device.Instance, now, Identity: identity, Automatic: true, Fingerprint: fingerprint,
                 PossibleFromStation: possible, PossibleAt: possible == null ? null : now,
                 Hints: possible == null ? null : [new(now, possible, station, "possible")]));

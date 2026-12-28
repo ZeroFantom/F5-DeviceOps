@@ -4,6 +4,7 @@ import { DataTable } from '../../../shared/ui/DataTable';
 import { date } from '../../../shared/stations/TelemetryUi';
 import type { Asset } from './PeripheralAssetsPanel';
 interface Device {
+  usbHeadset?: boolean;
   instance: string;
   kind: string;
   name: string;

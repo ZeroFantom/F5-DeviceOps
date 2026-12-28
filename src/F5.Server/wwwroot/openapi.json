@@ -44593,6 +44593,11 @@
             "minimum": 0,
             "maximum": 65535
           },
+          "usbHeadset": {
+            "type": "boolean",
+            "default": false,
+            "description": "Единственный активный выход физической USB-гарнитуры. Микрофон не учитывается повторно."
+          },
           "usbIdentity": {
             "type": [
               "string",
