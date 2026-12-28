@@ -135,7 +135,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Подтвердить владельца').click()
             page.get_by_text('Владелец подтверждён.', exact=True).wait_for()
             assert calls.count('setup/owner') == 1
-            storage = page.get_by_role('button', name='8 Хранилище')
+            storage = page.get_by_role('button', name='6 Хранилище')
             storage.click()
             assert not page.get_by_label('Логин SMB',exact=True).count()
             page.get_by_role('button', name='Продолжить без NAS').click()
