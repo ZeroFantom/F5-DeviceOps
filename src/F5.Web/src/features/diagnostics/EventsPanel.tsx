@@ -7,14 +7,7 @@ import { DataTable } from '../../shared/ui/DataTable';
 import { SelectField, choices } from '../../shared/ui/WorkspaceUi';
 import { useState } from 'react';
 import { StationSelect, date } from '../../shared/stations/TelemetryUi';
-interface EventRow {
-  id: string;
-  at: string;
-  source: string;
-  code: string;
-  jobId: string | null;
-  received: string;
-}
+import { recoveryTitle, type StationEvent as EventRow } from './recoveryEvents';
 interface StationIssue {
   id: string;
   stationId: string;
@@ -68,7 +61,6 @@ const titles: Record<string, string> = {
   'rgb-sdk-reboot': 'Visual C++ · нужна перезагрузка',
   'rgb-package-failed': 'Подготовка OpenRGB или PawnIO не завершена',
   'rgb-pawn-reboot': 'PawnIO · нужна перезагрузка',
-  'rgb-openrgb-fallback': 'Подсветка ПК переключена на OpenRGB',
   'rgb-switch-failed': 'Не удалось переключить подсветку ПК',
   'rgb-mouse-failed': 'G HUB · не удалось изменить цвет мыши',
   'rgb-restore-mouse-failed': 'Не удалось восстановить цвет мыши за 3 попытки',
@@ -276,11 +268,14 @@ function eventTitle(code: string) {
   if (step) return 'Шаг автоматизации №' + step[1];
   if (code === 'download-suspected-cheat') return 'Подозрение на чит в загрузках';
   if (code === 'download-alert-dismissed') return 'Отметка о загрузке снята';
-  return titles[code] || code;
+  return recoveryTitle(code) || titles[code] || code;
 }
 export function EventsPanel(props: PageProps) {
   const fleet = useFleet<Station>(props),
-    [id, setId] = useState(''),
+    [id, setId] = useState(() => {
+      const station = new URLSearchParams(location.hash.split('?')[1]).get('pc') ?? '';
+      return /^[a-f0-9]{32}$/i.test(station) ? station : '';
+    }),
     [limit, setLimit] = useState(200),
     [query, setQuery] = useState(''),
     [source, setSource] = useState('');

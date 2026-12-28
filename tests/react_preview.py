@@ -1166,10 +1166,38 @@ with tempfile.TemporaryDirectory() as temp:
                              lastProbe=checked.isoformat(),fingerprint='SHA256:'+'A'*43,console=target_ssh)
             observation['maintenance']={'decision':'observed','service':'running','at':checked.isoformat(),'attempts':[checked.isoformat()]}
             fixtures[ssh_path]=observation
-            page.get_by_role('button',name=re.compile('^LAB-01')).click()
+            page.get_by_role('button',name='LAB-01 · открыть компьютер',exact=True).click()
             overview_lights=page.locator('.pc-overview .peripheral-lights')
             expect(overview_lights).to_contain_text('Принял G HUB · 2/3 зон')
             expect(overview_lights).to_contain_text('#0ACFB0')
+            # The checkup reads existing evidence for this station without launching tasks.
+            before_check=len(commands)
+            report_path='admin/diagnostics/recommendations/'+pcid
+            log_path='admin/agents/'+pcid+'/events'
+            fixtures[report_path]=dict(stationId=pcid,evaluatedAt=now,hardwareAt=now,networkAt=now,softwareAt=None,
+                recommendations=[dict(severity='warning',category='hardware',code='health-space',evidence='Мало свободного места',
+                    action='Сверьте свободное место перед обновлением.',observedAt=now)])
+            fixtures[log_path]=[dict(id='diag-address',at=now,received=now,source='service',code='server-address-recovered',jobId=None)]
+            page.get_by_role('button',name='Проверить станцию',exact=True).click()
+            checkup=page.get_by_role('region',name='Самодиагностика станции')
+            expect(checkup).to_contain_text('Мало свободного места')
+            expect(checkup).to_contain_text('Agent и Service актуальны')
+            expect(checkup.get_by_role('link',name='Открыть обновления')).to_have_attribute('href','#releases?pc='+pcid)
+            checkup.get_by_text('Журнал восстановления',exact=True).click()
+            expect(checkup.get_by_text('Служба сохранила новый адрес доверенного сервера')).to_be_visible()
+            expect(checkup.get_by_role('link',name='Все события ПК')).to_have_attribute('href','#events?pc='+pcid)
+            for width in (1366,1024,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert checkup.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+            checkup.screenshot(path=str(root/'react-ux-station-checkup.png'))
+            fixtures[report_path]['stationId']='b'*32
+            checkup.get_by_role('button',name='Проверить снова').click()
+            expect(checkup.get_by_role('alert')).to_contain_text('не вернул отчёт по этому ПК')
+            expect(checkup).not_to_contain_text('Мало свободного места')
+            page.get_by_role('button',name='Свернуть отчёт',exact=True).click()
+            expect(checkup).to_have_count(0)
+            assert len(commands)==before_check
+            del fixtures[report_path], fixtures[log_path]
             console=page.get_by_role('region',name='Консоль SSH')
             command_line=console.get_by_role('textbox',name='Команда SSH')
             ssh_line='ssh -o StrictHostKeyChecking=yes -o PasswordAuthentication=no operator@192.168.10.11'
@@ -4769,6 +4797,12 @@ with tempfile.TemporaryDirectory() as temp:
             fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.7','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
             state['rollout_fixture']=True
             before_rollout=len(commands)
+            # Direct diagnostics link must follow the selected PC even without a route change.
+            page.evaluate("id=>location.hash='releases?pc='+id",idle_id)
+            expect(page.locator('.update-diagnosis')).to_contain_text('Service не передаёт историю UWF')
+            page.evaluate("id=>location.hash='releases?pc='+id",rollout_ids[2])
+            expect(page.locator('.update-diagnosis')).to_contain_text('История UWF не подтверждена')
+            assert len(commands)==before_rollout
             page.evaluate("location.hash='releases'")
             expect(nav.locator('a[href="#admin"]')).to_have_attribute('aria-current','page')
             expect(page.get_by_role('tab',name='Обновления F5',exact=True)).to_have_attribute('aria-selected','true')
@@ -4780,6 +4814,7 @@ with tempfile.TemporaryDirectory() as temp:
             selector=rollout.get_by_role('combobox',name='Рабочая станция')
             selector.click()
             page.get_by_role('option',name='LAB-NO-TARGET',exact=False).click()
+            expect(rollout.locator('.update-diagnosis')).to_contain_text('Service не передаёт историю UWF')
             expect(rollout.get_by_text('Для этой станции требуется обновление Service.')).to_be_visible()
             expect(rollout.get_by_text('Автоматический совместимый переход отключён',exact=True)).to_be_visible()
             expect(rollout.get_by_text('Автоматический переход отключён политикой.',exact=True)).to_be_visible()
@@ -4803,6 +4838,7 @@ with tempfile.TemporaryDirectory() as temp:
                 assert rollout.locator(':scope > .ui-tabs').evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
                 page.screenshot(path=str(root/f'react-ux-rollout-{width}.png'),full_page=True)
             failed.get_by_role('button',name='Проверить допуск').click()
+            expect(rollout.locator('.update-diagnosis')).to_contain_text('История UWF не подтверждена')
             expect(rollout.get_by_text('Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.',exact=True)).to_be_visible()
             expect(rollout.get_by_text('Тома: C:',exact=False)).to_be_visible()
             assert not release_retry_requests and len(commands)==before_rollout

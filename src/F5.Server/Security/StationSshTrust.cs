@@ -64,7 +64,7 @@ internal static class StationSshTrust {
         Database.Put(c,t,"settings",Key(id),Database.Json(candidate));
     }
     internal record ConflictDetail(string Reason,string? OtherMachine=null,bool Blocked=false);
-    static bool Collision(SqliteConnection c,SqliteTransaction? t,string id,string ip,string hostKey)=>
+    internal static bool Collision(SqliteConnection c,SqliteTransaction? t,string id,string ip,string hostKey)=>
         Duplicate(c,t,id,ip,hostKey)!=null;
     static ConflictDetail? Duplicate(SqliteConnection c,SqliteTransaction? t,string id,string ip,string hostKey){
         using var cmd=Database.Command(c,t,"SELECT payload FROM settings WHERE id LIKE 'station-ssh-candidate:%'");

@@ -36666,6 +36666,42 @@
             "type": "string",
             "format": "date-time"
           },
+          "hardwareAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Время последнего отчёта для проверки оборудования. Может быть устаревшим или отсутствовать."
+          },
+          "networkAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Время последнего отчёта для проверки сети. Может быть устаревшим или отсутствовать."
+          },
+          "softwareAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Время последнего отчёта для проверки программ и игр. Может быть устаревшим или отсутствовать."
+          },
           "recommendations": {
             "type": "array",
             "items": {

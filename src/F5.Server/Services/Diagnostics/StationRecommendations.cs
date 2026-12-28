@@ -4,7 +4,9 @@ using F5.Shared;
 internal static class StationRecommendations
 {
     internal sealed record Recommendation(string Code,string Category,string Severity,string Evidence,string Action,DateTimeOffset? ObservedAt);
-    internal sealed record Report(string StationId,DateTimeOffset EvaluatedAt,Recommendation[] Recommendations);
+    /// <summary>Время расчёта и исходных измерений различаются. Отсутствие рекомендации не гарантирует наличие данных.</summary>
+    internal sealed record Report(string StationId, DateTimeOffset EvaluatedAt, Recommendation[] Recommendations,
+        DateTimeOffset? HardwareAt, DateTimeOffset? NetworkAt, DateTimeOffset? SoftwareAt);
 
     /// <summary>Формирует ограниченный отчёт; отсутствующие и устаревшие данные не считаются исправностью.</summary>
     /// <param name="station">Состояние зарегистрированной станции.</param>
@@ -21,7 +23,7 @@ internal static class StationRecommendations
         void Add(string code,string category,string severity,string evidence,string action,DateTimeOffset? at=null)=>
             items.Add(new(code,category,severity,evidence,action,at));
         bool Fresh(DateTimeOffset? at,TimeSpan limit)=>at is {} t&&t<=now.AddMinutes(1)&&now-t<=limit;
-        if(!network.Fresh||!Fresh(network.Latest?.At,TimeSpan.FromSeconds(45)))
+        if(!station.ServiceOnline||!network.Fresh||!Fresh(network.Latest?.At,TimeSpan.FromSeconds(45)))
             Add("network-stale","network","info","Нет свежей сетевой телеметрии","Проверьте мониторинг Service и доступность сети.",network.Latest?.At);
         else
         {
@@ -29,7 +31,7 @@ internal static class StationRecommendations
             if(sample.LocalIps.Length==0)Add("network-no-local-ip","network","warning","В отчёте нет локального IP","Проверьте сетевой адаптер, DHCP и VLAN; отсутствие адреса в отчёте не доказывает обрыв.",network.Latest.At);
             if(sample.ApplicationState=="unavailable")Add("network-process-unknown","network","info","Нет статистики трафика по приложениям","Проверьте доступность ETW; общий трафик не позволяет определить причину задержек.",network.Latest.At);
         }
-        if(software==null||!Fresh(software.At,TimeSpan.FromHours(1)))
+        if(!station.ServiceOnline||software==null||!Fresh(software.At,TimeSpan.FromHours(1)))
             Add("software-stale","software","info","Нет актуальной инвентаризации ПО","Запросите проверку версий; не устанавливайте пакеты по устаревшим данным.",software?.At);
         else
         {
@@ -51,7 +53,9 @@ internal static class StationRecommendations
             Add("admin-pin-not-ready","security","warning","Готовность локальной проверки PIN не подтверждена","Проверьте синхронизацию политики и связь с сервером.",station.ServiceLastSeen);
         if(station.ServiceOnline&&station.ServiceVersion is {} version&&version!=ReleaseVersion.Current)
             Add("service-version-differs","software","info","Версия Service отличается от версии сервера","Сверьте совместимость и назначение подписанного релиза; не обновляйте автоматически.",station.ServiceLastSeen);
-        return new(station.Id,now,items.OrderBy(x=>x.Severity=="error"?0:x.Severity=="warning"?1:2).ThenBy(x=>x.Category,StringComparer.Ordinal).ThenBy(x=>x.Code,StringComparer.Ordinal).Take(64).ToArray());
+        var ordered = items.OrderBy(x => x.Severity == "error" ? 0 : x.Severity == "warning" ? 1 : 2)
+            .ThenBy(x => x.Category, StringComparer.Ordinal).ThenBy(x => x.Code, StringComparer.Ordinal).Take(64).ToArray();
+        return new(station.Id, now, ordered, hardware.Latest?.At, network.Latest?.At, software?.At);
     }
 
     // The fleet and station reports share these rules; no software/network requests in fleet maintenance.
@@ -109,6 +113,12 @@ internal static class StationRecommendations
         HardwareView Hardware(HardwareSample value,DateTimeOffset at)=>new(new(at,value),[],Health:HealthAssessment.Evaluate(new(at,value),null,now));
         var network=new NetworkTrafficStore.Station(id,"PC",true,new(now,null,new(["192.168.1.2"],100,0,[],"estimated")),[],null,null);
         var normal=Evaluate(pc,Hardware(sample,now),null,[],network,now);
+        if (normal.HardwareAt != now || normal.NetworkAt != now || normal.SoftwareAt != null ||
+            !normal.Recommendations.Any(x => x.Code == "software-stale"))
+            throw new InvalidOperationException("Missing software report treated as a fresh sample");
+        var disconnected = Evaluate(pc with { ServiceOnline = false }, Hardware(sample, now), null, [], network, now);
+        if (disconnected.NetworkAt != now || !disconnected.Recommendations.Any(x => x.Code == "network-stale"))
+            throw new InvalidOperationException("A previous network measurement cannot prove the disconnected service is healthy");
         if(normal.Recommendations.Any(x=>x.Category=="hardware"&&x.Severity!="info"||x.Category=="network"||x.Category=="security"))
             throw new InvalidOperationException("Normal load produced a repair recommendation");
         var bad=Evaluate(pc with{AdminPinConfigured=false},Hardware(sample with{Disks=[new("Disk","Unhealthy",40,10)]},now),null,[],network,now);
