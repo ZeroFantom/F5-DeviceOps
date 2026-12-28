@@ -63,7 +63,7 @@ internal sealed partial class GuestLanWindow
         if(admission==null||!CanCopyJoin()||current!=Rooms||!IsEffectivelyVisible)return;
         if(!CanStart(admission.Game)){status.Text="Запуск уже выполняется. Проверьте окно игры.";return;}
         if(admission.Game=="gta6"){await PlayViceLink(false);return;}
-        if(admission.Game=="dota2"){status.Text="Завершите вход через лобби Dota 2.";return;}
+        if(admission.Game=="dota2")return;
         if(!await FreshCopyJoin()||!ReferenceEquals(admission,receivedJoin)||DateTimeOffset.UtcNow>=joinUntil){
             ClearJoin();status.Text="Доступ устарел. Выберите комнату заново.";return;
         }
@@ -78,8 +78,8 @@ internal sealed partial class GuestLanWindow
         }else return;
         if(!allowed()||!ReferenceEquals(admission,receivedJoin))return;
         if(result.Ok)receivedJoin=null;
-        joinProgress.Text=boundRoom?.Name+" · адрес получен. "+result.Message;
-        status.Text="Проверьте вход в самой игре.";
+        joinProgress.Text=result.Ok&&admission.Game=="cs2"?"Запрос передан Steam · Проверьте вход в игре":result.Message;
+        status.Text="";
     }
 
     string? ActiveMinecraftNick()

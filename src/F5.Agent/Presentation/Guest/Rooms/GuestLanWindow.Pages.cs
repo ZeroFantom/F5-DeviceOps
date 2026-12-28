@@ -35,7 +35,25 @@ internal sealed partial class GuestLanWindow {
         results.IsVisible=!roomsEmpty.IsVisible;
     }
     readonly TextBox friendCode=new(){IsReadOnly=true,IsUndoEnabled=false,PasswordChar='●'};
-    Control friendAccess=null!,friendInvites=null!,playGuest=null!;
+    Control friendAccess=null!,friendInvites=null!;
+    Button playGuest=null!,copyJoin=null!,markEntered=null!;
+    readonly TextBlock joinTitle=Heading("",18),guide=Hint("");
+    bool copiedJoin,reportedAttendance;
+
+    void SetCopyLabel(string game){
+        var label=game is "cs2" or "dota2"?"Копировать команду":"Копировать адрес";
+        ((TextBlock)copyJoin.Content!).Text=label;
+        Avalonia.Automation.AutomationProperties.SetName(copyJoin,label);
+    }
+
+    /// <summary>Отметка гостя добровольна. До запуска или ручного подключения показываем только действия для входа.</summary>
+    void UpdateAttendance(){
+        attendanceActions.IsVisible=attendanceReceipt!=null;
+        markEntered.IsVisible=!reportedAttendance&&(copiedJoin||receivedJoin==null||joinedGame=="dota2"||
+            joinedGame=="gta6"&&readGtaPhase?.Invoke()==GtaSessionPhase.WindowConfirmed);
+        guide.IsVisible=joinedGame!="gta6"||!guestLaunchHint.IsVisible;
+        joinProgress.IsVisible=joinedGame!="gta6"||readGtaPhase?.Invoke()!=GtaSessionPhase.WindowConfirmed;
+    }
     readonly TextBlock connectionPasswordLabel=Hint(""),joinConsent=Hint(""),joinProgress=Hint("");
     Button playHost=null!;
     readonly StackPanel onlineFriends=new(){Spacing=6};
@@ -57,10 +75,24 @@ internal sealed partial class GuestLanWindow {
         invitationPanel=Card(Stack(10,Heading("Приглашения"),invitations,Hint("«Принять и играть» откроет клиент, если игра поддерживается. Для закрытых комнат может понадобиться пароль."),decisions));invitationPanel.IsVisible=false;
         invitations.SelectionChanged+=(_,_)=>decisions.IsVisible=invitations.SelectedIndex>=0;
         launchButton=Button("Играть",LaunchJoin);launchButton.IsVisible=false;
-        attendanceActions=Actions(Button("Я вошёл в матч",()=>ReportAttendance(true)),Button("Я вышел из комнаты",()=>ReportAttendance(false)));
-        var copy=Button("Скопировать для входа",async()=>{
+        markEntered=Button("Я в матче",()=>ReportAttendance(true));
+        ToolTip.SetTip(markEntered,"Отметить вход вручную, когда вы уже в игре");
+        var leave=Button("Покинуть комнату",()=>ReportAttendance(false));
+        leave.Background=Brushes.Transparent;
+        leave.Foreground=Muted;
+        leave.Padding=new Thickness(5,3);
+        leave.FontSize=13;
+        ToolTip.SetTip(leave,"Выйти из комнаты F5. Игра продолжит работать.");
+        attendanceActions=Actions(leave);
+        copyJoin=Button("Копировать адрес",async()=>{
             if(!await FreshCopyJoin()){ClearJoin();status.Text="Комната недоступна. Получите доступ снова.";return;}
-            if(Clipboard is {} clipboard){await clipboard.SetTextAsync(copyValue!);status.Text="Скопировано. Вставьте в игре (Ctrl+V).";}
+            if(Clipboard is {} clipboard){
+                var receipt=attendanceReceipt;
+                await clipboard.SetTextAsync(copyValue!);
+                if(receipt!=attendanceReceipt||closed)return;
+                copiedJoin=true;
+                status.Text="Скопировано · Ctrl+V в игре";
+            }
         });
         var copyGuestPassword=Button("Копировать пароль",async()=>{
             if(!await FreshCopyJoin()){ClearJoin();status.Text="Комната недоступна. Получите доступ снова.";return;}
@@ -73,10 +105,12 @@ internal sealed partial class GuestLanWindow {
         friendAccess.IsVisible=false;
         playGuest=GtaLaunchButton(false);
         playGuest.IsVisible=false;
-        guidePanel=Card(Stack(10,Heading("Подключение"),joinProgress,guide,Actions(copy,launchButton),friendAccess,playGuest,guestLaunchHint,Hint("Отметьте вход сами, когда увидите других игроков."),attendanceActions));
+        launchButton.MinWidth=playGuest.MinWidth=110;
+        var title=NeonUi.AdaptiveGrid(170,Stack(4,joinTitle,joinProgress),attendanceActions);
+        attendanceActions.HorizontalAlignment=HorizontalAlignment.Right;
+        guidePanel=Card(Stack(12,title,Actions(launchButton,playGuest,copyJoin,markEntered),guide,friendAccess,guestLaunchHint));
         guidePanel.IsVisible=false;
-        guide.TextChanged+=(_,_)=>{guidePanel.IsVisible=!string.IsNullOrEmpty(guide.Text);ShowRoomResults();};
-        results=Stack(14,filters,invitationPanel,rooms,roomsFiltered,joinPanel,guidePanel,Actions(NewRoom(),worldButton));
+        results=Stack(14,guidePanel,filters,invitationPanel,rooms,roomsFiltered,joinPanel,Actions(NewRoom(),worldButton));
         search.TextChanged+=(_,_)=>FilterRooms();
         filter.SelectionChanged+=(_,_)=>FilterRooms();
         access.SelectionChanged+=(_,_)=>FilterRooms();

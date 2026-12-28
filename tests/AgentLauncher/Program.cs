@@ -501,16 +501,20 @@ using(var reply=new HttpResponseMessage{Content=JsonContent.Create(new GuestLanJ
     var show=(Task)lanType.GetMethod("ShowJoin",flags)!.Invoke(lan,[reply,"host-cs",false,null])!;
     for(int tries=0;!show.IsCompleted&&tries<100;tries++){Dispatcher.UIThread.RunJobs();Thread.Sleep(1);}
     Require(show.IsCompleted,"Join presentation did not complete");show.GetAwaiter().GetResult();
-    var guide=(TextBox)LanField("guide");
+    var guide=(TextBlock)LanField("guide");
     Require(guide.Text?.Contains("192.168.")==false&&guide.Text.Contains("Steam"),"Endpoint exposed in guide or Steam instructions missing");
     Require((bool)lanType.GetMethod("CanCopyJoin",flags)!.Invoke(lan,null)!,"Fresh admitted connection not copyable");
     LanCall("RefreshPeerSelection");
     Frame("room-catalog-join");
     Require(clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Join unexpectedly changed clipboard");
     Require(Find("Играть").IsEnabled,"CS2 launch action absent for fresh admitted join");
-    Find("Скопировать для входа").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+    Require(!Visible<Button>().Any(b=>AutomationProperties.GetName(b)=="Я в матче"),"Attendance offered before launch or manual connection");
+    CheckHit("Играть");
+    Find("Копировать команду").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
     Dispatcher.UIThread.RunJobs();
     Require(clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="connect 192.168.10.11:27015","Explicit copy did not produce validated command");
+    Require(Find("Я в матче").IsEnabled,"Manual attendance missing after explicit copy");
+    Frame("room-catalog-manual");
     LanCall("MarkLobbyStale");
     Require(string.IsNullOrEmpty(guide.Text)&&!(bool)lanType.GetMethod("CanCopyJoin",flags)!.Invoke(lan,null)!,"Stale join remained copyable");
 }
@@ -522,7 +526,7 @@ Require(CurrentRooms() is [{Game:"gta6",Locked:true,OpenToClub:true}]&&!((TextBo
 void InvokeButton(string label){Dispatcher.UIThread.RunJobs();Find(label).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));for(int tries=0;(bool)LanField("busy")&&tries<100;tries++){Dispatcher.UIThread.RunJobs();Thread.Sleep(1);}Require(!(bool)LanField("busy"),"Synthetic room action timeout");Dispatcher.UIThread.RunJobs();}
 launchAccepted=false;
 clipboard.SetTextAsync("fixture-sentinel").GetAwaiter().GetResult();InvokeButton("Играть");Frame("open-gta-admitted");
-var transportField=(TextBox)LanField("friendCode");var openGuide=(TextBox)LanField("guide");
+var transportField=(TextBox)LanField("friendCode");var openGuide=(TextBlock)LanField("guide");
 Require(openJoinCalls==1&&transportField.Text==fixtureTransport&&transportField.PasswordChar!='\0'&&
     openGuide.Text?.Contains(fixtureTransport)==false&&openGuide.Text.Contains("192.168.")==false&&
     ((GuestLanJoin)LanField("receivedJoin")).OpenTransportPassword==null&&clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Open GTA secret visibility, retention or automatic clipboard");
