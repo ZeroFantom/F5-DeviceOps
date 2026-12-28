@@ -134,7 +134,7 @@ try{
  for(const bad of [{},{confirmServicing:true,color:'730'},{confirmServicing:true,game:'apex'},
         {confirmServicing:true,confirmInstallation:true}])await start(langame,bad,400);
  await start('app-langame-apex',{confirmServicing:true},400);
- assert.equal((await start(langame,{confirmServicing:true}))[0].status,'not-ready');
+ assert.equal((await start(langame,{confirmServicing:true}))[0].status,'old-agent');
  const local=['app-open-vodka','app-open-gta6','app-open-gta6-plus',...diagnostics];
  for(const kind of local){
    assert.deepEqual((await start(kind,{agentIds:[a.id,d.id]})).map(row=>row.status),['service-offline','not-ready']);
@@ -172,6 +172,7 @@ try{
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:{machine:'Layout-D',os:'Windows',devices:[],agentVersion:'1.4.8'},pinProtection:true,stationTools:true,remoteCommands:true});
  await serviceState(shell);
+ assert.equal((await start(langame,{confirmServicing:true}))[0].status,'not-ready');
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
  await serviceState(ready);
  for(const {kind,maxTargets,executor} of apps){

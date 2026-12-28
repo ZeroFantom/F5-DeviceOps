@@ -21,7 +21,7 @@ internal sealed partial class PeripheralAssets
         void Send(string station, int elapsed, params PeripheralObservation[] connected)
         {
             var at = now.AddSeconds(elapsed);
-            if (presence.Append(station, new(at, connected, RegistrationReady: true), at) != "ok")
+            if (presence.Append(station, new(at, connected, RegistrationReady: true), at, "Test") != "ok")
                 throw new Exception("Peripheral registration sample");
         }
         Send(a, 0, keyboard, mouse, monitor);
@@ -45,7 +45,7 @@ internal sealed partial class PeripheralAssets
         if (dest.Tag != "ELF-1" || dest.Model != edit.Model || dest.History.Last() != new Move(now.AddSeconds(7), a, b, "serial") ||
             moved.Single(x => x.Kind == "monitor").History.Length != 2 || local.Identity != "local" ||
             local.Tag == assets.Single(x => x.Kind == "mouse").Tag || local.PossibleFromStation != a ||
-            registry.List(a, null, true).Length != 3)
+            registry.List(a, null, true).Length != 4)
             throw new Exception("Movement evidence or history");
         Send(a, 9, keyboard);
         Send(b, 11, changed, monitor, mouse);
@@ -60,6 +60,13 @@ internal sealed partial class PeripheralAssets
             registry.Assign(link, now.AddSeconds(14)).Asset?.History.Last() != new Move(now.AddSeconds(14), a, b) ||
             registry.List(null, local.Tag).Length != 0)
             throw new Exception("Transfer by physical label");
+        var unknown = mouse with { Instance = new string('8', 64), Name = "Mouse in a different club" };
+        Send(a, 30, keyboard, unknown);
+        Send(a, 32, keyboard);
+        var later = now.AddSeconds(35);
+        if (presence.Append(b, new(later, [changed, monitor, unknown], RegistrationReady: true), later, "Other") != "ok" ||
+            registry.List(b, null).Any(x => x.Instance == unknown.Instance && x.PossibleFromStation != null))
+            throw new Exception("Peripheral hint crossed a club boundary");
         Console.WriteLine("PASS: automatic peripheral registration, serial move, duplicate isolation, tentative location and label transfer");
     }
 }

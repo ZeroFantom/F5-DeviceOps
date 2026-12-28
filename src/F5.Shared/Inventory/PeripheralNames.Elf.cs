@@ -3,7 +3,9 @@ namespace F5.Shared;
 public static partial class PeripheralNames
 {
     // USB 258A:0049 is not an exclusive model identifier. No UCAL feature requests on these devices.
+    /// <summary>Модель ELF, которую подтверждает USB-дескриптор клавиатуры.</summary>
     public const string ElfModel = "Redragon ELF · K649-RGB";
+    /// <summary>Общий идентификатор семейства, требующий сверки наклейки перед установкой ПО.</summary>
     public const string ElfCandidate = "Gaming Keyboard · USB 258A:0049 · проверить ELF K649";
 
     /// <summary>Сопоставляет основную клавиатуру с поддерживаемым пакетом без изменения состояния HID.</summary>

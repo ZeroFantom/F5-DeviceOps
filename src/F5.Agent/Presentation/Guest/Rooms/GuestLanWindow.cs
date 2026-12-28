@@ -413,7 +413,7 @@ internal sealed partial class GuestLanWindow : UserControl {
     void ClearJoin(){
         receivedJoin=null;joinedGame=null;attendanceReceipt=null;copyValue=gtaHost=joinedHost=joinedRoomInstance=null;joinedSecretExpires=null;joinedOpen=false;
         boundRoom=null;joinProgress.Text=guide.Text=friendCode.Text="";
-        friendAccess.IsVisible=playGuest.IsVisible=false;
+        guidePanel.IsVisible=launchButton.IsVisible=friendAccess.IsVisible=playGuest.IsVisible=false;
         ClearLaunchHint(guestLaunchHint);
     }
 
@@ -500,7 +500,10 @@ internal sealed partial class GuestLanWindow : UserControl {
             ResetFilters();
             rooms.SelectedIndex=Array.FindIndex(roomRows,x=>x.HostId==invitation.HostId);
             if(rooms.SelectedIndex<0){status.Text="Комната больше не доступна.";return;}
-            if(GuestLanGames.OpenGtaRoom(roomRows[rooms.SelectedIndex])&&launch){await Join();return;}
+            if(GuestLanGames.OpenGtaRoom(roomRows[rooms.SelectedIndex])){
+                if(launch)await Join();else status.Text="Выберите «Играть», чтобы получить пароль Vice Link и запустить GTA 6.";
+                return;
+            }
             joinPassword.Focus();status.Text=invitation.Game=="gta6"?"Получите пароль у хоста. Он понадобится здесь и в Vice Link.":
                 "Введите пароль комнаты и нажмите «Играть».";return;
         }

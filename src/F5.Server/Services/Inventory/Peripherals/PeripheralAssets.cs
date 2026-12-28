@@ -38,7 +38,7 @@ internal sealed partial class PeripheralAssets(Database database) {
         using var r=cmd.ExecuteReader();var list=new List<Asset>();
         while(r.Read()){
             var item=Database.Decode<Asset>(r.GetString(0));
-            if(item.StationId==station||history&&(station==null||item.History.Any(x=>x.FromStation==station||x.ToStation==station)))
+            if(item.StationId==station||history&&(station==null||item.PossibleFromStation==station||item.History.Any(x=>x.FromStation==station||x.ToStation==station)))
                 list.Add(station==null&&history?item with{Wear=null,Maintenance=null}:item);
         }
         return list.ToArray();
@@ -74,7 +74,7 @@ internal sealed partial class PeripheralAssets(Database database) {
                 var newTag=Tag(req.NewTag)??tag;
                 if(newTag!=tag&&Read(c,t,newTag)!=null)return ("conflict",null);
                 var edited=previous with{Tag=newTag,Model=req.Model==""?device.Name:req.Model.Trim(),
-                    UpdatedAt=now,Revision=previous.Revision+1,Automatic=req.Model==""&&previous.Automatic&&newTag==tag};
+                    UpdatedAt=now,Revision=previous.Revision+1,Automatic=req.Model==""};
                 if(newTag!=tag)Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",Prefix+tag));
                 Database.Put(c,t,"settings",Prefix+newTag,Database.Json(edited));
                 t.Commit();return ("ok",edited);
@@ -83,6 +83,7 @@ internal sealed partial class PeripheralAssets(Database database) {
                 var shadow=Read(c,t,Tag(req.ReplaceAutoTag)!);
                 if(shadow==null||!shadow.Automatic||shadow.Tag==tag||shadow.StationId!=req.StationId||shadow.Instance!=req.Instance||
                     shadow.Kind!=req.Kind||shadow.Revision!=req.ReplaceAutoRevision||shadow.History.Length!=1||
+                    shadow.History[0].Basis!="observed"||!Regex.IsMatch(shadow.Tag,@"\AF5-[KMD]-[0-9A-F]{10}\z")||
                     shadow.Wear is {Length:>0}||shadow.Maintenance is {Length:>0}||device.ErrorCode!=0||
                     previous?.Fingerprint!=null&&previous.Fingerprint!=device.UsbIdentity)return ("conflict",null);
                 Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",Prefix+shadow.Tag));

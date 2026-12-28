@@ -1301,7 +1301,7 @@ function StationHardware({
         />
       )}
       {section === 'Периферия' && station && (
-        <PeripheralRecords key={id} {...props} stationId={id} stations={stations}
+        <PeripheralRecords key={'records-' + id} {...props} stationId={id} stations={stations}
           observation={observation} list={passports} />
       )}
       {detail.loading && !d ? (

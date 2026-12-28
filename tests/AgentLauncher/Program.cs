@@ -519,7 +519,7 @@ void Complete(Task task){for(int tries=0;!task.IsCompleted&&tries<100;tries++){D
 Complete((Task)lanType.GetMethod("Refresh",flags)!.Invoke(lan,null)!);
 var gameFilter=(ComboBox)LanField("filter");gameFilter.SelectedItem=GuestLanGames.Label("gta6");access.SelectedIndex=1;directory.SelectedIndex=0;
 Require(CurrentRooms() is [{Game:"gta6",Locked:true,OpenToClub:true}]&&!((TextBox)LanField("joinPassword")).IsVisible,"Open GTA showed password input or wrong room");
-void InvokeButton(string label){Find(label).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));for(int tries=0;(bool)LanField("busy")&&tries<100;tries++){Dispatcher.UIThread.RunJobs();Thread.Sleep(1);}Require(!(bool)LanField("busy"),"Synthetic room action timeout");Dispatcher.UIThread.RunJobs();}
+void InvokeButton(string label){Dispatcher.UIThread.RunJobs();Find(label).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));for(int tries=0;(bool)LanField("busy")&&tries<100;tries++){Dispatcher.UIThread.RunJobs();Thread.Sleep(1);}Require(!(bool)LanField("busy"),"Synthetic room action timeout");Dispatcher.UIThread.RunJobs();}
 launchAccepted=false;
 clipboard.SetTextAsync("fixture-sentinel").GetAwaiter().GetResult();InvokeButton("Играть");Frame("open-gta-admitted");
 var transportField=(TextBox)LanField("friendCode");var openGuide=(TextBox)LanField("guide");

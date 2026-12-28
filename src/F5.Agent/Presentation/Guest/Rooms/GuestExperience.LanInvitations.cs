@@ -91,7 +91,8 @@ internal sealed partial class GuestExperience {
                 return;
             }
             var invitation=pending.Where(x=>x.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(x.Id)).OrderBy(x=>x.Expires).FirstOrDefault();
-            if(invitation!=null)ShowLanInvitation(invitation);
+            if(invitation!=null)ShowLanInvitation(invitation,lobby.Rooms.Any(r=>
+                r.HostId==invitation.HostId&&GuestLanGames.OpenGtaRoom(r)&&r.Expires>DateTimeOffset.UtcNow));
         }catch{ObserveGtaNetwork(token,policyRevision,null);/* Retry on next scheduled desktop tick, no guest error spam. */}
         finally{lanChecking=false;}
     }
@@ -152,11 +153,11 @@ internal sealed partial class GuestExperience {
             prepare, later);
     }
 
-    void ShowLanInvitation(GuestLanInvitation invitation)
+    void ShowLanInvitation(GuestLanInvitation invitation,bool openGta)
     {
         if (!Guid.TryParseExact(invitation.Id, "N", out _)) return;
         var window = WindowBase(408, 235, true);
-        var direct = invitation.Game == "gta6" && invitation.ViceLinkFriend;
+        var direct = invitation.Game == "gta6" && (invitation.ViceLinkFriend || openGta);
         var launch = direct || (!invitation.Locked && invitation.Game is "cs2" or "minecraft");
         var game = GuestLanGames.Label(invitation.Game);
         var team = invitation.Team == null ? "" : " · " + GuestLanTeams.Label(invitation.Game, invitation.Team);

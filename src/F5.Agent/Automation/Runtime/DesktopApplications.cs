@@ -64,17 +64,12 @@ internal static partial class Program {
         return code;
     }
 
-    static string OpenClient(string path,string[] publishers,Func<bool> guard,Func<string>? starter=null){
+    static string OpenClient(string path,string[] publishers,Func<bool> guard){
         LauncherWorkflow.RequireOrdinaryFile(path);
         using var pin=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
         VerifyLauncherFile(path,publishers,null,()=>CheckApp(guard));
         CheckApp(guard);
-        if(starter!=null){
-            var status=starter();
-            if(status!="starter-ready")return status;
-            CheckApp(guard);
-            if(!GuestUiAutomation.GuestDesktop())return "starter-unconfirmed";
-        }else if(!GuestUiAutomation.GuestDesktop())
+        if(!GuestUiAutomation.GuestDesktop())
             return DesktopShell.OpenAsDesktopUser(path,guard)?"opened":"shell-unavailable";
         using var process=Process.Start(new ProcessStartInfo(path){WorkingDirectory=Path.GetDirectoryName(path)!,UseShellExecute=false});
         return process!=null?"opened":"failed";

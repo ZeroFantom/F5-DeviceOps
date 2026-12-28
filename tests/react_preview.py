@@ -4057,7 +4057,7 @@ with tempfile.TemporaryDirectory() as temp:
             journal=page.get_by_role('region',name='Журнал перемещений')
             expect(journal).to_contain_text('Возможный перенос')
             expect(journal).to_contain_text('LAB-Old')
-            journal.get_by_label('Устройство',exact=True).select_option('monitor')
+            journal.get_by_role('combobox',name='Устройство').select_option('monitor')
             event=journal.get_by_role('row').filter(has_text='Screen fixture')
             expect(event).to_contain_text('LAB-01')
             expect(event).to_contain_text('LAB-New')
