@@ -1,3 +1,4 @@
+import './hardware-readings.mjs';
 import test from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

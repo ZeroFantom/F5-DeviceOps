@@ -46,10 +46,11 @@ internal static class LightingSetup {
         if(!IsWindowVisible(hwnd)||IsIconic(hwnd))ShowWindowAsync(hwnd,9);
         Activate(hwnd,verified);
     }
+    internal static bool Visible(IntPtr hwnd)=>hwnd!=IntPtr.Zero&&IsWindowVisible(hwnd)&&!IsIconic(hwnd);
     internal static string? InstalledExecutable(bool hub)=>InstalledExecutable(hub?"ghub":"msi");
 
     /// <summary>Находит фиксированный путь к поддерживаемому клиенту, исключая произвольные аргументы.</summary>
-    static string? InstalledExecutable(string key)=>
+    internal static string? InstalledExecutable(string key)=>
         new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86}
             .Select(root=>ManagedClientIdentity.UtilityPath(key,Environment.GetFolderPath(root))).OfType<string>()
             .FirstOrDefault(path=>Path.IsPathFullyQualified(path)&&File.Exists(path));
@@ -138,12 +139,17 @@ internal static class LightingSetup {
         if(!Allowed())throw new OperationCanceledException("Сеанс управления подсветкой завершён.");
         return ConfirmColor(targetKind,color,result);
     }
+    internal sealed class LinkedZones():InvalidOperationException(
+        "В Mystic Light плата и память синхронизированы. Отключите синхронизацию для изменения одной зоны.");
+
     internal static string ConfirmColor(string targetKind,string color,string result){
+        if(result=="zone-linked")throw new LinkedZones();
+        if(result=="zone-unknown")throw new InvalidOperationException("MSI Center не подтвердил раздельное управление платой и памятью.");
         if(targetKind==MaintenanceJobs.MsiBoard&&result=="board")return $"MSI Center · MB · {color}. Поля проверены.";
         if(targetKind==MaintenanceJobs.MsiRam&&result=="memory")return $"MSI Center · DRAM · {color}. Поля проверены.";
         if(targetKind==MaintenanceJobs.MsiBoth&&result=="board-memory")return $"MSI Center · MB и DRAM · {color}. Поля проверены после применения.";
         if(result is "board-incomplete" or "board-only" or "board-absent")
-            throw new InvalidOperationException($"MSI Center · MB · {color} применён. Память DRAM не подтверждена.");
+            throw new InvalidOperationException($"MSI Center · MB · {color} подтверждён в интерфейсе. Память DRAM не подтверждена.");
         string? navigation=result switch{
             "elevated"=>throw new InvalidOperationException(ElevatedMsi),
             "empty-tree" or "navigation"=>"В окне MSI Center не найдены элементы навигации.",

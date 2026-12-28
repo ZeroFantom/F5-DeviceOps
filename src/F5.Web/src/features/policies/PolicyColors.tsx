@@ -18,7 +18,7 @@ export const zones = [
 ] as const;
 type Unit = (typeof zones)[number]['unit'];
 export const controllerNotice =
-  'При конфликте агент Windows может закрыть сторонние приложения подсветки, включая FURY CTRL и SignalRGB, и отключить их автозапуск.';
+  'Для раздельной настройки отключите синхронизацию в Mystic Light. FURY CTRL может занять память. Агент сохраняет его автозапуск, но может закрыть SignalRGB и отключить автозапуск SignalRGB.';
 export function supportsBoardAndDram(
   snapshot?: { agentVersion?: string; rgb?: { setupAvailable?: boolean } | null } | null,
 ) {

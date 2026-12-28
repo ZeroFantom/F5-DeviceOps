@@ -72,6 +72,7 @@ internal static class GHubClientDispatch {
     }
 
     internal static async Task SelfTest(){
+        ClientProcesses.PreparationSelfTest();
         var id=Guid.NewGuid().ToString("N");
         var other=Guid.NewGuid().ToString("N");
         var digest=new string('A',64);

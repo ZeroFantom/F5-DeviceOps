@@ -1365,7 +1365,7 @@ function StationHardware({
           {section === 'Периферия' && (
             <>
               {' '}
-              <AudioStatusPanel {...props} stationId={id} />
+              <AudioStatusPanel {...props} stationId={id} observation={observation} online={!!station?.serviceOnline && !fleet.error} />
               <Peripherals hardware={d} />
               <PeripheralRecords
                 key={id}

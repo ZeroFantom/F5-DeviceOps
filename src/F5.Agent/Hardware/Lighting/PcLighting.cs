@@ -31,7 +31,6 @@ internal static partial class PcLighting {
     static async Task Handoff(bool open,bool running,Func<string,Task> close,Func<bool,Task> services,
         Action verify,Func<Task> start){
         foreach(var app in SignalApps)await close(app);
-        foreach(var app in FuryApps)await close(app);
         if(!open||!running)await close("OpenRGB");
         if(open){
             foreach(var app in MsiApps)await close(app);
@@ -51,7 +50,7 @@ internal static partial class PcLighting {
         try{
             Check(allowed,ct);
             if(guest){RgbLocal.CheckControllers("ghub");return;}
-            Startup(false,conflictsOnly:true,peripheral:true);
+            Startup(false,conflictsOnly:true);
             foreach(var app in SignalApps)await Close(app,allowed,ct);
             // The managed tray server has mouse and keyboard detectors disabled.
             if(!OpenRgbProfile.Owned())await Close("OpenRGB",allowed,ct);
@@ -74,11 +73,18 @@ internal static partial class PcLighting {
             throw new InvalidOperationException(status=="reboot"?"Для доступа к памяти через PawnIO нужна перезагрузка.":
                 "Служба F5 не подтвердила готовность PawnIO для управления памятью.");
     }
+    // A controller change or a write to RAM cannot assume exclusive access to FURY.
+    // The native board tab can be used without touching a separate RAM controller.
+    static void CheckMemory(bool open,string? zone,bool reserved){
+        if(reserved&&(open||zone is "dram" or "both"))
+            throw new InvalidOperationException("Не подтверждён свободный доступ к памяти. Проверьте FURY CTRL. Агент не отключает его автозапуск.");
+    }
+
     static async Task Prepare(bool open,Func<bool> allowed,CancellationToken ct,string? zone=null){
         Check(allowed,ct);
+        CheckMemory(open,zone,RgbLocal.ReserveMemory(RgbLocal.Observe()));
         if(open)await EnsurePackage(zone,allowed,ct);
         Startup(open,conflictsOnly:true);
-        bool fury=!open&&RgbLocal.ReserveMemory(RgbLocal.Observe());
         void Verify(){
             Check(allowed,ct);
             if(!open){RgbLocal.CheckControllers("msi");return;}
@@ -91,7 +97,7 @@ internal static partial class PcLighting {
             Check(allowed,ct);
             if(pause)await CloseHelpers(allowed,ct);
             Check(allowed,ct);
-            if(pause||fury||LastOpen||File.Exists(OpenRgbMachine.PausedFile)||RgbLocal.ReserveMemory(RgbLocal.Observe()))
+            if(pause||LastOpen||File.Exists(OpenRgbMachine.PausedFile))
                 await ServiceRequest(pause?"openrgb":"msi",ct);
         }
         // Also check during startup. MSI can relaunch between the SCM stop,
@@ -99,8 +105,7 @@ internal static partial class PcLighting {
         bool CanLaunch(){Verify();return true;}
         await Handoff(open,OpenRgbProfile.Owned(),name=>Close(name,allowed,ct),ServiceSwitch,Verify,()=>OpenRgbProfile.Start(CanLaunch,ct));
         Check(allowed,ct);
-        if(!open&&zone is "dram" or "both"&&RgbLocal.ReserveMemory(RgbLocal.Observe()))
-            throw new InvalidOperationException("Не удалось освободить память от FURY CTRL.");
+        CheckMemory(open,zone,RgbLocal.ReserveMemory(RgbLocal.Observe()));
     }
     static async Task RestoreNative(){
         using var rollback=new CancellationTokenSource(TimeSpan.FromSeconds(100));
@@ -181,7 +186,7 @@ internal static partial class PcLighting {
         check();
         if(Alternative(first) is not {} second)return await apply(first);
         try{return await apply(first);}
-        catch(Exception msi)when(msi is not (OperationCanceledException or OutOfMemoryException)){
+        catch(Exception msi)when(msi is not (OperationCanceledException or OutOfMemoryException or LightingSetup.LinkedZones)){
             check();
             try{
                 var result=await apply(second);

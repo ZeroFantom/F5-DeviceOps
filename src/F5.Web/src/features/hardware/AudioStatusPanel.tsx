@@ -5,6 +5,8 @@ import { Headphones, Mic, MicOff, VolumeX } from 'lucide-react';
 import { writeAdmin, ApiError, messageOf } from '../../shared/api/api';
 import { date } from '../../shared/stations/TelemetryUi';
 import { FeatureSwitch } from '../../shared/ui/WorkspaceUi';
+import type { Observation } from './peripherals/PeripheralPresencePanel';
+import { HeadsetCheck } from './peripherals/HeadsetCheck';
 import './audio-status.css';
 
 interface Endpoint {
@@ -34,7 +36,7 @@ function AudioReading({ microphone = false, value }: { microphone?: boolean; val
   );
 }
 
-export function AudioStatusPanel(props: PageProps & { stationId: string }) {
+export function AudioStatusPanel(props: PageProps & { stationId: string; observation: Observation; online: boolean }) {
   const path = '/agents/' + encodeURIComponent(props.stationId) + '/audio-status';
   const r = useResource<Status>(props.stationId ? path : null, props, 20000),
     s = r.data;
@@ -99,6 +101,7 @@ export function AudioStatusPanel(props: PageProps & { stationId: string }) {
           </label>
         )}
       </div>
+      <HeadsetCheck key={props.stationId} observation={props.observation} online={props.online} />
       {(error || r.error) && <p role="alert">{error || r.error}</p>}
     </section>
   );

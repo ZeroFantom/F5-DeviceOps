@@ -19,6 +19,7 @@ import type { ReactNode } from 'react';
 import { DataTable } from '../../shared/ui/DataTable';
 import { Trend, bytes, date, number } from '../../shared/stations/TelemetryUi';
 import type { Hardware, Sample } from './HardwarePanel';
+import { diskWear } from './readings';
 import './hardware-details.css';
 
 type HardwareProps = { hardware: Hardware };
@@ -152,7 +153,7 @@ export function Diagnostics({ hardware: { health, maintenance, usage, latest } }
   const measured = new Map([
     ['cpu-temp', number(sample?.cpuTemperature, ' °C')],
     ['gpu-temp', sample?.gpus?.map((x) => number(x.temperature, ' °C')).join(' / ')],
-    ['wear', sample?.disks?.map((x) => number(x.wear, '%')).join(' / ')],
+    ['wear', sample && diskReadings(sample).map(({metric, part}) => wearLabel(metric?.wear, part?.bus)).join(' / ')],
     ['ram', bytes(sample?.ramFree)],
   ]);
   return (
@@ -464,13 +465,22 @@ function DiskStatus({ status }: { status?: string }) {
       return status || '—';
   }
 }
-export function Storage({ sample: s }: SampleProps) {
-  const devices = pairByModel(
+function wearLabel(wear?: number | null, bus?: string | null) {
+  const value = diskWear(wear, bus);
+  return value == null ? 'Нет данных' : number(value, '%');
+}
+
+function diskReadings(s: Sample) {
+  return pairByModel(
     s.parts?.storage || [],
     s.disks || [],
     (x) => x.model,
     (x) => x.name,
   );
+}
+
+export function Storage({ sample: s }: SampleProps) {
+  const devices = diskReadings(s);
   const volumes = s.volumes || [];
   const warnings = (s.warnings || []).filter((w) =>
     /^(Volumes:|Physical disks:|Detailed inventory refresh pending)/i.test(w),
@@ -530,7 +540,7 @@ export function Storage({ sample: s }: SampleProps) {
                   <DiskStatus status={metric?.health} />
                 </td>
                 <td data-field="Температура">{number(metric?.temperature, ' °C')}</td>
-                <td data-field="Износ">{number(metric?.wear, '%')}</td>
+                <td data-field="Износ">{wearLabel(metric?.wear, part?.bus)}</td>
                 <td data-field="Наработка">{number(metric?.powerOnHours, ' ч')}</td>
               </tr>
             ))}
@@ -538,6 +548,10 @@ export function Storage({ sample: s }: SampleProps) {
         ) : (
           <small>Нет данных о накопителях</small>
         )}
+        <small>
+          Износ сообщает Windows (Get-StorageReliabilityCounter). Для виртуальных дисков, iSCSI
+          и неизвестной шины нулевой износ не подтверждён и показан как «Нет данных».
+        </small>
         <CollectionNotices items={warnings} />
       </section>
     </div>

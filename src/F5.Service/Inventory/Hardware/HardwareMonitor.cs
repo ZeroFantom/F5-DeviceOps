@@ -38,7 +38,7 @@ try {
 try { $t=@(Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor | Where-Object {$_.SensorType -eq 'Temperature' -and $_.Identifier -match '^/(intelcpu|amdcpu)/' -and $_.Name -match 'Package|Tctl/Tdie|CPU Core \(Tdie\)' -and $null -ne $_.Value}); if($t.Count){$r.cpuTemperature=($t | Measure-Object Value -Maximum).Maximum} } catch {}
 if($null -eq $r.cpuTemperature){$warnings.Add('CPU temperature: compatible sensor unavailable')}
 try { $r.volumes=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Where-Object {$null -ne $_.Size -and $_.Size -gt 0 -and $null -ne $_.FreeSpace} | Select-Object -First 32 | ForEach-Object {@{name=$_.DeviceID;total=[long]$_.Size;free=[long]$_.FreeSpace}}) } catch {$warnings.Add('Volumes: CIM unavailable')}
-try { $r.disks=@(Get-PhysicalDisk | Select-Object -First 16 | ForEach-Object { $d=$_; $t=$null; try {$t=$d | Get-StorageReliabilityCounter -ErrorAction Stop} catch {}; @{name=[string]$d.FriendlyName;health=[string]$d.HealthStatus;temperature=if($null -ne $t.Temperature -and $t.Temperature -gt 0){[double]$t.Temperature}else{$null};wear=if($null -ne $t.Wear){[double]$t.Wear}else{$null};powerOnHours=if($null -ne $t.PowerOnHours){[long]$t.PowerOnHours}else{$null}} }) } catch {$warnings.Add('Physical disks: Storage provider unavailable')}
+try { $r.disks=@(Get-PhysicalDisk | Select-Object -First 16 | ForEach-Object { $d=$_; $t=$null; try {$t=$d | Get-StorageReliabilityCounter -ErrorAction Stop} catch {}; @{name=[string]$d.FriendlyName;bus=[string]$d.BusType;health=[string]$d.HealthStatus;temperature=if($null -ne $t.Temperature -and $t.Temperature -gt 0){[double]$t.Temperature}else{$null};wear=if($null -ne $t.Wear){[double]$t.Wear}else{$null};powerOnHours=if($null -ne $t.PowerOnHours){[long]$t.PowerOnHours}else{$null}} }) } catch {$warnings.Add('Physical disks: Storage provider unavailable')}
 try { $r.gpus=@(Get-CimInstance Win32_VideoController | Select-Object -First 16 | ForEach-Object {@{name=[string]$_.Name;driver=[string]$_.DriverVersion;bus=$null;temperature=$null;load=$null;usedMiB=$null;totalMiB=$null}}) } catch {$warnings.Add('GPU: CIM unavailable')}
 # Read-only active machine power scheme and consistent CIM driver versions.
 try {
@@ -94,6 +94,20 @@ ConvertTo-Json -InputObject $r -Depth 6 -Compress
         catch{try{if(!p.HasExited)p.Kill(true);}catch{} throw;}
     }
     static double? Number(string s)=>double.TryParse(s,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var d)&&double.IsFinite(d)?d:null;
+    /// <summary>Берёт тип шины из той же строки, что и износ. Диски с одинаковой моделью нельзя сопоставлять по имени.</summary>
+    internal static HardwareSample ReadInventory(string output){
+        using var document=JsonDocument.Parse(output);
+        var root=document.RootElement;
+        var sample=root.Deserialize<HardwareSample>(new JsonSerializerOptions{PropertyNameCaseInsensitive=true})
+            ??throw new InvalidDataException("Invalid hardware sample");
+        var disks=root.GetProperty("disks");
+        for(var i=0;i<sample.Disks.Length;i++){
+            var disk=sample.Disks[i];
+            if(disk.Wear==0&&disks[i].TryGetProperty("bus",out var bus)&&StorageHealth.Indirect(bus.GetString()))
+                sample.Disks[i]=disk with{Wear=null};
+        }
+        return sample;
+    }
     public async Task<HardwareSample> Collect(CancellationToken ct,bool includeProcesses){
         var now=DateTimeOffset.UtcNow; var freshDetail=false;
         if(now>=nextDetailed){
@@ -101,7 +115,7 @@ ConvertTo-Json -InputObject $r -Depth 6 -Compress
         try{
         var ps=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
         var output=await Run(ps,["-NoProfile","-NonInteractive","-EncodedCommand",Convert.ToBase64String(Encoding.Unicode.GetBytes(Script))],ct,45);
-        cached=JsonSerializer.Deserialize<HardwareSample>(output,new JsonSerializerOptions{PropertyNameCaseInsensitive=true})??throw new InvalidDataException("Invalid hardware sample");
+        cached=ReadInventory(output);
         detailedAt=DateTimeOffset.UtcNow;freshDetail=true;detailFailed=false;
         }catch(Exception) when(!ct.IsCancellationRequested){nextDetailed=now.AddMinutes(2);detailFailed=true;}
         }

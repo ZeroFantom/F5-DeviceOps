@@ -1,4 +1,5 @@
 using F5.Shared;
+using FlaUI.Core.Definitions;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
@@ -245,16 +246,38 @@ internal static partial class PcLighting {
         await Run(true);
         if(!actions.Contains("DCv2")||actions.Contains("lghub")||!actions.TakeLast(4).SequenceEqual(["pause","check","server","check"]))
             throw new Exception("OpenRGB before MSI stop");
-        if(!actions.Contains("FURYCTRL")||FuryApps.Any(app=>!actions.Contains(app)||!PauseStartup(app,true)))
-            throw new Exception("OpenRGB must exclude FURY CTRL");
+        if(FuryApps.Any(app=>actions.Contains(app)||PauseStartup(app,true)))
+            throw new Exception("OpenRGB must not close FURY CTRL or change its startup");
+        if(MsiSettings.ZoneBlock(false,[ToggleState.Off])!=null||
+            MsiSettings.ZoneBlock(true,[ToggleState.Off])!="zone-linked"||
+            MsiSettings.ZoneBlock(false,[ToggleState.On])!="zone-linked"||
+            MsiSettings.ZoneBlock(false,[])!="zone-unknown"||
+            MsiSettings.ZoneBlock(false,[ToggleState.Off,ToggleState.Off])!="zone-unknown"||
+            MsiSettings.ZoneBlock(false,[ToggleState.Indeterminate])!="zone-unknown")
+            throw new Exception("Mystic Light single-zone isolation");
+        int attempts=0;
+        try{
+            await Auto(MaintenanceJobs.MsiBoard,"#114477",null,()=>{},kind=>{
+                attempts++;
+                return Task.FromResult(LightingSetup.ConfirmColor(kind,"#114477","zone-linked"));
+            });
+            throw new Exception("Linked zones accepted");
+        }catch(LightingSetup.LinkedZones) when(attempts==1){}
+        CheckMemory(false,"board",true);
+        CheckMemory(false,null,true);
+        CheckMemory(true,"dram",false);
+        foreach(var (open,zone) in new[]{(true,"board"),(true,"dram"),(false,"dram"),(false,"both")}){
+            try{CheckMemory(open,zone,true);throw new Exception("Reserved memory was taken over");}
+            catch(InvalidOperationException e) when(e.Message.Contains("FURY CTRL")){}
+        }
         actions.Clear();await Run(true,true);
         if(actions.Contains("OpenRGB")||actions.Contains("server"))throw new Exception("Existing server restarted");
         actions.Clear();await Run(false,true);
         if(!actions.TakeLast(3).SequenceEqual(["OpenRGB","check","resume"])||actions.Contains("DCv2"))
             throw new Exception("MSI resumed before OpenRGB stopped");
-        if(FuryApps.Any(app=>!actions.Contains(app)||!PauseStartup(app,false))||
+        if(FuryApps.Any(app=>actions.Contains(app)||PauseStartup(app,false))||
            !actions.Contains("SignalRgb")||!PauseStartup("SignalRGB",false)||!PauseStartup("OpenRGB",false))
-            throw new Exception("MSI must exclude FURY CTRL and global controllers");
+            throw new Exception("MSI must leave FURY CTRL intact and exclude global controllers");
         actions.Clear();
         try{await Run(true,blocked:true);throw new Exception("Unexpected handoff");}
         catch(InvalidOperationException){}

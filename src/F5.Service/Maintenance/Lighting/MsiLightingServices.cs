@@ -83,26 +83,10 @@ internal static class MsiLightingServices {
         }
         if(errors.Count!=0)throw new AggregateException("Lighting service recovery incomplete.",errors);
     }
-    static bool DisableAuto(string service,string? mode)=>Same(service,FuryService)&&Same(mode,"Auto");
-    // Only the verified, dedicated Kingston lighting service can reserve DRAM
-    // across both controllers. Leave it manually startable in Windows Services.
-    static void ReleaseMemory(string name,string path){
-        if(!Same(name,FuryService))throw new InvalidOperationException("Unexpected RAM service.");
-        ValidateService(name,path);
-        using var entry=new ManagementObject("Win32_Service.Name='"+FuryService+"'");
-        entry.Get();
-        if(!MatchesImage(path,entry["PathName"] as string))throw new InvalidOperationException("Kingston service changed.");
-        if(!DisableAuto(name,entry["StartMode"] as string))return;
-        if(Convert.ToUInt32(entry.InvokeMethod("ChangeStartMode",new object[]{"Manual"}))!=0)
-            throw new InvalidOperationException("Не удалось отключить автозапуск службы FURY CTRL.");
-        entry.Get();
-        if(!Same(entry["StartMode"] as string,"Manual"))throw new InvalidOperationException("FURY CTRL startup unchanged.");
-    }
     static void Restore(Dictionary<string,string> stopped){
         RestoreEach(stopped,(name,path)=>{
-            // Older versions journaled FURY along with MSI. Re-enabling it
-            // during an MSI retry would immediately reclaim the memory.
-            if(Same(name,FuryService)){ReleaseMemory(name,path);return;}
+            // Older versions journaled a running FURY service. Resume a verified entry
+            // just like MSI, without guessing or writing the service startup mode.
             ValidateService(name,path);
             using var svc=new ServiceController(name);
             if(!Same(svc.ServiceName,name))throw new InvalidOperationException("Service changed.");
@@ -114,9 +98,9 @@ internal static class MsiLightingServices {
         File.Delete(BrokerFile);
         File.Delete(StateFile);
     }
-    static List<(int Pid,string Path,int Session)> Candidates(bool memoryOnly){
+    static List<(int Pid,string Path,int Session)> Candidates(){
         // WMI can see the SYSTEM brokers that an unelevated desktop cannot.
-        var filter=memoryOnly?"Name='FURYControllerService.exe'":
+        const string filter=
             "Name='FURYControllerService.exe' OR Name='Mystic_Light_Service.exe' OR Name='MSI.CentralServer.exe' OR Name='MSI_Center_Service.exe' OR ExecutablePath LIKE '%MSI Center%' OR ExecutablePath LIKE '%MICRO-STARINTERNATION.MSICenter%'";
         using var search=new ManagementObjectSearcher("SELECT ProcessId,ExecutablePath,SessionId,Name FROM Win32_Process WHERE "+filter);
         using var matches=search.Get();
@@ -137,8 +121,12 @@ internal static class MsiLightingServices {
         using var services=search.Get();
         return Owner(key,services.Cast<ManagementObject>().Select(s=>(string)s["Name"]).ToArray());
     }
-    static void Pause(Dictionary<string,string> stopped,CancellationToken ct,bool memoryOnly=false){
-        var candidates=Candidates(memoryOnly);
+    // The local switch request identifies a controller, not a zone. FURY may own
+    // DRAM outside the requested zone. Refuse the handoff before touching MSI.
+    static bool MemoryReserved(IEnumerable<(int Pid,string Path,int Session)> candidates)=>
+        candidates.Any(item=>Same(Path.GetFileNameWithoutExtension(item.Path),Fury));
+
+    static void Pause(Dictionary<string,string> stopped,List<(int Pid,string Path,int Session)> candidates,CancellationToken ct){
         // Stop owned services first so they cannot recreate brokers while closing.
         foreach(bool helpers in new[]{false,true}){
             foreach(var (pid,path,session) in candidates){
@@ -172,21 +160,16 @@ internal static class MsiLightingServices {
                         svc.Stop(stopDependentServices:false);
                         svc.WaitForStatus(ServiceControllerStatus.Stopped,TimeSpan.FromSeconds(6));
                     }
-                    if(Same(name,FuryService)){
-                        Stop();
-                        ReleaseMemory(name,path);
-                    }else PauseOne(stopped,name,path,()=>Save(stopped),Stop);
+                    PauseOne(stopped,name,path,()=>Save(stopped),Stop);
                 }
             }
         }
         ct.ThrowIfCancellationRequested();
-        if(Candidates(memoryOnly).Count!=0)throw new InvalidOperationException("A controller is still active.");
-        if(!memoryOnly){
-            // Keep a rollback marker even on stations with no registered
-            // MSI service, in case startup fails before SDK ownership is known.
-            if(stopped.Count==0)Save(stopped);
-            File.Delete(BrokerFile);
-        }
+        if(Candidates().Count!=0)throw new InvalidOperationException("A controller is still active.");
+        // Keep a rollback marker even on stations with no registered
+        // MSI service, in case startup fails before SDK ownership is known.
+        if(stopped.Count==0)Save(stopped);
+        File.Delete(BrokerFile);
     }
     internal static async Task<bool> Switch(bool open,CancellationToken ct){
         if(!await Gate.WaitAsync(0,ct))return false;
@@ -195,11 +178,12 @@ internal static class MsiLightingServices {
             var paused=File.Exists(StateFile)?JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(StateFile))! :new();
             if(!open){
                 if(paused.Count>0||File.Exists(BrokerFile)||File.Exists(StateFile))Restore(paused);
-                Pause(paused,ct,memoryOnly:true);
                 return true;
             }
+            var candidates=Candidates();
+            if(MemoryReserved(candidates))return false;
             try{
-                Pause(paused,ct);
+                Pause(paused,candidates,ct);
                 ct.ThrowIfCancellationRequested();
                 return true;
             }catch{Restore(paused);throw;}
@@ -212,9 +196,9 @@ internal static class MsiLightingServices {
         var central=Path.Combine(x86,"MSI","MSI Center",Central+".exe");
         var fury=Path.Combine(x86,"Kingston Fury","FuryCTRL_SDK",Fury+".exe");
         var mystic=Path.Combine(pf,"MSI","Mystic Light",Mystic+".exe");
-        if(!DisableAuto(FuryService,"Auto")||DisableAuto(FuryService,"Manual")||DisableAuto(FuryService,"Disabled")||
-           DisableAuto(Mystic,"Auto")||DisableAuto(Central,"Auto")||DisableAuto("Other","Auto"))
-            throw new Exception("Invalid FURY startup scope");
+        if(MemoryReserved([(1,central,0),(2,mystic,0)])||
+            !MemoryReserved([(1,central,0),(2,fury,0)])||!MemoryReserved([(3,fury.ToUpperInvariant(),1)]))
+            throw new Exception("FURY must block exclusive handoff before any service is stopped");
         if(!Known(central,Central,pf,x86)||!Known(mystic,Mystic,pf,x86)||!Known(fury,Fury,pf,x86)||
            Known(central.Replace("MSI Center","other"),Central,pf,x86)||Known(fury.Replace("FuryCTRL_SDK","other"),Fury,pf,x86)||
            Known(fury.Replace(x86,pf),Fury,pf,x86)||Known(fury,Mystic,pf,x86)||
