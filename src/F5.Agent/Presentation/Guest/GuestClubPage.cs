@@ -42,7 +42,7 @@ internal sealed class GuestClubPage:UserControl,IDisposable {
             int index=i;
             var button=tabs[i];
             button.Click+=(_,_)=>{tab=index;ArrangePanes();};
-            button.FontSize=13;button.Padding=new(4,6);button.MinHeight=36;
+            button.FontSize=13;button.Padding=new(4,5);button.MinHeight=36;
             Grid.SetColumn(button,i);nav.Children.Add(button);
         }
         var editor=new Grid{ColumnDefinitions=new("*,Auto"),ColumnSpacing=8,Children={compose,submit}};
@@ -100,6 +100,7 @@ internal sealed class GuestClubPage:UserControl,IDisposable {
         Grid.SetColumn(people,split?1:0);
         people.IsVisible=split||tab==1;conversation.IsVisible=tab==0;settings.IsVisible=tab==2;
         for(int i=0;i<tabs.Length;i++){
+            GuestPageChoice.Mark(tabs[i],i==tab,i==tab?"Текущий раздел клуба.":"Открыть раздел клуба.");
             tabs[i].Background=i==tab?NeonUi.Selected():Brushes.Transparent;
             tabs[i].Foreground=i==tab?Portal.Accent:Portal.Muted;
         }

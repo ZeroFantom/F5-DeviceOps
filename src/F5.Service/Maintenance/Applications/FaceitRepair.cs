@@ -11,14 +11,30 @@ internal static class FaceitRepair {
     static readonly string[] Components=["faceitclient.exe","faceitservice.exe","preloader.dll","runtime.dll"];
     static readonly string[] Flags=["/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/NOCLOSEAPPLICATIONS","/NORESTARTAPPLICATIONS","/RESTARTEXITCODE=3010"];
     static readonly HttpClient Http=new(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false});
-    static bool Busy(){
-        foreach(var name in new[]{"cs2","csgo","faceitclient","FACEITInstaller_64","FACEITInstaller_64.tmp","faceitupdate"}){
-            var processes=Process.GetProcessesByName(name);
-            foreach(var p in processes)p.Dispose();
-            if(processes.Length!=0)return true;
+    static readonly SemaphoreSlim Operation=new(1,1);
+    internal enum Activity { Idle, Client, Installer, Unknown }
+
+    /// <summary>Установщик и его дочерний Inno Setup проверяются и после истечения срока ожидания.</summary>
+    internal static Activity Inspect(){
+        try{
+            foreach(var name in new[]{"FACEITInstaller_64","FACEITInstaller_64.tmp","faceitupdate","cs2","csgo","faceitclient"}){
+                var processes=Process.GetProcessesByName(name);
+                foreach(var p in processes)p.Dispose();
+                if(processes.Length!=0)return name is "cs2" or "csgo" or "faceitclient"?Activity.Client:Activity.Installer;
+            }
+            return Activity.Idle;
+        }catch(Exception e) when(e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException){
+            return Activity.Unknown;
         }
-        return false;
     }
+
+    internal static string? Block(Activity status)=>status switch{
+        Activity.Idle=>null,
+        Activity.Installer=>"Установщик FACEIT ещё работает. Второй запуск заблокирован. Дождитесь выхода установщика.",
+        Activity.Client=>"Закройте CS2 и FACEIT AC перед восстановлением.",
+        _=>"Не удалось проверить процессы FACEIT. Повторный запуск заблокирован."
+    };
+
     static string? Missing(string folder)=>Components.FirstOrDefault(name=>{
         var file=new FileInfo(Path.Combine(folder,name));
         return !file.Exists||file.Length==0||(file.Attributes&FileAttributes.ReparsePoint)!=0;
@@ -75,8 +91,13 @@ internal static class FaceitRepair {
     }
     internal static async Task<JobResult> Run(Job job,Action<string> progress,CancellationToken cancel){
         if(job.Origin!=F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin||job.Kind!=MaintenanceJobs.Faceit||job.Color!=null)return new("declined","Требуется подтверждение администратора.");
-        var busy=new JobResult("declined","Закройте CS2 и FACEIT AC. Если идёт обновление, дождитесь его окончания.");
-        if(Busy())return busy;
+        if(!await Operation.WaitAsync(0,cancel))return new("declined","Восстановление FACEIT уже выполняется.");
+        try{return await Repair(progress,cancel);}
+        finally{Operation.Release();}
+    }
+
+    static async Task<JobResult> Repair(Action<string> progress,CancellationToken cancel){
+        if(Block(Inspect()) is {} busy)return new("declined",busy);
         var root=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var folder=Path.Combine(root,"FACEIT AC");
         if(!Path.IsPathFullyQualified(root)||!Directory.Exists(folder)||File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))
@@ -90,7 +111,7 @@ internal static class FaceitRepair {
             using var locked=File.OpenRead(file);
             progress("Проверка продукта и подписи FACEIT");
             await Verify(file,cancel);
-            if(Busy())return busy;
+            if(Block(Inspect()) is {} reason)return new("declined",reason);
             var start=new ProcessStartInfo(file){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=temp.FullName};
             foreach(var arg in Flags)start.ArgumentList.Add(arg);
             start.ArgumentList.Add("/DIR="+folder);
@@ -99,7 +120,11 @@ internal static class FaceitRepair {
             using var setup=Process.Start(start)??throw new IOException("Не удалось запустить FACEIT AC Setup.");
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(10));
             try{await setup.WaitForExitAsync(timeout.Token);}
-            catch(OperationCanceledException){return new("failed","Нет ответа установщика за 10 минут. Проверьте его состояние перед повтором.");}
+            catch(OperationCanceledException) when(timeout.IsCancellationRequested){
+                if(!setup.HasExited)return new("failed","За 10 минут установка не завершилась. "+Block(Activity.Installer));
+            }
+            if(Inspect() is Activity.Installer or Activity.Unknown)
+                return new("failed","Основной установщик завершился. Остановка всех процессов установки не подтверждена. Проверьте состояние перед повтором.");
             if(setup.ExitCode==3010)return new("failed","Для завершения FACEIT AC Setup нужна ручная перезагрузка. После неё проверьте запуск.");
             if(setup.ExitCode!=0)return new("failed",$"FACEIT AC Setup завершился с кодом {setup.ExitCode}. Проверьте журнал установки на ПК.");
             if(Missing(folder) is {} missing)return new("failed",$"После установки отсутствует {missing}. Проверьте журнал защиты Windows.");
@@ -110,6 +135,8 @@ internal static class FaceitRepair {
         }
     }
     internal static void SelfTest(){
+        if(Block(Activity.Idle)!=null||Enum.GetValues<Activity>().Except([Activity.Idle]).Any(a=>string.IsNullOrEmpty(Block(a))))
+            throw new InvalidOperationException("FACEIT installer retry guard");
         if(!Flags.Contains("/NORESTART")||!Flags.Contains("/NOCLOSEAPPLICATIONS")||
            !MaintenanceJobs.Privileged(MaintenanceJobs.Faceit)||!MaintenanceJobs.Valid(MaintenanceJobs.Faceit,null)||
            MaintenanceJobs.Valid(MaintenanceJobs.Faceit,"custom")||MaintenanceCommandCatalog.Find(MaintenanceJobs.Faceit)?.MaxTargets!=DeviceOpsDefaults.Server.MaxStationsPerBatch)

@@ -45,11 +45,11 @@ with tempfile.TemporaryDirectory() as temp:
             session = {'accountId':'1'*32,'token': token, 'role': 'admin', 'expiresAt': None, 'name': 'Fixture'}
             pcid = 'a' * 32
             nasroot = r'\\truenas\SMBAdmin'
-            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.4.7','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
+            station = {'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'serviceOnline':True,'lastSeen':now,'serviceLastSeen':now,'serviceVersion':'1.4.8','jobs':[],'automationReady':False,'adminPinConfigured':False,'adminPinReady':False,'snapshot':None,'browserModes':[{'key':k,'state':'normal'} for k in ('edge','yandex','firefox','chrome')]}
             station['policyRgbReady']=True
             station['firmwareRestartReady']=True
             station['automationStatus']='missing'
-            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.7','maintenanceAllowed':True,'devices':[],
+            station['snapshot']={'machine':'LAB-01','os':'Windows fixture','agentVersion':'1.4.8','maintenanceAllowed':True,'devices':[],
                                  'rgb':{'at':now,'setupAvailable':True,'ghubSettings':{'at':now,'state':'applied'},'processes':[{'key':k,'state':'observed' if k in ('msi','fury-ctrl') else 'not-observed'} for k in ('msi','ghub','fury-ctrl','openrgb','signalrgb')],'sdks':[{'key':'ghub','version':'9.00','state':'cached','runtimeMissing':True},{'key':'msi','version':'1.0.0.08','state':'missing'}]}}
             station['snapshot']['rgb'].update(mouse={'source':'ghub','color':'#f9914b','acceptedAt':now,'zones':2},
                                               keyboard={'source':'ucal','color':'#0acfb0'})
@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory() as temp:
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','buildVersion':'123456','evidence':'manifest'}},
                     {'id':pcid,'station':'LAB-01','club':'Fixture','at':now,'fresh':True,'serviceOnline':True,'game':{'name':'Counter-Strike 2','launcher':'Steam','productId':'730','drive':'D:','evidence':'partial'}}]},
                 'admin/agents/'+pcid+'/hardware':{'latest':None,'history':[]},
-                'admin/agents/'+pcid+'/legacy-transition':{'state':'not-required','target':'1.4.7','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False},
+                'admin/agents/'+pcid+'/legacy-transition':{'state':'not-required','target':'1.4.8','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False},
                 'admin/agents/'+pcid+'/launcher-maintenance/epic':{'entry':None},
                 'admin/agents/'+pcid+'/game-maintenance':{'mode':'ordinary','windowUntil':None,'activity':'game-observed','ready':False,'reason':'review','sessionState':'unknown','reviewPending':True},
                 'admin/agents/'+pcid+'/game-recovery-jobs':[{'id':'a'*32,'kind':'game-recovery-pubg','created':now,'state':'completed','result':'FlaUI: наблюдение индикатора проверки Steam — 42%. Это снимок, не подтверждение завершения.','gameDeliveredAt':now}],
@@ -740,7 +740,7 @@ with tempfile.TemporaryDirectory() as temp:
                 if method == 'GET' and re.fullmatch(r'admin/agents/[a-f0-9]{32}/legacy-transition',path):
                     station_id=path.split('/')[2]
                     assert any(a['id']==station_id for a in fixtures['admin/agents']),path
-                    return route.fulfill(json={'state':'not-required','target':'1.4.7','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False})
+                    return route.fulfill(json={'state':'not-required','target':'1.4.8','failures':0,'updatedAt':None,'detail':'','automatic':True,'canReset':False})
 
                 unexpected.append(method+' '+path)
                 return route.fulfill(status=404)
@@ -1166,10 +1166,38 @@ with tempfile.TemporaryDirectory() as temp:
                              lastProbe=checked.isoformat(),fingerprint='SHA256:'+'A'*43,console=target_ssh)
             observation['maintenance']={'decision':'observed','service':'running','at':checked.isoformat(),'attempts':[checked.isoformat()]}
             fixtures[ssh_path]=observation
-            page.get_by_role('button',name=re.compile('^LAB-01')).click()
+            page.get_by_role('button',name='LAB-01 · открыть компьютер',exact=True).click()
             overview_lights=page.locator('.pc-overview .peripheral-lights')
             expect(overview_lights).to_contain_text('Принял G HUB · 2/3 зон')
             expect(overview_lights).to_contain_text('#0ACFB0')
+            # The checkup reads existing evidence for this station without launching tasks.
+            before_check=len(commands)
+            report_path='admin/diagnostics/recommendations/'+pcid
+            log_path='admin/agents/'+pcid+'/events'
+            fixtures[report_path]=dict(stationId=pcid,evaluatedAt=now,hardwareAt=now,networkAt=now,softwareAt=None,
+                recommendations=[dict(severity='warning',category='hardware',code='health-space',evidence='Мало свободного места',
+                    action='Сверьте свободное место перед обновлением.',observedAt=now)])
+            fixtures[log_path]=[dict(id='diag-address',at=now,received=now,source='service',code='server-address-recovered',jobId=None)]
+            page.get_by_role('button',name='Проверить станцию',exact=True).click()
+            checkup=page.get_by_role('region',name='Самодиагностика станции')
+            expect(checkup).to_contain_text('Мало свободного места')
+            expect(checkup).to_contain_text('Agent и Service актуальны')
+            expect(checkup.get_by_role('link',name='Открыть обновления')).to_have_attribute('href','#releases?pc='+pcid)
+            checkup.get_by_text('Журнал восстановления',exact=True).click()
+            expect(checkup.get_by_text('Служба сохранила новый адрес доверенного сервера')).to_be_visible()
+            expect(checkup.get_by_role('link',name='Все события ПК')).to_have_attribute('href','#events?pc='+pcid)
+            for width in (1366,1024,1440):
+                page.set_viewport_size({'width':width,'height':850})
+                assert checkup.evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
+            checkup.screenshot(path=str(root/'react-ux-station-checkup.png'))
+            fixtures[report_path]['stationId']='b'*32
+            checkup.get_by_role('button',name='Проверить снова').click()
+            expect(checkup.get_by_role('alert')).to_contain_text('не вернул отчёт по этому ПК')
+            expect(checkup).not_to_contain_text('Мало свободного места')
+            page.get_by_role('button',name='Свернуть отчёт',exact=True).click()
+            expect(checkup).to_have_count(0)
+            assert len(commands)==before_check
+            del fixtures[report_path], fixtures[log_path]
             console=page.get_by_role('region',name='Консоль SSH')
             command_line=console.get_by_role('textbox',name='Команда SSH')
             ssh_line='ssh -o StrictHostKeyChecking=yes -o PasswordAuthentication=no operator@192.168.10.11'
@@ -1720,7 +1748,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.set_viewport_size({'width':1440,'height':850})
             # Notices run over the desktop Agent independently of guest AI, Service and pending jobs.
             live_pc={**station,'online':True,'serviceOnline':False,'jobs':[dict(id='c'*32,kind='inventory',state='delivered',created=now)],
-                     'snapshot':{**station['snapshot'],'agentVersion':'1.4.7'}}
+                     'snapshot':{**station['snapshot'],'agentVersion':'1.4.8'}}
             fixtures['admin/agents']=[live_pc,{**station,'id':'8'*32,'name':'LAB-Service','online':False,'serviceOnline':True},
                 {**live_pc,'id':notice_old,'name':'LAB-Legacy','snapshot':{**station['snapshot'],'agentVersion':'1.1.17'}},
                 {**live_pc,'id':notice_live,'name':'LAB-Live'}]
@@ -1793,6 +1821,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(report).to_contain_text('В очереди · 1 из 3')
             expect(report.get_by_role('row').filter(has_text='LAB-Live')).to_contain_text('Очередь уведомлений заполнена')
             center.click()
+            expect(report).to_have_count(0)
             expect(duration).to_have_value('5')
             expect(composer).to_have_value(notice_text)
             for value in ('0','1.5','31'):
@@ -1876,6 +1905,131 @@ with tempfile.TemporaryDirectory() as temp:
             second_pc.uncheck()
             first_pc.check()
             page.locator('.compact-station-picker summary').click()
+            fixtures['admin/agents']=[station]
+            # A filter may not leave a callable action outside the current result set.
+            search=picker.get_by_role('searchbox',name='Поиск команды')
+            search.fill('инвентаризацию')
+            search.press('Enter')
+            expect(page.locator('.command-selection strong')).to_have_text('Обновить инвентаризацию')
+            search.fill('SMART')
+            expect(picker.locator('[aria-pressed=true]')).to_have_count(0)
+            expect(page.locator('.dispatch-action')).to_have_count(0)
+            expect(page.locator('.command-selection')).not_to_contain_text('инвентаризацию')
+            search.press('Enter')
+            expect(page.locator('.command-selection strong')).to_have_text('SMART')
+            picker.get_by_role('button',name='Игровые лаунчеры',exact=True).click()
+            expect(page.locator('.dispatch-action')).to_have_count(0)
+            # Selecting a non-default launcher must update the card, inspector and exact confirmation.
+            fixtures['admin/agents']=[{**station,'desktopAppsReady':True,'appsStatus':'ready'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            launch_card=picker.get_by_role('button',name='Открыть лаунчер',exact=True)
+            launch_card.click()
+            launcher_field=page.get_by_role('combobox',name='Лаунчер',exact=True)
+            expect(launcher_field).to_have_text('Steam')
+            launcher_field.click()
+            page.get_by_role('option',name='TLauncher',exact=True).click()
+            expect(launcher_field).to_have_text('TLauncher')
+            expect(launch_card).to_contain_text('TLauncher')
+            expect(launch_card).not_to_contain_text('Steam')
+            expect(page.locator('.command-selection strong')).to_have_text('Открыть · TLauncher')
+            search.fill('Steam')
+            expect(page.locator('.dispatch-action')).to_have_count(0)
+            search.fill('TLauncher')
+            launch_card.click()
+            expect(launcher_field).to_have_text('TLauncher')
+            page.evaluate('window.reviewAction=true')
+            launch_once=page.get_by_role('button',name='Выполнить · 1 ПК',exact=True)
+            launch_once.click()
+            expect(approval).to_contain_text('Открыть · TLauncher')
+            expect(approval).not_to_contain_text('Steam')
+            expect(approval).to_contain_text('LAB-01')
+            # Losing eligibility even briefly invalidates an already open review.
+            fixtures['admin/agents']=[{**station,'online':False}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(launch_once).to_be_disabled()
+            fixtures['admin/agents']=[{**station,'desktopAppsReady':True,'appsStatus':'ready'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(launch_once).to_be_enabled()
+            approval.get_by_role('button',name='Подтвердить',exact=True).click()
+            expect(page.get_by_text('Состояние ПК изменилось. Проверьте выбор и подтвердите заново.',exact=True)).to_be_visible()
+            assert not commands
+            # Hold the real form POST. The old response must not populate a different form.
+            held_launch=[]
+            hold_path='**/admin/jobs/batch'
+            page.route(hold_path,lambda route: held_launch.append(route))
+            launch_once.click()
+            with page.expect_request(lambda r:r.url.endswith('/jobs/batch')):
+                approval.get_by_role('button',name='Подтвердить',exact=True).click()
+            expect(launch_once).to_be_disabled()
+            assert len(held_launch)==1
+            posted=held_launch[0].request.post_data_json
+            assert posted['kind']=='app-open-tlauncher' and posted['agentIds']==[pcid]
+            page.evaluate("pc=>location.hash='stations?pc='+pc",pcid)
+            quick=page.get_by_role('group',name='Быстрая диагностика')
+            expect(quick).to_be_visible()
+            held_launch[0].fulfill(json=[dict(id=pcid,status='busy',jobId=None)])
+            page.unroute(hold_path)
+            expect(quick.get_by_role('button',name='После замены USB')).to_be_enabled()
+            expect(page.get_by_text(re.compile('Ни одна команда не поставлена в очередь'))).to_have_count(0)
+            expect(quick.get_by_role('button')).to_have_count(3)
+            quick.get_by_role('button',name='Проверить диски').click()
+            expect(page.locator('.command-selection strong')).to_have_text('SMART')
+            expect(page.locator('.command-targets')).to_contain_text('LAB-01')
+            expect(page.locator('.batch-results')).to_have_count(0)
+            expect(approval).to_have_count(0)
+            # Prepare only completed allowlisted jobs, with one station and a fresh approval.
+            diagnostic_jobs=['preparation-recheck','inventory','fix-windows-diagnose','fix-storage-health',
+                             'fix-boot-diagnose','fix-apex-diagnose','fix-game-network-diagnose','update-software-scan']
+            history=[dict(id=f'{i+50:032x}',kind=k,created=now,state='completed')
+                     for i,k in enumerate(diagnostic_jobs+['restart-pc'])]
+            history.append(dict(id='f'*32,kind='inventory',created=now,state='cancelled'))
+            fixtures['admin/agents']=[{**station,'jobs':history}]
+            page.evaluate("pc=>location.hash='stations?pc='+pc+'&tab=jobs'",pcid)
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            repeat=page.get_by_role('button',name='Подготовить повтор',exact=True)
+            expect(repeat).to_have_count(8)
+            page.locator('.diagnostic-row').filter(has_text='инвентаризацию').get_by_role('button',name='Подготовить повтор').click()
+            expect(page.locator('.command-selection strong')).to_have_text('Обновить инвентаризацию')
+            expect(page.locator('.command-targets')).to_contain_text('LAB-01')
+            expect(approval).to_have_count(0)
+            launch_once.click()
+            expect(approval).to_contain_text('Обновить инвентаризацию')
+            expect(approval).to_contain_text('LAB-01')
+            approval.get_by_role('button',name='Отмена',exact=True).click()
+            page.evaluate('window.reviewAction=false')
+            assert not commands
+            page.get_by_role('button',name='К общему выбору',exact=True).click()
+            # Read-only diagnostics use the selected PC and never inherit installation or restart approval.
+            read_checks={
+                'app-check-tlauncher':'Проверить TLauncher',
+                'app-check-installation':'Проверить состояние установки',
+                'app-check-profile':'Проверить состояние профиля F5',
+                'app-check-gta6':'Проверить готовность GTA 6 и Vice Link',
+                'app-check-gta-session':'Проверить завершение сеанса GTA 6',
+            }
+            check_requests=[]
+            def check_route(route):
+                payload=route.request.post_data_json
+                kind=payload['kind']
+                assert kind in read_checks and payload['agentIds']==[pcid]
+                assert not any(v for k,v in payload.items() if k.startswith('confirm') or k=='waitForDesktop')
+                check_requests.append(kind)
+                job_id=f'{len(check_requests)+100:032x}'
+                fixtures['admin/agents'][0]['jobs']=[dict(id=job_id,kind=kind,state='completed',created=now,result='Fixture · '+kind)]
+                route.fulfill(json=[dict(id=pcid,status='queued',jobId=job_id)])
+            page.route(hold_path,check_route)
+            picker.get_by_role('button',name='Диагностика',exact=True).click()
+            for kind,title in read_checks.items():
+                picker.get_by_role('button',name=title,exact=True).click()
+                expect(page.locator('.command-selection strong')).to_have_text(title)
+                if not check_requests:
+                    expect(launch_once).to_be_disabled()
+                    fixtures['admin/agents']=[{**station,'desktopAppsReady':True,'appsStatus':'ready'}]
+                    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                review_action(launch_once.click,title,'LAB-01')
+                expect(page.locator('.batch-result')).to_contain_text('Fixture · '+kind)
+            assert check_requests==list(read_checks) and not commands
+            page.unroute(hold_path,check_route)
             fixtures['admin/agents']=[station]
             picker.get_by_role('button',name='Игровые лаунчеры',exact=True).click()
             assert picker.locator('.command-card').count()==3
@@ -2068,6 +2222,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(run_selected).to_be_enabled(timeout=8000)
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
+            expect(page.locator('.batch-results')).to_contain_text('Открыть агент · Ответ получен')
             assert len(commands)==1 and commands[0]['kind']=='agent-fullscreen'
             page.get_by_text('Ожидаем запись задания в истории',exact=True).wait_for()
             expect(run_selected).to_be_disabled()
@@ -3680,6 +3835,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('tab',name='Команды',exact=True).click()
             expect(toast).to_be_visible()
             center.click()
+            expect(report).to_have_count(0)
             expect(duration).to_have_value('5')
             expect(send_notice).to_be_disabled()
             notice_ui.get_by_role('button',name='К каталогу').click()
@@ -4051,7 +4207,7 @@ with tempfile.TemporaryDirectory() as temp:
             # Ordinary launch uses explicit recipients, readiness and actual software evidence.
             original_mass_fleet=fixtures['admin/agents']
             current_mass_time=datetime.now(timezone.utc).isoformat()
-            ready_pc={**station,'club':'Fixture','online':True,'serviceOnline':True,'desktopAppsReady':True,'appsStatus':'ready','serviceVersion':'1.4.7','serviceLastSeen':current_mass_time,'jobs':[],'snapshot':{**station['snapshot'],'agentVersion':'1.4.7','elevated':False}}
+            ready_pc={**station,'club':'Fixture','online':True,'serviceOnline':True,'desktopAppsReady':True,'appsStatus':'ready','serviceVersion':'1.4.8','serviceLastSeen':current_mass_time,'jobs':[],'snapshot':{**station['snapshot'],'agentVersion':'1.4.8','elevated':False}}
             fixtures['admin/agents']=[ready_pc,{**ready_pc,'id':'b'*32,'name':'LAB-02','jobs':[]},{**ready_pc,'id':'c'*32,'name':'LAB-03','jobs':[]},{**ready_pc,'id':'d'*32,'name':'FOREIGN','club':'Foreign','jobs':[]}]
             original_mass_software=fixtures['admin/agents/'+pcid+'/software']
             good_software={'sample':{'at':current_mass_time,'games':[{'name':'VODKA','launcher':'Локальная папка (кандидат)','drive':'D:'},{'name':'Grand Theft Auto VI (VODKA)','launcher':'VODKA','drive':'D:'}]}}
@@ -4571,6 +4727,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='+ Действие',exact=True).click()
             node=page.get_by_role('button',name='Действие 1, вход',exact=True)
             node.wait_for()
+            expect(node.locator('.studio-node-title')).to_have_text('Открыть вкладку')
+            expect(node.locator('.studio-node-object')).to_have_text('«Запись»')
+            expect(node.locator('.studio-branch-destination')).to_have_text(['Нет связи']*3)
+            element=page.locator('.studio-inspector select').first
+            element.select_option(label='Кнопка · Свойства')
+            expect(node.locator('.studio-node-title')).to_have_text('Нажать кнопку')
+            expect(node.locator('.studio-node-object')).to_have_text('«Свойства»')
             before=node.get_attribute('transform')
             node.focus()
             node.press('ArrowRight')
@@ -4592,6 +4755,9 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Основные связи заполнены',exact=True).wait_for()
             assert page.locator('.studio-graph-node').count()==3
             start=page.get_by_role('button',name='Действие 1, вход',exact=True)
+            expect(start.locator('.studio-branch-label')).to_have_text(['Успех','Ошибка','Таймаут'])
+            expect(start.locator('.studio-branch-destination')).to_have_text(['2. Успех','3. Ошибка','3. Ошибка'])
+            expect(start).to_have_attribute('aria-description',re.compile('Таймаут → 3. Завершение · Ошибка'))
             start.focus()
             page.keyboard.press('ArrowRight')
             assert start.get_attribute('transform')=='translate(60 40)'
@@ -4599,6 +4765,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert start.get_attribute('transform')=='translate(40 40)'
             page.get_by_role('button',name='Соединить: Успех',exact=True).click()
             page.get_by_role('button',name='Завершение 3',exact=True).click()
+            expect(start.locator('.studio-branch-destination').first).to_have_text('3. Ошибка')
             page.get_by_text('Замечаний:',exact=False).wait_for()
             page.get_by_role('button',name=re.compile('2.*нет пути от входа')).click()
             unreachable=page.get_by_role('button',name='Завершение 2',exact=True)
@@ -4609,6 +4776,19 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Завершение 2',exact=True).click()
             page.get_by_text('Основные связи заполнены',exact=True).wait_for()
             page.screenshot(path=str(root/'react-studio.png'),full_page=True)
+            page.get_by_role('button',name=re.compile('^Проверка и действие')).click()
+            condition=page.get_by_role('button',name='Условие 1, вход',exact=True)
+            expect(condition.locator('.studio-node-title')).to_have_text('Проверить вкладку')
+            expect(condition.locator('.studio-branch-label')).to_have_text(['Истина','Ложь'])
+            expect(condition.locator('.studio-branch-destination')).to_have_text(['2. Действие','4. Ошибка'])
+            expect(condition).to_have_attribute('aria-description',re.compile('Истина → 2. Открыть вкладку «Запись»'))
+            assert page.locator('.studio-graph-node').evaluate_all('''nodes=>nodes.every(node=>{
+                const card=node.querySelector('rect').getBoundingClientRect()
+                return [...node.querySelectorAll('text')].every(text=>{
+                    const r=text.getBoundingClientRect()
+                    return r.left>=card.left && r.right<=card.right && r.bottom<=card.bottom
+                })
+            })''')
 
             page.set_viewport_size({'width':390,'height':844})
             menu=page.get_by_role('button',name='Разделы',exact=True)
@@ -4650,7 +4830,7 @@ with tempfile.TemporaryDirectory() as temp:
             policy_path='admin/station-compatibility/'+pcid+'/policy'
             old_ssh,old_policy=fixtures.get(ssh_path),fixtures.get(policy_path)
             fixtures['admin/deployment/remote']={**old_remote,'updaterTransition':{'version':'1.1.3','club':'Fixture','releaseFingerprint':'A'*64,'filesPresent':True,'sshReady':True}}
-            fixtures['admin/releases']={'versions':['1.4.7'],'targets':[]}
+            fixtures['admin/releases']={'versions':['1.4.8'],'targets':[]}
             fixtures['admin/agents']=[{**station,'online':False,'serviceOnline':False}]
             page.set_viewport_size({'width':1002,'height':778})
             page.evaluate("location.hash='releases'")
@@ -4756,19 +4936,25 @@ with tempfile.TemporaryDirectory() as temp:
             previous_agents,previous_releases=fixtures['admin/agents'],fixtures['admin/releases']
             stamp=datetime.now(timezone.utc);finished=(stamp-timedelta(seconds=10)).isoformat();fresh_stamp=stamp.isoformat()
             rollout_ids=[f'{n:032x}' for n in range(181,185)]
-            confirmed={**station,'id':rollout_ids[0],'name':'LAB-OK','online':True,'serviceOnline':True,'lastSeen':fresh_stamp,'serviceLastSeen':fresh_stamp,'snapshot':{**station['snapshot'],'agentVersion':'1.4.7'},'serviceVersion':'1.4.7','jobs':[]}
+            confirmed={**station,'id':rollout_ids[0],'name':'LAB-OK','online':True,'serviceOnline':True,'lastSeen':fresh_stamp,'serviceLastSeen':fresh_stamp,'snapshot':{**station['snapshot'],'agentVersion':'1.4.8'},'serviceVersion':'1.4.8','jobs':[]}
             fixtures['admin/agents']=[confirmed,{**confirmed,'id':rollout_ids[1],'name':'LAB-WAIT','lastSeen':finished},{**confirmed,'id':rollout_ids[2],'name':'LAB-FAIL','serviceVersion':'1.4.1'},{**confirmed,'id':rollout_ids[3],'name':'LAB-OLD','serviceVersion':'1.4.1'}]
             idle_id='f'*32
             fixtures['admin/agents'].append({**confirmed,'id':idle_id,'name':'LAB-NO-TARGET'})
             fixtures['admin/station-compatibility/'+idle_id+'/policy']={'persistence':{'decision':{'state':'service-history-unsupported','allowed':False,'reason':'Для этой станции требуется обновление Service.'}}}
-            fixtures['admin/agents/'+idle_id+'/legacy-transition']={'state':'disabled','target':'1.4.7','failures':0,'updatedAt':None,'detail':'Автоматический переход отключён политикой.','automatic':False,'canReset':False}
+            fixtures['admin/agents/'+idle_id+'/legacy-transition']={'state':'disabled','target':'1.4.8','failures':0,'updatedAt':None,'detail':'Автоматический переход отключён политикой.','automatic':False,'canReset':False}
             def rollout_target(i,status,attempt=True):
-                return dict(id=rollout_ids[i],version='1.4.7',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
-            fixtures['admin/releases']={'versions':['1.4.7'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
+                return dict(id=rollout_ids[i],version='1.4.8',state=status,detail='Синтетический отчёт',updated=finished,milestone='started' if status=='completed' else 'verified',attemptId=f'{i+123:032x}' if attempt else None,attemptConfirmed=attempt)
+            fixtures['admin/releases']={'versions':['1.4.8'],'targets':[rollout_target(0,'completed'),rollout_target(1,'completed'),rollout_target(2,'failed'),rollout_target(3,'failed',False)]}
             safety_path='admin/station-compatibility/'+rollout_ids[2]+'/policy'
-            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.7','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
+            fixtures[safety_path]={'policy':{'revision':0,'mode':'unknown'},'persistence':{'decision':{'allowed':False,'state':'event-history-unconfirmed','reason':'Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.'},'observation':{'version':'1.4.8','context':{'volumes':['C:']},'at':fresh_stamp},'approval':None}}
             state['rollout_fixture']=True
             before_rollout=len(commands)
+            # Direct diagnostics link must follow the selected PC even without a route change.
+            page.evaluate("id=>location.hash='releases?pc='+id",idle_id)
+            expect(page.locator('.update-diagnosis')).to_contain_text('Service не передаёт историю UWF')
+            page.evaluate("id=>location.hash='releases?pc='+id",rollout_ids[2])
+            expect(page.locator('.update-diagnosis')).to_contain_text('История UWF не подтверждена')
+            assert len(commands)==before_rollout
             page.evaluate("location.hash='releases'")
             expect(nav.locator('a[href="#admin"]')).to_have_attribute('aria-current','page')
             expect(page.get_by_role('tab',name='Обновления F5',exact=True)).to_have_attribute('aria-selected','true')
@@ -4780,6 +4966,7 @@ with tempfile.TemporaryDirectory() as temp:
             selector=rollout.get_by_role('combobox',name='Рабочая станция')
             selector.click()
             page.get_by_role('option',name='LAB-NO-TARGET',exact=False).click()
+            expect(rollout.locator('.update-diagnosis')).to_contain_text('Service не передаёт историю UWF')
             expect(rollout.get_by_text('Для этой станции требуется обновление Service.')).to_be_visible()
             expect(rollout.get_by_text('Автоматический совместимый переход отключён',exact=True)).to_be_visible()
             expect(rollout.get_by_text('Автоматический переход отключён политикой.',exact=True)).to_be_visible()
@@ -4803,6 +4990,7 @@ with tempfile.TemporaryDirectory() as temp:
                 assert rollout.locator(':scope > .ui-tabs').evaluate('e=>e.scrollWidth<=e.clientWidth+2'),width
                 page.screenshot(path=str(root/f'react-ux-rollout-{width}.png'),full_page=True)
             failed.get_by_role('button',name='Проверить допуск').click()
+            expect(rollout.locator('.update-diagnosis')).to_contain_text('История UWF не подтверждена')
             expect(rollout.get_by_text('Свежая история UWF не подтверждена на Service и Updater. Для защищённой станции загрузка запрещена.',exact=True)).to_be_visible()
             expect(rollout.get_by_text('Тома: C:',exact=False)).to_be_visible()
             assert not release_retry_requests and len(commands)==before_rollout
@@ -4873,14 +5061,14 @@ with tempfile.TemporaryDirectory() as temp:
                 'gpus':[],'disks':[],'volumes':[],'warnings':[],'preparationSupported':True,'preparationAutomatic':True,
                 'preparationRecheck':{'stationId':pcid,'at':prep_at,'sshService':'running','sshPolicy':'unknown',
                     'board':'Fixture board','bios':'Fixture BIOS','wakeOnLan':'unknown','windowsWakeAdapters':[]}}},'history':[]}
-            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'not-required','target':'1.4.7','failures':0,'updatedAt':None,'detail':'Отдельный переход не требуется.','automatic':True,'canReset':False}
+            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'not-required','target':'1.4.8','failures':0,'updatedAt':None,'detail':'Отдельный переход не требуется.','automatic':True,'canReset':False}
             page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
             prep=page.locator('.preparation-overview')
             expect(prep.get_by_text('Отдельный совместимый переход не требуется',exact=True)).to_be_visible(timeout=15000)
             expect(prep.get_by_text('Отдельный переход не требуется.',exact=True)).to_be_visible()
             page.evaluate("location.hash='releases'")
             expect(page.get_by_role('tab',name='Обновления F5',exact=True)).to_be_visible()
-            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.7','failures':3,
+            fixtures['admin/agents/'+pcid+'/legacy-transition']={'state':'quarantined','target':'1.4.8','failures':3,
                 'updatedAt':prep_at,'detail':'Три подтверждённые неудачи перехода','automatic':True,'canReset':True}
             page.evaluate("location.hash='hardware?pc="+pcid+"&section=preparation'")
             prep=page.locator('.preparation-overview')

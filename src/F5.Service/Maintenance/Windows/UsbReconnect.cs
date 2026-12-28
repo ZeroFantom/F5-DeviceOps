@@ -8,11 +8,11 @@ using F5.Shared;
 
 // Only a local, single-purpose USB function may be removed. Never target its
 // composite parent, USB hub, driver package, or any identifier sent by a client.
-internal static class UsbReconnect {
+internal static partial class UsbReconnect {
     const string Headset=CommandId.UsbReconnectHeadset,Mouse=CommandId.UsbReconnectMouse,Keyboard=CommandId.UsbReconnectKeyboard;
     const int Limit=3;
     static readonly Regex UsbId=new(@"\AUSB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}(?:&MI_[0-9A-F]{2})?\\[A-Z0-9_.&-]{1,150}\z",RegexOptions.CultureInvariant);
-    sealed record Node(string Id,string Class,string Service,string[] Compatible,bool Ok,string Model="");
+    sealed record Node(string Id,string Class,string Service,string[] Compatible,bool Ok,string Model="",bool Restart=false);
     sealed record Target(string Id,string Parent,string Driver,string[] Children,bool Ready);
     [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
     static extern uint CM_Locate_DevNodeW(out uint device,string id,uint flags);
@@ -49,7 +49,7 @@ internal static class UsbReconnect {
             _=>false
         };
     }
-    static Target[] Discover(string kind){
+    static Snapshot Discover(string kind,bool readback=false){
         var rows=new Dictionary<string,Node>(StringComparer.Ordinal);
         using var query=new ManagementObjectSearcher(@"root\CIMV2",
             "SELECT PNPDeviceID,PNPClass,Service,CompatibleID,ConfigManagerErrorCode FROM Win32_PnPEntity WHERE Present=TRUE AND "+
@@ -62,32 +62,39 @@ internal static class UsbReconnect {
             if(id.Length is 0 or >512||rows.Count>=1024)throw new InvalidDataException();
             var compatible=(item["CompatibleID"] as string[]??[]).Select(s=>s.ToUpperInvariant()).ToArray();
             var model=Read("Service")=="HIDUSB"&&UsbId.IsMatch(id)?PeripheralNames.Resolve("HIDClass",id,""):"";
-            rows.Add(id,new(id,Read("PNPClass"),Read("Service"),compatible,item["ConfigManagerErrorCode"] is uint code&&code==0,model));
+            rows.Add(id,new(id,Read("PNPClass"),Read("Service"),compatible,item["ConfigManagerErrorCode"] is uint code&&code==0,model,item["ConfigManagerErrorCode"] is 14u));
         }
-        var audio=kind==Headset?PeripheralLinks.UsbHeadsetInterfaces():null;
+        PeripheralLinks.UsbAudio? audio=null;
+        if(kind==Headset){
+            try{audio=PeripheralLinks.UsbHeadsetInterfaces();}
+            catch(IOException) when(readback){ /* Во время восстановления MMDevices ещё доступны данные PnP. */ }
+        }
+        var parents=new Dictionary<string,string>(StringComparer.Ordinal);
         var result=new List<Target>();
         foreach(var n in rows.Values.Where(n=>n.Class is "HIDCLASS" or "MEDIA"&&UsbId.IsMatch(n.Id))){
             if(CM_Locate_DevNodeW(out var handle,n.Id,0)!=0||CM_Get_Parent(out var p,handle,0)!=0||
                !rows.TryGetValue(Id(p),out var parent))continue;
+            parents[n.Id]=parent.Id;
             var children=new List<Node>();
             var status=CM_Get_Child(out var child,handle,0);
             while(status==0&&children.Count<9){
                 if(!rows.TryGetValue(Id(child),out var node))break;
+                parents[node.Id]=n.Id;
                 children.Add(node);
                 status=CM_Get_Sibling(out var next,child,0);
                 child=next;
             }
             // CR_NO_SUCH_DEVNODE denotes the end of the sibling list.
-            if(status!=0x0d||!Eligible(kind,n,parent,children.ToArray(),audio?.Contains(n.Id)==true))continue;
+            if(status!=0x0d||!Eligible(kind,n,parent,children.ToArray(),audio?.Headsets.Contains(n.Id)==true))continue;
             result.Add(new(n.Id,parent.Id,n.Service,children.Select(x=>x.Id).Order().ToArray(),n.Ok&&children.All(x=>x.Ok)));
         }
-        return result.OrderBy(t=>t.Id,StringComparer.Ordinal).ToArray();
+        return new(result.OrderBy(t=>t.Id,StringComparer.Ordinal).ToArray(),rows,parents,audio?.Adapters);
     }
     // Windows may recreate the two software audio endpoints with fresh GUIDs.
     // Retain the exact USB function, parent, driver and multiset of endpoint roles.
     // A changed HID instance or any unrecognised child still fails the check.
+    const string playback=@"SWD\MMDEVAPI\{0.0.0.00000000}.",recording=@"SWD\MMDEVAPI\{0.0.1.00000000}.";
     static string AudioRole(string id){
-        const string playback=@"SWD\MMDEVAPI\{0.0.0.00000000}.",recording=@"SWD\MMDEVAPI\{0.0.1.00000000}.";
         if(id.Length==playback.Length+38&&Guid.TryParseExact(id.AsSpan(playback.Length),"B",out _)){
             if(id.StartsWith(playback,StringComparison.Ordinal))return playback;
             if(id.StartsWith(recording,StringComparison.Ordinal))return recording;
@@ -115,15 +122,6 @@ internal static class UsbReconnect {
             throw new TimeoutException();
         }
     }
-    // Once removal starts, cancellation, callback failure or a nonzero exit must
-    // not suppress rediscovery. Only the next device may be cancelled.
-    static async Task<bool> Cycle(Target t,Func<string[],Task<int>> invoke,Func<Task<bool>> returned){
-        int removed,scan;
-        try{removed=await invoke(["/remove-device",t.Id]);}
-        finally{scan=await invoke(["/scan-devices","/instanceid",t.Parent]);}
-        var ready=await returned();
-        return removed==0&&scan==0&&ready;
-    }
     internal static async Task<JobResult> Run(Job job,Action<string> progress,CancellationToken cancel){
         if(!MaintenanceJobs.UsbReconnect(job.Kind)||job.Origin!=F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin||job.Color!=null||
            job.Created<DateTimeOffset.UtcNow.AddMinutes(-2)||job.Created>DateTimeOffset.UtcNow.AddMinutes(2))
@@ -135,31 +133,25 @@ internal static class UsbReconnect {
         try{
             if(job.CancelRequested||cancel.IsCancellationRequested)return new("cancelled","Действие отменено до отключения USB.");
             progress(label+" · поиск отдельных USB-интерфейсов");
-            var targets=Discover(kind);
+            var before=Discover(kind);
+            var targets=before.Targets;
             if(targets.Length==0)return new("declined",label+" · подходящий USB-интерфейс не найден. Проверьте подключение и тип устройства.");
             if(targets.Length>Limit)return new("declined",label+" · найдено больше трёх устройств. Требуется проверка на ПК.");
+            var reports=new List<string>();
             foreach(var target in targets){
                 var current=Discover(kind);
-                if(current.Length!=targets.Length||!targets.Zip(current).All(pair=>Same(pair.First,pair.Second)))
-                    return new("failed",label+" · состав устройств изменился. Дальнейшее отключение отменено.");
-                if(cancel.IsCancellationRequested)return new("cancelled",$"{label} · переподключено {done} из {targets.Length}. Остальные устройства не затронуты.");
+                if(current.Targets.Length!=targets.Length||!targets.Zip(current.Targets).All(pair=>Same(pair.First,pair.Second))||
+                   !before.HidPeers(target).SequenceEqual(current.HidPeers(target)))
+                    return new("failed",label+" · состав устройств изменился. Дальнейшее отключение отменено. "+string.Join(" ",reports));
+                if(cancel.IsCancellationRequested)return new("cancelled",$"{label} · переподключено {done} из {targets.Length}. Остальные устройства не затронуты. "+string.Join(" ",reports));
                 progress($"{label} · переподключение {done+1} из {targets.Length}");
-                async Task<bool> Returned(){
-                    // AudioEndpointBuilder publishes playback and recording after USB PnP returns.
-                    var waiting=Stopwatch.StartNew();
-                    while(waiting.Elapsed<TimeSpan.FromSeconds(kind==Headset?32:12)){
-                        await Task.Delay(650);
-                        try{
-                            if(Discover(kind).Any(other=>other.Ready&&Same(other,target)))return true;
-                        }catch(IOException) when(kind==Headset){ /* MMDevices is being rebuilt */ }
-                    }
-                    return false;
-                }
-                if(!await Cycle(target,Pnp,Returned))
-                    return new("failed",$"{label} · переподключено {done} из {targets.Length}. Windows не подтвердила переподключение следующего устройства. Проверьте его на ПК.");
+                var cycle=await Cycle(target,Pnp,()=>WaitForReturn(kind,target,before));
+                reports.Add($"№{done+1}. "+cycle.Describe());
+                if(!cycle.Complete)
+                    return new("failed",$"{label} · переподключено {done} из {targets.Length}. "+string.Join(" ",reports));
                 done++;
             }
-            return new("completed",$"{label} · переподключено {done} из {targets.Length}. Windows повторно обнаружила те же интерфейсы без ошибок PnP.");
+            return new("completed",$"{label} · переподключено {done} из {targets.Length}. "+string.Join(" ",reports));
         }catch(Exception e) when(e is not OutOfMemoryException){
             return new("failed",$"{label} · переподключение не подтверждено. Проверено устройств: {done}. Проверьте диспетчер устройств на ПК.");
         }
@@ -189,16 +181,7 @@ internal static class UsbReconnect {
            Same(headset,headset with{Children=[New(render)]})||
            Same(headset,headset with{Id="changed"})||Same(t,t with{Children=[mouse.Id+"2"]}))
             throw new Exception("Rebuilt audio endpoint roles and physical USB identity");
-        var calls=new List<string>();
-        Task<int> Invoke(string[] argv){calls.Add(string.Join(" ",argv));return Task.FromResult(0);}
-        if(!Cycle(t,Invoke,()=>Task.FromResult(true)).GetAwaiter().GetResult()||
-           !calls.SequenceEqual(["/remove-device "+usb.Id,"/scan-devices /instanceid "+parent.Id])||
-           Cycle(t,Invoke,()=>Task.FromResult(false)).GetAwaiter().GetResult()||Same(t,t with{Parent="changed"}))
-            throw new Exception("USB return identity");
-        calls.Clear();
-        try{Cycle(t,args=>args[0]=="/remove-device"?throw new IOException():Invoke(args),()=>Task.FromResult(false)).GetAwaiter().GetResult();throw new Exception("Removal error lost");}
-        catch(IOException){}
-        if(calls.Count!=1||!calls[0].StartsWith("/scan-devices ",StringComparison.Ordinal))throw new Exception("Rescan omitted");
+        ReturnSelfTest(t,usb,parent,mouse,headset,audio,endpoint);
         Console.WriteLine("PASS: USB function scope, identity, no driver removal and mandatory rediscovery");
     }
 }

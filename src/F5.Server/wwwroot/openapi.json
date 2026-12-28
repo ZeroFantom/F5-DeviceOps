@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.4.7",
+    "version": "1.4.8",
     "description": "Контракты REST для панели администратора, агента и службы Windows. Способы авторизации приведены для каждого метода. Идентификатор непредвиденной ошибки доступен в поле errorId и заголовке X-F5-Error-Id, если ответ ещё не начат. Старые операции со статусом 410 оставлены для совместимости."
   },
   "paths": {
@@ -139,7 +139,7 @@
                 },
                 "example": {
                   "status": "ok",
-                  "version": "1.4.7"
+                  "version": "1.4.8"
                 }
               }
             }
@@ -800,6 +800,33 @@
                   "additionalProperties": false
                 },
                 "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "app-check-gta6",
+                            "app-check-gta-session",
+                            "app-check-installation",
+                            "app-check-profile",
+                            "app-check-tlauncher"
+                          ]
+                        }
+                      }
+                    },
+                    "then": {
+                      "description": "Проверка без запуска приложений. Требуются администратор, актуальные Agent и Service, обычный сеанс Windows. Результат проверки доступен в истории по идентификатору задания. Успешная проверка не гарантирует готовность программы.",
+                      "properties": {
+                        "agentIds": {
+                          "minItems": 1,
+                          "maxItems": 100
+                        },
+                        "color": {
+                          "type": "null"
+                        }
+                      }
+                    }
+                  },
                   {
                     "if": {
                       "properties": {
@@ -36666,6 +36693,42 @@
             "type": "string",
             "format": "date-time"
           },
+          "hardwareAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Время последнего отчёта для проверки оборудования. Может быть устаревшим или отсутствовать."
+          },
+          "networkAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Время последнего отчёта для проверки сети. Может быть устаревшим или отсутствовать."
+          },
+          "softwareAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Время последнего отчёта для проверки программ и игр. Может быть устаревшим или отсутствовать."
+          },
           "recommendations": {
             "type": "array",
             "items": {
@@ -40272,6 +40335,29 @@
               "inventory-failed",
               "inventory-completed",
               "hardware-failed",
+              "ssh-repair-policy",
+              "ssh-repair-account",
+              "ssh-repair-conflict",
+              "ssh-repair-failed",
+              "ssh-repair-completed",
+              "ssh-repair-external",
+              "ssh-repair-stopped",
+              "ssh-repair-rollback",
+              "ssh-repair-rollback-failed",
+              "ssh-repair-unlisted",
+              "ssh-repair-capability",
+              "ssh-repair-restart",
+              "ssh-repair-download",
+              "ssh-repair-verification",
+              "ssh-repair-msi",
+              "ssh-repair-service",
+              "ssh-repair-config",
+              "ssh-repair-timeout",
+              "ssh-repair-evidence",
+              "chrome-driver-ready",
+              "chrome-driver-failed",
+              "rgb-sdk-failed",
+              "rgb-sdk-reboot",
               "software-failed",
               "software-completed",
               "device-tests-opened",
@@ -40283,6 +40369,13 @@
               "local-source-opened",
               "local-rgb-applied",
               "local-rgb-failed",
+              "rgb-mouse-failed",
+              "rgb-restore-keyboard-failed",
+              "rgb-keyboard-failed",
+              "rgb-package-failed",
+              "rgb-pawn-reboot",
+              "rgb-openrgb-fallback",
+              "rgb-switch-failed",
               "rgb-restore-board-failed",
               "rgb-restore-dram-failed",
               "rgb-restore-mouse-failed",
@@ -40307,7 +40400,17 @@
               "result-delivery-failed",
               "desktop-operation-failed",
               "realtime-unavailable",
-              "realtime-wake-failed"
+              "realtime-wake-failed",
+              "heartbeat-registration-rejected",
+              "heartbeat-station-not-found",
+              "heartbeat-server-unavailable",
+              "heartbeat-timeout",
+              "heartbeat-ipc-access-denied",
+              "heartbeat-invalid-response",
+              "heartbeat-ipc-failed",
+              "heartbeat-transport-failed",
+              "heartbeat-request-failed",
+              "server-address-recovered"
             ]
           },
           "jobId": {

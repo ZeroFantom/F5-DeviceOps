@@ -54,6 +54,11 @@ assert.throws(()=>checkSchema({at:'2026-01-01T00:00:00Z',state:'invalid'},spec.c
 assert.throws(()=>checkSchema({key:'unknown',state:'observed'},spec.components.schemas.RgbProcess));
 assert.throws(()=>checkSchema({requestId:'a'.repeat(32),pid:123},spec.components.schemas.ProcessClose));
 
+// The same allowlist covers Service and Agent. In particular, recovery and RGB events are valid.
+for (const code of ['server-address-recovered','ssh-repair-conflict','rgb-openrgb-fallback','rgb-mouse-failed',
+                    'heartbeat-transport-failed','chrome-driver-failed']) {
+  checkSchema({events:[{id:'a'.repeat(32),at:'2026-01-01T00:00:00Z',code}]},spec.components.schemas.EventBatch);
+}
 assert.throws(()=>checkSchema({events:[]},spec.components.schemas.EventBatch));
 assert.throws(()=>checkSchema({id:'a'.repeat(32),at:'2026-01-01T00:00:00Z',code:'arbitrary'},spec.components.schemas.ClientEvent));
 

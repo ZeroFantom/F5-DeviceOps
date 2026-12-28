@@ -374,9 +374,23 @@ interface LegacyTransition {
   automatic: boolean;
   canReset?: boolean;
 }
-export function LegacyTransitionStatus({id,readOnly,...props}: PageProps & {id:string;readOnly?:boolean}) {
-  const path = '/agents/' + encodeURIComponent(id) + '/legacy-transition';
-  const status = useResource<LegacyTransition>(path, props, 10000);
+const transitionPath = (id: string) => '/agents/' + encodeURIComponent(id) + '/legacy-transition';
+
+export function useLegacyTransition(id: string | null, props: PageProps) {
+  return useResource<LegacyTransition>(id ? transitionPath(id) : null, props, timing.poll.operations);
+}
+
+export function LegacyTransitionStatus({ id, ...props }: PageProps & { id: string; readOnly?: boolean }) {
+  const status = useLegacyTransition(id, props);
+  return <LegacyTransitionReport {...props} id={id} status={status} />;
+}
+
+export function LegacyTransitionReport({ id, readOnly, status, ...props }: PageProps & {
+  id: string;
+  readOnly?: boolean;
+  status: ReturnType<typeof useLegacyTransition>;
+}) {
+  const path = transitionPath(id);
   const [resetting, setResetting] = useState(false);
   const [error, setError] = useState('');
   const transition = status.data;
@@ -400,7 +414,7 @@ export function LegacyTransitionStatus({id,readOnly,...props}: PageProps & {id:s
     <div><strong>{labels[transition.state] || 'Неизвестное состояние перехода'}</strong><small>Целевая версия {transition.target} · подтверждённых неудач {transition.failures}/3</small>
     {status.error && <p role="alert">Не удалось обновить состояние: {status.error}. Показан последний отчёт.</p>}
     {transition.detail && <p>{transition.detail}</p>}
-    {transition.updatedAt && <small>{date(transition.updatedAt)}</small>}
+    {transition.updatedAt && <small>Запись в журнале · {date(transition.updatedAt)}</small>}
     {error && <p role="alert">{error}</p>}</div>
     {['review','quarantined'].includes(transition.state) && <div className="prep-links">
       <a href="#deployment">Ручной подписанный ZIP</a>
@@ -1365,7 +1379,7 @@ function StationHardware({
           {section === 'Периферия' && (
             <>
               {' '}
-              <AudioStatusPanel {...props} stationId={id} />
+              <AudioStatusPanel {...props} stationId={id} observation={observation} online={!!station?.serviceOnline && !fleet.error} />
               <Peripherals hardware={d} />
               <PeripheralRecords
                 key={id}

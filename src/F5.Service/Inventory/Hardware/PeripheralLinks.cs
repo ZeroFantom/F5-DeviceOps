@@ -92,10 +92,22 @@ internal static class PeripheralLinks {
         try{return ActiveAudioEndpoint(instance,Endpoints);}
         catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){return false;}
     }
-    internal static HashSet<string> UsbHeadsetInterfaces(){
+    /// <summary>Активные назначения MMDevices привязаны к конкретной USB-функции. Идентификаторы остаются на станции.</summary>
+    internal sealed record UsbAudio(HashSet<string> Headsets,Dictionary<string,string> Adapters);
+    internal static UsbAudio UsbHeadsetInterfaces(){
         var capture=Endpoints("Capture").ToArray();
-        return Endpoints("Render").Where(d=>d.State==1&&d.Adapter.StartsWith(@"{1}.USB\VID_",StringComparison.OrdinalIgnoreCase)&&
+        var render=Endpoints("Render").ToArray();
+        var headsets=render.Where(d=>d.State==1&&d.Adapter.StartsWith(@"{1}.USB\VID_",StringComparison.OrdinalIgnoreCase)&&
             Classify([d],capture).Attached==true).Select(d=>d.Adapter[4..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var adapters=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        void Add(IEnumerable<Endpoint> devices,string prefix){
+            foreach(var d in devices)
+                if(d.State==1&&d.Adapter.StartsWith(@"{1}.USB\VID_",StringComparison.OrdinalIgnoreCase)&&Physical(d.Adapter[4..],d.Name))
+                    adapters.Add(prefix+d.Id,d.Adapter[4..].ToUpperInvariant());
+        }
+        Add(render,@"SWD\MMDEVAPI\{0.0.0.00000000}.");
+        Add(capture,@"SWD\MMDEVAPI\{0.0.1.00000000}.");
+        return new(headsets,adapters);
     }
     internal static bool? Connected(IEnumerable<PeripheralObservation> physical,string kind){
         var matching=physical.Where(x=>x.Kind==kind);

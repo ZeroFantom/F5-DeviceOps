@@ -21,3 +21,14 @@
  .audio-reading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
  .audio-reading dd{margin:0}
 }
+.headset-check{margin-top:12px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}
+.headset-check summary{font-weight:600}
+.headset-check p,.headset-check small{color:var(--muted);line-height:1.55}
+.headset-row{display:grid;grid-template-columns:minmax(0,3fr) minmax(210px,2fr);gap:10px;margin-bottom:12px}
+.headset-row label{display:grid;gap:6px;min-width:0}
+.headset-row label span,.headset-outcome{display:flex;align-items:center;gap:8px}
+.headset-row select{width:100%;min-width:0;text-overflow:ellipsis}
+.headset-outcome{justify-content:space-between;margin-block:8px;flex-wrap:wrap}
+.headset-outcome [data-result=pass]{color:var(--good)}
+.headset-outcome [data-result=fail]{color:var(--danger)}
+@container (max-width: 580px){.headset-row{grid-template-columns:minmax(0,1fr)}}

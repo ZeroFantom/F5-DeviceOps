@@ -52,9 +52,12 @@ GuestLanRoomView[] roomDirectory=[new("host-cs","Pixel","cs2",now.AddHours(1),"�
     new(openHost,"Fox","gta6",now.AddHours(1),"Открытая GTA",true,OpenToClub:true,RoomInstance:openInstance),
     new("expired","Old","cs2",now.AddSeconds(-1),"Закрыта")];
 GuestLanChatMessage[] roomMessages=[new("1","Pixel","Встречаемся у входа?",now),new("2","NightFox","Иду!",now){FromThisStation=true}];
+int statusChecks=0;
 Task<HttpResponseMessage> Send(HttpMethod method,string path,object? body,string? token){
-    if(path=="gaming-profile/gta6/status"&&method==HttpMethod.Get)
+    if(path=="gaming-profile/gta6/status"&&method==HttpMethod.Get){
+        statusChecks++;
         return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new{saved=false,viceLink=viceLinkPolicy})});
+    }
     if(path=="guest-club"&&method==HttpMethod.Get)
         return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new GuestClubView("Арена","fixture",players,clubMessages,new(false,null,false)))});
     if(path=="game-rooms/lobby"&&method==HttpMethod.Get)
@@ -77,15 +80,25 @@ var guest=Activator.CreateInstance(type,(Func<HttpMethod,string,object?,string?,
     (Func<string,int,string,CancellationToken,Task>)((_,_,_,_)=>throw new InvalidOperationException()))!;
 void Set(string name,object value)=>type.GetField(name,flags)!.SetValue(guest,value);
 void Call(string name,params object[] values)=>type.GetMethod(name,flags)!.Invoke(guest,values);
-Set("policyAt",DateTimeOffset.UtcNow);
+// The headless coordinator has no authenticated heartbeat loop. Supply a fresh synthetic
+// policy at frame boundaries so slow rendering does not consume the 30-second guest lease.
+// Explicit expiry cases below run without rendering a new frame until the refusal is checked.
+void PolicyHeartbeat()=>Set("policyAt",DateTimeOffset.UtcNow);
+PolicyHeartbeat();
 Set("accountsEnabled",true);
 Set("networkTools",true);
 Set("enabled",true);
-type.GetProperty("PlayGtaMode",flags)!.SetValue(guest,(Func<bool,bool,Task>)((personal,multi)=>{playModes.Add((personal,multi));return Task.CompletedTask;}));
+const string blockedGame="Завершите выбор сохранения и повторите запуск.";
+bool launchAccepted=false;
+type.GetProperty("PlayGtaMode",flags)!.SetValue(guest,(Func<bool,bool,Task<(bool Started,string Message)>>)((personal,multi)=>{
+    playModes.Add((personal,multi));
+    return Task.FromResult((launchAccepted,launchAccepted?"Окно игры подтверждено.":blockedGame));
+}));
 var host=(Grid)type.GetProperty("GuestHost",flags)!.GetValue(guest)!;
 if(args.Length>0)Directory.CreateDirectory(args[0]);
 var window=new Window{Content=host,Width=768,Height=364};
 void Frame(string name){
+    PolicyHeartbeat();
     Dispatcher.UIThread.RunJobs();
     using var layout=window.CaptureRenderedFrame();
     Dispatcher.UIThread.RunJobs();
@@ -108,7 +121,7 @@ void CheckHit(string label){
 void Matrix(string state){
     // Exercise actual fit calculations, then reserve the station title, badges and notices.
     var fit=type.Assembly.GetType("F5.AgentInternal.Ui")!.GetMethod("FitBounds",BindingFlags.Static|BindingFlags.NonPublic)!;
-    foreach(var (w,h) in new[]{(640,480),(849,547),(1280,720),(1920,1080)})
+    foreach(var (w,h) in new[]{(640,480),(849,547),(1280,720),(1366,768),(1920,1080),(2560,1440)})
     foreach(double scale in new[]{1,1.25,1.5}){
         var rect=new PixelRect(0,0,w,h);
         var result=fit.Invoke(null,[rect,scale,1210d,796d,640d,400d,new PixelPoint(0,0)])!;
@@ -116,10 +129,13 @@ void Matrix(string state){
         var width=Size("Width");var height=Size("Height");
         Require(width*scale<=w&&height*scale<=h,"Window larger than work area");
         Resize((int)width,(int)height-145,$"{state}-{w}-{(int)(scale*100)}");
+        if(w is 1366 or 2560)
+            Resize((int)(w/scale),(int)(h/scale)-145,$"{state}-max-{w}-{(int)(scale*100)}");
     }
     Resize(768,364,state+"-768");
     void Resize(int width,int height,string name){
         window.Width=width;window.Height=height;
+        if(state=="home")((Action<bool>)type.GetField("pollGta",flags)!.GetValue(guest)!)(true);
         Frame(name);
         var scrolls=Visible<ScrollViewer>().Count(v=>v.Extent.Height>v.Viewport.Height+1);
         Require(scrolls<=1&&Visible<ScrollViewer>().All(v=>v.Extent.Width<=v.Viewport.Width+1),"Nested or horizontal scroll");
@@ -180,23 +196,47 @@ void CheckGamePrompt(int width, int height)
 }
 CheckGamePrompt(392, 290);
 CheckGamePrompt(508, 680);
+PolicyHeartbeat();
 Call("OpenProfile",false);
 window.Show();
 Frame("initial-gta-actions");
 Require(Visible<Button>().Any(b=>AutomationProperties.GetName(b)=="Играть"||b.Content as string=="Играть"),"Single solo GTA action missing");
 Require(Visible<Button>().Any(b=>(AutomationProperties.GetName(b)=="Мультиплеер"||b.Content as string=="Мультиплеер")&&!b.IsEnabled),"Multiplayer must be visible but disabled without current access");
 Matrix("login");
+Set("accountBusy",true);
+Open("Играть");
+Require(playModes.Count==0&&Visible<TextBlock>().Any(x=>x.Text?.Contains("Профиль обновляется")==true),"Busy profile silently ignored play");
+Set("accountBusy",false);
 Open("Играть");Require(playModes.SequenceEqual(new[]{(false,false)}),"Anonymous solo must use club save and no multiplayer");
+Frame("solo-rejected");
+Require(Visible<TextBlock>().Any(x=>x.Text==blockedGame)&&AutomationProperties.GetHelpText(Find("Играть"))==blockedGame,"Solo rejection missing beside Play");
+launchAccepted=true;
 var nick=Visible<TextBox>().First();
 nick.Focus();KeyStroke(PhysicalKey.Tab);
 Require(Visible<TextBox>().Last().IsFocused,"Tab must reach password");
 nick.Focus();KeyStroke(PhysicalKey.Enter);
 Require(Visible<TextBox>().Last().IsFocused,"Enter must move to password");
+// These buttons choose a destination. They must not sign in or start a tool.
+bool Chosen(string label)=>AutomationProperties.GetHelpText(Find(label))?.StartsWith("Выбрано.")==true;
+nick.Text="NightFox";
+Open("Комнаты");Frame("login-rooms");
+Require(Chosen("Комнаты")&&!Chosen("Профиль")&&nick.Text=="NightFox","Destination change lost selection or nick");
+CheckHit("Войти в комнаты");
+Open("Создать профиль");Open("Game Hub");Frame("register-game-hub");
+Require(Chosen("Game Hub")&&Visible<TextBlock>().Any(x=>x.Text=="→ Game Hub"),"Registration hides the destination");
+Open("У меня есть профиль");Open("ИИ-чат");
+Require(Chosen("ИИ-чат"),"Chat destination was not selected");
+Set("enabled",false);
+((Action)type.GetField("refreshAccount",flags)!.GetValue(guest)!)();
+Require(Chosen("Профиль")&&!Find("ИИ-чат").IsEnabled&&AutomationProperties.GetHelpText(Find("ИИ-чат"))?.Contains("отключён")==true,
+    "Disabled assistant leaves an unreachable destination");
+Set("enabled",true);
 Call("CloseAccount");
 Set("guestAccount",grant);
 Call("OpenProfile",false);
 Matrix("home");
 Open("Играть");Require(playModes.SequenceEqual(new[]{(false,false),(true,false)}),"Signed-in solo must use personal save without multiplayer");
+Require(Visible<TextBlock>().Any(x=>x.Text=="Окно игры подтверждено.")&&!Visible<TextBlock>().Any(x=>x.Text==blockedGame),"Previous guest feedback was retained");
 void RefreshPolicy(bool? policy){
     viceLinkPolicy=policy;Call("RefreshGtaStatus");Dispatcher.UIThread.RunJobs();Frame("gta-policy-"+(policy?.ToString()??"unknown"));
 }
@@ -205,6 +245,14 @@ RefreshPolicy(null);Require(!Find("Мультиплеер").IsEnabled&&Visible<T
 RefreshPolicy(true);Require(Find("Мультиплеер").IsEnabled,"Enabled setting hidden");
 Set("gtaNetworkAt",DateTimeOffset.UtcNow.AddSeconds(-16));((Action)type.GetField("refreshGtaAvailability",flags)!.GetValue(guest)!)();
 Require(!Find("Мультиплеер").IsEnabled,"Stale setting exposed multiplayer");
+var pollGame=(Action<bool>)type.GetField("pollGta",flags)!.GetValue(guest)!;
+int beforeCheck=statusChecks;
+Set("nextGtaCheck",DateTimeOffset.UtcNow.AddSeconds(-31));pollGame(true);Frame("gta-background-status");
+Require(statusChecks==beforeCheck+1&&Find("Мультиплеер").IsEnabled&&
+    Visible<TextBlock>().Any(x=>x.Text?.Contains("Последний ответ в ")==true),"Visible card failed to renew a stale policy");
+pollGame(true);pollGame(false);Require(statusChecks==beforeCheck+1,"Duplicate refresh or hidden poll");
+viceLinkPolicy=false;pollGame(true);Frame("gta-focus-refresh");
+Require(statusChecks==beforeCheck+2&&!Find("Мультиплеер").IsEnabled,"Policy remained enabled on focus return");
 RefreshPolicy(true);
 Open("Мультиплеер");Frame("gta-multiplayer-catalog");
 var gtaLan=type.GetField("lanWindow",flags)!.GetValue(guest)!;
@@ -212,7 +260,13 @@ Require((int)gtaLan.GetType().GetField("current",flags)!.GetValue(gtaLan)! == 1,
 Require(((ComboBox)gtaLan.GetType().GetField("filter",flags)!.GetValue(gtaLan)!).SelectedItem as string==GuestLanGames.Label("gta6"),"Multiplayer catalog not filtered to GTA");
 Require(playModes.Count==2,"Opening multiplayer catalog launched a game");
 Require(!Visible<Button>().Any(b=>AutomationProperties.GetName(b)=="Найти мир Minecraft Java"||b.Content as string=="Найти мир Minecraft Java"),"Minecraft action leaked into GTA catalog");
+Set("policyAt",DateTimeOffset.UtcNow-DeviceOpsDefaults.Agent.Timing.GuestPolicyLifetime);
+Call("OpenProfile",false);
+Require(type.GetField("accountPage",flags)!.GetValue(guest)==null&&
+    ReferenceEquals(type.GetField("lanWindow",flags)!.GetValue(guest),gtaLan),"Expired policy allowed leaving the lobby for the guest profile");
+PolicyHeartbeat();
 Open("Мой профиль");
+Frame("profile-after-lobby");
 Open("Подключения");
 Frame("network");
 Open("‹   Назад");
@@ -362,8 +416,12 @@ Set("unloading",false);Call("Set","Выгрузка не подтвержден�
 Frame("error");
 CheckHit("Включить помощника");
 Require(Visible<TextBlock>().Any(t=>t.Text?.Contains("Не удалось проверить")==true),"Missing unload failure");
-Set("manualPaused",false);
-Open("Назад");
+Set("manualPaused",false);Call("UpdateButtons");
+Open("Быстрые действия");Open("Игры");Open("Настройки в Game Hub");Frame("assistant-to-settings");
+var hubTabs=Visible<TabControl>().Single();
+Require(hubTabs.SelectedItem is TabItem selectedTab&&AutomationProperties.GetName(selectedTab)=="Экран и мышь",
+    "Settings shortcut did not open the preferences tab");
+Open("‹   Назад");
 void CheckConversation(string title,string first,string second){
     var lines=Visible<SelectableTextBlock>().ToArray();
     var left=lines.Single(t=>t.Text==first);var right=lines.Single(t=>t.Text==second);
@@ -382,6 +440,12 @@ void CheckConversation(string title,string first,string second){
 window.Width=814;window.Height=389;
 Open("Чат клуба");Frame("club-empty");
 Require(Visible<TextBlock>().Any(t=>t.Text=="Кто сыграет вместе?"),"Club welcome");
+Require(Chosen("Чат клуба"),"Club tab selection not exposed");
+Open("Мой FACEIT");
+Require(Chosen("Мой FACEIT")&&!Chosen("Чат клуба")&&!Visible<TextBox>().Any(t=>t.MaxLength==300),
+    "Club chat remains active behind FACEIT");
+Open("Чат клуба");
+Require(Chosen("Чат клуба")&&Visible<TextBox>().Any(t=>t.MaxLength==300),"Club tab did not restore chat");
 Open("‹   Назад");
 clubMessages=[new("1","other","Pixel","Вы: Кто хочет сыграть?",now,"friend"),new("2","fixture","NightFox","Я с вами!",now)];
 Open("Чат клуба");
@@ -439,6 +503,14 @@ var transportField=(TextBox)LanField("friendCode");var openGuide=(TextBox)LanFie
 Require(openJoinCalls==1&&transportField.Text==fixtureTransport&&transportField.PasswordChar!='\0'&&
     openGuide.Text?.Contains(fixtureTransport)==false&&openGuide.Text.Contains("192.168.")==false&&
     ((GuestLanJoin)LanField("receivedJoin")).OpenTransportPassword==null&&clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Open GTA secret visibility, retention or automatic clipboard");
+var launchHint=(TextBlock)LanField("guestLaunchHint");
+launchAccepted=false;
+InvokeButton("Запустить GTA 6");Frame("multiplayer-rejected");
+Require(playModes.Last()==(true,true)&&launchHint.IsEffectivelyVisible&&launchHint.Text==blockedGame&&
+    !Visible<TextBlock>().Any(x=>x.Text?.Contains("F11")==true),"Failed guest launch offered a connection or hid the refusal");
+launchAccepted=true;
+InvokeButton("Запустить GTA 6");Frame("multiplayer-confirmed");
+Require(launchHint.IsEffectivelyVisible&&launchHint.Text?.Contains("F11")==true,"Verified launch missing current room instructions");
 InvokeButton("Копировать пароль");Require(clipboard.TryGetTextAsync().GetAwaiter().GetResult()==fixtureTransport,"Explicit admitted GTA copy missing");
 // Replace the exact host room before copying: fresh lobby check revokes the old display, without touching clipboard.
 roomDirectory=roomDirectory.Select(x=>x.HostId==openHost?x with{RoomInstance=Guid.NewGuid().ToString("N")}:x).ToArray();

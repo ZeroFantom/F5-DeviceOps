@@ -6,6 +6,7 @@ import { ArrowLeft, Check, LockKeyhole, RotateCcw, Send, X } from 'lucide-react'
 import { writeAdmin, type Session } from '../../../shared/api/api';
 import { linuxIssue } from '../../../shared/stations/LinuxStation';
 import { DataTable } from '../../../shared/ui/DataTable';
+import { useCommandScope } from './useCommandScope';
 import './station-notices.css';
 
 const modes = {
@@ -27,7 +28,7 @@ interface Props {
   action: ReturnType<typeof useMutation>;
 }
 type Outcome = { id: string; status: string };
-type Report = { mode: NoticeKind; seconds: number; rows: (Outcome & { name: string })[] };
+type Report = { receivedAt: string; mode: NoticeKind; seconds: number; rows: (Outcome & { name: string })[] };
 const statuses: Record<string, string> = {
   linux: 'Режим агента Linux не поддерживает показ',
   queued: 'В очереди',
@@ -147,7 +148,7 @@ function NoticeComposer({
   const [draft, setDraft] = useState(''),
     [times, setTimes] = useState({ toast: '5', center: '5' });
   const [report, setReport] = useState<Report | null>(null),
-    [review, setReview] = useState<string[]>([]);
+    [review, setReview] = useState<{ ids: string[]; scope: ReturnType<typeof useCommandScope> } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null),
     inputId = useId(),
     lengthId = useId();
@@ -195,17 +196,20 @@ function NoticeComposer({
                   ? 'Сократите сообщение до 1000 символов.'
                   : '';
   const disabled = action.busy || !!reason || !text;
-  const changed = review.length !== eligible.length || review.some((id) => !eligible.includes(id));
+  const form = useCommandScope(session, JSON.stringify([mode, text, seconds, recipients.map((r) => [r.id, r.name])]));
+  const scope = useCommandScope(session, JSON.stringify([fresh, missing, mode, text, seconds, rows]));
+  useEffect(() => setReport(null), [form]);
+  const changed = review?.scope !== scope;
   function setDuration(value: string) {
     setTimes((prev) => ({ ...prev, [mode]: value }));
   }
   function confirm() {
     if (disabled) return;
-    setReview(eligible);
+    setReview({ ids: eligible, scope });
     dialog.current?.showModal();
   }
   async function send() {
-    if (disabled || changed || !dialog.current?.open) return;
+    if (disabled || !review || changed || !scope.active || !dialog.current?.open) return;
     dialog.current.close();
     setReport(null);
     await action.run(async () => {
@@ -214,7 +218,7 @@ function NoticeComposer({
         kind: mode,
         text,
         durationSeconds: seconds,
-        agentIds: review,
+        agentIds: review.ids,
       });
       // Never infer delivery from a missing or ambiguous receipt.
       const outcomes = rows.map(({ id, name, skip }) => {
@@ -226,7 +230,7 @@ function NoticeComposer({
             : 'unknown');
         return { id, name, status };
       });
-      setReport({ mode, seconds, rows: outcomes });
+      if (form.active) setReport({ mode, seconds, rows: outcomes, receivedAt: new Date().toLocaleString('ru-RU') });
     });
   }
   return (
@@ -332,7 +336,7 @@ function NoticeComposer({
         <section aria-label="Результат уведомления" className="notice-report">
           <div className="notice-line">
             <strong>
-              {modes[report.mode].label} · {report.seconds} с
+              {modes[report.mode].label} · {report.seconds} с · Ответ получен {report.receivedAt}
             </strong>
             <span role="status">
               В очереди · {report.rows.filter((r) => r.status === 'queued').length} из {report.rows.length}

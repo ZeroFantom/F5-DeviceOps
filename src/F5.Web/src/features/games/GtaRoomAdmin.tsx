@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Network, Gamepad2 } from 'lucide-react';
 import { useFleet, useResource, type PageProps } from '../../shared/hooks/useResource';
 import { useMutation } from '../../shared/hooks/useMutation';
@@ -38,13 +38,13 @@ export function GtaMultiplayerSettings(props:PageProps){
   return <PanelCard icon={Network} title="Мультиплеер GTA · Vice Link" description="Общая настройка клуба. Не относится к отдельному компьютеру." className="gta-global-settings"
     action={known&&!settings.error&&<FeatureSwitch label="Мультиплеер GTA · Vice Link" checked={current!.viceLink} disabled={locked} onChange={v=>void toggle(v)}/> }>
       <p>{settings.error?'Настройка недоступна. Требуется доступ владельца клуба.':!known?'Чтение настройки…':current!.viceLink?'Включён для всего клуба.':'Выключен для всего клуба.'}</p>
-      <small>Гость входит в профиль F5 и выбирает комнату или принимает приглашение. В Vice Link нужно подключиться вручную через F11. Пароли в каталоге скрыты. Отключение закроет каталог GTA. Запущенные игры продолжат работать.</small>
+      <small>Комнату создаёт гость с компьютера-хоста в агенте F5. Другие гости входят в профиль и выбирают комнату или принимают приглашение. В Vice Link нужно подключиться вручную через F11. Пароли в каталоге скрыты. Отключение закроет каталог GTA. Запущенные игры продолжат работать.</small>
       <Feedback error={settings.error||m.error} notice={m.notice}/>
   </PanelCard>;
 }
 
 type Club={name?:string|null;conflict:boolean};
-type LaunchStation=Station & {serviceVersion?:string|null;serviceLastSeen?:string|null;jobs?:{id:string;kind:string;state:string;result?:string|null}[]};
+type LaunchStation=Station & {serviceVersion?:string|null;serviceLastSeen?:string|null;jobs?:{id:string;kind:string;state:string;created?:string;updated?:string|null;progress?:string|null;result?:string|null}[]};
 type GameEvidence={name:string;launcher:string;drive?:string|null};
 type SoftwareView={sample?:{at:string;games?:GameEvidence[]}|null};
 type Outcome={id:string;name:string;status:string;jobId?:string|null;detail?:string};
@@ -67,6 +67,21 @@ export function GtaMassLaunch(props:PageProps){
   const clubName=club.data?.name;
   const fresh=!!clubName&&club.data?.conflict===false&&!club.error&&!club.loading&&!!fleet.data&&!fleet.error&&!fleet.loading;
   const rows=(fleet.data||[]).filter(pc=>clubName&&pc.club===clubName&&validId(pc.id));
+  // Keep terminal evidence if the next fleet snapshot has a shorter history.
+  useEffect(()=>{
+    if(!fleet.data || fleet.error)return;
+    setOutcomes(old=>{
+      let changed=false;
+      const result=old.map(row=>{
+        if(!row.jobId||!running(row.status))return row;
+        const job=fleet.data?.find(pc=>pc.id===row.id && pc.club===clubName)?.jobs?.find(j=>j.id===row.jobId && j.kind===commandId.AppOpenGta6);
+        if(!job || running(job.state))return row;
+        changed=true;
+        return {...row,status:job.state,detail:job.result||undefined};
+      });
+      return changed?result:old;
+    });
+  },[fleet.data,fleet.error,clubName]);
   const pending=(pc:LaunchStation)=>!!outcomes.find(r=>r.id===pc.id&&r.jobId&&r.status==='queued'&&!pc.jobs?.some(j=>j.id===r.jobId));
   const allowed=(pc:LaunchStation)=>!blocked(pc)&&!pending(pc);
   const targets=rows.filter(pc=>selected.includes(pc.id));
@@ -106,6 +121,18 @@ export function GtaMassLaunch(props:PageProps){
   </PanelCard>;
 }
 
+function running(state:string) {
+  return state==='queued'||state==='delivered';
+}
+
+function stageTime(start?:string,last?:string|null,seen?:string|null) {
+  const created=Date.parse(start||''),updated=Date.parse(last||''),at=Date.parse(seen||'');
+  const seconds=Math.floor((at-created)/1000);
+  const duration=Number.isFinite(seconds)&&seconds>=0 ? Math.floor(seconds/60)+' мин '+seconds%60+' с' : '';
+  const reply=Number.isFinite(updated)?'Обновление задания в '+new Date(updated).toLocaleTimeString():'';
+  return [duration,reply].filter(Boolean).join(' · ');
+}
+
 /** Only a matching job on this station can replace a submission receipt. */
 function LaunchResults({outcomes,rows}:{outcomes:Outcome[];rows:LaunchStation[]}) {
   return (
@@ -114,17 +141,20 @@ function LaunchResults({outcomes,rows}:{outcomes:Outcome[];rows:LaunchStation[]}
       {outcomes.map(({id,name,jobId,status,detail})=>{
         const station=rows.find(pc=>pc.id===id);
         const job=jobId ? station?.jobs?.find(j=>j.id===jobId && j.kind===commandId.AppOpenGta6) : undefined;
-        const state=job?.state||status;
-        const message=job?.result||detail;
+        const state=running(status)?job?.state||status:status;
+        const message=running(state)?job?.progress||detail:job?.state===state?job.result||detail:detail;
+        const time=running(state)&&job?stageTime(job.created,job.updated,station?.serviceLastSeen):'';
         return (
           <article key={id} data-state={state}>
             <b>{name}</b>
             <span>{stateText[state]||state}</span>
             {message && <small>{message}</small>}
+            {time && <small>{time}</small>}
+            {running(state)&&!job&&<small>Ожидаем первое подтверждение по номеру задания.</small>}
           </article>
         );
       })}
-      <small>Дождитесь ответа агента. Статус обновится по номеру задания на каждом ПК.</small>
+
     </div>
   );
 }

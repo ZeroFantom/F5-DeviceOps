@@ -6,7 +6,7 @@ using F5.Shared;
 namespace F5.Network;
 
 // Stop jobs never run package preparation, change service startup settings or approve a new client.
-internal static class NetworkStop {
+internal static partial class NetworkStop {
     sealed class Refusal(string message):InvalidOperationException(message);
 
     internal static Task<string> Run(string kind,Action<string> progress)=>
@@ -64,20 +64,8 @@ internal static class NetworkStop {
         if(service.Status!=ServiceControllerStatus.Stopped)throw new Refusal("остановка службы не подтверждена.");
         return true;
     }
-    static string StopZapret(){
-        var managed=MediaNetwork.StopManaged();
-        bool service;
-        try{service=StopService();}
-        catch(Refusal e)when(managed){throw new Refusal("профиль F5 остановлен, но "+e.Message);}
-        var message=(managed,service) switch {
-            (true,true)=>"профиль F5 и служба остановлены.",
-            (true,false)=>"профиль F5 остановлен.",
-            (false,true)=>"служба остановлена.",
-            _=>"активных профилей F5 или службы нет."
-        };
-        if(MediaNetwork.OtherProfileActive())throw new Refusal(message+" Обнаружен сторонний процесс. F5 его не останавливал.");
-        return message;
-    }
+    internal static string StopProfile()=>StopProfile(MediaNetwork.StopManaged,null,ReadProfile);
+    static string StopZapret()=>StopProfile(MediaNetwork.StopManaged,StopService,ReadProfile);
 
     static async Task<string> StopWarp(){
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -132,6 +120,7 @@ internal static class NetworkStop {
         catch(InvalidOperationException e)when(e.Message.Contains("warp-failed")&&e.Message.Contains("zapret-ok")){}
         try{await Execute(CommandId.NetworkStopBoth,_=>{},Warp,()=>throw new Refusal("zapret-failed"));throw new Exception("Partial failure");}
         catch(InvalidOperationException e)when(e.Message.Contains("zapret-failed")&&e.Message.Contains("warp-ok")){}
+        CheckProfileStop();
         CheckService(true,true,0);
         foreach(var test in new[]{(false,true,0),(true,false,0),(true,true,1)}){
             try{CheckService(test.Item1,test.Item2,test.Item3);throw new Exception("Unsafe service stop");}

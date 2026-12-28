@@ -1,4 +1,5 @@
 import type { Pc } from './types';
+import { StationCheckup } from './checkup/StationCheckup';
 import { PeripheralLights } from './lighting/PeripheralLights';
 import { useResource, type PageProps } from '../../shared/hooks/useResource';
 import { type Station } from '../../shared/stations/types';
@@ -99,6 +100,7 @@ export function StationOverview({ pc, fresh, ...props }: PageProps & { pc: Pc; f
       ? (100 * (current.ramTotal - current.ramFree)) / current.ramTotal
       : null;
   const [period, setPeriod] = useState(60);
+  const [checking, setChecking] = useState(false);
   const cutoff = Date.now() - period * 60000,
     history = (h?.history || []).filter((p) => Date.parse(p.at) >= cutoff),
     net = (t?.history || []).filter((p) => Date.parse(p.at) >= cutoff);
@@ -106,7 +108,19 @@ export function StationOverview({ pc, fresh, ...props }: PageProps & { pc: Pc; f
     <div className="settings-stack pc-overview">
       {' '}
       <section className="pc-signal-path" aria-label="Связь компонентов">
-        <div className="pc-signal-origin"><span aria-hidden="true">F5</span><div><h3>Контур связи</h3><small>{fresh ? 'Текущий отчёт сервера' : 'Нет свежего отчёта'}</small></div></div>
+        <div className="pc-signal-origin">
+          <span aria-hidden="true">F5</span>
+          <div>
+            <h3>Контур связи</h3>
+            <small>{fresh ? 'Текущий отчёт сервера' : 'Нет свежего отчёта'}</small>
+            {!linuxMode(pc) && (
+              <button type="button" className="secondary station-check-toggle" aria-expanded={checking}
+                onClick={() => setChecking((open) => !open)}>
+                <ScanSearch size={16} aria-hidden /> {checking ? 'Свернуть отчёт' : 'Проверить станцию'}
+              </button>
+            )}
+          </div>
+        </div>
         <div className="pc-signal-branches">
           {[
             { name: 'Agent', online: pc.online, seen: pc.lastSeen, detail: 'Рабочий сеанс' },
@@ -117,6 +131,7 @@ export function StationOverview({ pc, fresh, ...props }: PageProps & { pc: Pc; f
           </div>)}
         </div>
       </section>
+      {checking && !linuxMode(pc) && <StationCheckup {...props} pc={pc} fresh={fresh} />}
       {!linuxMode(pc) && <PeripheralLights pc={pc} fresh={fresh} />}
       {fresh && !pc.online && pc.serviceOnline && (
         <div className="station-advice">

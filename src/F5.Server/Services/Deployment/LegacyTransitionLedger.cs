@@ -102,7 +102,9 @@ internal sealed class LegacyTransitionLedger(Database database){
     internal static void SelfTest(){
         var dir=Directory.CreateTempSubdirectory("f5-legacy-ledger-").FullName;
         try{
-            var db=new Database(dir);var a=new LegacyTransitionLedger(db);var now=DateTimeOffset.UtcNow;var id=Guid.NewGuid().ToString("N");var other=Guid.NewGuid().ToString("N");
+            var db=new Database(dir);var a=new LegacyTransitionLedger(db);var now=DateTimeOffset.UtcNow.AddMinutes(-21);
+            var store=new Store(db);store.ConfigureClub("LAB");
+            var id=store.CreateBatch([new("SYNTHETIC","SYNTHETIC","LAB")])[0].Id;var other=Guid.NewGuid().ToString("N");
             string Attempt()=>Guid.NewGuid().ToString("N");
             var first=Attempt();if(!a.Begin(id,first,now))throw new Exception("Legacy ledger claim");
             a.Finish(id,first,"waiting",now);if(a.View(id).Failures!=0)throw new Exception("Transient counted");
@@ -115,8 +117,22 @@ internal sealed class LegacyTransitionLedger(Database database){
             var second=Attempt();if(!a.Begin(other,second,now))throw new Exception("Legacy ledger other station");
             if(new LegacyTransitionLedger(new Database(dir)).View(other).State!="review")throw new Exception("Legacy interrupted attempt must review");
             a.Finish(other,second,"unknown",now);if(a.View(other).Failures!=0||a.View(other).State!="review")throw new Exception("Unknown outcome counted");
-            var current=new AgentView(id,"LAB","LAB",now.AddMinutes(21),new Snapshot("LAB","Windows",[],null,ReleaseVersion.Current),[],true,true,now.AddMinutes(21),ReleaseVersion.Current,Updater:new(ReleaseVersion.Current,"idle"));
-            a.ConfirmHealthy(current,now.AddMinutes(21));
+            // Fresh reports permit the next background check. Reading the same status cannot commit that decision.
+            store.Poll(id,new Snapshot("SYNTHETIC","Windows",[],null,ReleaseVersion.Current),false);
+            store.Poll(id,null,true,new(ReleaseVersion.Current,Updater:new(ReleaseVersion.Current,"idle")));
+            var releases=new Releases(dir);
+            using var bootstrap=new BootstrapEnrollment(store,db,null);
+            using var bundle=new BundledStationRelease(dir,releases,()=>null);
+            using var transition=new AutomaticLegacyTransition(db,store,bootstrap,releases,
+                new(store,new(db),new(db),releases,legacyLedger:a),new(),a,new(),new(new ServerInitialization(dir)),
+                bundle,new(db),dir,null,Microsoft.Extensions.Logging.Abstractions.NullLogger<AutomaticLegacyTransition>.Instance);
+            var previous=a.View(id);
+            if(transition.View(id,false) is not {State:"quarantined",Failures:3,CanReset:false}||
+               transition.View(id,true) is not {State:"quarantined",Failures:3,CanReset:true}||
+               a.View(id) is not {State:"quarantined",Failures:3} after||after.UpdatedAt!=previous.UpdatedAt||
+               !after.CountedAttempts!.SequenceEqual(previous.CountedAttempts!))
+                throw new Exception("Reading station diagnostics changed the quarantine or retry history");
+            a.ConfirmHealthy(store.Views().Single(),DateTimeOffset.UtcNow);
             if(a.Blocked(id)||a.View(id).Failures!=0||a.View(id).State!="completed")throw new Exception("Current verified station cannot remain quarantined");
             if(!a.Reset(other,now)||a.Blocked(other)||a.View(other).Failures!=0)throw new Exception("Legacy ledger reset");
             var https=Guid.NewGuid().ToString("N");

@@ -19,3 +19,40 @@
  .release-workspace>.ui-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible}
  .release-workspace>.ui-tabs button{min-width:0;white-space:normal;overflow-wrap:anywhere;min-height:44px}
 }
+
+.release-workspace .update-summary {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+}
+.release-workspace .update-diagnosis {
+  --signal: var(--accent);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--signal) 9%, transparent);
+}
+.release-workspace .update-diagnosis[data-level="warning"] { --signal: var(--f5-warn); }
+.release-workspace .update-diagnosis[data-level="ok"] { --signal: var(--good); }
+.release-workspace .update-diagnosis[data-level="unknown"] { --signal: var(--muted); }
+.release-workspace .update-diagnosis svg { color: var(--signal); flex: none; }
+.release-workspace .update-summary p { margin: 0; line-height: 1.5; }
+.release-workspace .update-evidence {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 10px;
+}
+.release-workspace .update-evidence > * {
+  align-content: start;
+  border-left: 2px solid var(--line);
+  padding: 4px 12px;
+  margin: 0;
+  min-width: 0;
+}
+.release-workspace .update-evidence .legacy-transition-status > div { display: grid; gap: 6px; min-width: 0; }
+.release-workspace .update-evidence small { font-size: 14px; line-height: 1.55; }
+.updater-observations td button.secondary { margin-top: 6px; max-width: 100%; white-space: normal; }

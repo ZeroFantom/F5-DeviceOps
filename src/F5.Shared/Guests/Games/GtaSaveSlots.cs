@@ -47,6 +47,20 @@ public sealed partial class GtaSaveSlots : IDisposable {
         lease=OpenRegular(path,true);
     }
 
+    /// <summary>Проверяет доступ к существующей блокировке без захвата сеанса, создания каталогов и чтения слотов.</summary>
+    public static bool? IsLocked(string dataDirectory){
+        try{
+            var work=Path.Combine(dataDirectory,"7952987A",".f5-gta6");
+            CheckDirectory(work);
+            using var file=OpenRegular(Path.Combine(work,"session.lock"));
+            return false;
+        }
+        catch(FileNotFoundException){return false;}
+        catch(DirectoryNotFoundException){return false;}
+        catch(IOException e) when(OperatingSystem.IsWindows()&&(e.HResult&65535)==32){return true;}
+        catch(Exception e) when(e is IOException or InvalidDataException or UnauthorizedAccessException){return null;}
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     struct FileStandardInfo { public long Allocated,Length; public uint Links; public byte DeletePending,Directory; }
     [DllImport("kernel32.dll",ExactSpelling=true)]

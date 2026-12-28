@@ -70,9 +70,9 @@ internal sealed partial class GuestLanWindow {
         });
         friendAccess=Stack(7,connectionPasswordLabel,friendCode,copyGuestPassword);
         friendAccess.IsVisible=false;
-        playGuest=Button("Запустить GTA 6",()=>PlayViceLink(false));
+        playGuest=GtaLaunchButton(false);
         playGuest.IsVisible=false;
-        guidePanel=Card(Stack(10,Heading("Подключение"),guide,Actions(copy,launchButton),friendAccess,playGuest,attendanceActions));
+        guidePanel=Card(Stack(10,Heading("Подключение"),guide,Actions(copy,launchButton),friendAccess,playGuest,guestLaunchHint,attendanceActions));
         guidePanel.IsVisible=false;
         guide.TextChanged+=(_,_)=>{guidePanel.IsVisible=!string.IsNullOrEmpty(guide.Text);ShowRoomResults();};
         results=Stack(14,filters,invitationPanel,rooms,roomsFiltered,joinPanel,guidePanel,Actions(NewRoom(),worldButton));
@@ -98,8 +98,8 @@ internal sealed partial class GuestLanWindow {
                 status.Text="Скопирован адрес для этого ПК. Друзьям отправьте приглашение через F5.";
             }
         });
-        hostConnection=Stack(8,Heading("Ваш вход в GTA 6",16),Button("Запустить GTA 6",()=>PlayViceLink(true)),
-            Hint("Запустите GTA 6, нажмите F11 → Online → Join by Link. Скопируйте адрес и пароль для входа в свою комнату. Если меню не появилось, Vice Link не готов."),
+        hostConnection=Stack(8,Heading("Ваш вход в GTA 6",16),GtaLaunchButton(true),hostLaunchHint,
+            Hint("Скопируйте адрес и пароль для входа в свою комнату. Подключение выполняется вручную в игре."),
             copyHost,Hint("Пароль для всех участников"),hostCode,copyPassword,
             Hint("Друзья получат адрес через F5. Закрытие комнаты остановит сервер."));
         hostConnection.IsVisible=false;

@@ -1,4 +1,5 @@
-import { LegacyTransitionStatus } from '../hardware/HardwarePanel';
+import { UpdateSummary } from './UpdateSummary';
+import { updateDiagnosis, type UpdateReleases, type UpdateStation } from './updateDiagnosis';
 import { useResource, type PageProps, useFleet } from '../../shared/hooks/useResource';
 import { type Station } from '../../shared/stations/types';
 import { useMutation } from '../../shared/hooks/useMutation';
@@ -7,29 +8,20 @@ import { askConfirm } from '../../shared/ui/ActionDialog';
 import { DataTable } from '../../shared/ui/DataTable';
 import { ActionLink } from '../../shared/ui/PanelCard';
 import { WorkspaceTabs, WorkspaceTabPanel } from '../../shared/ui/WorkspaceUi';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { writeAdmin, deleteAdmin } from '../../shared/api/api';
 import { Metrics, date, StationSelect } from '../../shared/stations/TelemetryUi';
 import { Feedback, StationPicker, BlockReason } from '../../shared/ui/AdminUi';
 import { UpdaterTransitionPanel } from './UpdaterTransitionPanel';
 import { completionProof, connectionEvidence, evidenceSteps, retryEligible, type RolloutTarget as Target } from './rolloutEvidence';
 import './rollout-evidence.css';
-interface ReleaseStation extends Station {
-  jobs?:{state:string}[];
-  agentImageState?:string|null;
-  serviceScmState?:string|null;
-  lastSeen?: string | null;
-  serviceVersion?: string | null;
-  serviceLastSeen?: string | null;
-  snapshot?: { agentVersion?: string | null } | null;
-  updater?: { version?: string | null; state: string; target?: string | null } | null;
+type ReleaseStation = Station & UpdateStation;
+
+function stationFromLink() {
+  const id = new URLSearchParams(location.hash.split('?')[1]).get('pc') || '';
+  return /^[a-f0-9]{32}$/i.test(id) ? id.toLowerCase() : '';
 }
-interface Releases {
-  automaticStatus?: string;
-  pilotStationId?:string|null;
-  versions: string[];
-  targets: Target[];
-}
+
 const updaterStates: Record<string, string> = {
   missing: 'Updater не обнаружен',
   unconfirmed: 'Не подтверждён',
@@ -76,7 +68,7 @@ function versionDifferences(targets: Target[], stations: ReleaseStation[], versi
   return results;
 }
 export function ReleasesPanel(props: PageProps) {
-  const data = useResource<Releases>('/releases', props, timing.poll.operations),
+  const data = useResource<UpdateReleases>('/releases', props, timing.poll.operations),
     fleet = useFleet<ReleaseStation>(props),
     m = useMutation(props);
   const [version, setVersion] = useState(''),
@@ -93,8 +85,22 @@ export function ReleasesPanel(props: PageProps) {
     ['repair', 'Восстановление'],
   ] as const;
   const [tab, setTab] = useState<(typeof tabs)[number][0]>('status'),
-    [stationId, setStationId] = useState('');
+    [stationId, selectId] = useState(stationFromLink);
+  function setStationId(id: string) {
+    selectId(id);
+    history.replaceState(history.state, '', id ? '#releases?pc=' + encodeURIComponent(id) : '#releases');
+  }
   const [transitionBusy, setTransitionBusy] = useState(false);
+  useEffect(() => {
+    const navigate = () => {
+      if (location.hash.split('?')[0] !== '#releases' || transitionBusy || m.busy) return;
+      selectId(stationFromLink());
+      setFilter('');
+      setTab('status');
+    };
+    window.addEventListener('hashchange', navigate);
+    return () => window.removeEventListener('hashchange', navigate);
+  }, [transitionBusy, m.busy]);
   const targets = data.data?.targets || [],
     stations = fleet.data || [],
     v = version && !data.data?.versions.includes(version) ? '' : version || data.data?.versions[0] || '';
@@ -117,10 +123,9 @@ export function ReleasesPanel(props: PageProps) {
       !targets.some((t) => t.id === s.id && active(t.state)),
   );
   const stale = !!data.error || !!fleet.error || !data.data || !fleet.data;
-  const selectedSafety = useResource<{persistence?:{decision:{allowed:boolean;state:string;reason:string;until?:string|null;manual?:boolean;eventCorroborated?:boolean};observation?:{version:string;context:{volumes:string[]};at:string}|null;ssh?:{state:string;observedAt:string}|null}|null}>(tab==='status'&&stationId&&!stale?'/station-compatibility/'+encodeURIComponent(stationId)+'/policy':null,props,timing.poll.operations);
-  const safety=selectedSafety.error?null:selectedSafety.data?.persistence;
   const differences = versionDifferences(stale ? [] : targets, stations, versions);
   const stationById = new Map(stations.map(s=>[s.id,s]));
+  const selectedStation = stationById.get(stationId);
   const proofs = new Map(targets.map(t=>[t.id,completionProof(t,stationById.get(t.id),stale)]));
   const confirmed=targets.filter(t=>t.state==='completed'&&proofs.get(t.id)?.status==='confirmed').length;
   const awaiting=targets.filter(t=>t.state==='completed'&&proofs.get(t.id)?.status==='unknown').length;
@@ -133,20 +138,13 @@ export function ReleasesPanel(props: PageProps) {
     !blocked.length &&
     ids.length === selected.length;
   function hint(x: Target) {
-    if (differences.has(x.id)) return differences.get(x.id);
-    if (x.state === 'waiting' && x.detail === 'Agent is active, a game or local maintenance is running') {
-      const station = stations.find((s) => s.id === x.id);
-      return station?.serviceOnline && !station.online
-        ? 'Служба на связи, но агент не отвечает. Updater ждёт завершения процесса F5, игры или обслуживания. Проверьте окна Setup и Worker и другие сеансы Windows.'
-        : 'Updater ожидает завершения процесса F5, игры или локального обслуживания. Проверьте открытые окна Setup, Worker и Studio.';
-    }
-    if (x.state === 'queued' && Date.now() - Date.parse(x.updated) > 10 * 60 * 1000)
-      return 'Более 10 минут без отчёта. Нажмите «Проверить допуск». Если обновление разрешено, проверьте задачу Updater в планировщике Windows и HTTPS до сервера клуба.';
-    if (x.state === 'waiting')
-      return 'Проверьте активные задания, приложения и пользовательские сеансы. Повторять назначение не нужно.';
-    if (x.state === 'failed')
-      return 'Проверьте журнал, ключ выпуска, подпись и свободное место перед новым назначением.';
-    if (x.state === 'applying') return 'Дождитесь подтверждения от службы. Не выключайте станцию.';
+    if (stale || stationId || !data.data) return null;
+    if (differences.has(x.id)) return <small>{differences.get(x.id)}</small>;
+    if (x.state === 'completed') return null;
+    const note = updateDiagnosis({
+      station: stationById.get(x.id), releases: { ...data.data, targets: [x] }, stale, now: Date.now(),
+    });
+    return <small>{note.title} · {note.next}</small>;
   }
   const repairStation = stations.find((s) => s.id === repairId);
   const repairVersion = repairStation?.serviceVersion || '';
@@ -440,6 +438,14 @@ export function ReleasesPanel(props: PageProps) {
                           : 'Нет свежих данных'}
                       {u?.target ? ' · цель ' + u.target : ''}
                       {u && s.serviceLastSeen && <small> · {date(s.serviceLastSeen)}</small>}
+                      <div>
+                        <button
+                          type="button" className="secondary"
+                          disabled={stale || m.busy || transitionBusy}
+                          aria-label={'Диагностика обновления · ' + s.name}
+                          onClick={() => { setStationId(s.id); setFilter(''); setTab('status'); }}
+                        >Диагностика</button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -551,7 +557,7 @@ export function ReleasesPanel(props: PageProps) {
             {data.data?.pilotStationId && <p role="status">{data.data.pilotStationId === 'invalid'
               ? 'Настройка пилотного ПК недействительна. Автоматическая выдача приостановлена.'
               : 'Обновление ограничено пилотной станцией · ' + (names.get(data.data.pilotStationId) || data.data.pilotStationId)}</p>}
-            <p>Выберите ПК для проверки допуска сохранности. Повтор постановки в очередь не разрешает запись на защищённые диски.</p>
+            {!stationId && <p>Выберите ПК, чтобы проверить назначение, защиту дисков и переход по SSH. Проверка не запускает установку.</p>}
             <div className="toolbar">
               <StationSelect
                 stations={stations}
@@ -568,19 +574,13 @@ export function ReleasesPanel(props: PageProps) {
                 onChange={(e) => setFilter(e.target.value)}
               />
             </div>
-            {stationId&&<LegacyTransitionStatus {...props} id={stationId} readOnly/>}
-            {stationId&&<div className="rollout-safety" role="status">
-              <strong>Сохранность обновления · {names.get(stationId)||'ПК'}</strong>
-              <p>{selectedSafety.error || safety?.decision.reason || (selectedSafety.loading ? 'Получаем состояние станции…' : 'Нет свежего отчёта о режиме диска.')}</p>
-              {safety?.observation&&<small>Тома: {safety.observation.context.volumes.join(', ')} · наблюдение {date(safety.observation.at)}</small>}
-              {safety?.decision.eventCorroborated&&<small>Автоматическая краткая сверка до {date(safety.decision.until||"")}. Будет повторена перед записью.</small>}
-              {safety?.ssh&&<small>Дополнительное SSH-наблюдение {date(safety.ssh.observedAt)} · не самостоятельный допуск.</small>}
-              <ActionLink href={'#stations?pc='+encodeURIComponent(stationId)+'&tab=equipment'}>Открыть карточку ПК для проверки допуска</ActionLink>
-            </div>}
-            <div className="toolbar">
+            {stationId && !stale && data.data && (selectedStation
+              ? <UpdateSummary key={stationId} {...props} station={selectedStation} releases={data.data} />
+              : <p role="status">ПК недоступен. Выберите другую станцию.</p>)}
+            {!stationId && <div className="toolbar">
               <button className="secondary" disabled={stale||transitionBusy||m.busy||!retries.length||retries.length>100} onClick={()=>void retry(retries)}>Повторить ошибки в выборке · {retries.length}</button>
-              <small>Только коррелированные неудачные обычные назначения. Повтор не разрешает запись на защищённый диск и не запускает установку немедленно.</small>
-            </div>
+              <small>Повтор доступен для подтверждённых неудачных попыток. Перед установкой Updater заново проверит допуск.</small>
+            </div>}
             <div className="account-list">
               {visibleTargets
                 .map((x) => (
@@ -603,7 +603,7 @@ export function ReleasesPanel(props: PageProps) {
                         {x.repairExpires ? ' · начало до ' + date(x.repairExpires) : ''}
                       </p>
                     )}
-                    {hint(x) && <small>{hint(x)}</small>}
+                    {hint(x)}
                     <p>
                       {differences.has(x.id) && 'Отчёт на момент завершения · '}
                       {x.detail} · {date(x.updated)}
@@ -638,8 +638,8 @@ export function ReleasesPanel(props: PageProps) {
                   </article>
                 ))}
             </div>
-            {!stale && !visibleTargets.length && <p>{filter ? 'По этому запросу назначений нет.'
-              : stationId ? 'Для этого ПК назначения нет. Плановая задача F5DeviceOpsUpdater запрашивает выпуск по HTTPS каждые 5 минут.'
+            {!stale && (!stationId || selectedStation) && !visibleTargets.length && <p>{filter ? 'По этому запросу назначений нет.'
+              : stationId ? 'Для этого ПК назначения нет.'
               : 'Нет назначений.'}</p>}
           </section>
         )}

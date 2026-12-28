@@ -16,12 +16,13 @@ internal sealed class AutomaticLegacyTransition(Database db,Store store,Bootstra
     StationSshTrust.Candidate? Trusted(string id,SshProfile? policy){
         using var c=db.Open();return StationSshTrust.MaintenanceTarget(c,null,id,policy,DateTimeOffset.UtcNow);
     }
+    /// <summary>Читает состояние без подтверждения обновления. Снятие карантина по свежим отчётам выполняет фоновая проверка.</summary>
     internal Status View(string id,bool owner){
         var row=ledger.View(id);var pc=store.Views().FirstOrDefault(x=>x.Id==id);var policy=bootstrap.RemoteDefaults();
-        if(Current(pc)){ledger.ConfirmHealthy(pc!,DateTimeOffset.UtcNow);row=ledger.View(id);}
         var releasePolicy=bootstrap.ReleaseDefaults();var automatic=releasePolicy?.AutoLegacyMigration==true;
         var state=row.State;var detail=row.Detail;
-        if(state=="waiting"){
+        // Waiting() preserves a confirmed rollback. Re-evaluate the current blocker without resetting its counter.
+        if(state is "waiting" or "failed"){
             if(Current(pc)){state="not-required";detail="Компоненты уже обновлены.";}
             else if(bootstrap.LegacyAutoChoice()==false){state="disabled";detail="Автоматический переход и подтверждённые повторы отключены политикой.";}
             else if(pc?.ServiceOnline!=true)detail="Ожидается подключение Service и свежая телеметрия станции.";
@@ -41,18 +42,22 @@ internal sealed class AutomaticLegacyTransition(Database db,Store store,Bootstra
                 else if(pc.Jobs.Any(j=>j.Kind==MaintenanceJobs.PreparationRecheck&&j.State is "queued" or "delivered"))detail="Ожидается результат перепроверки SSH на самой станции. Это не установка обновления.";
                 else if(store.PcBusy(id))detail="Ожидается завершение активного задания станции.";
                 else if(releases.Target(id)?.State is "downloading" or "applying")detail="Станция уже получает или применяет обычное обновление.";
-                else if(Trusted(id,policy.Ssh)==null){
-                    if(!policy.AutoRefreshSshLogin)detail="Автоматическая проверка SSH-входа отключена; ожидается действующее подтверждение.";
-                    else if(StationSshTrust.LegacyPreparationDue(db,id,policy.Ssh,DateTimeOffset.UtcNow,LegacyPreparationRefresh.Interval(id))){
-                        var now=DateTimeOffset.UtcNow;var sample=hardware.ReadRecommendationInput(pc,now).Latest;
+                else if(Trusted(id,policy.Ssh) is not {} trusted){
+                    var now=DateTimeOffset.UtcNow;
+                    if(LegacyTransitionDiagnostics.SshIssue(db,id,policy.Ssh,now) is {} issue)detail=issue;
+                    else if(!policy.AutoRefreshSshLogin)detail="Автоматическая проверка SSH-входа отключена. Проверьте вход в «Оборудование → Подготовка».";
+                    else if(StationSshTrust.LegacyPreparationDue(db,id,policy.Ssh,now,LegacyPreparationRefresh.Interval(id))){
+                        var sample=hardware.ReadRecommendationInput(pc,now).Latest;
                         detail=sample?.Sample.PreparationSupported!=true||sample.At>now.AddMinutes(1)||now-sample.At>TimeSpan.FromMinutes(3)
                             ?"Ожидается свежая телеметрия подготовки с поддержкой перепроверки SSH."
                             :LegacyPreparationRefresh.Cooldown(pc.Jobs,id,now)?"Ожидается автоматическая локальная перепроверка SSH-отчёта старой службы. Передача ещё не началась."
                             :"Перепроверка SSH-отчёта уже запрашивалась. Ожидается свежий отчёт или следующая проверка после паузы.";
                     }else detail="Ожидается свежий доверенный SSH-вход и свежий отчёт станции.";
                 }
-                else if(row.UpdatedAt==null&&Candidate(pc,policy)){state="eligible";detail="Ожидается независимая проверка технического режима и подписанного комплекта. Передача ещё не началась.";}
-                // Last observed wait (package, preflight or admission) remains visible until a later attempt updates it.
+                else if(!LegacyTransitionDiagnostics.RecentWait(row.UpdatedAt,trusted.LastProbe,DateTimeOffset.UtcNow)){
+                    if(row.UpdatedAt==null&&Candidate(pc,policy))state="eligible";
+                    detail="Ожидается независимая проверка технического режима и подписанного комплекта. Передача ещё не началась.";
+                }
             }
         }
         return new(state,row.Target,row.Failures,row.UpdatedAt,detail,automatic,owner&&(state is "review" or "quarantined"));
@@ -132,9 +137,15 @@ internal sealed class AutomaticLegacyTransition(Database db,Store store,Bootstra
             if(!Identity()){Wait("Станция или политика изменилась.");return;}
             var diagnostic=await SshDeployment.DiagnoseCandidate(dataDir,row,ct);
             if(diagnostic is not {Service:"running",AgentFiles:"present",ServiceFiles:"present",UpdaterVersion:{}}||
-               !Old(diagnostic.UpdaterVersion)||!Identity()){Wait("Ожидается свободная станция с согласованным установленным клиентом.");return;}
+               !Old(diagnostic.UpdaterVersion)){Wait(LegacyTransitionDiagnostics.ComponentIssue(diagnostic));return;}
+            if(!Identity()){Wait("Станция или политика изменилась во время диагностики компонентов.");return;}
             var evidence=await SshDeployment.ProbeLegacyMigration(dataDir,row,ct);
-            if(evidence==null||!evidence.Valid(DateTimeOffset.UtcNow)||!Identity()||!persistence.LegacyAllowed(id,evidence.Context,evidence.History)){Wait("Ожидается подтверждение технического режима и отсутствия сеансов.");return;}
+            if(evidence==null){Wait(LegacyTransitionDiagnostics.PreflightIssue(diagnostic));return;}
+            if(!evidence.Valid(DateTimeOffset.UtcNow)){Wait("Подтверждение технического режима утратило актуальность. Нужна повторная проверка.");return;}
+            if(!Identity()){Wait("Станция или политика изменилась во время проверки технического режима.");return;}
+            if(!persistence.LegacyAllowed(id,evidence.Context,evidence.History)){
+                Wait("Сервер не подтвердил допуск записи. Сверьте сведения о загрузке Windows, томах и UWF в разделе совместимости.");return;
+            }
             var until=evidence.ObservedAt.AddMinutes(3);
             var permit=new LegacyTransitionPermit(id,Guid.NewGuid().ToString("N"),station.ServiceVersion!,diagnostic.UpdaterVersion!,ReleaseVersion.Current,kit.Manifest.Sha256,evidence.Context,evidence.History,until);
             bool Allowed()=>permit.Valid(DateTimeOffset.UtcNow)&&Identity()&&persistence.LegacyAllowed(id,evidence.Context,evidence.History);

@@ -72,6 +72,38 @@ export const limits = {{
 """
 
 
+def client_event_codes():
+    """Read the exact allowlist used by Agent, Service and EventStore, including named constants."""
+    journal = source(CONFIG.parent / "Diagnostics/EventJournal.cs")
+    block = journal.split("public static class EventCodes {", 1)[1].split("}", 1)[0]
+    constants = dict(re.findall(r'const string (\w+)\s*=\s*"([^"]+)";', block))
+    expression = re.search(r'Valid\(string\? code\)\s*=>\s*code is\s+([^;]+);', block)
+    if not expression:
+        raise ValueError("Review EventCodes.Valid before synchronizing ClientEvent")
+    codes = []
+    for token in re.split(r'\s+or\s+', expression[1].strip()):
+        literal = re.fullmatch(r'"([^"]+)"', token)
+        code = literal[1] if literal else constants.get(token)
+        if not code or not re.fullmatch(r'[a-z0-9-]+', code) or code in codes:
+            raise ValueError(f"Unknown or repeated EventCodes.Valid token: {token}")
+        codes.append(code)
+    return codes
+
+
+def sync_event_schema(text, document):
+    """Update only ClientEvent.code. Worker and Updater use their own contracts."""
+    previous = document["components"]["schemas"]["ClientEvent"]["properties"]["code"]["enum"]
+    codes = client_event_codes()
+    if previous == codes:
+        return text
+    def formatted(values):
+        return json.dumps(values, indent=2).replace("\n", "\n" + " " * 12)
+    old = formatted(previous)
+    if text.count(old) != 1:
+        raise ValueError("Cannot uniquely locate the ClientEvent enum")
+    return text.replace(old, formatted(codes))
+
+
 def expected():
     version = ET.parse(ROOT / "Directory.Build.props").findtext("./PropertyGroup/Version")
     if not version or not re.fullmatch(r"\d+\.\d+\.\d+", version):
@@ -102,7 +134,7 @@ def expected():
     sample = document["paths"]["/api/health"]["get"]["responses"]["200"]["content"]["application/json"]["example"]["version"]
     if sample != old:
         raise ValueError("Health example and OpenAPI version disagree")
-    yield spec, source(spec).replace(f'"version": "{old}"', f'"version": "{version}"')
+    yield spec, sync_event_schema(source(spec), document).replace(f'"version": "{old}"', f'"version": "{version}"')
     legacy = ASSETS / "app.js"
     yield legacy, replace_once(source(legacy), r"const stableVersions=new Set\(.*?\);",
                                f"const stableVersions=new Set({approved!r});")

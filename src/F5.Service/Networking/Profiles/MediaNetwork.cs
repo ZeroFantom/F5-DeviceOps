@@ -196,18 +196,28 @@ internal static partial class MediaNetwork {
     }
     static bool Foreign()=>ForeignIds().Length!=0;
     static void End(){current?.Dispose();current=null;}
-    // The job handle belongs to this service. Never terminate a process by name or by PID.
-    internal static bool StopManaged(){
+    internal readonly record struct ManagedStop(bool WasRunning,bool Cleaned);
+
+    /// <summary>Ожидает выхода процесса, запущенного службой, перед очисткой его пакета. Не завершает процессы по имени или PID.</summary>
+    internal static ManagedStop StopManaged(){
         var running=current is {Alive:true};
         End();
-        if(directory!=null){Directory.Delete(Path.GetDirectoryName(directory)!,true);directory=null;}
-        return running;
+        return new(running,ReleasePackage(ref directory,path=>Directory.Delete(path,true)));
     }
-    internal static bool OtherProfileActive()=>Foreign();
-    internal static string Stop(){
-        var running=StopManaged();
-        return running?"Профиль F5 остановлен.":"Активного профиля F5 нет. Другие процессы не изменены.";
+
+    // A loaded driver can keep a file locked after the process has exited. Even a partially
+    // removed package must never be reused by the next launch.
+    static bool ReleasePackage(ref string? package,Action<string> delete){
+        if(package==null)return true;
+        var session=Path.GetDirectoryName(package)!;
+        package=null;
+        try{delete(session);return true;}
+        catch(DirectoryNotFoundException){return true;}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.Security.SecurityException){return false;}
     }
+
+    internal static int OtherProcessCount()=>ForeignIds().Length;
+    internal static string Stop()=>NetworkStop.StopProfile();
     static bool VoiceRequired(string[] targets,bool warp)=>!warp&&targets.Contains(DesktopApps.Discord);
     static bool VoiceMode(bool requested,Profile? previous,Func<string,bool> allowed)=>
         requested||previous is {DiscordVoice:true}&&allowed(DesktopApps.Discord);
@@ -315,7 +325,7 @@ internal static partial class MediaNetwork {
             End();
             if(previous is {} restore&&zapretAllowed()&&!Foreign()&&targets.All(WebsitePolicyAgent.AllowsMedia)&&
                 (!restore.DiscordVoice||WebsitePolicyAgent.AllowsMedia(DesktopApps.Discord)))current=Start(restore,zapretAllowed);
-            else Stop();
+            else StopManaged();
             throw;
         }
     }
@@ -359,6 +369,12 @@ internal static partial class MediaNetwork {
         }
     }
     internal static async Task SelfTest(){
+        foreach(var error in new Exception[]{new UnauthorizedAccessException(),new IOException()}){
+            string? package=Path.Combine("session-test","package");
+            if(ReleasePackage(ref package,_=>throw error)||package!=null||
+               !ReleasePackage(ref package,_=>throw new Exception("Retried a discarded package")))
+                throw new Exception("Locked profile package was retained");
+        }
         await MediaProbes.SelfTest();
         AltLearning.SelfTest();
         var plan=new AltPlan(new(),new(AltCheck.Catalog,["ALT7","ALT7","../bad"],["ALT5"],["ALT8"]),true);

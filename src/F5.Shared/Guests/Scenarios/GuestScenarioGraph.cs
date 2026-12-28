@@ -121,6 +121,16 @@ public static class GuestScenarioGraph {
             new("properties","action",new("button","Свойства"),5000,Next:"done",OnFailure:"failed",OnTimeout:"failed"),
             new("done","end",Result:"success"),new("failed","end",Result:"failure")]);
         void Assert(bool ok){if(!ok)throw new InvalidOperationException("Scenario graph contract failed");}
+        foreach(var (dialog,tab) in new[]{("sound","Воспроизведение"),("sound","Запись"),("mouse","Параметры указателя")}){
+            var preset=new Draft(2,"device-graph","Проверка",dialog,"open",[
+                new("open","action",new("tab",tab),5000,Next:"done",OnFailure:"failed",OnTimeout:"failed"),
+                new("done","end",Result:"success"),new("failed","end",Result:"failure")]);
+            foreach(var outcome in new[]{"success","failure","timeout"}){
+                var route=Simulate(preset,[new("open",outcome)]);
+                Assert(route is {ActionCount:1,TimeoutBudgetMs:5000}&&route.Trace.Length==2&&
+                    route.Trace[0].Outcome==outcome&&route.State==(outcome=="success"?"success":"failure"));
+            }
+        }
         Assert(Validate(graph) is {Valid:true,LongestActions:2,LongestTimeoutMs:10000});
         Assert(Simulate(graph,[]).WaitingFor=="check");
         Assert(Simulate(graph,[new("check","false")]).State=="failure");

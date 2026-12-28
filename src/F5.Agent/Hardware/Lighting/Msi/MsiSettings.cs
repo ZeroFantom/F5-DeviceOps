@@ -13,7 +13,8 @@ internal static partial class MsiSettings {
         "Функция Mystic light выполняет перезапись стороннего ПО RGB после перезапуска системы",
         "Mystic Light will overwrite third party RGB software after system restart"];
     static readonly string[] Tab=["Tab Mystic Light Setting","Настройка Mystic Light","Настройки Mystic Light","Mystic Light Setting","Mystic Light Settings"];
-    static bool Named(string? label,string[] names)=>label!=null&&names.Contains(label.ReplaceLineEndings(" ").Trim().TrimEnd('.'),StringComparer.OrdinalIgnoreCase);
+    static bool Named(string? label,string[] names)=>label!=null&&names.Contains(
+        string.Join(" ",label.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)).TrimEnd('.'),StringComparer.OrdinalIgnoreCase);
     internal static string Configure(int pid,long started,IntPtr hwnd,Func<bool> allowed,CancellationToken ct,string? color=null,string? targetKind=null){
         try{
             using var app=Process.GetProcessById(pid);
@@ -26,11 +27,14 @@ internal static partial class MsiSettings {
             Guard();
             using var automation=new UIA3Automation();
             var root=automation.FromHandle(hwnd);
+            bool settingsTab=false;
             bool Matches(AutomationElement e,string[] labels,bool toggle){
                 if(e.Properties.ProcessId.ValueOrDefault!=pid||!e.IsEnabled||e.IsOffscreen||e.Properties.IsPassword.ValueOrDefault||
                    toggle!=e.Patterns.Toggle.IsSupported)return false;
                 if(!toggle&&!e.Patterns.SelectionItem.IsSupported&&!e.Patterns.Invoke.IsSupported)return false;
                 if(labels==Master&&e.Properties.AutomationId.ValueOrDefault=="cb_MysticLight_OnOff"&&Named(e.Name,["Global switch"]))return true;
+                if(labels==Overwrite&&settingsTab&&e.ControlType==ControlType.CheckBox&&
+                    e.Properties.AutomationId.ValueOrDefault=="CheckBox_KeepSwitch")return true;
                 var text=e.Properties.LabeledBy.ValueOrDefault;
                 return Named(e.Name,labels)||text!=null&&text.Properties.ProcessId.ValueOrDefault==pid&&Named(text.Name,labels);
             }
@@ -83,13 +87,17 @@ internal static partial class MsiSettings {
                 if(Find(Master,true)?.Patterns.Toggle.Pattern.ToggleState.Value!=ToggleState.On)return "main";
                 bool TabsReady()=>Find(["Switch motherboard setting"],true)!=null||Find(["Switch DRAM setting"],true)!=null;
                 if(!TabsReady()&&(!Navigate(["Profile 1","Профиль 1"])||!Wait(TabsReady)))return "tabs";
+                void GuardZone(){
+                    Guard();
+                    if(targetKind!=MaintenanceJobs.MsiBoth)RequireSeparateZones(root,pid);
+                }
                 if(targetKind==MaintenanceJobs.MsiRam){
                     if(!Lighting.MsiMemoryAllowed())return "memory-locked";
-                    var ram=ApplyColor(root,pid,color,Guard,true);
+                    var ram=ApplyColor(root,pid,color,GuardZone,true);
                     return ram=="applied"?"memory":ram;
                 }
                 if(!Lighting.MsiBoardAllowed())return "board-locked";
-                var result=ApplyColor(root,pid,color,Guard);
+                var result=ApplyColor(root,pid,color,GuardZone);
                 if(result!="applied")return result;
                 if(targetKind==MaintenanceJobs.MsiBoard)return "board";
                 if(!Lighting.MsiMemoryAllowed())return "board-only";
@@ -100,11 +108,15 @@ internal static partial class MsiSettings {
                 }catch{return "board-incomplete";}
             }
             if(!Set(Master,ToggleState.On))return "main";
-            if(Find(Overwrite,true)==null&&Navigate(Tab))Wait(()=>Find(Overwrite,true)!=null);
+            if(Find(Overwrite,true)==null&&Navigate(Tab)){
+                settingsTab=true;
+                Wait(()=>Find(Overwrite,true)!=null);
+            }
             if(!Set(Overwrite,ToggleState.Off))return "overwrite";
             Guard();
             if(Find(Master,true)?.Patterns.Toggle.Pattern.ToggleState.Value!=ToggleState.On)return "main";
             return changed?"applied":"ready";
-        }catch{return "uncertain";}
+        }catch(ZoneConflict e){return e.Code;}
+        catch{return "uncertain";}
     }
 }

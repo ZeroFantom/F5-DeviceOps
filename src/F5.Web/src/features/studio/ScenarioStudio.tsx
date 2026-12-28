@@ -31,11 +31,11 @@ import { writeAdmin, messageOf, ApiError, adminTransfer } from '../../shared/api
 import { date } from '../../shared/stations/TelemetryUi';
 import { ScenarioTargets } from './ScenarioTargets';
 import { Feedback } from '../../shared/ui/AdminUi';
+import {
+  type Step, type GraphNode as Node, type EdgeField, type Position,
+  nodeName, nodeCaption, outgoing, edgeTitle, describeNode, GraphCard, GraphConnections,
+} from './GraphCard';
 
-interface Step {
-  kind: 'tab' | 'button';
-  name: string;
-}
 interface Dialog {
   id: string;
   name: string;
@@ -65,18 +65,6 @@ interface SavedLinear extends LinearDraft {
   autoName: boolean;
   autoDescription: boolean;
   updatedAt: string;
-}
-interface Node {
-  id: string;
-  kind: 'action' | 'condition' | 'end';
-  element?: Step | null;
-  timeoutMs?: number | null;
-  next?: string | null;
-  onFailure?: string | null;
-  onTimeout?: string | null;
-  whenTrue?: string | null;
-  whenFalse?: string | null;
-  result?: 'success' | 'failure' | null;
 }
 interface Graph {
   schema: number;
@@ -461,25 +449,8 @@ function LinearEditor(props: PageProps & { catalog: Catalog; active: boolean; dr
     </div>
   );
 }
-type Position = { nodeId: string; x: number; y: number };
-const nodeName = (n: Node) =>
-  n.kind === 'action' ? 'Действие' : n.kind === 'condition' ? 'Условие' : 'Завершение';
-const edgeFields = [
-  ['next', 'Успех', 'success'],
-  ['onFailure', 'Ошибка', 'failure'],
-  ['onTimeout', 'Таймаут', 'timeout'],
-  ['whenTrue', 'Истина', 'success'],
-  ['whenFalse', 'Ложь', 'failure'],
-] as const;
 const bound = (n: number, max: number) => Math.round(Math.max(0, Math.min(max, n)));
-type EdgeField = (typeof edgeFields)[number][0];
-const outgoing = (n: Node): EdgeField[] =>
-  n.kind === 'action'
-    ? ['next', 'onFailure', 'onTimeout']
-    : n.kind === 'condition'
-      ? ['whenTrue', 'whenFalse']
-      : [];
-const edgeTitle = (field: EdgeField) => edgeFields.find((x) => x[0] === field)?.[1] || field;
+const defaultGraphZoom = 90;
 type GraphIssue = { id: string; nodeId?: string; text: string };
 // Stable breadth-first ordering, including invalid or disconnected drafts.
 // Coordinates remain inside the existing persisted canvas contract.
@@ -576,9 +547,15 @@ const outcomeLabel: Record<string, string> = {
   false: 'Ложь',
   'awaiting-observation': 'Ожидает результата',
 };
-function graphTemplate(dialog: Dialog | undefined, withCondition: boolean): Node[] {
-  const options = elements(dialog),
-    element = options[0];
+const deviceTemplates = [
+  { title: 'Гарнитура · открыть устройства воспроизведения', dialog: 'sound', tab: 'Воспроизведение' },
+  { title: 'Гарнитура · открыть устройства записи', dialog: 'sound', tab: 'Запись' },
+  { title: 'Мышь · открыть параметры указателя', dialog: 'mouse', tab: 'Параметры указателя' },
+] as const;
+
+function graphTemplate(dialog: Dialog | undefined, withCondition: boolean, tab?: string): Node[] {
+  const options = elements(dialog);
+  const element = tab ? options.find(o => o.kind === 'tab' && o.name === tab) : options[0];
   if (!element) return [];
   const id = () => 'node-' + guid().slice(0, 12),
     action = id(),
@@ -635,7 +612,7 @@ function GraphCanvas({
       startY: number;
       latest: Position | null;
     } | null>(null),
-    [zoom, setZoom] = useState(65),
+    [zoom, setZoom] = useState(defaultGraphZoom),
     [moving, setMoving] = useState<Position | null>(null);
   const nodeRefs = useRef(new Map<string, SVGGElement>());
   useEffect(() => {
@@ -673,7 +650,7 @@ function GraphCanvas({
           >
             −
           </button>
-          <button type="button" className="secondary" onClick={() => setZoom(65)}>
+          <button type="button" className="secondary" onClick={() => setZoom(defaultGraphZoom)}>
             {zoom}%
           </button>
           <button
@@ -739,60 +716,11 @@ function GraphCanvas({
               </marker>
             </defs>
             <rect width="1600" height="1100" fill="url(#f5-graph-grid)" />
-            {graph.nodes.flatMap((n) => {
-              const a = position(n.id);
-              if (!a) return [];
-              return edgeFields.flatMap(([field, label, tone], i) => {
-                if (!outgoing(n).includes(field)) return [];
-                const target = n[field],
-                  b = target ? position(target) : null;
-                if (!b) return [];
-                const right = b.x >= a.x,
-                  dir = right ? 1 : -1,
-                  x1 = a.x + (right ? 220 : 0),
-                  y1 = a.y + 35 + i * 12,
-                  x2 = b.x + (right ? 0 : 220),
-                  y2 = b.y + 45,
-                  curve = Math.max(50, Math.abs(x2 - x1) * 0.45);
-                return [
-                  <g key={n.id + field}>
-                    <path
-                      className="studio-edge"
-                      data-tone={tone}
-                      d={
-                        'M ' +
-                        x1 +
-                        ' ' +
-                        y1 +
-                        ' C ' +
-                        (x1 + curve * dir) +
-                        ' ' +
-                        y1 +
-                        ' ' +
-                        (x2 - curve * dir) +
-                        ' ' +
-                        y2 +
-                        ' ' +
-                        x2 +
-                        ' ' +
-                        y2
-                      }
-                    />
-                    <text
-                      className="studio-edge-label"
-                      x={(x1 + x2) / 2}
-                      y={(y1 + y2) / 2 - 5}
-                      textAnchor="middle"
-                    >
-                      {label}
-                    </text>
-                  </g>,
-                ];
-              });
-            })}
+            <GraphConnections nodes={graph.nodes} position={position} />
             {graph.nodes.map((n, i) => {
               const p = position(n.id);
               if (!p) return null;
+              const card = describeNode(n, graph.nodes);
               return (
                 <g
                   ref={(el) => {
@@ -802,6 +730,8 @@ function GraphCanvas({
                   className="studio-graph-node"
                   key={n.id}
                   data-kind={n.kind}
+                  data-result={n.result}
+                  aria-description={card.description}
                   data-active={simulation?.waitingFor === n.id}
                   data-visited={!!simulation?.trace.some((t) => t.nodeId === n.id)}
                   role="button"
@@ -872,28 +802,7 @@ function GraphCanvas({
                     }
                   }}
                 >
-                  <rect width="220" height="106" rx="16" />
-                  <circle cx="0" cy="45" r="4" fill="var(--f5-accent)" />
-                  {n.kind !== 'end' && <circle cx="220" cy="45" r="4" fill="var(--f5-accent)" />}
-                  <text x="15" y="27" className="studio-node-title">
-                    {i + 1}. {nodeName(n)}
-                  </text>
-                  <text x="15" y="51">
-                    {(
-                      n.element?.name ||
-                      (n.kind === 'end' ? (n.result === 'failure' ? 'Ошибка' : 'Успех') : 'Выберите элемент')
-                    ).slice(0, 22)}
-                  </text>
-                  <text x="15" y="81" className="studio-node-subtitle">
-                    {graph.entry === n.id
-                      ? 'Вход в сценарий'
-                      : n.kind === 'end'
-                        ? 'Конец маршрута'
-                        : outgoing(n).filter((f) => !!n[f]).length +
-                          ' / ' +
-                          outgoing(n).length +
-                          ' переходов'}
-                  </text>
+                  <GraphCard card={card} number={i + 1} entry={graph.entry === n.id} />
                 </g>
               );
             })}
@@ -959,6 +868,21 @@ function GraphEditor(props: PageProps & { catalog: Catalog; active: boolean; dra
     }
     setSelected(id);
   }
+  async function deviceTemplate(preset: typeof deviceTemplates[number]) {
+    const target = props.catalog.dialogs.find(d => d.id === preset.dialog);
+    const nodes = graphTemplate(target, false, preset.tab);
+    if (!nodes.length || m.busy) return;
+    if ((graph.nodes.length || graph.name || description) &&
+        !(await askConfirm('Создать новый граф из шаблона? Несохранённые изменения будут потеряны.'))) return;
+    const id = guid();
+    setKey(id);
+    setRevision(0);
+    setDescription('');
+    setPositions([]);
+    setSelected(nodes[0].id);
+    edit({ schema: 2, id: 'graph-' + id, name: preset.title, dialog: preset.dialog, entry: nodes[0].id, nodes });
+  }
+
   async function template(withCondition: boolean) {
     if (graph.nodes.length && !(await askConfirm('Заменить текущий граф готовым шаблоном?'))) return;
     const nodes = graphTemplate(dialog, withCondition);
@@ -1014,7 +938,7 @@ function GraphEditor(props: PageProps & { catalog: Catalog; active: boolean; dra
               )
               .map((x) => (
                 <option key={x.id} value={x.id}>
-                  {graph.nodes.indexOf(x) + 1}. {nodeName(x)} · {x.element?.name || x.result || ''}
+                  {graph.nodes.indexOf(x) + 1}. {nodeCaption(x)}
                 </option>
               ))}
           </select>
@@ -1130,6 +1054,14 @@ function GraphEditor(props: PageProps & { catalog: Catalog; active: boolean; dra
               <strong>Проверка и действие</strong>
               <small>Условие → действие → результат</small>
             </button>
+            {deviceTemplates.map(preset => (
+              <button key={preset.tab} type="button" className="studio-template"
+                disabled={m.busy || !props.catalog.dialogs.some(d => d.id === preset.dialog && d.tabs.includes(preset.tab))}
+                onClick={() => void deviceTemplate(preset)}>
+                <strong>{preset.title}</strong>
+                <small>5 секунд · Успех → 2 · Ошибка или таймаут → 3</small>
+              </button>
+            ))}
           </div>
           <div className="toolbar">
             <button
@@ -1250,7 +1182,7 @@ function GraphEditor(props: PageProps & { catalog: Catalog; active: boolean; dra
               .filter((n) => n.kind !== 'end')
               .map((n) => (
                 <option key={n.id} value={n.id}>
-                  {graph.nodes.indexOf(n) + 1}. {nodeName(n)}
+                  {graph.nodes.indexOf(n) + 1}. {nodeCaption(n)}
                 </option>
               ))}
           </select>
@@ -1470,7 +1402,7 @@ function GraphEditor(props: PageProps & { catalog: Catalog; active: boolean; dra
                   onClick={() => revealNode(s.nodeId)}
                 >
                   {graph.nodes.findIndex((n) => n.id === s.nodeId) + 1}.{' '}
-                  {n ? nodeName(n) : 'Неизвестный узел'} · {outcomeLabel[s.outcome] || s.outcome} →{' '}
+                  {n ? nodeCaption(n) : 'Неизвестный узел'} · {outcomeLabel[s.outcome] || s.outcome} →{' '}
                   {s.next ? 'узел ' + (graph.nodes.findIndex((n) => n.id === s.next) + 1) : 'конец'}
                 </button>
               );

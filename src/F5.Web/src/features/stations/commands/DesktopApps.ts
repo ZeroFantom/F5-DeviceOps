@@ -14,7 +14,10 @@ const products = [
   ['gog', 'GOG GALAXY'],
 ] as const;
 const launchers = (verb: string, label: string) =>
-  products.map(([key, name]) => [label + ' · ' + name, 'app-' + verb + '-' + key] as const);
+  products.map(([key, name]) => [
+    (key === 'tlauncher' && verb === 'refresh' ? 'Обновить вручную' : label) + ' · ' + name,
+    'app-' + verb + '-' + key,
+  ] as const);
 export const localLaunchers = [
   { kind: commandId.AppOpenVodka, label: 'VODKA', name: 'VODKA', launcher: 'Локальная папка (кандидат)' },
   {
@@ -50,7 +53,16 @@ export const utilities = [
 export const openUtility = (kind: string) => utilities.some(([, id]) => id === kind);
 export const closeApp = (kind: string) => kind.startsWith('app-close-');
 export const managedApp = (kind: string) => openUtility(kind) || closeApp(kind);
+const checks = [
+  ['Проверить готовность GTA 6 и Vice Link', commandId.AppCheckGta6, 'Установка, пакет, настройка клуба, вход гостя, сеанс, блокировка и хост. Без запуска или загрузки.'],
+  ['Проверить завершение сеанса GTA 6', commandId.AppCheckGtaSession, 'Окно, процессы, согласие гостя, восстановление и блокировка сохранений. Файлы останутся на месте.'],
+  ['Проверить TLauncher', commandId.AppCheckTlauncher, 'Права доступа к starter в обычном сеансе Windows. Запуска Java и записи файлов не будет.'],
+  ['Проверить состояние установки', commandId.AppCheckInstallation, 'Признаки работы установщиков FACEIT, G HUB, MSI Center и NVIDIA App. Без перезапуска.'],
+  ['Проверить состояние профиля F5', commandId.AppCheckProfile, 'Управляемый профиль, другие процессы, служба и драйвер. Без изменения соединений.'],
+] as const;
+export const appCheck = (kind: string) => checks.find(([, id]) => id === kind);
 export const appCommands = [
+  ...checks.map(([name, id]) => [name, id] as const),
   ...utilities.flatMap(([label, open, close]) => [
     ['Запустить · ' + label, open] as const,
     ['Закрыть · ' + label, close] as const,
@@ -138,7 +150,7 @@ export function managedAppIssue(pc: DesktopTarget, kind: string) {
 }
 export function appReady(pc: DesktopTarget, kind: string) {
   if (managedApp(kind)) return !managedAppIssue(pc, kind);
-  if (localLaunch(kind)) return !localLaunchIssue(pc);
+  if (localLaunch(kind) || appCheck(kind)) return !localLaunchIssue(pc);
   if (kind === commandId.AppStopMedia)
     return (
       pc.appsStatus !== 'paused' &&
@@ -151,6 +163,8 @@ export function appReady(pc: DesktopTarget, kind: string) {
   );
 }
 export function appHelp(kind: string) {
+  const check = appCheck(kind);
+  if (check) return check[2];
   const mode = gtaModes.find((x) => x.value === kind);
   if (mode) return mode.help + ' Нужны VODKA и файлы игры на одном диске. ' + localLaunchHelp;
   if (localLaunch(kind)) return 'Откроется клиент VODKA для настройки игры. ' + localLaunchHelp;
@@ -161,11 +175,13 @@ export function appHelp(kind: string) {
     return 'Zapret · проверить API и сервер обновлений Discord. Встроенный профиль F5 включает Discord Voice. Откроется подписанный клиент или страница загрузки. Голос проверьте в канале Discord.';
   if (closeApp(kind))
     return 'Закрыть проверенные процессы приложения в текущем сеансе, включая трей. Системные службы останутся активны. Несохранённые данные могут быть потеряны.';
+  if (kind === 'app-open-tlauncher')
+    return 'Агент проверит расположение TLauncher, подпись и доступ обычного гостя к папке starter. Передача запуска Windows не подтверждает готовность Java.';
   if (kind.startsWith('app-open-'))
     return 'Запуск установленного клиента после проверки расположения и издателя.';
   if (kind.startsWith('app-site-')) return 'Открыть страницу издателя в браузере выбранного ПК.';
   if (kind === 'app-refresh-tlauncher')
-    return 'Откроется сайт TLauncher. Установку и версию нужно проверить на ПК.';
+    return 'Агент передаст браузеру инструкцию TLauncher. Обновите клиент вручную на ПК. F5 не запускает установку и не проверяет версию Java-клиента.';
   if (kind === 'app-refresh-riot')
     return 'Откроется Riot Client. После штатного обновления служба сверит версию.';
   if (kind.startsWith('app-refresh-'))

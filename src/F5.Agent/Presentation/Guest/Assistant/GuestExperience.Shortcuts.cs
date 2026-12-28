@@ -108,7 +108,7 @@ internal sealed partial class GuestExperience {
                 new("Процессы","Поставить таймер",()=>Fill("Поставь таймер на "),Direct:true));
             Group("Игры",
                 new("Друзья","Мой профиль",OpenGuestAccount,Direct:true),
-                new("Настройки","Настройки в Game Hub",()=>{if(AssistantOwner is {} owner)_ = OpenGameHub(owner);},Direct:true),
+                new("Настройки","Настройки в Game Hub",()=>{if(AssistantOwner is {} owner)_ = ShowGameHub(owner,openSettings:true);},Direct:true),
                 new("Игры","Играть вместе",()=>{Fill("Приглашения",true);log.Add(GameHelp);}),
                 new("Сеть","Discord и YouTube",()=>Fill("Включи Zapret",true)));
         }

@@ -97,10 +97,13 @@ internal static class LocalAgentBridge {
     static extern bool GetNamedPipeClientProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe,out uint id);
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     static extern uint WTSGetActiveConsoleSessionId();
-    static bool InstalledAgent(NamedPipeServerStream pipe,bool console=false){
+    static bool InstalledAgent(NamedPipeServerStream pipe,bool console=false)=>InstalledAgent(pipe,console,out _);
+    static bool InstalledAgent(NamedPipeServerStream pipe,bool console,out (uint Pid,long Started) identity){
+        identity=default;
         if(!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out var pid)||pid>int.MaxValue)return false;
         try{
             using var client=System.Diagnostics.Process.GetProcessById((int)pid);
+            identity=(pid,client.StartTime.ToUniversalTime().Ticks);
             var expected=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"F5-DeviceOps-Agent",StationFiles.AgentExecutable);
             return (!console||client.SessionId>0&&client.SessionId==WTSGetActiveConsoleSessionId())&&string.Equals(client.MainModule?.FileName,expected,StringComparison.OrdinalIgnoreCase);
         }catch(Exception e) when(e is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException){return false;}
@@ -187,7 +190,8 @@ internal static class LocalAgentBridge {
             using var response=await http.SendAsync(msg,ct);var body=await response.Content.ReadAsStringAsync(ct);
             // Only a successful authenticated agent heartbeat advertises this session's address.
             var confirmed=request.Method=="POST"&&request.Path=="heartbeat"&&response.IsSuccessStatusCode?server.AbsoluteUri:null;
-            bool trusted=confirmed!=null&&request.WorkerAvailable!=null&&InstalledAgent(pipe,true);
+            (uint Pid,long Started) identity=default;
+            bool trusted=confirmed!=null&&request.WorkerAvailable!=null&&InstalledAgent(pipe,true,out identity);
             uint installedPid=0;
             if(trusted&&GetNamedPipeClientProcessId(pipe.SafePipeHandle,out installedPid)){
                 Volatile.Write(ref consolePid,installedPid);Volatile.Write(ref lastConsoleHeartbeat,Environment.TickCount64);
@@ -200,7 +204,7 @@ internal static class LocalAgentBridge {
                 }catch(JsonException){/* Do not authorize on an incomplete heartbeat. */}
             }
             var launch=trusted?WorkerLaunch.Observe(request.WorkerAvailable==true,request.WorkerDeclined,request.WorkerStart,offer):null;
-            var app=trusted?AppDispatch.Observe(request.AppsSupported,request.AppResult,request.AppsStatus,request.GameStatus):null;
+            var app=trusted?AppDispatch.Observe(request.AppsSupported,request.AppResult,request.AppsStatus,request.GameStatus,identity):null;
             if(trusted&&request.WorkerAvailable==true&&app==null&&launch==null)
                 app=NvidiaClientOffer(body,Path.Combine(Operations.Root,"automation"),DateTimeOffset.UtcNow);
             var hub=trusted&&installedPid!=0&&launch==null&&app==null

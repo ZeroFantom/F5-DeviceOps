@@ -1,0 +1,37 @@
+.studio-canvas-shell .studio-graph-node .studio-node-meta {
+  fill: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+}
+.studio-canvas-shell .studio-graph-node .studio-node-object {
+  font-size: 15px;
+}
+.studio-canvas-shell .studio-graph-node .studio-node-result {
+  font-size: 21px;
+  font-weight: 650;
+  fill: var(--good);
+}
+.studio-canvas-shell .studio-graph-node[data-result=failure] .studio-node-result {
+  fill: var(--danger);
+}
+.studio-canvas-shell .studio-graph-node[data-result=failure]:not([aria-pressed=true]):not(:focus-visible) rect {
+  stroke: var(--danger);
+}
+.studio-node-branch {
+  --branch-color: var(--good);
+}
+.studio-node-branch[data-tone=failure] {
+  --branch-color: var(--danger);
+}
+.studio-node-branch[data-tone=timeout] {
+  --branch-color: var(--f5-warn);
+}
+.studio-graph-node .studio-node-branch .studio-branch-label,
+.studio-graph-node .studio-node-branch circle {
+  fill: var(--branch-color);
+  font-weight: 600;
+}
+.studio-graph-node .studio-node-branch[data-linked=false] .studio-branch-destination,
+.studio-graph-node .studio-node-branch[data-linked=false] circle {
+  fill: var(--muted);
+}

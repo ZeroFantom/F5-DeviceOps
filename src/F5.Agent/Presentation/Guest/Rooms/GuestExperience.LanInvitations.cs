@@ -31,7 +31,9 @@ internal sealed partial class GuestExperience {
             bool Current()=>LanAvailable&&guestAccount?.Token==token;
             Task<HttpResponseMessage> SendCurrent(HttpMethod method,string path,object? body)=>
                 Current()?send(method,path,body):Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized));
-            Task Play()=>Current()&&PlayGtaMode is {} play?play(true,true):throw new InvalidDataException("Запуск GTA 6 сейчас недоступен.");
+            Task<(bool Started,string Message)> Play()=>Current()&&PlayGtaMode is {} play
+                ?play(true,true)
+                :Task.FromResult((false,"Гостевой сеанс недоступен. Войдите в профиль снова."));
             viceLinkRoom??=new GuestViceLinkRoom(send,()=>GuestSignedIn&&GuestLeaseAvailable&&guestAccount?.Token==token,
                 ()=>PrepareViceLinkDetailed?.Invoke()??Task.FromResult(new GuestLanPreparationResult(GuestLanPreparationState.Unknown)));
             lanWindow=new GuestLanWindow(SendCurrent,Current,viceLinkRoom,Play,inviteId,launchOnAccept,OpenGuestAccount,AccountLabel,OpenGameHub,OpenAssistant);

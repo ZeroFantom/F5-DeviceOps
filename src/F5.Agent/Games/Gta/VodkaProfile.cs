@@ -42,7 +42,7 @@ internal static partial class VodkaProfile {
 
     // Keep both F5 launches and maintenance on one title directory without
     // overwriting saves in a player's existing portable or AppData profile.
-    static string DataDirectory(){
+    internal static string DataDirectory(){
         var data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "F5-DeviceOps","GTA6","data");
         LocalGameCache.LocalDirectory(Path.Combine(data,Title));

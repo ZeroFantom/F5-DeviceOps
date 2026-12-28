@@ -31,6 +31,8 @@ export type PeripheralLight =
 
 /** Snapshot used by the station list. Agent and Service can be connected independently. */
 export interface Pc extends Station {
+  agentImageState?: string | null;
+  serviceScmState?: string | null;
   peripheralLinks?: PeripheralLinks | null;
   updater?: { version?: string | null; state: string; target?: string | null } | null;
   serverHost?: boolean;

@@ -101,7 +101,36 @@ internal static class ServiceBackgroundTasks
         }finally{softwareGate.Release();}
     }
 
-    internal static async Task MonitorSoftware(Func<bool> connected,Func<bool> maintenanceActive,Func<Task<string>> RefreshSoftware,EventJournal journal,ILogger log,CancellationToken stoppingToken){try{await Task.Delay(TimeSpan.FromSeconds(Random.Shared.Next(5,60)),stoppingToken);}catch(OperationCanceledException){return;}while(!stoppingToken.IsCancellationRequested){try{if(connected()&&!maintenanceActive())await RefreshSoftware();}catch(Exception e) when(!stoppingToken.IsCancellationRequested){journal.Add("software-failed");log.LogWarning("Software inventory: {ExceptionType}",e.GetType().Name);}catch(OperationCanceledException){return;}try{await Task.Delay(TimeSpan.FromMinutes(connected()?30:1),stoppingToken);}catch(OperationCanceledException){return;}}}
+    /// <summary>Восстанавливает фоновую опись после пропуска или кратковременного обрыва связи.</summary>
+    internal static async Task MonitorSoftware(Func<bool> connected, Func<bool> maintenanceActive,
+        Func<Task<string>> refresh, EventJournal journal, ILogger log, CancellationToken stoppingToken)
+    {
+        var schedule = new SoftwareRefreshSchedule();
+        var delay = TimeSpan.FromSeconds(Random.Shared.Next(5, 60));
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(delay, stoppingToken);
+                if (!connected() || maintenanceActive())
+                {
+                    delay = SoftwareRefreshSchedule.Deferred;
+                    continue;
+                }
+                await refresh();
+                delay = schedule.Reset();
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (Exception error)
+            {
+                if (stoppingToken.IsCancellationRequested) break;
+                delay = schedule.AfterFailure(error);
+                journal.Add("software-failed");
+                log.LogWarning("Software inventory: {ExceptionType}. Next check in {Seconds}s.",
+                    error.GetType().Name, delay.TotalSeconds);
+            }
+        }
+    }
 
     /// <summary>Доставляет события Worker и Updater; не запускает обслуживающие действия.</summary>
     internal static async Task FlushComponentLogs(string id,Func<string,object,Task<HttpResponseMessage>> Post,EventJournal journal,CancellationToken stoppingToken){while(!stoppingToken.IsCancellationRequested){try{await Task.Delay(TimeSpan.FromSeconds(30+Random.Shared.Next(0,10)),stoppingToken);foreach(var source in new[]{"worker","updater"})await ComponentEventSpool.Flush(Operations.Root,source,id,batch=>Post("component-events/"+source,batch),code=>journal.Add(code));}catch(OperationCanceledException){break;}}}

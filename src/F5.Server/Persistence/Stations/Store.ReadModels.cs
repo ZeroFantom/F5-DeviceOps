@@ -117,7 +117,7 @@ sealed partial class Store {
     public bool Exists(string id){lock(gate)return records.Any(a=>a.Id==id);}
 
     /// <summary>Проверяет возможности запуска приложения по данным Agent и Service.</summary>
-    static bool AppReady(AgentRecord a,string kind)=>DesktopApps.LocalGame(kind)
+    static bool AppReady(AgentRecord a,string kind)=>DesktopApps.LocalGame(kind)||StationAppChecks.Includes(kind)
         ?a.ServiceVersion==ReleaseVersion.Current&&a.Snapshot?.AgentVersion==ReleaseVersion.Current&&a.DesktopAppsReady
         :kind==DesktopApps.Stop
         ?a.AppsStatus!="paused"&&(a.ServiceVersion==ReleaseVersion.Current||a.DesktopAppsReady)

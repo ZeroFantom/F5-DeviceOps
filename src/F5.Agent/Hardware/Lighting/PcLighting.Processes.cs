@@ -7,7 +7,6 @@ using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
-using System.Xml.Linq;
 
 namespace F5.AgentInternal;
 
@@ -225,7 +224,6 @@ internal static partial class PcLighting {
                         }else if(!KnownApp(path,key)&&!(MsiApps.Contains(key)&&GuestAppPilot.Trusted(p,"msi",true)))
                             throw new InvalidOperationException($"Не подтверждено приложение {key}. Закройте его вручную.");
                         Check(permitted,ct);
-                        if(FuryApps.Contains(key)&&StoreRoot(path,FuryName,FuryPublisher) is {} package)PauseFuryTasks(package);
                         return path;
                     }catch(Exception e)when(Denied(e)){throw Denial(key,stage,e);}
                 }
@@ -264,7 +262,7 @@ internal static partial class PcLighting {
         }
     }
     static bool PauseStartup(string key,bool open)=>open&&MsiApps.Contains(key,StringComparer.OrdinalIgnoreCase)||
-        SignalApps.Contains(key,StringComparer.OrdinalIgnoreCase)||FuryApps.Contains(key,StringComparer.OrdinalIgnoreCase)||
+        SignalApps.Contains(key,StringComparer.OrdinalIgnoreCase)||
         key.Equals("OpenRGB",StringComparison.OrdinalIgnoreCase);
     static string? RunImage(string text){
         text=text.Trim();
@@ -276,30 +274,10 @@ internal static partial class PcLighting {
         string path=quoted?text[1..end]:text[..next];
         return path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?path:null;
     }
-    // This exact Store family uses StartupTask instead of Run. Only touch a
-    // manifest-declared task in the current user's package, never policy states.
-    static void PauseFuryTasks(string package){
-        const string data=@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\";
-        using var family=Registry.CurrentUser.OpenSubKey(data+FuryName+"_"+FuryPublisher);
-        if(family==null)return;
-        var manifest=Path.Combine(package,"AppxManifest.xml");
-        if(!File.Exists(manifest))return;
-        LauncherWorkflow.RequireOrdinaryFile(manifest);
-        var tasks=XDocument.Load(manifest).Descendants().Where(x=>x.Name.LocalName=="StartupTask"&&
-            x.Parent?.Name.LocalName=="Extension"&&(string?)x.Parent.Attribute("Category")=="windows.startupTask");
-        foreach(var task in tasks){
-            if((string?)task.Attribute("TaskId") is not {Length:>0 and <=180} id||
-                !id.All(c=>char.IsAsciiLetterOrDigit(c)||c is '-' or '_' or '.'))continue;
-            using var state=family.OpenSubKey(id);
-            if(state?.GetValue("State") is not 2)continue;
-            using var entry=family.OpenSubKey(id,true);
-            if(entry?.GetValue("State") is 2)entry.SetValue("State",1,RegistryValueKind.DWord);
-        }
-    }
     // Agent already starts at logon. Let it sequence the server after MSI stops,
     // instead of adding a second competing Run command. Only pause recognised
     // startup entries, and only undo a pause we applied to the same entry.
-    static void Startup(bool open,bool conflictsOnly=false,bool peripheral=false){
+    static void Startup(bool open,bool conflictsOnly=false){
         using var run=Registry.CurrentUser.OpenSubKey(Run);
         if(run==null)return;
         using var backup=Registry.CurrentUser.CreateSubKey(Settings+@"\Paused");
@@ -309,7 +287,7 @@ internal static partial class PcLighting {
             if(RunImage(command) is not {} path)continue;
             var key=Path.GetFileNameWithoutExtension(path);
             if(!KnownApp(path,key)||conflictsOnly&&MsiApps.Contains(key,StringComparer.OrdinalIgnoreCase)||
-                peripheral&&FuryApps.Contains(key,StringComparer.OrdinalIgnoreCase))continue;
+                FuryApps.Contains(key,StringComparer.OrdinalIgnoreCase))continue;
             bool pause=PauseStartup(key,open);
             var enabled=StartupInspection.Enabled(approved.GetValue(name));
             string fingerprint=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(command)));

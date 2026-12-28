@@ -7,13 +7,16 @@ namespace F5.AgentInternal;
 internal sealed partial class GuestExperience {
     GuestGameHubWindow? gameHub;
     readonly GuestMouseTuning hubMouse=new();
-    internal async Task OpenGameHub(Window owner){
+    internal Task OpenGameHub(Window owner)=>ShowGameHub(owner,openSettings:false);
+    async Task ShowGameHub(Window owner,bool openSettings){
         if(!GuestEntryAvailable||gameHub!=null||!owner.IsVisible)return;
         RevealGuest?.Invoke();
         if(!GuestSignedIn){ShowAccount(Destination.GameHub);return;}
         var hub=new GuestGameHubWindow(
             ()=>LanAvailable&&gameHub?.IsEffectivelyVisible==true,send,
             (action,confirm,ct)=>RunGameHubAction(action,confirm,ct),ReturnToGuest);
+        hub.RefreshPermissions(uiAutomation,displayChanges,peripheralChanges);
+        if(openSettings)hub.ShowPreferences();
         // Open the page immediately. Disable hub work until the chat model has paused.
         CloseAssistant();HideDesktopChat();gameHub=hub;
         GuestHost.Children.Add(hub);UpdateGuestHost();

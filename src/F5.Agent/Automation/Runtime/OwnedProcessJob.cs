@@ -20,7 +20,24 @@ internal sealed class OwnedProcessJob : IDisposable {
     [DllImport("kernel32.dll")]
     static extern bool AssignProcessToJobObject(SafeFileHandle job,SafeProcessHandle process);
 
+    [StructLayout(LayoutKind.Sequential)] struct Accounting {
+        public long UserTime,KernelTime,LastUserTime,LastKernelTime;
+        public uint PageFaults,TotalProcesses,ActiveProcesses,TerminatedProcesses;
+    }
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    static extern bool QueryInformationJobObject(SafeFileHandle job,int kind,out Accounting info,uint length,out uint returned);
+
     readonly SafeFileHandle handle=CreateJobObjectW(IntPtr.Zero,IntPtr.Zero);
+
+    /// <summary>Проверяет только этот закрытый Job Object. При отсутствии достоверных данных возвращает null.</summary>
+    internal bool? EmptyAfterStart(){
+        const int basicAccounting=1;
+        var size=(uint)Marshal.SizeOf<Accounting>();
+        if(!QueryInformationJobObject(handle,basicAccounting,out var info,size,out var returned)||
+           returned!=size||info.TotalProcesses==0||info.ActiveProcesses>info.TotalProcesses)return null;
+        return info.ActiveProcesses==0;
+    }
+
     internal OwnedProcessJob(){
         var limits=new Limits{Flags=0x2000}; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         if(!handle.IsInvalid&&SetInformationJobObject(handle,9,ref limits,(uint)Marshal.SizeOf<Limits>()))return;
