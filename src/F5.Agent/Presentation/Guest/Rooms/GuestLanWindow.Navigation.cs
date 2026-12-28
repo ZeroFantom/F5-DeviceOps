@@ -82,6 +82,7 @@ internal sealed partial class GuestLanWindow {
     }
     void FitChat()=>viewport.VerticalScrollBarVisibility=current==Chat&&chatPanel.IsVisible?
         ScrollBarVisibility.Disabled:ScrollBarVisibility.Auto;
+    internal void ShowCatalog()=>Navigate(Rooms);
     void Navigate(int index){
         if(closed||current==index)return;
         current=index;
@@ -106,21 +107,23 @@ internal sealed partial class GuestLanWindow {
         guestIdentity.Text=nick;
         initial.Text=System.Globalization.StringInfo.GetNextTextElement(nick).ToUpperInvariant();
     }
-    Control BuildShell(Action? openProfile,Func<Window,Task>? openHub,Action? openAssistant){
+    Control BuildShell(Action? openProfile,Func<Window,Task>? openHub,Action? openAssistant,Func<Window,Task>? openSettings){
         for(int i=0;i<pages.Length;i++){
             var key=i;var page=pages[i];
             page.Item=MenuItem(page.Header,page.Icon,()=>Navigate(key));menu.Children.Add(page.Item);
         }
         if(openAssistant!=null)menu.Children.Add(MenuItem("ИИ-помощник","ai",openAssistant));
-        if(openHub!=null){
-            var studio=MenuItem("Game Hub","Игры");
+        void Tool(string title,string icon,Func<Window,Task> open){
+            var studio=MenuItem(title,icon);
             studio.Click+=async(_,_)=>{
                 if(closed||!allowed()||TopLevel.GetTopLevel(this) is not Window owner)return;
                 studio.IsEnabled=false;
-                try{await openHub(owner);}catch{status.Text="Не удалось открыть Game Hub.";}finally{studio.IsEnabled=true;}
+                try{await open(owner);}catch{status.Text="Не удалось открыть раздел «"+title+"».";}finally{studio.IsEnabled=true;}
             };
             menu.Children.Add(studio);
         }
+        if(openHub!=null)Tool("Game Hub","Игры",openHub);
+        if(openSettings!=null)Tool("Настройки","Настройки",openSettings);
         var side=new Grid{RowDefinitions=new RowDefinitions("*,Auto"),Margin=new Thickness(10,12)};
         side.Children.Add(new ScrollViewer{Content=menu,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
         connection.Margin=new Thickness(13,8);connection.FontSize=13;
@@ -228,7 +231,7 @@ internal sealed partial class GuestLanWindow {
         if(homeRows.SequenceEqual(rows))return;
         homeRows=rows;homeList.Children.Clear();
         if(visible.Length==0)return;
-        homeList.Children.Add(Row("*,Auto",Heading("Открытые комнаты"),Local("Все без пароля",()=>{ResetFilters();access.SelectedIndex=1;Navigate(Rooms);})));
+        homeList.Children.Add(Row("*,Auto",Heading("Открытые комнаты"),Local("Все открытые",()=>{ResetFilters();access.SelectedIndex=1;Navigate(Rooms);})));
         foreach(var room in visible){
             var b=Local("Открыть · "+room.Name,()=>{
                 ResetFilters();Navigate(Rooms);

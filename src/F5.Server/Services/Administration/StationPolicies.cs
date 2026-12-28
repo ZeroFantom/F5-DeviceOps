@@ -61,13 +61,20 @@ sealed partial class Store {
           Version.TryParse(v,out var version)&&version>=new Version(1,1,24)
         : (a.RemoteCommands||a.Snapshot?.MaintenanceAllowed==true)&&
           (a.Snapshot?.AgentVersion=="0.3.0"||DeviceTests.Supports(a.Snapshot?.AgentVersion));
-    static bool UcalReady(AgentRecord a){
+    static string? InstallKeyboard(AgentRecord a) =>
+        a.Snapshot?.Devices?.Where(d => d.Class == "Keyboard").Take(2).ToArray() is [{Status:"OK",Name:var name}] ? name : null;
+
+    // Existing UCAL policies are never allowed to install a different product.
+    static bool UcalReady(AgentRecord a)=>KeyboardReady(a,null);
+    static bool KeyboardReady(AgentRecord a,string? approved){
         if(LinuxStation(a)||a.ServerHost||!a.RemoteCommands||a.AppsStatus!="ready"||
            !ServiceOnline(a)||a.ServiceVersion!=ReleaseVersion.Current||
            a.LastSeen is not {} last||DateTimeOffset.UtcNow-last>=TimeSpan.FromSeconds(45)||
            a.Snapshot is not {InventoryError:null,Devices:{} devices}||a.Snapshot.AgentVersion!=ReleaseVersion.Current)return false;
-        var keyboards=devices.Where(d=>d.Class=="Keyboard"&&d.Status=="OK").Take(2).ToArray();
-        return keyboards is [{Name:"Redragon Ucal Pro · K673RGB-PRO" or "Redragon Ucal Pro · K673RGB-PRO-MAX"}];
+        var model=InstallKeyboard(a);
+        if(approved!=null&&approved!=model)return false;
+        return model is "Redragon Ucal Pro · K673RGB-PRO" or "Redragon Ucal Pro · K673RGB-PRO-MAX" ||
+            approved is PeripheralNames.ElfCandidate or PeripheralNames.ElfModel;
     }
     static bool BoardZonesAvailable(AgentRecord a)=>a.Snapshot is {AgentVersion:{} v,Rgb.SetupAvailable:true}&&
         ReleaseVersion.StableV1(v)&&Version.TryParse(v,out var version)&&version>=new Version(1,1,26);

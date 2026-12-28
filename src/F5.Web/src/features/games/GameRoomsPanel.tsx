@@ -1,3 +1,4 @@
+import { MinecraftVersionChoice, RoomTemplates, validVersion, type RoomTemplate } from './RoomSetup';
 import { useResource, type PageProps } from '../../shared/hooks/useResource';
 import { type Station } from '../../shared/stations/types';
 import { useMutation } from '../../shared/hooks/useMutation';
@@ -24,7 +25,7 @@ type Cs = {
   restart: boolean;
   rotate: boolean;
 };
-type Mc = { world: string; mode: string; worldType: string; difficulty: string; cheats: boolean };
+type Mc = { version?: string; world: string; mode: string; worldType: string; difficulty: string; cheats: boolean };
 type Dota = { lobby: string; mode: string; fillBots: boolean; botDifficulty: string };
 type Preset = { cs2?: Cs; minecraft?: Mc; dota?: Dota };
 interface TeamAssignment {
@@ -56,6 +57,7 @@ interface Plan {
 interface Room {
   hostId: string;
   hostName: string;
+  preset?: Preset;
   game: Game | 'gta6';
   name: string;
   locked?: boolean | null;
@@ -79,8 +81,9 @@ interface MatchControl {
   busy: boolean;
   last?: MatchResult;
 }
-type GuestStation = Station & { guest?: { id: string; nick: string } | null };
+type GuestStation = Station & { minecraftVersions?: string[]; inventoryAt?: string; guest?: { id: string; nick: string } | null };
 interface Control {
+  quick?: RoomTemplate<Preset>[];
   matchControls?: MatchControl[];
   stations: GuestStation[];
   rooms: Room[];
@@ -355,7 +358,6 @@ export function GameRoomsPanel(props: PageProps) {
   const [game, setGame] = useState<Game>('cs2'),
     [host, setHost] = useState(''),
     [name, setName] = useState('Матч F5'),
-    [port, setPort] = useState(27015),
     [duration, setDuration] = useState(60),
     [targets, setTargets] = useState<string[]>([]),
     [cs, setCs] = useState(csDefault),
@@ -368,9 +370,25 @@ export function GameRoomsPanel(props: PageProps) {
   const library = useResource<SavedPreset[]>('/game-rooms/presets', props, timing.poll.operations);
   const currentPreset = (): Preset =>
     game === 'cs2' ? { cs2: cs } : game === 'minecraft' ? { minecraft: mc } : { dota };
+  // Older agents expect a conventional port. Current hosts confirm the actual socket before publishing.
+  const port = game === 'minecraft' ? 25565 : 27015;
+  function applyTemplate(p: Preset) {
+    if (p.cs2) setCs(p.cs2);
+    if (p.minecraft) setMc({ ...p.minecraft, version: mc.version, world: mc.world });
+    if (p.dota) setDota({ ...p.dota, lobby: dota.lobby });
+  }
+  function matchesTemplate(p: Preset) {
+    if (p.minecraft) return p.minecraft.mode === mc.mode && p.minecraft.worldType === mc.worldType &&
+      p.minecraft.difficulty === mc.difficulty && p.minecraft.cheats === mc.cheats;
+    if (p.dota) return p.dota.mode === dota.mode && p.dota.fillBots === dota.fillBots && p.dota.botDifficulty === dota.botDifficulty;
+    return !!p.cs2 && (Object.keys(cs) as (keyof Cs)[]).every((key) => JSON.stringify(cs[key]) === JSON.stringify(p.cs2?.[key]));
+  }
+  const validName = (value: string) => /^[\p{L}\p{Nd} _-]{1,48}$/u.test(value.trim());
+  const validSettings = game === 'minecraft' ? validVersion(mc.version) && validName(mc.world) && mc.world === mc.world.trim() :
+    game === 'dota2' ? validName(dota.lobby) && dota.lobby === dota.lobby.trim() : cs.maps.length > 0;
   function loadPreset(p: SavedPreset) {
+    setStage('Основное');
     setGame(p.game);
-    setPort(p.port);
     setDuration(p.durationMinutes);
     setTeamEnabled(false);
     setAssignments({});
@@ -380,7 +398,7 @@ export function GameRoomsPanel(props: PageProps) {
     if (p.preset.dota) setDota(p.preset.dota);
   }
   async function savePreset() {
-    if (!presetName.trim()) return;
+    if (!presetName.trim() || !validSettings) return;
     await m.run(async () => {
       await writeAdmin('/game-rooms/presets', props.session, {
         name: presetName.trim(),
@@ -432,13 +450,12 @@ export function GameRoomsPanel(props: PageProps) {
     !!inviteHost && inviteIds.length > 0 && inviteIds.every((id) => invitees.some((s) => s.id === id));
   const changeGame = (g: Game) => {
     setGame(g);
-    setPort(g === 'minecraft' ? 25565 : 27015);
     if (g !== 'cs2') setAutoStart(false);
     setTeamEnabled(false);
     setAssignments({});
   };
   async function prepare() {
-    if (busy || !selected || !validTargets || !name.trim() || (game === 'cs2' && !cs.maps.length)) return;
+    if (busy || !selected || !validTargets || !validName(name) || !validSettings) return;
     if (
       !(await askConfirm(
         'Подготовить комнату на ' +
@@ -466,6 +483,7 @@ export function GameRoomsPanel(props: PageProps) {
         preset,
         targetIds: targets,
         confirmed: true,
+        autoPort: true,
         autoStart: game === 'cs2' && autoStart,
         teams,
       });
@@ -559,6 +577,7 @@ export function GameRoomsPanel(props: PageProps) {
               />
             ))}
           </div>
+          <RoomTemplates items={(data?.quick || []).filter((p) => p.game === game)} selected={matchesTemplate} apply={applyTemplate} />
           <Sections
             label="Настройка комнаты"
             items={['Основное', 'Параметры игры', 'Участники', 'Пресеты']}
@@ -584,7 +603,7 @@ export function GameRoomsPanel(props: PageProps) {
                 <button
                   type="button"
                   className="secondary"
-                  disabled={busy || !!library.error || !presetName.trim()}
+                  disabled={busy || !!library.error || !presetName.trim() || !validSettings}
                   onClick={() => void savePreset()}
                 >
                   Сохранить текущие настройки
@@ -653,15 +672,9 @@ export function GameRoomsPanel(props: PageProps) {
             <div className="form-grid">
               <label>
                 Название комнаты
-                <input required maxLength={48} value={name} onChange={(e) => setName(e.target.value)} />
+                <input required aria-invalid={!validName(name)} maxLength={48} value={name} onChange={(e) => setName(e.target.value)} />
+                {!validName(name) && <small role="alert">Введите название из букв, цифр, пробелов, дефисов или подчёркиваний.</small>}
               </label>
-              <Num
-                label="Порт"
-                value={port}
-                min={game === 'minecraft' ? 1024 : 27015}
-                max={game === 'minecraft' ? 65535 : 27050}
-                change={setPort}
-              />
               <Choice
                 label="Срок, минут"
                 value={String(duration)}
@@ -764,6 +777,8 @@ export function GameRoomsPanel(props: PageProps) {
             ) : game === 'minecraft' ? (
               <section className="settings-card">
                 <h3>Настройки Minecraft</h3>
+                <MinecraftVersionChoice host={selected} version={mc.version}
+                  peers={stations.filter((p) => targets.includes(p.id))} change={(version) => setMc({ ...mc, version })} />
                 <label>
                   Мир
                   <input
@@ -796,7 +811,7 @@ export function GameRoomsPanel(props: PageProps) {
                   value={mc.cheats}
                   change={(v) => setMc({ ...mc, cheats: v })}
                 />
-                <p>Хост укажет фактический LAN-порт после запуска мира.</p>
+                <p>Откройте мир для сети. Агент проверит версию и определит порт на хосте.</p>
               </section>
             ) : (
               <section className="settings-card">
@@ -922,9 +937,9 @@ export function GameRoomsPanel(props: PageProps) {
           </div>
           <div className="section-heading">
             <span>
-              {selected?.name || 'Выберите хост'} · {name} · приглашений {targets.length}
+              {selected?.name || 'Выберите хост'} · {name}{game === 'minecraft' && mc.version ? ' · ' + mc.version : ''} · порт автоматически · приглашений {targets.length}
             </span>{' '}
-            <button disabled={busy || !validTargets || !selected || (game === 'cs2' && !cs.maps.length)}>
+            <button disabled={busy || !validTargets || !selected || !validName(name) || !validSettings}>
               Отправить задание хосту
             </button>
           </div>
@@ -939,7 +954,7 @@ export function GameRoomsPanel(props: PageProps) {
             plans.map((p) => (
               <article className="settings-card" key={p.plan.id}>
                 <h3>
-                  {p.plan.name} · {games[p.plan.game]}
+                  {p.plan.name} · {games[p.plan.game]}{p.plan.preset?.minecraft?.version && ' · ' + p.plan.preset.minecraft.version}
                 </h3>
                 <p>
                   {stations.find((s) => s.id === p.plan.hostId)?.name || p.plan.hostId} ·{' '}
@@ -995,7 +1010,7 @@ export function GameRoomsPanel(props: PageProps) {
                   return (
               <article className="room-catalog-item" key={r.hostId} data-access={access} data-game={r.game}>
                 <div className="room-catalog-row">
-                  <div className="room-catalog-name"><strong>{r.name || 'Без названия'}</strong><small>{catalogGames[r.game] || r.game}</small></div>
+                  <div className="room-catalog-name"><strong>{r.name || 'Без названия'}</strong><small>{catalogGames[r.game] || r.game}{r.preset?.minecraft?.version && ' · ' + r.preset.minecraft.version}</small></div>
                   <span className="room-access-badge"><AccessIcon size={15} aria-hidden="true" />{accessLabel[access]}</span>
                   <div className="room-catalog-host"><strong>{r.hostName}</strong><small>До {date(r.expires)}</small></div>
                   <small className="room-reports" title="Отчёты F5 об адресах и подтверждении входа, не счётчик игроков в игре">

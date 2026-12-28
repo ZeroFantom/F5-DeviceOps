@@ -88,11 +88,12 @@ internal sealed partial class GuestExperience {
         foreach(var id in noticeInbox.Receive(batch,DateTimeOffset.UtcNow))_ = AckNotice(id);
         PresentNextNotice();
     }
-    async Task AckNotice(string id){
-        if(stopping||!acknowledging.Add(id))return;
-        try{using var response=await send(HttpMethod.Post,"guest-notice/ack",new GuestNoticeAck(id));}
+    async Task AckNotice(string id,string? status=null){
+        var key=id+":"+status;
+        if(stopping||!acknowledging.Add(key))return;
+        try{using var response=await send(HttpMethod.Post,"guest-notice/ack",new GuestNoticeAck(id,status));}
         catch(Exception e) when(e is not OutOfMemoryException){/* Retry on redelivery from the server. */}
-        finally{acknowledging.Remove(id);}
+        finally{acknowledging.Remove(key);}
     }
     void ChangeNoticeSession(bool available){
         displayNotice?.SetSession(available);
@@ -106,7 +107,7 @@ internal sealed partial class GuestExperience {
         displayNotice?.Close();
         var central=n.Kind=="center";
         var w=WindowBase(400,180,true);
-        var display=new GuestNoticeDisplay(w,n);
+        var display=new GuestNoticeDisplay(w,n,status=>{_=AckNotice(n.Id,status);});
         notice=w;noticeCentral=central;displayNotice=display;
         w.Closed+=(_,_)=>{
             if(!ReferenceEquals(notice,w))return;

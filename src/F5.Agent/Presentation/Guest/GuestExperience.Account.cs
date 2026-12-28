@@ -110,10 +110,12 @@ internal sealed partial class GuestExperience {
         var faceit=GuestLauncher.Link("Мой FACEIT","FACEIT");
         chat.Click+=(_,_)=>OpenClub();faceit.Click+=(_,_)=>OpenClub(true);
         var hub=GuestLauncher.Link("Game Hub","Игры");
+        var settings=GuestLauncher.Link("Настройки","Настройки");
         var assistant=GuestLauncher.Link("ИИ-помощник","Помощник");
         var assistantTitle=(TextBlock)((Grid)assistant.Content!).Children[1];
         var logout=GuestLauncher.Link("Выйти","Выход");
-        rooms.Click+=(_,_)=>OpenLan();
+        rooms.Click+=(_,_)=>{OpenLan();lanWindow?.ShowCatalog();};
+        settings.Click+=async(_,_)=>{if(TopLevel.GetTopLevel(settings) is Window window)await ShowGameHub(window,true);};
         hub.Click+=async(_,_)=>{if(TopLevel.GetTopLevel(hub) is Window window)await OpenGameHub(window);};
         assistant.Click+=(_,_)=>OpenAssistant();
         logout.Click+=async(_,_)=>{
@@ -126,7 +128,7 @@ internal sealed partial class GuestExperience {
         var network=GuestLauncher.Link("Подключения","Сеть");
         var gta=Portal.Button("Мультиплеер");
         gta.Click+=(_,_)=>OpenGtaLan();
-        Button[] links=[hub,rooms,chat,faceit,assistant,network];
+        Button[] links=[rooms,hub,settings,chat,faceit,assistant,network];
         var game=GtaActions(gta);
         var main=GuestLauncher.Home(AccountLabel(),links,logout,game);
         var connections=GuestConnections(()=>{main.IsVisible=true;refreshAccount?.Invoke();},out var refreshNetwork);

@@ -14,7 +14,7 @@ public static class GuestLanGames {
     public static string ViceLinkHostInstruction=>ViceLinkJoin(ViceLinkLocalAddress);
     /// <summary>Формирует инструкцию для меню Vice Link без включения пароля в текст.</summary>
     static string ViceLinkJoin(string endpoint)=>
-        $"В GTA 6 нажмите F11 и укажите ник в Settings → Player Name.\nОткройте Online → Join by Link. Вставьте {endpoint} в Link or Address (Ctrl+V). Введите пароль комнаты в Password. Нажмите Connect.";
+        $"В GTA 6 нажмите F11 и укажите ник в Settings → Player Name.\nВыберите Online → Server Browser и найдите сервер F5 Club. Укажите пароль. Если сервер не виден, попробуйте Online → Join by Link (вход по ссылке не проверен). Вставьте {endpoint} в Link or Address (Ctrl+V). Введите пароль комнаты в Password. Нажмите Connect.";
 
     /// <summary>Открытый каталог GTA не снимает защиту транспорта: нужен явный современный признак и точный экземпляр комнаты.</summary>
     public static bool OpenGtaRoom(GuestLanRoomView room)=>room.Game=="gta6"&&room.Locked&&room.OpenToClub&&Guid.TryParseExact(room.RoomInstance,"N",out var instance)&&instance!=Guid.Empty;
@@ -41,10 +41,10 @@ public static class GuestLanGames {
     public static string? ConnectText(string game,string address,int port)=>!PrivateIPv4(address)||!Valid(game,port)?null:game is "cs2" or "dota2"?"connect "+address+":"+port:address+":"+port;
     /// <summary>Подсказывает шаги гостю без показа адреса. Реквизиты копируются отдельно после разрешённого подключения.</summary>
     public static string? PlayerSteps(string game)=>game switch{
-        "cs2"=>"Нажмите «Запустить CS2 и подключиться». Если Steam уже запустил игру, откройте консоль CS2, скопируйте команду и вставьте её (Ctrl+V).",
+        "cs2"=>"Если CS2 уже открыта или Steam не подключил вас, скопируйте команду и вставьте её в консоль CS2 (Ctrl+V). Проверьте карту и игроков в игре.",
         "minecraft"=>"Откройте Minecraft Java в своей версии. Выберите «Сетевая игра» → «Прямое подключение». Скопируйте адрес и вставьте его (Ctrl+V). Версии игры и моды должны совпадать.",
-        "dota2"=>"Откройте Dota 2 через Steam. Для обычного матча присоединитесь через лобби игры. Только если хост создал локальный сервер с прямым входом, скопируйте команду в консоль.",
-        "gta6"=>"Для игры по сети клуб должен включить Vice Link. Запустите GTA 6, нажмите F11 → Online → Join by Link. Скопируйте адрес и вставьте в Link or Address, затем введите пароль комнаты и нажмите Connect. Если F11 не открыл меню, Vice Link не готов.",
+        "dota2"=>"Откройте Dota 2 через Steam. До начала матча примите приглашение в лобби Dota 2. Пароль F5 защищает только адрес в каталоге. Только если хост создал локальный сервер с прямым входом, скопируйте команду в консоль.",
+        "gta6"=>"Для игры по сети клуб должен включить Vice Link. Запустите GTA 6, нажмите F11 → Online → Server Browser, выберите сервер F5 Club и введите пароль. Если его нет в списке, попробуйте Online → Join by Link (не проверено). Скопируйте адрес и вставьте в Link or Address, затем введите пароль комнаты и нажмите Connect. Если F11 не открыл меню, Vice Link не готов.",
         _=>null};
 
     /// <summary>Выбирает инструкцию для конкретной игры после проверки адреса и порта ведущего.</summary>
@@ -112,9 +112,9 @@ public sealed record GuestLanJoinRequest(string HostId,string? Password,bool Con
 public sealed record GuestLanExtend(int DurationMinutes,bool Confirmed);
 
 /// <summary>Параметры подготовки матча с выбранным ведущим, составом участников и режимом запуска.</summary>
-public sealed record GuestLanPrepare(string HostId,string Game,string Name,int Port,int DurationMinutes,GuestGamePreset Preset,string[] TargetIds,bool Confirmed,bool AutoStart=false,GuestLanTeamAssignment[]? Teams=null);
+public sealed record GuestLanPrepare(string HostId,string Game,string Name,int Port,int DurationMinutes,GuestGamePreset Preset,string[] TargetIds,bool Confirmed,bool AutoStart=false,GuestLanTeamAssignment[]? Teams=null,bool AutoPort=false);
 /// <summary>План запуска игры, который станция ведущего может принять до истечения срока действия.</summary>
-public sealed record GuestLanHostPlan(string Id,string HostId,string Game,string Name,int Port,int DurationMinutes,GuestGamePreset Preset,string[] TargetIds,DateTimeOffset Expires,bool AutoStart=false,GuestLanTeamAssignment[]? Teams=null);
+public sealed record GuestLanHostPlan(string Id,string HostId,string Game,string Name,int Port,int DurationMinutes,GuestGamePreset Preset,string[] TargetIds,DateTimeOffset Expires,bool AutoStart=false,GuestLanTeamAssignment[]? Teams=null,bool AutoPort=false);
 /// <summary>Действие администратора над комнатой или конкретным планом подготовки.</summary>
 public sealed record GuestLanAdminAction(string HostId,string Action,bool Confirmed,string? PlanId=null);
 

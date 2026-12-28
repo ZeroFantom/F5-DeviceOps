@@ -43,6 +43,8 @@ import {
 import { StationConsole } from '../network/SshConsole';
 import {
   appReady,
+  tlauncherActions,
+  tlauncherMaintenance,
   closeApp,
   managedApp,
   managedAppIssue,
@@ -920,7 +922,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     }
     if (kind.startsWith('restart-')) return restartIssue(p, kind === commandId.RestartFirmware, restartMode);
     if (kind.startsWith('app-') && !appReady(p, kind)) {
-      if (localLaunch(kind) || appCheck(kind)) return localLaunchIssue(p);
+      if (localLaunch(kind) || appCheck(kind) || tlauncherMaintenance(kind)) return localLaunchIssue(p);
       if (kind === commandId.AppStopMedia && p.appsStatus !== 'paused') return 'Обновите службу Windows';
       if (kind.startsWith('app-refresh-') && p.launcherOpenReady && p.appsStatus === 'shell')
         return 'Доступен только запуск через Проводник. Проверьте, что агент запущен без повышения прав.';
@@ -1208,7 +1210,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       return;
     }
     const special = installKeyboard
-      ? ' Установщик Redragon 2.0 без цифровой подписи. F5 сверит SHA-256 архива и установщика. Разрешение только на эту установку.'
+      ? ' Установщик Redragon для выбранной модели без цифровой подписи. F5 сверит SHA-256 архива и установщика. Разрешение только на эту установку.'
       : keyboardService.has(kind) || kind === commandId.UpdateRgbSdk || kind === commandId.FixBrowserPrivacy
         ? ' ' + commandDescription(kind)
         : usbReconnect
@@ -1313,13 +1315,13 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
             : keyboardColors.has(kind)
               ? { agentIds: ids, kind, ...(colorJob(kind) ? { color } : {}) }
               : managedApp(kind)
-                ? { agentIds: ids, kind, ...(closeApp(kind) ? { confirmServicing: true } : {}) }
+                ? { agentIds: ids, kind, ...(closeApp(kind) || kind === commandId.AppLangameCs2 ? { confirmServicing: true } : {}) }
                 : keyboardService.has(kind) || usbReconnect
                   ? {
                       agentIds: ids,
                       kind,
                       confirmServicing: true,
-                      ...(installKeyboard ? { confirmInstallation: true } : {}),
+                      ...(installKeyboard ? { confirmInstallation: true, elfStations: keyboardConsent.elfStations } : {}),
                     }
                   : {
                       agentIds: ids,
@@ -2049,13 +2051,15 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                                         ? 'Компонент'
                                         : 'Лаунчер'
                             }
-                            value={kind === gtaPlus ? gtaModes[0].value : kind}
+                            value={kind === gtaPlus ? gtaModes[0].value : tlauncherMaintenance(kind) ? 'app-refresh-tlauncher' : kind}
                             onChange={chooseKind}
                             disabled={m.busy}
                             options={commands
                               .filter(
                                 ([, key]) =>
                                   key !== gtaPlus &&
+                                  key !== 'update-launcher-tlauncher' &&
+                                  (!tlauncherMaintenance(key) || key === 'app-refresh-tlauncher') &&
                                   representative(key) === group &&
                                   clubLauncher === key.startsWith('update-launcher-'),
                               )
@@ -2066,7 +2070,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                                     : value === commandId.UpdateNvidiaDriver
                                       ? 'Драйвер NVIDIA'
                                       : label.replace(
-                                          /^(Закрыть · |Запустить · |Открыть · |Сайт издателя · |Обновить у издателя · |Обслужить |Обновление )/,
+                                          /^(Закрыть · |Запустить · |Открыть · |Сайт издателя · |Обновить у издателя · |Обновить пускатель · |Обслужить |Обновление )/,
                                           '',
                                         ),
                                 value,
@@ -2111,7 +2115,16 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                         </p>
                       )}
                       {simple && localLaunch(kind) && <small>{appHelp(kind)}</small>}
-                      {group === 'app-refresh-steam' && (
+                      {tlauncherMaintenance(kind) && (
+                        <SelectField
+                          label="Действие с TLauncher"
+                          value={kind}
+                          disabled={m.busy}
+                          options={tlauncherActions}
+                          onChange={chooseKind}
+                        />
+                      )}
+                      {group === 'app-refresh-steam' && !tlauncherMaintenance(kind) && (
                         <SelectField
                           label="Источник обновления"
                           value={launcherOrigin}

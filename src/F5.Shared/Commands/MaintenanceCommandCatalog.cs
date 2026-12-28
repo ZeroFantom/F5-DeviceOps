@@ -94,7 +94,7 @@ public static class MaintenanceCommandCatalog
         Service(CommandId.UpdateSteam, "installation", legacy: true),
         ..ManagedApplications.CloseKinds.Select(k => Service(k, "servicing", minutes: 2)),
         ..DesktopApps.Kinds.Select(k =>
-            Service(k, DesktopApps.Network(k) ? "network" : DesktopApps.Upgrade(k) ? "installation" : "host-policy", minutes: 2)),
+            Service(k, k == LangameLaunch.Command ? "servicing" : DesktopApps.Network(k) ? "network" : DesktopApps.Upgrade(k) ? "installation" : "host-policy", minutes: 2)),
         ..LauncherWorkflow.Products.Select(x => Service("update-launcher-" + x.Key, "installation")),
         ..BrowserModes.Browsers.Select(x => x.Key).Append("all").SelectMany(x =>
             new[] { Service("browser-" + x + "-force"), Service("browser-" + x + "-normal") })

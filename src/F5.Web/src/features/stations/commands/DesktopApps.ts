@@ -15,7 +15,7 @@ const products = [
 ] as const;
 const launchers = (verb: string, label: string) =>
   products.map(([key, name]) => [
-    (key === 'tlauncher' && verb === 'refresh' ? 'Обновить вручную' : label) + ' · ' + name,
+    (key === 'tlauncher' && verb === 'refresh' ? 'Обновить пускатель' : label) + ' · ' + name,
     'app-' + verb + '-' + key,
   ] as const);
 export const localLaunchers = [
@@ -52,16 +52,24 @@ export const utilities = [
 ] as const;
 export const openUtility = (kind: string) => utilities.some(([, id]) => id === kind);
 export const closeApp = (kind: string) => kind.startsWith('app-close-');
-export const managedApp = (kind: string) => openUtility(kind) || closeApp(kind);
+export const managedApp = (kind: string) => openUtility(kind) || closeApp(kind) || kind === commandId.AppLangameCs2;
 const checks = [
   ['Проверить готовность GTA 6 и Vice Link', commandId.AppCheckGta6, 'Установка, пакет, настройка клуба, вход гостя, сеанс, блокировка и хост. Без запуска или загрузки.'],
   ['Проверить завершение сеанса GTA 6', commandId.AppCheckGtaSession, 'Окно, процессы, согласие гостя, восстановление и блокировка сохранений. Файлы останутся на месте.'],
-  ['Проверить TLauncher', commandId.AppCheckTlauncher, 'Права доступа к starter в обычном сеансе Windows. Запуска Java и записи файлов не будет.'],
+  ['Проверить TLauncher', commandId.AppCheckTlauncher, 'Проверка starter, подписи и версии EXE, режима автообновления и процессов Java. Файлы и настройки останутся без изменений.'],
   ['Проверить состояние установки', commandId.AppCheckInstallation, 'Признаки работы установщиков FACEIT, G HUB, MSI Center и NVIDIA App. Без перезапуска.'],
   ['Проверить состояние профиля F5', commandId.AppCheckProfile, 'Управляемый профиль, другие процессы, служба и драйвер. Без изменения соединений.'],
 ] as const;
 export const appCheck = (kind: string) => checks.find(([, id]) => id === kind);
+export const tlauncherActions = [
+  { value: 'app-refresh-tlauncher', label: 'Обновить пускатель' },
+  { value: commandId.AppRepairTlauncher, label: 'Восстановить пускатель' },
+  { value: commandId.AppTlauncherAutoOn, label: 'Включить автообновление' },
+  { value: commandId.AppTlauncherAutoOff, label: 'Отключить автообновление' },
+];
+export const tlauncherMaintenance = (kind: string) => tlauncherActions.some((a) => a.value === kind);
 export const appCommands = [
+  ['Выдать Counter-Strike 2 через LANGAME', commandId.AppLangameCs2],
   ...checks.map(([name, id]) => [name, id] as const),
   ...utilities.flatMap(([label, open, close]) => [
     ['Запустить · ' + label, open] as const,
@@ -76,6 +84,7 @@ export const appCommands = [
   ...localLaunchers.map((x) => ['Открыть · ' + x.label, x.kind] as const),
   ['Расширенный запуск · GTA 6 через VODKA', gtaPlus],
   ...launchers('refresh', 'Обновить у издателя'),
+  ...tlauncherActions.slice(1).map(({ label, value }) => [label + ' · TLauncher', value] as const),
   ...launchers('site', 'Сайт издателя'),
 ] as const;
 export const appGroups: Record<string, string> = {
@@ -127,6 +136,7 @@ export function localLaunchIssue(pc: DesktopTarget) {
   return '';
 }
 export function managedAppIssue(pc: DesktopTarget, kind: string) {
+  if (kind === commandId.AppLangameCs2) return localLaunchIssue(pc);
   if (!pc.online || !pc.serviceOnline) return 'Нужны агент и служба в сети.';
   const version = panelVersion();
   const snapshot = pc.snapshot;
@@ -150,7 +160,7 @@ export function managedAppIssue(pc: DesktopTarget, kind: string) {
 }
 export function appReady(pc: DesktopTarget, kind: string) {
   if (managedApp(kind)) return !managedAppIssue(pc, kind);
-  if (localLaunch(kind) || appCheck(kind)) return !localLaunchIssue(pc);
+  if (localLaunch(kind) || appCheck(kind) || tlauncherMaintenance(kind)) return !localLaunchIssue(pc);
   if (kind === commandId.AppStopMedia)
     return (
       pc.appsStatus !== 'paused' &&
@@ -163,6 +173,8 @@ export function appReady(pc: DesktopTarget, kind: string) {
   );
 }
 export function appHelp(kind: string) {
+  if (kind === commandId.AppLangameCs2)
+    return 'Откройте LANGAME на переднем плане с пустым поиском. Агент запросит Counter-Strike 2 один раз на каждом выбранном ПК. LANGAME может выдать клубный аккаунт. Входом и возвратом управляет LANGAME.';
   const check = appCheck(kind);
   if (check) return check[2];
   const mode = gtaModes.find((x) => x.value === kind);
@@ -176,12 +188,18 @@ export function appHelp(kind: string) {
   if (closeApp(kind))
     return 'Закрыть проверенные процессы приложения в текущем сеансе, включая трей. Системные службы останутся активны. Несохранённые данные могут быть потеряны.';
   if (kind === 'app-open-tlauncher')
-    return 'Агент проверит расположение TLauncher, подпись и доступ обычного гостя к папке starter. Передача запуска Windows не подтверждает готовность Java.';
+    return 'Агент проверит подпись TLauncher и доступ к starter, восстановит недостающую папку. Если включено автообновление, перед запуском проверит EXE у издателя. Версия Java-клиента проверяется в его окне.';
   if (kind.startsWith('app-open-'))
     return 'Запуск установленного клиента после проверки расположения и издателя.';
   if (kind.startsWith('app-site-')) return 'Открыть страницу издателя в браузере выбранного ПК.';
   if (kind === 'app-refresh-tlauncher')
-    return 'Агент передаст браузеру инструкцию TLauncher. Обновите клиент вручную на ПК. F5 не запускает установку и не проверяет версию Java-клиента.';
+    return 'Закройте TLauncher и Java. Агент сверит подписанный EXE с прямым выпуском издателя и установит только более новую версию. Миры, аккаунты и Java-клиент останутся без изменений.';
+  if (kind === commandId.AppRepairTlauncher)
+    return 'Закройте TLauncher и Java. Агент восстановит папку starter и недостающий или отличающийся EXE из подписанного выпуска. Откат и замена неподписанного файла запрещены.';
+  if (kind === commandId.AppTlauncherAutoOn)
+    return 'Разрешить на выбранных ПК проверку и обновление подписанного пускателя перед открытием через F5, включая комнаты гостей. При отсутствии EXE агент проверит существующую папку Minecraft. Сторонние установщики не запускаются.';
+  if (kind === commandId.AppTlauncherAutoOff)
+    return 'Прекратить автоматическую проверку EXE перед открытием через F5. Отдельные команды проверки, обновления и восстановления останутся доступны.';
   if (kind === 'app-refresh-riot')
     return 'Откроется Riot Client. После штатного обновления служба сверит версию.';
   if (kind.startsWith('app-refresh-'))

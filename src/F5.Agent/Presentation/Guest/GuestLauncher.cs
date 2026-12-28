@@ -42,8 +42,8 @@ internal static class GuestLauncher {
         var root=new Grid{Children={side,content}};
         Grid.SetColumn(content,1);
         void Arrange(Size size){
-            bool tiny=size.Height<195,paired=size.Height<275,icons=paired||size.Width<580,shortView=size.Height<350,compact=size.Height<460;
-            double width=paired?92:icons?62:Math.Clamp(size.Width*.245,193,292);
+            bool tiny=size.Height<195,paired=size.Height<310,icons=paired||size.Width<580,shortView=size.Height<390,compact=size.Height<535;
+            double width=tiny?120:paired?92:icons?62:Math.Clamp(size.Width*.245,193,292);
             root.ColumnDefinitions=new(){new(new GridLength(width)),new(GridLength.Star)};
             root.Margin=new(tiny?2:shortView?5:compact?9:16);
             root.ColumnSpacing=compact?9:16;
@@ -55,11 +55,12 @@ internal static class GuestLauncher {
             profile.HorizontalAlignment=icons?HorizontalAlignment.Center:HorizontalAlignment.Stretch;
             profile.Margin=icons?new(0):new(6,0);
             list.RowSpacing=shortView?1:compact?3:7;
-            list.ColumnDefinitions=new(paired?"*,*":"*");
-            list.RowDefinitions=new(paired?"Auto,Auto,Auto":"Auto,Auto,Auto,Auto,Auto,Auto");
+            int columns=tiny?3:paired?2:1;
+            list.ColumnDefinitions=new(tiny?"*,*,*":paired?"*,*":"*");
+            list.RowDefinitions=new(string.Join(",",Enumerable.Repeat("Auto",(links.Length+columns-1)/columns)));
             for(int i=0;i<links.Length;i++){
-                Grid.SetRow(links[i],paired?i/2:i);
-                Grid.SetColumn(links[i],paired?i%2:0);
+                Grid.SetRow(links[i],i/columns);
+                Grid.SetColumn(links[i],i%columns);
             }
             rail.RowSpacing=shortView?4:compact?8:18;
             foreach(var b in links.Append(logout)){
@@ -87,7 +88,7 @@ internal static class GuestLauncher {
             bool shortView=size.Height<320;
             root.Margin=new(compact?7:16);
             root.ColumnSpacing=root.RowSpacing=compact?9:16;
-            root.ColumnDefinitions=stack?new("*"):new(){new(new GridLength(Math.Clamp(size.Width*.37,244,420))),new(GridLength.Star)};
+            root.ColumnDefinitions=stack?new("*"):new(){new(new GridLength(Math.Clamp(size.Width*.405,244,650))),new(GridLength.Star)};
             root.RowDefinitions=new(stack?"Auto,*":"*");
             Grid.SetRow(game,stack?1:0);Grid.SetColumn(game,stack?0:1);
             side.Padding=new(shortView?6:compact?10:22);

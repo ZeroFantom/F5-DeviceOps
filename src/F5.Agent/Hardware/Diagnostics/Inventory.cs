@@ -89,6 +89,7 @@ static class Inventory {
         DisplayMode[]? displays=null;
         try{displays=DisplayInventory.Read();}catch{}
         var at=DateTimeOffset.UtcNow;
+        var versions=await Task.Run(MinecraftVersions.Installed,token);
         try{
             var script = $$$"""
                 [Console]::OutputEncoding=[Text.Encoding]::UTF8
@@ -135,11 +136,11 @@ static class Inventory {
                         return Project(d,label);
                     }).OfType<Device>().ToArray();
             },token);
-            return new(Environment.MachineName,Environment.OSVersion.VersionString,devices,null,Displays:displays,InventoryAt:at);
+            return new(Environment.MachineName,Environment.OSVersion.VersionString,devices,null,Displays:displays,InventoryAt:at,MinecraftVersions:versions);
         }catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
         catch(Exception e){
             var reason=e is TimeoutException?$"Инвентаризация превысила {Defaults.TimeoutSeconds} секунд":"Не удалось получить устройства Windows ("+e.GetType().Name+")";
-            return new(Environment.MachineName,Environment.OSVersion.VersionString,[],reason,Displays:displays,InventoryAt:at);
+            return new(Environment.MachineName,Environment.OSVersion.VersionString,[],reason,Displays:displays,InventoryAt:at,MinecraftVersions:versions);
         }
     }
 }

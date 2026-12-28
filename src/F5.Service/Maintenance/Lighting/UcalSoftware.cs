@@ -11,7 +11,12 @@ internal static partial class UcalSoftware {
     const string Source="https://img.redragon.ru/data/files/20250327/ba174937.zip";
     const string ArchiveName="UCAL-K673RGB-PRO-2.0.zip";
     const string Member="Redragon K673RGB-PRO Setup v2.0 20240910.exe";
-    sealed record Package(int ZipBytes,string ZipSha,int SetupBytes,string SetupSha);
+    sealed record Package(int ZipBytes,string ZipSha,int SetupBytes,string SetupSha,
+        string Url=Source,string Archive=ArchiveName,string Installer=Member);
+    // Official ELF (71664). Never reuse the UCAL zip or stage a file supplied by the UI.
+    static readonly Package Elf=new(2725817,"E1E0CA3BB524F0855C2B42D08408355A569A110533DB9AA184DF3AB3FE9B3A3E",
+        2845078,"730133497012ECE3CC983185653A9E89188B53B47BF22DA1165F97CFCB7F4672",
+        "https://img.redragon.ru/data/files/20231227/e26d52ee.zip","ELF-K649-RGB-1.6.6.zip","Redragon K649-RGB Setup V1.6.6 20230302.exe");
     static readonly Package Vendor=new(4523611,"BC22FF7E5FAF1D38210AEB3F77D940118DD0E3E88C054488622FA7E17BB06FD3",
         4642058,"59B278F0004FF14591DDECA1B39CBFD4B1E980BB0180C1670EDBC4CB9909FDB8");
     static readonly SemaphoreSlim Gate=new(1,1);
@@ -32,14 +37,14 @@ internal static partial class UcalSoftware {
             if((File.GetAttributes(item)&(FileAttributes.Directory|FileAttributes.ReparsePoint|FileAttributes.Device))!=FileAttributes.Directory)
                 throw new IOException("Перенаправления в пути к кэшу Redragon запрещены.");
     }
-    static string CachePath(string root){
+    static string CachePath(string root,Package pin){
         RequireFolder(root);
         foreach(var name in new[]{"cache","redragon"}){
             root=Path.Combine(root,name);
             Directory.CreateDirectory(root);
             RequireFolder(root);
         }
-        return Path.Combine(root,ArchiveName);
+        return Path.Combine(root,pin.Archive);
     }
     static void SingleFile(FileStream file){
         if(!OperatingSystem.IsWindows()||
@@ -60,7 +65,7 @@ internal static partial class UcalSoftware {
         using var zip=new ZipArchive(new MemoryStream(bytes,false),ZipArchiveMode.Read);
         if(zip.Entries.Count!=1)throw new InvalidDataException("Изменился состав архива Redragon.");
         var exe=zip.Entries[0];
-        if(exe.FullName!=Member||exe.Length!=pin.SetupBytes||
+        if(exe.FullName!=pin.Installer||exe.Length!=pin.SetupBytes||
            ((FileAttributes)exe.ExternalAttributes&(FileAttributes.Directory|FileAttributes.ReparsePoint|FileAttributes.Device))!=0||
            ((exe.ExternalAttributes>>16)&0xf000) is not (0 or 0x8000))
             throw new InvalidDataException("Не подтверждён файл установки Redragon.");
@@ -70,16 +75,16 @@ internal static partial class UcalSoftware {
             throw new InvalidDataException("Не совпадает SHA-256 программы Redragon.");
         return content;
     }
-    static async Task<byte[]> Download(CancellationToken ct){
+    static async Task<byte[]> Download(Package pin,CancellationToken ct){
         using var http=new HttpClient(new SocketsHttpHandler{AllowAutoRedirect=false,UseCookies=false,MaxResponseDrainSize=0}){
             Timeout=Timeout.InfiniteTimeSpan
         };
-        using var response=await http.GetAsync(Source,HttpCompletionOption.ResponseHeadersRead,ct);
-        if(response.StatusCode!=HttpStatusCode.OK||response.RequestMessage?.RequestUri?.AbsoluteUri!=Source||
-           response.Content.Headers.ContentLength is long size&&size!=Vendor.ZipBytes)
+        using var response=await http.GetAsync(pin.Url,HttpCompletionOption.ResponseHeadersRead,ct);
+        if(response.StatusCode!=HttpStatusCode.OK||response.RequestMessage?.RequestUri?.AbsoluteUri!=pin.Url||
+           response.Content.Headers.ContentLength is long size&&size!=pin.ZipBytes)
             throw new IOException("Источник Redragon недоступен или пакет изменился.");
         await using var input=await response.Content.ReadAsStreamAsync(ct);
-        return await ReadBounded(input,Vendor.ZipBytes,ct);
+        return await ReadBounded(input,pin.ZipBytes,ct);
     }
     static async Task<bool> Cached(string path,Package pin,CancellationToken ct){
         RequireFolder(Path.GetDirectoryName(path)!);
@@ -96,7 +101,7 @@ internal static partial class UcalSoftware {
     }
     static async Task<string> Cache(string root,Package pin,Func<CancellationToken,Task<byte[]>> fetch,CancellationToken ct){
         ct.ThrowIfCancellationRequested();
-        var path=CachePath(root);
+        var path=CachePath(root,pin);
         if(await Cached(path,pin,ct))return path;
         var bytes=await fetch(ct);
         await Verify(bytes,pin,ct);
@@ -123,14 +128,15 @@ internal static partial class UcalSoftware {
             }
         }
     }
-    internal static async Task<string> Prepare(CancellationToken cancel){
+    internal static async Task<string> Prepare(bool elf,CancellationToken cancel){
+        var pin=elf?Elf:Vendor;
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
         try{
             await Gate.WaitAsync(limit.Token);
             try{
-                var path=await Cache(Operations.Root,Vendor,Download,limit.Token);
-                return $"Redragon K673RGB-PRO / PRO-MAX · SHA-256 архива и установщика проверены. Архив сохранён в {path}. Установка не запускалась.";
+                var path=await Cache(Operations.Root,pin,ct=>Download(pin,ct),limit.Token);
+                return $"Redragon {pin.Archive} · SHA-256 архива и установщика проверены. Архив сохранён в {path}. Установка не запускалась.";
             }finally{Gate.Release();}
         }catch(OperationCanceledException)when(!cancel.IsCancellationRequested){
             throw new TimeoutException("За 60 секунд не удалось подготовить архив Redragon.");
@@ -151,6 +157,8 @@ internal static partial class UcalSoftware {
             return memory.ToArray();
         }
         var bytes=Fixture(Member);
+        if(Elf.Archive==Vendor.Archive||Elf.Installer==Vendor.Installer||Elf.Url==Vendor.Url)
+            throw new InvalidOperationException("Keyboard package isolation");
         var pin=new Package(bytes.Length,Hash(bytes),data.Length,Hash(data));
         static void Reject(Func<Task> run){
             try{run().GetAwaiter().GetResult();throw new Exception("Untrusted UCAL package accepted");}
@@ -158,7 +166,7 @@ internal static partial class UcalSoftware {
         }
         foreach(var bad in new[]{pin with{ZipBytes=0},pin with{ZipSha=""},pin with{SetupBytes=0},pin with{SetupSha=""}})
             Reject(()=>Verify(bytes,bad,default));
-        foreach(var bad in new[]{Fixture("../"+Member),Fixture(Member,Member),Fixture("other.exe")})
+        foreach(var bad in new[]{Fixture(Elf.Installer),Fixture("../"+Member),Fixture(Member,Member),Fixture("other.exe")})
             Reject(()=>Verify(bad,pin with{ZipBytes=bad.Length,ZipSha=Hash(bad)},default));
         Reject(()=>ReadBounded(new MemoryStream(data),data.Length-1,default));
         Reject(()=>ReadBounded(new MemoryStream(data),data.Length+1,default));
@@ -177,7 +185,7 @@ internal static partial class UcalSoftware {
                 if(!CreateHardLinkW(Path.Combine(root.FullName,"alias"),path,IntPtr.Zero))
                     throw new IOException("UCAL hard link fixture creation failed");
                 try{Run();throw new Exception("UCAL hard link accepted");}catch(IOException){}
-                try{Prepare(new CancellationToken(true)).GetAwaiter().GetResult();throw new Exception("Ignored cancellation");}
+                try{Prepare(false,new CancellationToken(true)).GetAwaiter().GetResult();throw new Exception("Ignored cancellation");}
                 catch(OperationCanceledException){}
             }finally{root.Delete(true);}
         }

@@ -103,11 +103,6 @@ internal static partial class Program {
                 if(path!=null&&SoftwareInventory.LocalPath(path,false))candidates.Add(path);
             }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException){}
         }
-        if(key=="tlauncher"){
-            var roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            if(Path.IsPathFullyQualified(roaming)&&roaming.Length>2&&LauncherLocation.Supported(roaming[..2].ToUpperInvariant()))
-                Check(Path.Combine(roaming,".minecraft"),"TLauncher.exe");
-        }
         if(key is "epic" or "ea-app"){
             foreach(var root in LauncherInventory.Roots){
                 if(key=="epic")Check(Path.Combine(root,@"Epic Games\Launcher\Portal\Binaries\Win64"),"EpicGamesLauncher.exe");
@@ -138,6 +133,7 @@ internal static partial class Program {
     internal static async Task<string> RunDesktopApp(Job job,Func<bool> guard,Func<Task<bool>> waitForVendor,CancellationToken ct,Action<GameProgress>? gameProgress=null,
         GtaLaunchHooks? hooks=null){
         if(!DesktopApps.Allowed(job)||!guard()||!DesktopApps.OpenOnly(job.Kind)&&!GuestUiAutomation.GuestDesktop())return "declined";
+        if(job.Kind==LangameLaunch.Command)return await LaunchLangame(guard,ct);
         if(ManagedApplications.Open(job.Kind) is {} utility)
             return await ClientPreparation.Open(utility,guard,ct);
         if(DesktopApps.LocalGame(job.Kind))return await LocalGameLaunch.Open(job.Kind,guard,ct,gameProgress,hooks);
@@ -155,10 +151,8 @@ internal static partial class Program {
         if(DesktopApps.Product(job.Kind) is not {} product)return "declined";
         var key=product.Key;
         if(job.Kind=="app-site-"+key)return BrowseSite(DesktopApps.Website(key),guard,"site");
-        // The publisher's manual instructions do not require a discoverable installation.
-        if(job.Kind=="app-refresh-tlauncher")return BrowseSite(DesktopApps.Website(key),guard,"manual");
+        if(key=="tlauncher")return await RunTLauncher(job.Kind,guard,ct);
         var (client,before)=Locate(key);
-        if(job.Kind=="app-open-tlauncher")return OpenTLauncher(client,before.InstallDrive,product.Publishers,guard);
         if(client==null&&before.InstallDrive=="unknown"&&job.Kind=="app-open-"+key)
             client=OpenLocation(key);
         if(client==null)return "missing";

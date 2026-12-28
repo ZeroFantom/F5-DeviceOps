@@ -32,6 +32,11 @@ internal static class GuestNoticeTests {
         CheckGuard(0,true,999,200,0,0); // no visible foreground
         CheckGuard(999,true,0,200,0,0); // cancelled before acquire
         CheckGuard(999,true,999,0,0,0); // already expired
+        Check(GuestNoticeDisplay.SkipReason(false,false,false,false,false)==null);
+        Check(GuestNoticeDisplay.SkipReason(false,false,true,true,true)=="focus");
+        Check(GuestNoticeDisplay.SkipReason(false,true,true,false,true)=="scroll");
+        Check(GuestNoticeDisplay.SkipReason(true,true,true,true,false)=="desktop");
+        Check(GuestNoticeDisplay.SkipReason(false,true,true,true,false)==null);
         var utc=DateTimeOffset.UtcNow;
         GuestNotice Notice(string kind,int? duration=null)=>new(Guid.NewGuid().ToString("N"),kind,"Сообщение",utc.AddSeconds(kind=="center"?120:20),duration);
         var inbox=new GuestNoticeInbox();

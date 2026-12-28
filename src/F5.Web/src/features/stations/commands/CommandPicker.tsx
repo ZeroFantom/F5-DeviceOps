@@ -33,6 +33,7 @@ const categories = [
 type Category = (typeof categories)[number][0];
 function category(key: string): Category {
   if (key.startsWith('usb-reconnect-') || key.startsWith('app-check-')) return 'health';
+  if (key === commandId.AppLangameCs2) return 'launchers';
   if (managedApp(key)) return 'software';
   if (mediaCommand(key)) return 'network';
   if (key.startsWith('app-')) return 'launchers';
@@ -73,11 +74,11 @@ export function commandDescription(key: string) {
     return 'Установить Logitech SDK и при необходимости Microsoft Visual C++ 2013 x64.';
   if (key === commandId.RgbKeyboardRestore) return 'Вернуть штатный эффект клавиатуры.';
   if (key === commandId.UpdateKeyboardCheck)
-    return 'Определить клавиатуру UCAL и проверить установленное ПО.';
+    return 'Определить клавиатуру UCAL или ELF K649 и проверить установленное ПО.';
   if (key === commandId.UpdateKeyboardCache)
     return 'Загрузить пакеты Redragon и совместимый драйвер без установки.';
   if (key === commandId.UpdateKeyboardInstall)
-    return 'Установка ПО Redragon 2.0 для UCAL PRO или PRO-MAX по USB.';
+    return 'Установка ПО Redragon для UCAL PRO, PRO-MAX или ELF K649 по USB.';
   if (key.startsWith('rgb-signal-')) return 'Управление подсветкой при работающем SignalRGB.';
   if (key === commandId.FixBrowserPrivacy)
     return 'Инкогнито без сохранения истории, паролей и автозаполнения.';

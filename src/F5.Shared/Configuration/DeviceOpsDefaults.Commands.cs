@@ -25,6 +25,12 @@ public static partial class DeviceOpsDefaults
         public const string AppCheckProfile = "app-check-profile";
         /// <summary>Проверить доступ к starter в контексте гостя.</summary>
         public const string AppCheckTlauncher = "app-check-tlauncher";
+        /// <summary>Восстановить пускатель TLauncher без запуска установщика.</summary>
+        public const string AppRepairTlauncher = "app-refresh-tlauncher-repair";
+        /// <summary>Разрешить автообновление пускателя TLauncher перед запуском.</summary>
+        public const string AppTlauncherAutoOn = "app-refresh-tlauncher-auto-on";
+        /// <summary>Отключить автообновление пускателя TLauncher перед запуском.</summary>
+        public const string AppTlauncherAutoOff = "app-refresh-tlauncher-auto-off";
         /// <summary>Закрыть пользовательский клиент Logitech G HUB.</summary>
         public const string AppCloseGhub = "app-close-ghub";
         /// <summary>Закрыть пользовательский клиент MSI Center.</summary>
@@ -33,6 +39,8 @@ public static partial class DeviceOpsDefaults
         public const string AppCloseNvidiaApp = "app-close-nvidia-app";
         /// <summary>Закрыть пользовательский клиент Discord.</summary>
         public const string AppCloseDiscord = "app-close-discord";
+        /// <summary>Однократно запросить Counter-Strike 2 из каталога LANGAME на активном рабочем столе.</summary>
+        public const string AppLangameCs2 = "app-langame-cs2";
         /// <summary>Запустить GTA 6 в обычном режиме.</summary>
         public const string AppOpenGta6 = "app-open-gta6";
         /// <summary>Открыть расширенный запуск GTA 6 с гостевым профилем.</summary>

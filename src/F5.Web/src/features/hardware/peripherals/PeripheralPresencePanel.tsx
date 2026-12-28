@@ -81,17 +81,14 @@ function DeviceName({
         )}
       </>
     );
-  if (linked?.model.trim() && (d.kind !== 'keyboard' || !genericKeyboard(linked.model)))
+  if (linked?.model.trim() && !linked.automatic)
     return (
       <>
         <strong>
-          {kind} · {linked.model}
+          {kind} · {d.name}
         </strong>
-        <small className="hw-model-confirmed">
-          <BadgeCheck size={14} aria-hidden />
-          Модель по паспорту · {linked.tag}
-        </small>
-        <small>Windows · {d.name}</small>
+        <small>Название в клубе · {linked.model}</small>
+        <small>Паспорт · {linked.tag}</small>
       </>
     );
   // A shared USB ID is a hint in the current device list only. It must not identify a product for automation.
@@ -123,7 +120,7 @@ function DeviceName({
           {!assets
             ? 'Нет актуальных данных паспорта.'
             : linked || matches!.length > 1
-              ? 'Проверьте модель и привязку в паспортах периферии.'
+              ? 'Укажите название клавиатуры в паспорте ниже.'
               : 'Сверьте наклейку и привяжите этот экземпляр в паспорте ниже.'}
         </small>
       </>

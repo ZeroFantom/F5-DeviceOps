@@ -5,7 +5,7 @@ using F5.Shared;
 using Microsoft.Extensions.Logging;
 
 /// <summary>Только PnP-инвентаризация Windows: не подписывается на ввод и не открывает аудиопотоки.</summary>
-internal static class PeripheralInventory {
+internal static partial class PeripheralInventory {
     static string? Kind(string? value)=>value?.ToUpperInvariant() switch{"MOUSE"=>"mouse","KEYBOARD"=>"keyboard","MONITOR"=>"monitor","AUDIOENDPOINT"=>"audio-endpoint",_=>null};
     internal static string Instance(string station,string pnpId)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("F5-PNP-v1:"+station.ToUpperInvariant()+":"+pnpId.ToUpperInvariant()))).ToLowerInvariant();
     internal static PeripheralObservation? Project(string station,string? pnpClass,string? id,string? name,int? error){
@@ -26,8 +26,9 @@ internal static class PeripheralInventory {
                 id==Guid.Empty||id==new Guid("00000000-0000-0000-ffff-ffffffffffff")||seen.Add(id))
             .Select(c=>c.Device).OrderBy(x=>x.Instance,StringComparer.Ordinal).ToArray();
     }
-    static PeripheralPresenceSample Read(string station,CancellationToken ct){
+    static PeripheralPresenceSample Read(string station,string club,CancellationToken ct){
         var rows=new List<Candidate>();
+        var monitors=MonitorIdentities(club,ct);
         using var search=new ManagementObjectSearcher(new ManagementScope("root\\CIMV2"),new ObjectQuery("SELECT PNPDeviceID,PNPClass,Name,ConfigManagerErrorCode,Present FROM Win32_PnPEntity WHERE Present=TRUE AND (PNPClass='Mouse' OR PNPClass='Keyboard' OR PNPClass='AudioEndpoint' OR PNPClass='Monitor')"),new System.Management.EnumerationOptions{Timeout=TimeSpan.FromSeconds(10),ReturnImmediately=true,Rewindable=false});
         using var result=search.Get();
         foreach(ManagementObject item in result){using(item){
@@ -41,15 +42,19 @@ internal static class PeripheralInventory {
             var projected=Project(station,kind,instance,PeripheralNames.Resolve(kind,instance,item["Name"] as string),error);
             if(projected==null||rows.Count>=500)throw new InvalidDataException("Incomplete peripheral inventory");
             if(projected.Kind!="audio-endpoint"&&!PeripheralLinks.Physical(instance!,projected.Name))continue;
+            if(projected.Kind is "keyboard" or "mouse")
+                projected=projected with{UsbIdentity=PeripheralNames.UsbIdentity(club,instance!,projected.Kind)};
+            else if(projected.Kind=="monitor"&&monitors.TryGetValue(instance!,out var monitor))
+                projected=projected with{UsbIdentity=monitor};
             rows.Add(new(projected,instance!,projected.Kind=="keyboard"?PeripheralNames.ContainerId(instance):null));
         }}
         // A keyboard mouse collection must neither appear in inventory nor keep the mouse badge green.
         var devices=Visible(rows);
-        var sample=new PeripheralPresenceSample(DateTimeOffset.UtcNow,devices,PeripheralLinks.Read(devices));
+        var sample=new PeripheralPresenceSample(DateTimeOffset.UtcNow,devices,PeripheralLinks.Read(devices),RegistrationReady:true);
         if(!PeripheralPresencePolicy.Valid(sample,sample.At))throw new InvalidDataException("Invalid peripheral inventory");
         return sample;
     }
-    internal static async Task Run(string station,Func<bool> connected,Func<string,object,Task<HttpResponseMessage>> post,ILogger log,CancellationToken ct){
+    internal static async Task Run(string station,string club,Func<bool> connected,Func<string,object,Task<HttpResponseMessage>> post,ILogger log,CancellationToken ct){
         await Task.Yield();
         using var wake=new SemaphoreSlim(0,1);
         using var watch=new ManagementEventWatcher(new WqlEventQuery("SELECT * FROM Win32_DeviceChangeEvent WHERE EventType=2 OR EventType=3"));
@@ -61,11 +66,11 @@ internal static class PeripheralInventory {
         while(!ct.IsCancellationRequested){
             try{
                 if(connected()){
-                    var sample=await Task.Run(()=>Read(station,ct),ct);
+                    var sample=await Task.Run(()=>Read(station,club,ct),ct);
                     // A composite USB device can vanish briefly during re-enumeration.
                     if(sample.Connections!=sent){
                         await Task.Delay(1500,ct);
-                        sample=await Task.Run(()=>Read(station,ct),ct);
+                        sample=await Task.Run(()=>Read(station,club,ct),ct);
                     }
                     using var response=await post("peripheral-presence",sample);
                     response.EnsureSuccessStatusCode();

@@ -26,7 +26,8 @@ internal static partial class KeyboardSupport {
                     if(unavailable)throw new IOException(privateMessage);
                     if(profile!=original.Profile)throw new Exception("Changed profile");
                     return ++checks switch{1=>before,2=>prepared,_=>result};
-                },_=>{
+                },(elf,_)=>{
+                    if(elf!=original.Profile.Elf)throw new Exception("Incorrect package");
                     if(fail!=null)throw fail;
                     staged++;
                     if(canceled)cancel.Cancel();
@@ -40,7 +41,7 @@ internal static partial class KeyboardSupport {
                 }).GetAwaiter().GetResult();
             if(r.State!=state||r.Summary.Contains(privateMessage)||expectedStarts!=starts||staged!=released||
                starts>0&&(reads!=2||checks<2)||r.State=="completed"&&starts==1&&checks!=3||
-               (before!=Presence.Missing||!system||unavailable||noDevice||request!=null)&&staged>0)
+               (before!=Presence.Missing||!system||unavailable||noDevice||request!=null&&request.KeyboardModel==null)&&staged>0)
                 throw new InvalidOperationException($"Redragon install result {r.State}, expected {state}, starts {starts}, stages {staged}");
         }
         foreach(var denied in new[]{job with{Kind=Cache},job with{Kind=Check},job with{Origin=null},job with{Origin="guest"},
@@ -69,6 +70,10 @@ internal static partial class KeyboardSupport {
         Test("failed",1,code:5);
         Test("failed",1,result:Presence.Missing);
         Test("failed",1,result:Presence.Unconfirmed);
+        var elf=max with{Profile=Exact(PeripheralNames.ElfCandidate)!};
+        Test("declined",0,identity:elf);
+        Test("declined",0,job with{KeyboardModel=PeripheralNames.ElfCandidate},identity:pro);
+        Test("completed",1,job with{KeyboardModel=PeripheralNames.ElfCandidate},identity:elf);
         Test("completed",1,identity:pro);
         Test("completed",1,identity:max,late:true);
         Console.WriteLine("PASS: simulated UCAL install, service authority, ACL, pinned file, device recheck, conflicts, no reboot, verification");

@@ -45,22 +45,22 @@ internal static partial class UcalSoftware {
     }
     // The cache command and installation never share an executable path.
     // Reject tampering, even if an official replacement could be downloaded.
-    static async Task<byte[]> PackageBytes(CancellationToken ct){
+    static async Task<byte[]> PackageBytes(Package pin,CancellationToken ct){
         var dir=Operations.Root;
         try{
             foreach(var folder in new[]{"cache","redragon"}){
                 dir=Path.Combine(dir,folder);
                 ProtectedFolder(dir);
             }
-            var zip=Path.Combine(dir,ArchiveName);
+            var zip=Path.Combine(dir,pin.Archive);
             ProtectedFile(zip);
             await using var file=new FileStream(zip,FileMode.Open,FileAccess.Read,FileShare.Read);
             SingleFile(file);
-            if(file.Length!=Vendor.ZipBytes)throw new InvalidDataException();
-            return await ReadBounded(file,Vendor.ZipBytes,ct);
+            if(file.Length!=pin.ZipBytes)throw new InvalidDataException();
+            return await ReadBounded(file,pin.ZipBytes,ct);
         }catch(Exception ex) when(ex is FileNotFoundException or DirectoryNotFoundException){
             // No local package: use the same fixed, HTTPS-only source and pins.
-            return await Download(ct);
+            return await Download(pin,ct);
         }
     }
     // This private path is intentionally fixed. An abandoned staging directory
@@ -87,8 +87,8 @@ internal static partial class UcalSoftware {
         ProtectedFolder(Workspace);
         if(Directory.EnumerateFileSystemEntries(Workspace).Any())throw new IOException();
     }
-    static ProcessStartInfo StartInfo(){
-        var info=new ProcessStartInfo(Path.Combine(Workspace,Member)){
+    static ProcessStartInfo StartInfo(Package pin){
+        var info=new ProcessStartInfo(Path.Combine(Workspace,pin.Installer)){
             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Workspace
         };
         info.Environment["TEMP"]=info.Environment["TMP"]=Workspace;
@@ -104,10 +104,10 @@ internal static partial class UcalSoftware {
         if(file.Length!=pin.SetupBytes||Convert.ToHexString(SHA256.HashData(file))!=pin.SetupSha)
             throw new InvalidDataException();
     }
-    sealed class Setup:ISetup {
+    sealed class Setup(Package pin):ISetup {
         FileStream? held;
         bool preserve,created,started;
-        readonly string path=Path.Combine(Workspace,Member);
+        readonly string path=Path.Combine(Workspace,pin.Installer);
         internal void Write(byte[] bytes){
             CreateWorkspace();
             using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
@@ -118,7 +118,7 @@ internal static partial class UcalSoftware {
             }
             ProtectedFile(path);
             held=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-            ConfirmSetup(held,Vendor);
+            ConfirmSetup(held,pin);
         }
         public async Task<int?> Start(CancellationToken cancel){
             if(held==null||started)throw new InvalidOperationException();
@@ -128,8 +128,8 @@ internal static partial class UcalSoftware {
             ProtectedFile(path);
             if(!Directory.EnumerateFileSystemEntries(Workspace).SequenceEqual(new[]{path},StringComparer.OrdinalIgnoreCase))
                 throw new IOException();
-            ConfirmSetup(held,Vendor);
-            var info=StartInfo();
+            ConfirmSetup(held,pin);
+            var info=StartInfo(pin);
             cancel.ThrowIfCancellationRequested();
             using var process=Process.Start(info)??throw new IOException();
             preserve=true;
@@ -157,16 +157,17 @@ internal static partial class UcalSoftware {
             }
         }
     }
-    internal static async Task<ISetup> Stage(CancellationToken cancel){
+    internal static async Task<ISetup> Stage(bool elf,CancellationToken cancel){
+        var pin=elf?Elf:Vendor;
         CheckRoot();
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
         await Gate.WaitAsync(limit.Token);
         try{
-            var bytes=await Verify(await PackageBytes(limit.Token),Vendor,limit.Token);
+            var bytes=await Verify(await PackageBytes(pin,limit.Token),pin,limit.Token);
             limit.Token.ThrowIfCancellationRequested();
             CheckRoot();
-            var setup=new Setup();
+            var setup=new Setup(pin);
             try{setup.Write(bytes);return setup;}
             catch{setup.Dispose();throw;}
         }finally{Gate.Release();}
@@ -174,7 +175,7 @@ internal static partial class UcalSoftware {
 
     internal static void InstallSelfTest(){
         if(!OperatingSystem.IsWindows())return;
-        var info=StartInfo();
+        var info=StartInfo(Vendor);
         if(info.UseShellExecute||!info.CreateNoWindow||info.FileName!=Path.Combine(Workspace,Member)||
            info.WorkingDirectory!=Workspace||info.Environment["TEMP"]!=Workspace||info.Environment["TMP"]!=Workspace||
            !info.ArgumentList.SequenceEqual(new[]{"/SILENT","/NORESTART","/RESTARTEXITCODE=3010","/SP-",

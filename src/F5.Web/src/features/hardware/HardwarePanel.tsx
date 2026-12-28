@@ -1177,14 +1177,14 @@ function SshCandidatePanel(props: PageProps & { stationId: string }) {
 // Both panels must read the same station, passport revisions and Windows observation.
 function PeripheralRecords({
   observation,
+  list,
   ...props
-}: PageProps & { stationId: string; stations: Station[]; observation: Observation }) {
-  const id = encodeURIComponent(props.stationId);
-  const list = useResource<Asset[]>(
-    id ? '/peripheral-assets?stationId=' + id : null,
-    props,
-    timing.poll.background,
-  );
+}: PageProps & {
+  stationId: string;
+  stations: Station[];
+  observation: Observation;
+  list: ReturnType<typeof useResource<Asset[]>>;
+}) {
   return (
     <>
       <PeripheralPresencePanel
@@ -1219,6 +1219,11 @@ function StationHardware({
   const station = stations.find((x) => x.id === id);
   const observation = useResource<Presence>(
     section === 'Периферия' && id ? '/agents/' + encodeURIComponent(id) + '/peripheral-presence' : null,
+    props,
+    timing.poll.background,
+  );
+  const passports = useResource<Asset[]>(
+    section === 'Периферия' && id ? '/peripheral-assets?stationId=' + encodeURIComponent(id) + '&history=true' : null,
     props,
     timing.poll.background,
   );
@@ -1290,9 +1295,14 @@ function StationHardware({
           {...props}
           station={station}
           observation={observation}
+          assets={passports.error || passports.loading ? null : passports.data}
           stale={!!fleet.error}
           refresh={fleet.refresh}
         />
+      )}
+      {section === 'Периферия' && station && (
+        <PeripheralRecords key={id} {...props} stationId={id} stations={stations}
+          observation={observation} list={passports} />
       )}
       {detail.loading && !d ? (
         <p role="status">Загрузка мониторинга…</p>
@@ -1381,13 +1391,7 @@ function StationHardware({
               {' '}
               <AudioStatusPanel {...props} stationId={id} observation={observation} online={!!station?.serviceOnline && !fleet.error} />
               <Peripherals hardware={d} />
-              <PeripheralRecords
-                key={id}
-                {...props}
-                stationId={id}
-                stations={stations}
-                observation={observation}
-              />
+
             </>
           )}
           {section === 'События' && (

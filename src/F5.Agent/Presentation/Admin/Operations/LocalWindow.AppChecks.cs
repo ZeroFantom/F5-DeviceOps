@@ -6,7 +6,8 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience
 {
-    internal char GuestCheck => !GuestEntryAvailable ? '2' : GuestSignedIn ? '1' : '0';
+    /// <summary>Диагностика сама занимает очередь действий. Профиль проверяем независимо от очереди, режима администратора и ИИ.</summary>
+    internal char GuestCheck => !GuestLeaseAvailable ? '2' : GuestSignedIn ? '1' : '0';
     internal char HostCheck => viceLinkRoom?.Active != true ? '0' : viceLinkRoom.RecentlyListed ? '1' : '2';
 }
 

@@ -2,6 +2,7 @@ import { useResource, type PageProps } from '../../../shared/hooks/useResource';
 import { type Station } from '../../../shared/stations/types';
 import { askConfirm } from '../../../shared/ui/ActionDialog';
 import { useState, useEffect } from 'react';
+import { assetNames as labels, identityLabel, MovementJournal, PassportEditor } from './PassportEditor';
 import { Tags } from 'lucide-react';
 import { DataTable } from '../../../shared/ui/DataTable';
 import { writeAdmin, ApiError, messageOf } from '../../../shared/api/api';
@@ -37,7 +38,11 @@ export interface Asset {
   nominalSource: string | null;
   instance?: string | null;
   linkedAt?: string | null;
-  history: { at: string; fromStation: string | null; toStation: string | null }[];
+  automatic?: boolean;
+  identity?: 'serial' | 'local' | 'duplicate' | null;
+  possibleAt?: string | null;
+  possibleFromStation?: string | null;
+  history: { at: string; fromStation: string | null; toStation: string | null; basis?: string | null }[];
 }
 const controls: Record<string, string> = {
   left: 'ЛКМ',
@@ -53,7 +58,6 @@ const actions: Record<string, string> = {
   cleaning: 'Чистка',
   repair: 'Ремонт',
 };
-const labels: Record<string, string> = { mouse: 'Мышь', keyboard: 'Клавиатура', headset: 'Гарнитура' };
 export function PeripheralAssetsPanel(
   props: PageProps & {
     stationId: string;
@@ -77,6 +81,13 @@ export function PeripheralAssetsPanel(
     [counterSource, setCounterSource] = useState(''),
     [note, setNote] = useState('');
   const { list, observation } = props;
+  const [editing, setEditing] = useState('');
+  const [club, setClub] = useState(false);
+  const [notice, setNotice] = useState('');
+  const all = useResource<Asset[]>(club ? '/peripheral-assets?history=true' : null, props);
+  const journal = club ? all : list;
+  const current = list.data?.filter(a => a.stationId === props.stationId) ?? [];
+  const selected = current.find(a => a.tag === editing);
   const found = useResource<Asset[]>(
       lookup ? '/peripheral-assets?tag=' + encodeURIComponent(lookup) : null,
       props,
@@ -99,7 +110,7 @@ export function PeripheralAssetsPanel(
   }, [found.data, asset]);
   useEffect(() => setLink(''), [props.stationId, lookup, asset?.revision, kind]);
   useEffect(() => {
-    setOperation(asset?.kind === 'headset' ? 'inspection' : 'reading');
+    setOperation(asset?.kind === 'headset' || asset?.kind === 'monitor' ? 'inspection' : 'reading');
     setControl(asset?.kind === 'keyboard' ? 'KeyW' : 'left');
     setCounter('');
     setCounterSource('');
@@ -154,6 +165,9 @@ export function PeripheralAssetsPanel(
     }
   }
   const fresh = recentObservation(observation);
+  const unregistered = fresh && list.data && !list.loading && !list.error
+    ? observation.data!.devices.filter(d => ['keyboard', 'mouse', 'monitor'].includes(d.kind) &&
+        !current.some(a => matchesPassport(props.stationId, d, a))) : null;
   const candidates = fresh
     ? observation.data!.devices.filter((d) => d.kind === (kind === 'headset' ? 'audio-endpoint' : kind))
     : [];
@@ -161,7 +175,7 @@ export function PeripheralAssetsPanel(
     !!lookup && found.data !== null && !found.loading && !found.error && lookup === tag.trim().toUpperCase();
   async function assign(detach = false) {
     if (!ready || busy || (!detach && !props.stationId) || (detach && !asset)) return;
-    const n = kind === 'headset' || !nominal.trim() ? null : Number(nominal);
+    const n = kind === 'headset' || kind === 'monitor' || !nominal.trim() ? null : Number(nominal);
     if (!detach && link && link !== 'clear' && (!fresh || !candidates.some((x) => x.instance === link))) {
       setError('Нужно обновить наблюдения периферии.');
       return;
@@ -173,15 +187,7 @@ export function PeripheralAssetsPanel(
       setError('Проверьте модель, номинал одного свитча и источник.');
       return;
     }
-    if (
-      !(await askConfirm(
-        (detach ? 'Снять назначение' : asset ? 'Переназначить / обновить' : 'Зарегистрировать') +
-          ' физическое устройство ' +
-          lookup +
-          '? Проверьте наклейку на корпусе.',
-      ))
-    )
-      return;
+    if (detach && !(await askConfirm('Снять назначение устройства ' + lookup + '?'))) return;
     setBusy(true);
     setError('');
     try {
@@ -214,18 +220,30 @@ export function PeripheralAssetsPanel(
           <Tags size={18} aria-hidden />
           Паспорта периферии
         </h3>
-        <small>Назначаются вручную по наклейке F5</small>
+        <small>Клавиатуры, мыши и мониторы · автоматический учёт</small>
       </header>
       {list.error && <p role="alert">{list.error}</p>}
-      {!!list.data?.length && (
+      {list.loading && !list.data && <p role="status">Получаем паспорта устройств…</p>}
+      {notice && <p role="status">{notice}</p>}
+      {unregistered && unregistered.length > 0 && (
+        <section aria-label="Незарегистрированные устройства">
+          <h4>Без регистрации · {unregistered.length}</h4>
+          <small>Паспорта ещё не сопоставлены с последним списком Windows.</small>
+          {unregistered.map(d => (
+            <p key={d.instance}>{labels[d.kind]} · {d.name} · <code>{d.instance.slice(0, 12)}</code></p>
+          ))}
+        </section>
+      )}
+      {current.length > 0 && (
         <DataTable listOnly columns={['Устройство', 'Связь с Windows', 'Паспорт']}>
-          {list.data.map((x) => (
+          {current.map((x) => (
             <tr key={x.tag}>
               <td>
                 <strong>
                   {x.tag} · {labels[x.kind]} · {x.model}
                 </strong>
-                <small>{date(x.updatedAt)}</small>
+                <small>{identityLabel(x.identity)}</small>
+                <small>{x.automatic ? 'Автоматически' : 'По паспорту'} · {date(x.updatedAt)}</small>
                 {x.nominalPerSwitch != null && (
                   <small>
                     Ресурс свитча {number(x.nominalPerSwitch)} · с показаниями{' '}
@@ -258,10 +276,47 @@ export function PeripheralAssetsPanel(
                 >
                   Открыть паспорт
                 </button>
+                {['mouse','keyboard','monitor'].includes(x.kind) && fresh && !list.error && !list.loading &&
+                  observation.data?.devices.some(d => matchesPassport(props.stationId, d, x)) && (
+                  <button type="button" className="secondary" disabled={busy}
+                    aria-label={'Название в клубе · ' + x.tag}
+                    onClick={() => { setEditing(x.tag); setNotice(''); }}>
+                    {x.automatic ? 'Указать название' : 'Изменить название'}
+                  </button>
+                )}
               </td>
             </tr>
           ))}
         </DataTable>
+      )}
+      {selected && !list.loading && !list.error && (
+        <PassportEditor key={selected.tag + '-' + selected.revision} {...props} asset={selected}
+          done={saved => {
+            setEditing('');
+            if (saved) {
+              setNotice('Название сохранено · ' + saved.tag);
+              list.refresh();
+              if (lookup) found.refresh();
+              if (club) all.refresh();
+            }
+          }}
+        />
+      )}
+      <div className="toolbar">
+        <label>Показать перемещения
+          <select value={club ? 'all' : 'pc'} onChange={e => setClub(e.target.value === 'all')}>
+            <option value="pc">Этот ПК · {station(props.stationId)}</option>
+            <option value="all">Весь клуб</option>
+          </select>
+        </label>
+        <button type="button" className="secondary" disabled={journal.loading} onClick={journal.refresh}>
+          Обновить журнал
+        </button>
+      </div>
+      {club && journal.error && <p role="alert">{journal.error}</p>}
+      {journal.loading && !journal.data && <p role="status">Загружаем журнал…</p>}
+      {journal.data && !journal.error && (
+        <MovementJournal stationId={club ? '' : props.stationId} station={station} assets={journal.data} />
       )}
       <div className="toolbar">
         <label>
@@ -305,7 +360,7 @@ export function PeripheralAssetsPanel(
               />
             </label>
           </div>
-          {kind !== 'headset' && (
+          {kind !== 'headset' && kind !== 'monitor' && (
             <div className="toolbar">
               <label>
                 Номинал одного свитча (необязательно){' '}
@@ -381,7 +436,7 @@ export function PeripheralAssetsPanel(
                   <select value={operation} disabled={busy} onChange={(e) => setOperation(e.target.value)}>
                     {Object.entries(actions)
                       .filter(
-                        ([k]) => asset.kind !== 'headset' || !['reading', 'switch-replaced'].includes(k),
+                        ([k]) => (asset.kind !== 'headset' && asset.kind !== 'monitor') || !['reading', 'switch-replaced'].includes(k),
                       )
                       .map(([k, v]) => (
                         <option key={k} value={k}>
