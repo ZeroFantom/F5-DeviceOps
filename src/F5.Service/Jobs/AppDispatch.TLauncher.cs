@@ -1,8 +1,20 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using F5.Shared;
+using Microsoft.Win32;
 
 internal static partial class AppDispatch {
+    /// <summary>Служба записывает только подтверждённый переключатель машины. Выполнять установку или задавать пути не разрешается.</summary>
+    static string SetTLauncherPolicy(bool enabled){
+        using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
+        using var policy=machine.CreateSubKey(TLauncherDirectories.Policy,writable:true);
+        policy.SetValue("AutoUpdate",enabled?1:0,RegistryValueKind.DWord);
+        if(policy.GetValue("AutoUpdate") is not int value||value!=(enabled?1:0))
+            throw new InvalidOperationException("Не удалось подтвердить настройку пускателя.");
+        return enabled?"TLauncher · перед запуском F5 проверит и при необходимости обновит пускатель.":
+            "TLauncher · автоматическая проверка обновлений пускателя отключена.";
+    }
+
     /// <summary>Дополняет проверку гостевого starter сведениями об общей установке. Служба не открывает каталоги профиля гостя.</summary>
     internal static string TLauncherDiagnostic(string starterSummary){
         string installation;
@@ -17,7 +29,7 @@ internal static partial class AppDispatch {
         try{java=ConsoleJava();}
         catch(Exception e) when(e is not OutOfMemoryException){java=null;}
         return string.Join(" ",starterSummary,installation,JavaObservation(java),
-            "Версия Java-клиента не подтверждена. Версию EXE или запись Windows нельзя использовать для переустановки.");
+            TLauncherDirectories.AutoUpdate?"Автообновление пускателя включено.":"Автообновление пускателя выключено.");
     }
 
     static string TLauncherInstallation(InstalledComponent product,Func<string,bool> signed){

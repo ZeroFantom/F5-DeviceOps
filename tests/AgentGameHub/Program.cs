@@ -17,6 +17,7 @@ Application.Current!.RequestedThemeVariant=Avalonia.Styling.ThemeVariant.Dark;
 Application.Current.Styles.Add(new FluentAvaloniaTheme{CustomAccentColor=Avalonia.Media.Color.Parse("#BCAEFF")});
 const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
 var type=Assembly.Load("F5.Agent").GetType("F5.AgentInternal.GuestGameHubWindow",true)!;
+type.Assembly.GetType("F5.AgentInternal.GuestMouseTuning",true)!.GetMethod("SelfTest",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,null);
 var ctor=type.GetConstructors(flags).Single();
 var runType=ctor.GetParameters()[2].ParameterType;
 var invoke=runType.GetMethod("Invoke")!;
@@ -77,6 +78,27 @@ Require(Visible<Expander>().All(e=>!e.IsExpanded),"Technical details must not do
 Require(Visible<TextBlock>().Any(x=>x.Text?.Contains("Предпочтения",StringComparison.OrdinalIgnoreCase)==true),"Draft must be labelled as preferences");
 Require(!Visible<TextBlock>().Any(x=>x.Text?.Contains("Тренировка:")==true),"Long game guide must be collapsed");
 Require(Visible<Button>().Any(b=>Name(b)=="Пробно изменить экран"),"Primary screen action missing");
+Require(Visible<TextBlock>().Any(x=>x.Text=="Сейчас на ПК")&&Visible<TextBlock>().Any(x=>x.Text=="Мой профиль"),
+    "Current and preferred device values must be kept separate");
+Require(Visible<Button>().Count(b=>Name(b)?.StartsWith("Указатель ·")==true)==3,"Three pointer presets missing");
+var choiceType=type.GetNestedType("ModeChoice",BindingFlags.NonPublic)!;
+object Screen(int w,int h,int hz)=>Activator.CreateInstance(choiceType,w,h,hz)!;
+var fixture=Array.CreateInstance(choiceType,4);
+fixture.SetValue(Screen(2560,1440,240),0);
+fixture.SetValue(Screen(1920,1080,180),1);
+fixture.SetValue(Screen(1280,720,360),2);
+fixture.SetValue(Screen(800,600,600),3);
+type.GetMethod("RenderReadings",flags)!.Invoke(hub,[fixture.GetValue(0),fixture,10]);
+Frame("screen-measured");
+Require(Visible<Button>().Count(b=>Name(b)?.StartsWith("Экран ·")==true)==3&&
+    Visible<TextBlock>().Any(x=>x.Text?.Contains("2560 × 1440 · 240 Гц")==true)&&Profile().Width==1920,
+    "Measured display or supported mode limits not respected");
+Click("Указатель · Точно · 6");
+Click("Экран · 1280 × 720 · 360 Гц");
+Require(Profile() is { PointerSpeed:6,Width:1280,Hz:360 }&&runCalls==0,"Quick choices must edit only draft fields");
+Click("Экран · 1920 × 1080 · 180 Гц");
+Require(!FindButton("Пробно изменить скорость").IsEffectivelyEnabled&&
+    !string.IsNullOrEmpty(AutomationProperties.GetHelpText(FindButton("Пробно изменить скорость"))),"Permission refusal missing for pointer");
 foreach(var (w,h) in new[]{(784,529),(1160,680),(480,450)}){
     window.Width=w;window.Height=h;Frame("screen-"+w);CheckNoHorizontalScroll();
 }
@@ -99,7 +121,10 @@ window.Width=784;window.Height=529;Frame();
 allowed=false;Click("Создать код переноса");Require(issue==0,"Denied issuance reached transport");allowed=true;
 Click("Создать код переноса");PumpUntil(()=>issue==1&&Box("Созданный код переноса").Text==code);
 Require(Box("Созданный код переноса").IsReadOnly&&string.IsNullOrEmpty(Box("Код с другого ПК").Text),"Source code leaked into destination input");
-Box("Код с другого ПК").Text="short";Click("Получить настройки");Require(redeem==0,"Invalid code reached transport");
+foreach(var invalid in new[]{"","short",new string('X',24),"1234-ABCD-EFGH-1234-ABCD-EFGH"}){
+    Box("Код с другого ПК").Text=invalid;
+    Require(!FindButton("Получить настройки").IsEnabled&&redeem==0,"Invalid code enabled redemption");
+}
 Box("Код с другого ПК").Text=code;Click("Получить настройки");PumpUntil(()=>redeem==1&&tabs.SelectedIndex==1);
 Require(Profile()==incoming&&runCalls==0,"Transfer must only fill reviewed preferences");
 Frame("received");Select(3);

@@ -29,6 +29,8 @@ import { AssetsPanel } from '../hardware/AssetsPanel';
 import { useState, useRef, useEffect, useId } from 'react';
 import { writeAdmin, messageOf, ApiError, adminTransfer } from '../../shared/api/api';
 import { date } from '../../shared/stations/TelemetryUi';
+import { canvas, graphFit, gridPosition } from './graphLayout';
+import { type GraphIssue, pathIssues } from './graphLimits';
 import { ScenarioTargets } from './ScenarioTargets';
 import { Feedback } from '../../shared/ui/AdminUi';
 import {
@@ -171,6 +173,14 @@ function ElementPicker({
 }) {
   const options = elements(dialog),
     index = options.findIndex((x) => x.kind === value?.kind && x.name === value?.name);
+  // Windows matches an exact, localised caption. A group must never rewrite a recorded step.
+  const wheel = new Set(['Wheel', 'Колёсико', 'Колесико', 'Колесо']);
+  const isWheel = (s: Step) => dialog?.id === 'mouse' && s.kind === 'tab' && wheel.has(s.name);
+  const option = (s: Step, i: number) => (
+    <option value={i} key={s.kind + s.name}>
+      {s.kind === 'tab' ? 'Вкладка' : 'Кнопка'} · {s.name}
+    </option>
+  );
   return (
     <select
       value={index < 0 ? '' : String(index)}
@@ -181,11 +191,12 @@ function ElementPicker({
       }}
     >
       <option value="">Разрешённый элемент окна</option>
-      {options.map((s, i) => (
-        <option value={i} key={s.kind + s.name}>
-          {s.kind === 'tab' ? 'Вкладка' : 'Кнопка'} · {s.name}
-        </option>
-      ))}
+      {options.map((s, i) => !isWheel(s) && option(s, i))}
+      {options.some(isWheel) && (
+        <optgroup label="Колесо мыши · выберите точную надпись в Windows">
+          {options.map((s, i) => isWheel(s) && option(s, i))}
+        </optgroup>
+      )}
     </select>
   );
 }
@@ -451,7 +462,6 @@ function LinearEditor(props: PageProps & { catalog: Catalog; active: boolean; dr
 }
 const bound = (n: number, max: number) => Math.round(Math.max(0, Math.min(max, n)));
 const defaultGraphZoom = 90;
-type GraphIssue = { id: string; nodeId?: string; text: string };
 // Stable breadth-first ordering, including invalid or disconnected drafts.
 // Coordinates remain inside the existing persisted canvas contract.
 function routePositions(graph: Graph): Position[] {
@@ -475,7 +485,7 @@ function routePositions(graph: Graph): Position[] {
       seen.add(node.id);
       ordered.push(node.id);
     }
-  return ordered.map((nodeId, i) => ({ nodeId, x: 40 + (i % 4) * 320, y: 40 + Math.floor(i / 4) * 205 }));
+  return ordered.map(gridPosition);
 }
 function inspectGraph(g: Graph, dialog?: Dialog): GraphIssue[] {
   const issues: GraphIssue[] = [],
@@ -509,7 +519,8 @@ function inspectGraph(g: Graph, dialog?: Dialog): GraphIssue[] {
   }
   const visited = new Set<string>(),
     active = new Set<string>(),
-    cycles = new Set<string>();
+    cycles = new Set<string>(),
+    postorder: Node[] = [];
   function walk(id: string) {
     if (active.has(id)) {
       cycles.add(id);
@@ -521,6 +532,7 @@ function inspectGraph(g: Graph, dialog?: Dialog): GraphIssue[] {
     const n = byId.get(id)!;
     for (const f of outgoing(n)) if (n[f]) walk(n[f]!);
     active.delete(id);
+    postorder.push(n);
   }
   walk(g.entry);
   for (const id of cycles)
@@ -537,6 +549,10 @@ function inspectGraph(g: Graph, dialog?: Dialog): GraphIssue[] {
           g.nodes.indexOf(n) + 1 + '. ' + nodeName(n) + ': нет пути от входа.',
           n.id,
         );
+  if (!cycles.size) {
+    const targets = (n: Node) => outgoing(n).flatMap(field => n[field] || []);
+    issues.push(...pathIssues(g.nodes, postorder.reverse(), targets));
+  }
   return issues;
 }
 const outcomeLabel: Record<string, string> = {
@@ -588,6 +604,7 @@ function GraphCanvas({
   onArrange,
   reveal,
   simulation,
+  issues,
   disabled,
 }: {
   graph: Graph;
@@ -599,6 +616,7 @@ function GraphCanvas({
   onArrange: () => void;
   reveal: { id: string; sequence: number } | null;
   simulation: Simulation | null;
+  issues: GraphIssue[];
   disabled: boolean;
 }) {
   const svg = useRef<SVGSVGElement>(null),
@@ -614,6 +632,14 @@ function GraphCanvas({
     } | null>(null),
     [zoom, setZoom] = useState(defaultGraphZoom),
     [moving, setMoving] = useState<Position | null>(null);
+  const firstPosition = positions[0]?.nodeId;
+  useEffect(() => {
+    // Switching drafts must not leave the viewport at the last graph's far edge.
+    if (!viewport.current || !firstPosition) return;
+    const left = Math.min(...positions.map(p => p.x));
+    const top = Math.min(...positions.map(p => p.y));
+    viewport.current.scrollTo(left * zoom / 100, top * zoom / 100);
+  }, [firstPosition]);
   const nodeRefs = useRef(new Map<string, SVGGElement>());
   useEffect(() => {
     if (!reveal) return;
@@ -645,8 +671,8 @@ function GraphCanvas({
             type="button"
             className="secondary"
             aria-label="Уменьшить масштаб"
-            disabled={zoom <= 35}
-            onClick={() => setZoom((z) => Math.max(35, z - 10))}
+            disabled={zoom <= 20}
+            onClick={() => setZoom((z) => Math.max(20, z - 10))}
           >
             −
           </button>
@@ -666,10 +692,14 @@ function GraphCanvas({
         <button
           type="button"
           className="secondary"
+          disabled={!positions.length}
           onClick={() => {
-            const w = viewport.current?.clientWidth || 650;
-            setZoom(Math.max(35, Math.min(115, Math.floor(w / 16))));
-            viewport.current?.scrollTo(0, 0);
+            const view = viewport.current;
+            if (!view) return;
+            const fit = graphFit(positions, view.clientWidth);
+            setZoom(fit.zoom);
+            const top = Math.min(...positions.map(p => p.y));
+            requestAnimationFrame(() => view.scrollTo(fit.scrollLeft, top * fit.zoom / 100));
           }}
         >
           По ширине
@@ -685,7 +715,7 @@ function GraphCanvas({
         <button type="button" className="secondary" disabled={disabled} onClick={onReset}>
           Сбросить расположение
         </button>
-        <small>{graph.nodes.length} / 12 узлов · перетаскивайте карточки</small>
+        <small>{graph.nodes.length} / 12 узлов · до 4 действий и 60 с на пути</small>
       </div>
       {!graph.nodes.length ? (
         <div className="studio-empty">Добавьте действие, условие или завершение. Узлы появятся здесь.</div>
@@ -693,9 +723,9 @@ function GraphCanvas({
         <div className="studio-canvas-viewport" ref={viewport}>
           <svg
             ref={svg}
-            width={(1600 * zoom) / 100}
-            height={(1100 * zoom) / 100}
-            viewBox="0 0 1600 1100"
+            width={(canvas.width * zoom) / 100}
+            height={(canvas.height * zoom) / 100}
+            viewBox={[canvas.origin, canvas.origin, canvas.width, canvas.height].join(' ')}
             role="group"
             aria-label="Граф сценария"
           >
@@ -715,7 +745,7 @@ function GraphCanvas({
                 <path d="M0 0L10 5 0 10Z" fill="context-stroke" />
               </marker>
             </defs>
-            <rect width="1600" height="1100" fill="url(#f5-graph-grid)" />
+            <rect x={canvas.origin} y={canvas.origin} width={canvas.width} height={canvas.height} fill="url(#f5-graph-grid)" />
             <GraphConnections nodes={graph.nodes} position={position} />
             {graph.nodes.map((n, i) => {
               const p = position(n.id);
@@ -730,6 +760,8 @@ function GraphCanvas({
                   className="studio-graph-node"
                   key={n.id}
                   data-kind={n.kind}
+                  data-node-id={n.id}
+                  aria-invalid={issues.some(issue => issue.nodeId === n.id)}
                   data-result={n.result}
                   aria-description={card.description}
                   data-active={simulation?.waitingFor === n.id}
@@ -837,11 +869,7 @@ function GraphEditor(props: PageProps & { catalog: Catalog; active: boolean; dra
   }
   const currentPositions = graph.nodes.map(
     (n, i) =>
-      positions.find((p) => p.nodeId === n.id) || {
-        nodeId: n.id,
-        x: 40 + (i % 4) * 320,
-        y: 40 + Math.floor(i / 4) * 205,
-      },
+      positions.find((p) => p.nodeId === n.id) || gridPosition(n.id, i),
   );
   const selectedNode = graph.nodes.some((n) => n.id === selected) ? selected : graph.nodes[0]?.id || '';
   const [validation, setValidation] = useState<Validation | null>(null),
@@ -1207,6 +1235,7 @@ function GraphEditor(props: PageProps & { catalog: Catalog; active: boolean; dra
           onArrange={() => setPositions(routePositions(graph))}
           reveal={reveal}
           simulation={simulation}
+          issues={issues}
           onMove={(id, x, y) =>
             setPositions((prev) => [...prev.filter((p) => p.nodeId !== id), { nodeId: id, x, y }])
           }
@@ -1344,7 +1373,7 @@ function GraphEditor(props: PageProps & { catalog: Catalog; active: boolean; dra
         </button>
         <button
           className="secondary"
-          disabled={m.busy || graph.nodes.length < 2}
+          disabled={m.busy || issues.length > 0}
           onClick={() => void validate()}
         >
           Проверить граф

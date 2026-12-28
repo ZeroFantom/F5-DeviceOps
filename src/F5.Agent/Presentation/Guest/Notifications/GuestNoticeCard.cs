@@ -13,7 +13,8 @@ internal sealed class GuestNoticeCard : Border {
     readonly ScrollViewer text;
     readonly TextBlock? inputStatus;
     string? lastInputStatus;
-    internal bool CanBlockInput=>text.Viewport.Height>0&&text.Extent.Height<=text.Viewport.Height+1;
+    internal bool HasLayout=>text.Viewport.Height>0&&text.Extent.Height>0;
+    internal bool CanBlockInput=>HasLayout&&text.Extent.Height<=text.Viewport.Height+1;
     readonly ScaleTransform remaining=new(1,1);
     internal Control Grip {get;}
     int displayedSeconds=-1;
@@ -78,8 +79,8 @@ internal sealed class GuestNoticeCard : Border {
     internal void InputStatus(GuestNoticeInputGuard.State state){
         if(inputStatus==null)return;
         string label=state switch{
-            GuestNoticeInputGuard.State.Blocked=>"Ввод заблокирован · Ctrl+Alt+Del — безопасный выход",
-            GuestNoticeInputGuard.State.Pending=>"Проверка блокировки ввода…",
+            GuestNoticeInputGuard.State.Blocked=>"Windows приняла ограничение · Ctrl+Alt+Del — безопасный выход",
+            GuestNoticeInputGuard.State.Pending=>"Нажмите на сообщение, если игра сохранила фокус",
             _=>"Блокировка ввода не подтверждена · обычное окно"
         };
         if(label==lastInputStatus)return;

@@ -54,7 +54,8 @@ internal static partial class AppDispatch {
                         Completion.TrySetResult("session-"+receipt.GameIssue);
                         return null;
                     }
-                    if(StationAppChecks.Explain(check,receipt.Code)!=null||DesktopApps.Explain(receipt.Code)!=null){
+                    if(LangameLaunch.Explain(check,receipt.Code)!=null||StationAppChecks.Explain(check,receipt.Code)!=null||DesktopApps.Explain(receipt.Code)!=null||
+                       TLauncherMaintenance.Receipt(check,receipt.Code)!=null){
                         Completion.TrySetResult(receipt.Code);
                         return null;
                     }
@@ -186,6 +187,13 @@ internal static partial class AppDispatch {
         cancel.ThrowIfCancellationRequested();
         bool Available()=>job.Kind==DesktopApps.Stop||(DesktopApps.OpenOnly(job.Kind)?CanOpen:Ready);
         if(!DesktopApps.Allowed(job)||!Available())throw new InvalidOperationException("Нет подтверждённого запроса или интерактивного Agent.");
+        if(job.Kind==LangameLaunch.Command){
+            progress("LANGAME · проверка активного окна и точного совпадения Counter-Strike 2.");
+            var receipt=await RequestOpen(job.Id,TimeSpan.FromSeconds(100),cancel,check:job.Kind);
+            var report=LangameLaunch.Explain(job.Kind,receipt);
+            if(receipt==LangameLaunch.Window)return report!;
+            throw new InvalidOperationException(report??LangameLaunch.Explain(job.Kind,"langame-unconfirmed"));
+        }
         if(StationAppChecks.Includes(job.Kind)){
             cancel.ThrowIfCancellationRequested();
             progress("Проверка состояния без запуска приложений");
@@ -205,14 +213,20 @@ internal static partial class AppDispatch {
         if(!Available())throw new InvalidOperationException("Сеанс обслуживания прерван.");
         var upgrade=DesktopApps.Upgrade(job.Kind);
         var product=DesktopApps.Product(job.Kind);
-        var manual=job.Kind=="app-refresh-tlauncher";
-        var before=upgrade&&!manual?LauncherInventory.Collect().Single(x=>x.Key==product!.Key):null;
+        if(job.Kind is DeviceOpsDefaults.Commands.AppTlauncherAutoOn or DeviceOpsDefaults.Commands.AppTlauncherAutoOff)
+            return SetTLauncherPolicy(job.Kind==DeviceOpsDefaults.Commands.AppTlauncherAutoOn);
+        var launcherExe=job.Kind is TLauncherMaintenance.Update or DeviceOpsDefaults.Commands.AppRepairTlauncher;
+        var before=upgrade&&!launcherExe?LauncherInventory.Collect().Single(x=>x.Key==product!.Key):null;
         var game=DesktopApps.IsGta(job.Kind);
         progress(network+(game?"VODKA · Ожидание проверки файлов":
-            manual?"TLauncher · передаём браузеру адрес инструкции. Версия не проверяется.":
+            launcherExe?"TLauncher · проверка пускателя, подписи издателя и доступа к starter.":
             upgrade?"Проверка обновления. Если нужен вход, выполните его в официальном окне на ПК.":"Ожидание запуска в сеансе Windows."));
-        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(game?72:upgrade?16:2),cancel,DesktopApps.OpenOnly(job.Kind),game?progress:null,job.Kind==DesktopApps.Gta6Plus);
-        if(manual){
+        var code=await RequestOpen(job.Id,TimeSpan.FromMinutes(game?72:upgrade?16:2),cancel,DesktopApps.OpenOnly(job.Kind),game?progress:null,job.Kind==DesktopApps.Gta6Plus,check:job.Kind);
+        if(TLauncherMaintenance.Receipt(job.Kind,code) is {} result){
+            if(launcherExe)try{await refresh();}catch{network+="Не удалось отправить обновлённую опись. ";}
+            return network+result;
+        }
+        if(launcherExe){
             // A publisher URL is never proof of a client update, including receipts from older agents.
             if(code is "updated" or "opened" or "site" or "youtube" or "browser")code="unverified";
         }else if(upgrade){
@@ -233,6 +247,11 @@ internal static partial class AppDispatch {
 
     internal static async Task SelfTest(){
         TLauncherDiagnosticSelfTest();
+        if(LangameLaunch.Explain(LangameLaunch.Command,"opened")!=null||
+            LangameLaunch.Explain("app-open-steam",LangameLaunch.Window)!=null||
+            LangameLaunch.Explain(LangameLaunch.Command,LangameLaunch.Window)==null||
+            DesktopApps.Valid("app-langame-apex")||DesktopApps.OpenOnly(LangameLaunch.Command))
+            throw new InvalidOperationException("LANGAME receipt scope");
         await GameProgressSelfTest();
         const string nvidia=DeviceOpsDefaults.Commands.AppOpenNvidiaApp;
         if(ReceiptText(nvidia,"failed")?.Contains("окно")!=true||ReceiptText(nvidia,"missing")?.Contains("папке")!=true||
@@ -268,7 +287,7 @@ internal static partial class AppDispatch {
             StationAppChecks.Explain(DesktopApps.Gta6,"gta.idle.f11111")!=null||
             StationAppChecks.Explain(DeviceOpsDefaults.Commands.AppCheckGta6,"gta.idle.f11111.extra")!=null)
             throw new InvalidOperationException("Station checks must be specific and closed");
-        if(DesktopApps.Kinds.Distinct().Count()!=30+StationAppChecks.Kinds.Count()+ManagedApplications.OpenKinds.Count()||DesktopApps.Valid("app-open-../steam")||
+        if(DesktopApps.Kinds.Distinct().Count()!=31+TLauncherMaintenance.Kinds.Count()+StationAppChecks.Kinds.Count()+ManagedApplications.OpenKinds.Count()||DesktopApps.Valid("app-open-../steam")||
             !DesktopApps.IsGta(DesktopApps.Gta6)||!DesktopApps.IsGta(DesktopApps.Gta6Plus)||DesktopApps.IsGta(DesktopApps.Vodka)||
             DesktopApps.Valid("app-refresh-gta6-plus")||DesktopApps.Valid("app-site-gta6-plus")||
             DesktopApps.Valid("app-site-gta6")||DesktopApps.Valid("app-refresh-vodka")||
@@ -299,7 +318,7 @@ internal static partial class AppDispatch {
         foreach(var kind in DesktopApps.Kinds){
             var installer=kind.StartsWith("app-refresh-",StringComparison.Ordinal);
             if(kind==DesktopApps.Stop)continue;
-            if(DesktopApps.LocalGame(kind)||StationAppChecks.Includes(kind)){
+            if(kind==LangameLaunch.Command||DesktopApps.LocalGame(kind)||StationAppChecks.Includes(kind)){
                 if(DesktopApps.OpenOnly(kind)||DesktopApps.Upgrade(kind)||DesktopApps.Network(kind))
                     throw new Exception("Local game requires an ordinary session");
                 continue;

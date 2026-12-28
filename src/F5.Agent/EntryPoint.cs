@@ -21,6 +21,7 @@ internal static class EntryPoint {
         if(args is ["--recorder-uia-worker",var recorderParent,var recorderStarted,var recorderBudget])return GuestUiaIsolation.Worker(recorderParent,recorderStarted,recorderBudget,recorder:true);
         if(args is ["--recovery-uia-worker",var recoveryParent,var recoveryStarted,var recoveryBudget])return GuestUiaIsolation.Worker(recoveryParent,recoveryStarted,recoveryBudget,recovery:true);
         if(args is ["--guest-uia-self-test"]){GuestUiaIsolation.SelfTestAsync().GetAwaiter().GetResult();return 0;}
+        if(args is ["--guest-pointer-preview",var speed,var mouseOwner])return GuestDisplayPreview.Worker(speed,mouseOwner,pointer:true);
         if(args is ["--guest-display-preview",var request,var owner])return GuestDisplayPreview.Worker(request,owner);
         if(args is ["--download-self-test"]){DownloadMonitor.SelfTest().GetAwaiter().GetResult();return 0;}
         if(args is ["--inspector-self-test"]){

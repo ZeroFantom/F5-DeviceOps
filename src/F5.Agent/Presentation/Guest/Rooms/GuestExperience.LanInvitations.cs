@@ -7,6 +7,7 @@ using System.Net.NetworkInformation;
 namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience {
+    internal Func<GtaSessionPhase>? ReadGtaPhase {get;set;}
     GuestLanWindow? lanWindow;
     GuestViceLinkRoom? viceLinkRoom;
     Window? lanInvitationNotice;
@@ -36,7 +37,8 @@ internal sealed partial class GuestExperience {
                 :Task.FromResult((false,"Гостевой сеанс недоступен. Войдите в профиль снова."));
             viceLinkRoom??=new GuestViceLinkRoom(send,()=>GuestSignedIn&&GuestLeaseAvailable&&guestAccount?.Token==token,
                 ()=>PrepareViceLinkDetailed?.Invoke()??Task.FromResult(new GuestLanPreparationResult(GuestLanPreparationState.Unknown)));
-            lanWindow=new GuestLanWindow(SendCurrent,Current,viceLinkRoom,Play,inviteId,launchOnAccept,OpenGuestAccount,AccountLabel,OpenGameHub,OpenAssistant);
+            lanWindow=new GuestLanWindow(SendCurrent,Current,viceLinkRoom,Play,inviteId,launchOnAccept,OpenGuestAccount,AccountLabel,OpenGameHub,OpenAssistant,ReadGtaPhase,owner=>ShowGameHub(owner,true));
+            lanWindow.ShowCatalog();
             GuestHost.Children.Add(lanWindow);
         }else if(inviteId!=null)lanWindow.SelectInvitation(inviteId,launchOnAccept);
         UpdateGuestHost();
@@ -77,10 +79,11 @@ internal sealed partial class GuestExperience {
                 if(plan.AutoStart&&plan.Game=="cs2"){
                     using var claim=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,"claim"));
                     if(claim.IsSuccessStatusCode&&Current()){
-                        var result=GuestSteamLan.Host(plan.Preset,plan.Port,()=>Current()&&DesktopForeground()&&DateTimeOffset.UtcNow<plan.Expires);
+                        int selectedPort=plan.AutoPort?GuestRoomPort.AvailableCs2Port():plan.Port;
+                        var result=GuestSteamLan.Host(plan.Preset,selectedPort,()=>Current()&&DesktopForeground()&&DateTimeOffset.UtcNow<plan.Expires);
                         try{
                             using var report=await send(HttpMethod.Post,"game-rooms/launch",new GuestLanLaunchReport(plan.Id,result.Ok?"steam-requested":"launch-failed"));
-                            if(result.Ok&&report.IsSuccessStatusCode&&Current())_=VerifyLaunchedRoom(plan,Current);
+                            if(result.Ok&&report.IsSuccessStatusCode&&Current())_=VerifyLaunchedRoom(plan with{Port=selectedPort},Current);
                         }catch{}
                     }
                 }
@@ -88,7 +91,8 @@ internal sealed partial class GuestExperience {
                 return;
             }
             var invitation=pending.Where(x=>x.Expires>DateTimeOffset.UtcNow&&!lanShown.ContainsKey(x.Id)).OrderBy(x=>x.Expires).FirstOrDefault();
-            if(invitation!=null)ShowLanInvitation(invitation);
+            if(invitation!=null)ShowLanInvitation(invitation,lobby.Rooms.Any(r=>
+                r.HostId==invitation.HostId&&GuestLanGames.OpenGtaRoom(r)&&r.Expires>DateTimeOffset.UtcNow));
         }catch{ObserveGtaNetwork(token,policyRevision,null);/* Retry on next scheduled desktop tick, no guest error spam. */}
         finally{lanChecking=false;}
     }
@@ -149,18 +153,18 @@ internal sealed partial class GuestExperience {
             prepare, later);
     }
 
-    void ShowLanInvitation(GuestLanInvitation invitation)
+    void ShowLanInvitation(GuestLanInvitation invitation,bool openGta)
     {
         if (!Guid.TryParseExact(invitation.Id, "N", out _)) return;
         var window = WindowBase(408, 235, true);
-        var direct = invitation.Game == "gta6" && invitation.ViceLinkFriend;
-        var launch = invitation.Game == "cs2" && !invitation.Locked;
+        var direct = invitation.Game == "gta6" && (invitation.ViceLinkFriend || openGta);
+        var launch = direct || (!invitation.Locked && invitation.Game is "cs2" or "minecraft");
         var game = GuestLanGames.Label(invitation.Game);
         var team = invitation.Team == null ? "" : " · " + GuestLanTeams.Label(invitation.Game, invitation.Team);
         var hint = direct ? " · После принятия откройте Vice Link через F11 и введите адрес и пароль." :
             invitation.Game == "gta6" ? " · Пароль выдаёт хост. В игре нажмите F11." : "";
-        var join = GuestPortalUi.Button(direct ? "Принять приглашение" : invitation.Locked ? "Открыть комнату" :
-            launch ? "Принять и запустить CS2" : "Принять", primary: true);
+        var join = GuestPortalUi.Button(direct ? "Принять и запустить GTA 6" : invitation.Locked ? "Открыть комнату" :
+            launch ? invitation.Game=="minecraft"?"Принять и открыть TLauncher":"Принять и запустить CS2" : "Принять", primary: true);
         join.Click += (_, _) => { window.Close(); OpenLan(invitation.Id, launch); };
         var decline = GuestPortalUi.Button("Отклонить");
         decline.Click += (_, _) => { window.Close(); _ = DeclineLanInvitation(invitation); };

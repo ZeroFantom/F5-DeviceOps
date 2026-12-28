@@ -8,18 +8,23 @@ namespace F5.AgentInternal;
 internal static class MinecraftProbe {
     // Java Edition Server List Ping. Protocol -1 requests status without joining the world.
     static readonly byte[] StatusRequest=[19,0,255,255,255,255,15,9,108,111,99,97,108,104,111,115,116,99,221,1,1,0];
-    internal static async Task<MinecraftStatus?> Observe(CancellationToken ct){
+    internal static async Task<MinecraftStatus?> Observe(CancellationToken ct,int port=25565){
+        if(!GuestLanGames.Valid("minecraft",port))return null;
         try{
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(2));
             using var socket=new TcpClient();
-            await socket.ConnectAsync(IPAddress.Loopback,25565,timeout.Token);
+            await socket.ConnectAsync(IPAddress.Loopback,port,timeout.Token);
             using var stream=socket.GetStream();
-            await stream.WriteAsync(StatusRequest,timeout.Token);
+            var request=StatusRequest.ToArray();
+            request[^5]=(byte)(port>>8);
+            request[^4]=(byte)port;
+            await stream.WriteAsync(request,timeout.Token);
             return await ReadStatus(stream,timeout.Token);
         }catch(Exception) when(!ct.IsCancellationRequested){return null;}
     }
     internal static async Task SelfTest(){
+        GuestRoomPort.SelfTest();
         var payload="""{"version":{"name":"1.21"},"players":{"online":2,"max":10}}"""u8.ToArray();
         using var packet=new MemoryStream([(byte)(payload.Length+2),0,(byte)payload.Length,..payload]);
         if(await ReadStatus(packet,CancellationToken.None)!=new MinecraftStatus("1.21",2,10))throw new InvalidDataException("Minecraft status fixture");

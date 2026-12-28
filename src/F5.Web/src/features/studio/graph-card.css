@@ -35,3 +35,10 @@
 .studio-graph-node .studio-node-branch[data-linked=false] circle {
   fill: var(--muted);
 }
+.studio-canvas-shell .studio-graph-node[aria-invalid=true] rect {
+  stroke: var(--danger);
+  stroke-dasharray: 6 3;
+}
+.studio-canvas-shell .studio-edge {
+  stroke-linejoin: round;
+}

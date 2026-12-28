@@ -32,6 +32,11 @@ internal static class GuestNoticeTests {
         CheckGuard(0,true,999,200,0,0); // no visible foreground
         CheckGuard(999,true,0,200,0,0); // cancelled before acquire
         CheckGuard(999,true,999,0,0,0); // already expired
+        Check(GuestNoticeDisplay.SkipReason(false,false,false,false,false)==null);
+        Check(GuestNoticeDisplay.SkipReason(false,false,true,true,true)=="focus");
+        Check(GuestNoticeDisplay.SkipReason(false,true,true,false,true)=="scroll");
+        Check(GuestNoticeDisplay.SkipReason(true,true,true,true,false)=="desktop");
+        Check(GuestNoticeDisplay.SkipReason(false,true,true,true,false)==null);
         var utc=DateTimeOffset.UtcNow;
         GuestNotice Notice(string kind,int? duration=null)=>new(Guid.NewGuid().ToString("N"),kind,"Сообщение",utc.AddSeconds(kind=="center"?120:20),duration);
         var inbox=new GuestNoticeInbox();
@@ -70,6 +75,71 @@ internal static class GuestNoticeTests {
         Check(new GuestNoticeClock(Notice("center",500),0,utc).Seconds(0)==30);
         Check(new GuestNoticeClock(Notice("toast",0),0,utc).Seconds(0)==1);
         Check(new GuestNoticeClock(Notice("toast"),0,utc).Seconds(0)==5);
+        CheckAcknowledgements().GetAwaiter().GetResult();
         Console.WriteLine("PASS: station notices with AI off, priority, ACK replay, limits, lock and virtual desktop pause, timeout");
+    }
+
+    /// <summary>Проверяет только доставку статусов с подменным транспортом, без сети, окон и ввода.</summary>
+    static async Task CheckAcknowledgements()
+    {
+        static void Check(bool value)
+        {
+            if (!value) throw new InvalidOperationException("Guest notification acknowledgement retry failed");
+        }
+
+        var until = DateTimeOffset.UtcNow.AddMinutes(2);
+        var ack = new GuestNoticeAck(Guid.NewGuid().ToString("N"), "released");
+
+        async Task Scenario(int expected, params object[] replies)
+        {
+            var acks = new GuestNoticeAcknowledgements();
+            var requests = new List<(HttpMethod Method, string Path, object? Body)>();
+            var delays = new List<int>();
+            Task<HttpResponseMessage> Send(HttpMethod method, string path, object? body)
+            {
+                requests.Add((method, path, body));
+                var reply = replies[requests.Count - 1];
+                return reply is Exception error
+                    ? Task.FromException<HttpResponseMessage>(error)
+                    : Task.FromResult(new HttpResponseMessage((System.Net.HttpStatusCode)(int)reply));
+            }
+            Task Pause(int ms, CancellationToken stop)
+            {
+                delays.Add(ms);
+                return Task.CompletedTask;
+            }
+            await acks.SendAsync(ack, Send, until, Pause);
+            await acks.SendAsync(ack, Send, until, Pause);
+            Check(requests.Count == expected && delays.Count == expected - 1 && delays.All(ms => ms > 0));
+            Check(requests.All(r => r.Method == HttpMethod.Post && r.Path == "guest-notice/ack" && Equals(r.Body, ack)));
+        }
+
+        await Scenario(1, 204);
+        await Scenario(3, 429, 503, 204);
+        await Scenario(3, 408, 500, 502, 204);
+        await Scenario(3, new IOException(), new TimeoutException(), 204);
+        await Scenario(3, new TaskCanceledException(), new HttpRequestException(), 204);
+        await Scenario(2, 503, 403, 204);
+        foreach (var error in new object[] { 400, 401, 403, 404, new UnauthorizedAccessException(), new InvalidDataException(),
+                     new HttpRequestException(HttpRequestError.SecureConnectionError) })
+            await Scenario(1, error);
+
+        var pending = new GuestNoticeAcknowledgements();
+        var calls = 0;
+        Task<HttpResponseMessage> Busy(HttpMethod method, string path, object? body)
+        {
+            calls++;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+        }
+        static Task Wait(int ms, CancellationToken stop) => Task.Delay(Timeout.Infinite, stop);
+        var shown = new GuestNoticeAck(ack.Id);
+        var first = pending.SendAsync(shown, Busy, until, Wait);
+        var last = pending.SendAsync(ack, Busy, until, Wait);
+        await pending.SendAsync(shown, Busy);
+        Check(calls == 2 && !first.IsCompleted && !last.IsCompleted);
+        pending.Stop();
+        await Task.WhenAll(first, last).WaitAsync(TimeSpan.FromSeconds(2));
+        await pending.SendAsync(ack, Busy, until);
+        Check(calls == 2);
     }
 }

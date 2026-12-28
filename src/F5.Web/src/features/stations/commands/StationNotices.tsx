@@ -3,7 +3,7 @@ import { type Station } from '../../../shared/stations/types';
 import { minimum, supportsVersion } from '../../../config/compatibility';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Check, LockKeyhole, RotateCcw, Send, X } from 'lucide-react';
-import { writeAdmin, type Session } from '../../../shared/api/api';
+import { readAdmin, writeAdmin, type Session } from '../../../shared/api/api';
 import { linuxIssue } from '../../../shared/stations/LinuxStation';
 import { DataTable } from '../../../shared/ui/DataTable';
 import { useCommandScope } from './useCommandScope';
@@ -27,11 +27,22 @@ interface Props {
   missing: number;
   action: ReturnType<typeof useMutation>;
 }
-type Outcome = { id: string; status: string };
+type Outcome = { id: string; status: string; batch?: string };
 type Report = { receivedAt: string; mode: NoticeKind; seconds: number; rows: (Outcome & { name: string })[] };
 const statuses: Record<string, string> = {
   linux: 'Режим агента Linux не поддерживает показ',
   queued: 'В очереди',
+  shown: 'Показано · отчёта о вводе пока нет',
+  blocked: 'Показано · Windows приняла ограничение, ждём возврата управления',
+  released: 'Показано · Windows подтвердила ограничение и его снятие',
+  'release-unknown': 'Показано · снятие ограничения не подтверждено',
+  denied: 'Показано · Windows отклонила ограничение ввода',
+  focus: 'Показано без ограничения · фокус остался у другого окна',
+  scroll: 'Показано без ограничения · текст требует прокрутки',
+  desktop: 'Показано без ограничения · изменился рабочий стол или сеанс',
+  timeout: 'Показано без ограничения · время ожидания истекло',
+  unavailable: 'Показано · состояние ввода неизвестно',
+  expired: 'Срок доставки истёк · показ не подтверждён',
   offline: 'Агент не в сети',
   busy: 'Очередь уведомлений заполнена',
   cooldown: 'Важное уведомление уже отправляли за последнюю минуту',
@@ -199,6 +210,30 @@ function NoticeComposer({
   const form = useCommandScope(session, JSON.stringify([mode, text, seconds, recipients.map((r) => [r.id, r.name])]));
   const scope = useCommandScope(session, JSON.stringify([fresh, missing, mode, text, seconds, rows]));
   useEffect(() => setReport(null), [form]);
+  const batch = report?.rows.find((r) => r.batch)?.batch;
+  useEffect(() => {
+    if (!batch || !/^[a-f0-9]{32}$/.test(batch)) return;
+    const abort = new AbortController();
+    const until = Date.now() + 155000;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const updated = await readAdmin<Outcome[]>('/guest-support/notice/' + batch, session, abort.signal);
+        if (!Array.isArray(updated) || abort.signal.aborted) return;
+        const states = new Map(updated.map((r) => [r.id, r.status]));
+        setReport((old) => old && ({ ...old, rows: old.rows.map((r) => {
+          const status = states.get(r.id);
+          return r.batch === batch && status && Object.hasOwn(statuses, status) ? { ...r, status } : r;
+        }) }));
+        if (updated.length && updated.every((x) => !['queued', 'shown', 'blocked'].includes(x.status))) return;
+      } catch {
+        // Only read the existing receipt. Never resubmit the notice.
+      }
+      if (!abort.signal.aborted && Date.now() < until) timer = setTimeout(refresh, 2000);
+    }
+    timer = setTimeout(refresh, 900);
+    return () => { abort.abort(); clearTimeout(timer); };
+  }, [batch, session]);
   const changed = review?.scope !== scope;
   function setDuration(value: string) {
     setTimes((prev) => ({ ...prev, [mode]: value }));
@@ -219,6 +254,7 @@ function NoticeComposer({
         text,
         durationSeconds: seconds,
         agentIds: review.ids,
+        ...(mode === 'center' ? { track: true } : {}),
       });
       // Never infer delivery from a missing or ambiguous receipt.
       const outcomes = rows.map(({ id, name, skip }) => {
@@ -228,7 +264,7 @@ function NoticeComposer({
           (matches.length === 1 && Object.hasOwn(statuses, matches[0].status)
             ? matches[0].status
             : 'unknown');
-        return { id, name, status };
+        return { id, name, status, batch: status === 'queued' ? matches[0]?.batch : undefined };
       });
       if (form.active) setReport({ mode, seconds, rows: outcomes, receivedAt: new Date().toLocaleString('ru-RU') });
     });
@@ -339,6 +375,7 @@ function NoticeComposer({
               {modes[report.mode].label} · {report.seconds} с · Ответ получен {report.receivedAt}
             </strong>
             <span role="status">
+              {batch && <>Показано · {report.rows.filter((r) => r.batch && !['queued', 'expired'].includes(r.status)).length} · </>}
               В очереди · {report.rows.filter((r) => r.status === 'queued').length} из {report.rows.length}
             </span>
           </div>
@@ -346,7 +383,7 @@ function NoticeComposer({
             {report.rows.map((r) => (
               <tr key={r.id}>
                 <td>{r.name}</td>
-                <td className={r.status === 'queued' ? 'online' : 'notice-warning'}>{statuses[r.status]}</td>
+                <td className={['queued', 'shown', 'released'].includes(r.status) ? 'online' : 'notice-warning'}>{statuses[r.status]}</td>
               </tr>
             ))}
           </DataTable>

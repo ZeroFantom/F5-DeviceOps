@@ -66,6 +66,56 @@ internal sealed class GuestMouseTuning {
             return new(true,Describe(expected)+(action.Name==Restore?" Исходные параметры Game Hub восстановлены.":" Изменено временно, без записи в реестр."));
         }
     }
+    internal static (int Original,int Target)? ParseTrial(string value)
+    {
+        if(value.Length is <3 or >5||value.Split(',') is not [var before,var after])return null;
+        if(!int.TryParse(before,NumberStyles.None,CultureInfo.InvariantCulture,out var a)||a is <1 or >20||
+           !int.TryParse(after,NumberStyles.None,CultureInfo.InvariantCulture,out var b)||b is <1 or >20)return null;
+        return (a,b);
+    }
+
+    /// <summary>Независимый процесс хранит значение до пробы. При отказе или потере родителя возвращает только своё изменение.</summary>
+    internal static string Trial((int Original,int Target) requested,Func<bool> live,Func<bool> confirm,Action ready)=>
+        TrialCore(requested,live,confirm,ready,Read,WriteSpeed);
+
+    static string TrialCore((int Original,int Target) requested,Func<bool> live,Func<bool> confirm,Action ready,Func<State?> read,Func<int,bool> write)
+    {
+        if(!live()||requested.Target is <1 or >20||read() is not {} before||!Valid(before)||before.Speed!=requested.Original)return "cancelled";
+        var target=before with{Speed=requested.Target};
+        if(target==before)return "unchanged";
+        if(!live()||read()!=before||!write(target.Speed))return "cancelled";
+        bool kept=false;
+        try
+        {
+            if(read()==target&&live())
+            {
+                ready();
+                kept=confirm()&&live()&&read()==target;
+            }
+        }
+        finally
+        {
+            // Do not undo a change another application made in the meantime.
+            if(!kept&&read()==target)write(before.Speed);
+        }
+        return kept?"kept":read()==before?"restored":"unconfirmed";
+    }
+
+    internal async Task<GuestActionResult> PreviewSpeed(string? speed,Func<bool> allowed,Func<CancellationToken,Task<bool>> confirm,CancellationToken stop)
+    {
+        if(!allowed()||Read() is not {} before)return new(false,GuestMcp.Denied);
+        var request=before.Speed.ToString(CultureInfo.InvariantCulture)+","+speed;
+        var reply=await GuestDisplayPreview.Pointer(request,allowed,confirm,stop);
+        if(!reply.Ok||!allowed()||ParseTrial(request) is not {} trial||Read() is not {} after||
+            after!=(before with{Speed=trial.Target})||before==after)return reply;
+        lock(gate)
+        {
+            if(last!=before)original=before;
+            last=after;
+        }
+        return reply;
+    }
+
     internal static void SelfTest(){
         var lease=new GuestMouseTuning();var initial=new State(10,6,10,1);var actual=initial;int writes=0;
         State? ReadFake()=>actual;bool SpeedFake(int n){actual=actual with{Speed=n};writes++;return true;}
@@ -75,6 +125,15 @@ internal sealed class GuestMouseTuning {
             !Run(Restore).Ok||actual!=initial||writes!=4||Run(Restore).Ok||Run(Speed,"21").Ok||Run(Speed,"8",false).Ok)throw new Exception("Mouse tuning restore");
         if(!Run(Speed,"8").Ok)throw new Exception("Mouse tuning set");actual=actual with{Speed=9};
         if(Run(Restore).Ok||actual.Speed!=9)throw new Exception("Mouse tuning overwrote external change");
+        actual=initial;
+        string TrialTest(Func<bool> keep)=>TrialCore((10,12),()=>true,keep,()=>{},ReadFake,SpeedFake);
+        if(ParseTrial("10,21")!=null||ParseTrial("10,12,9")!=null||
+            TrialTest(()=>false)!="restored"||actual!=initial||
+            TrialTest(()=>{actual=actual with{Speed=9};return false;})!="unconfirmed"||actual.Speed!=9)
+            throw new Exception("Mouse trial cancellation or external change");
+        actual=initial;
+        try{TrialTest(()=>throw new IOException());}catch(IOException){}
+        if(actual!=initial||TrialTest(()=>true)!="kept"||actual.Speed!=12)throw new Exception("Mouse trial parent closure or confirmation");
         Console.WriteLine("PASS: temporary pointer acceleration, speed and compare-before-restore");
     }
 }

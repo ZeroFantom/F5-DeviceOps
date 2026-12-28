@@ -22,16 +22,21 @@ internal sealed class GuestNoticeDisplay {
     int sessionEpoch;
     GuestNoticeInputGuard? inputGuard;
     bool inputAttempted;
+    readonly Action<string> receipt;
     long inputTryUntil;
+    bool initialActivation;
 
-    internal GuestNoticeDisplay(Window window,GuestNotice message){
+    internal GuestNoticeDisplay(Window window,GuestNotice message,Action<string>? receipt=null){
+        this.receipt=receipt??(_=>{});
         this.window=window;this.message=message;center=message.Kind=="center";
         window.Title="F5 · Сообщение администратора";
         window.Topmost=true;
         window.ShowActivated=center;
         window.Focusable=center;
         window.Closed+=(_,_)=>Stop();
-        window.Deactivated+=(_,_)=>StopInput();
+        // Fullscreen creation can generate Deactivated before the first active frame.
+        // Never re-acquire after an actual focus loss.
+        window.Deactivated+=(_,_)=>{if(initialActivation||inputGuard!=null)StopInput("focus");};
         frame.Tick+=(_,_)=>Refresh();
     }
 
@@ -68,7 +73,7 @@ internal sealed class GuestNoticeDisplay {
         if(closed)return;
         long now=Environment.TickCount64;
         clock=new GuestNoticeClock(message,now,DateTimeOffset.UtcNow);
-        inputTryUntil=now+1000;
+        inputTryUntil=now+Math.Min(3000,clock.TimeoutMs(now));
         // Keep the deadline independent from the animation cadence. If the UI was
         // busy or asleep we re-check the monotonic deadline before painting again.
         deadline=new System.Threading.Timer(_=>Dispatcher.UIThread.Post(CheckDeadline,DispatcherPriority.Send));
@@ -114,24 +119,36 @@ internal sealed class GuestNoticeDisplay {
         }
     }
 
+    internal static string? SkipReason(bool paused,bool active,bool hasLayout,bool fits,bool timedOut){
+        if(paused)return "desktop";
+        if(hasLayout&&!fits&&timedOut)return "scroll";
+        if(!active&&timedOut)return "focus";
+        return timedOut?"timeout":null;
+    }
+
     /// <summary>Однократно запрашивает ограничение ввода только для видимого активного важного уведомления, если весь текст помещается на экране.</summary>
     /// <param name="now">Монотонное время текущего кадра, в миллисекундах.</param>
     void UpdateInput(long now){
         if(!center||card==null||clock==null)return;
         // Never block a notice whose complete text cannot be seen without scrolling.
         if(!inputAttempted){
-            if(now>=inputTryUntil||clock.Paused){inputAttempted=true;}
-            else if(window.IsActive&&window.IsVisible&&card.CanBlockInput){
+            var hwnd=window.TryGetPlatformHandle()?.Handle??IntPtr.Zero;
+            var foreground=window.IsActive&&window.IsVisible&&NoticeDesktop.IsOwnForegroundVisible(hwnd);
+            initialActivation|=foreground;
+            if(SkipReason(clock.Paused,foreground,card.HasLayout,card.CanBlockInput,now>=inputTryUntil) is {} skip)
+                StopInput(skip);
+            else if(foreground&&card.CanBlockInput){
                 inputAttempted=true;
-                var hwnd=window.TryGetPlatformHandle()?.Handle??IntPtr.Zero;
-                inputGuard=GuestNoticeInputGuard.Start(hwnd,clock.TimeoutMs(now));
+                inputGuard=GuestNoticeInputGuard.Start(hwnd,clock.TimeoutMs(now),receipt);
+                if(inputGuard==null)receipt("focus");
             }
         }
         if(inputGuard!=null&&(!window.IsActive||!window.IsVisible||clock.Paused||!card.CanBlockInput))StopInput();
         card.InputStatus(inputGuard?.Current??(inputAttempted?GuestNoticeInputGuard.State.Unavailable:GuestNoticeInputGuard.State.Pending));
     }
-    void StopInput(){
+    void StopInput(string reason="desktop"){
         if(!center)return;
+        if(!inputAttempted)receipt(reason);
         inputAttempted=true;
         inputGuard?.Stop();
         inputGuard=null;
@@ -184,7 +201,7 @@ internal sealed class GuestNoticeDisplay {
     }
     void Stop(){
         closed=true;
-        StopInput();
+        if(clock!=null)StopInput(card is {HasLayout:true,CanBlockInput:false}?"scroll":initialActivation?"timeout":"focus");
         frame.Stop();
         deadline?.Dispose();deadline=null;
     }

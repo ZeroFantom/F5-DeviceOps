@@ -16,18 +16,32 @@ internal sealed class GuestNoticeInputGuard {
     /// <summary>Запускает один ограниченный запрос системной блокировки для видимого окна текущего процесса на переднем плане, без повышения прав и повторных попыток.</summary>
     /// <param name="hwnd">Собственный HWND уведомления.</param>
     /// <param name="remainingMs">Остаток срока показа; ограничивается сверху 30 секундами.</param>
+    /// <param name="receipt">Отчёт о результате штатного запроса Windows и освобождении.</param>
     /// <returns>Дескриптор ограничителя либо null, когда запрос недопустим.</returns>
-    internal static GuestNoticeInputGuard? Start(nint hwnd,int remainingMs){
+    internal static GuestNoticeInputGuard? Start(nint hwnd,int remainingMs,Action<string> receipt){
         if(!OperatingSystem.IsWindows()||remainingMs<=0||!NoticeDesktop.IsOwnForegroundVisible(hwnd))return null;
         var guard=new GuestNoticeInputGuard();
         var end=Deadline(Environment.TickCount64,remainingMs);
         // No elevation, synthetic input, low-level hooks, or retries. If Windows
         // does not allow BlockInput the notice retains ordinary foreground focus.
+        bool requested=false,released=false;
         var worker=new Thread(()=>Run(
             ()=>NoticeDesktop.IsOwnForegroundVisible(hwnd),
-            BlockInput,()=>Environment.TickCount64,end,
+            enable=>{
+                if(enable){requested=true;return BlockInput(true);}
+                return released=BlockInput(false);
+            },()=>Environment.TickCount64,end,
             ()=>Volatile.Read(ref guard.stopped)!=0,
-            Thread.Sleep,s=>Volatile.Write(ref guard.state,(int)s))){
+            Thread.Sleep,s=>{
+                Volatile.Write(ref guard.state,(int)s);
+                // Reporting must never block the release thread on HTTP or UI work.
+                string status=s switch{
+                    State.Blocked=>"blocked",
+                    State.Released=>released?"released":"release-unknown",
+                    _=>requested?"denied":"focus"
+                };
+                Avalonia.Threading.Dispatcher.UIThread.Post(()=>receipt(status));
+            })){
             IsBackground=true,Name="F5 important notice input timeout"
         };
         worker.Start();

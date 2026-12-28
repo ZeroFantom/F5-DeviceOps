@@ -117,6 +117,33 @@ try {
     assert.equal((await view(p)).jobs.find(j=>j.id===receipt.jobId).state,'declined');
     console.log('PASS: automatic keyboard setup checks, one-shot plan, exact model, no games and device-change refusal');
   }
+  {
+    const p = await create();
+    const first = 'A'.repeat(64), second = 'B'.repeat(64);
+    const keyboard = {class:'Keyboard', status:'OK', name:'Gaming Keyboard · USB 258A:0049 · проверить ELF K649'};
+    const report = elfInstance => agent(p, {snapshot:{...snapshot, devices:[keyboard], elfInstance}});
+    const poll = () => service(p, {appsStatus:'ready'});
+    const queue = (elfStations, expected=200) => call('admin/jobs/batch','POST',key,{
+      kind:'update-keyboard-install', confirmInstallation:true, confirmServicing:true, agentIds:[p.id], elfStations
+    },expected);
+    await report(first);
+    await poll();
+    assert.equal((await view(p)).snapshot.elfInstance, first);
+    for(const invalid of [{}, {[p.id]:'bad'}, {[p.id]:null}, {[guid()]:first}]) await queue(invalid,400);
+    assert.equal((await queue())[0].status,'not-ready');
+    assert.equal((await queue({[p.id]:second}))[0].status,'not-ready');
+    const [approved] = await queue({[p.id]:first});
+    assert.equal(approved.status,'queued');
+    await report(second);
+    assert.equal((await poll()).job,null);
+    assert.equal((await view(p)).jobs.find(j=>j.id===approved.jobId).state,'declined');
+    assert.equal((await queue({[p.id]:second}))[0].status,'queued');
+    const {job} = await poll();
+    assert.equal(job.keyboardInstance, second);
+    assert.equal(job.keyboardModel, keyboard.name);
+    await result(p,'service',job);
+    console.log('PASS: ELF installation requires a current station-specific USB observation through service dispatch');
+  }
   const a=await create(), b=await create(), busy=await create(), unknown=await create();
   for (const p of [a,b,busy]) {
     await agent(p);

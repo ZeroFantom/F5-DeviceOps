@@ -66,6 +66,8 @@ sealed partial class Store
                     "studio" or "pending" or "stale" or "paused" or "unavailable" => heartbeat.AutomationStatus,
                 _ => "unavailable"
             };
+            if (s?.MinecraftVersions is {} versions) s = s with { MinecraftVersions = MinecraftVersions.Normalize(versions) };
+            if (s?.ElfInstance != null && !ValidElfInstance(s.ElfInstance)) s = s with { ElfInstance = null };
             var interactiveReady = !service && (remoteCommands || sessionValid);
             if (!service && !remoteCommands && PinConfigured(a) && !sessionValid)
             {
@@ -399,7 +401,7 @@ sealed partial class Store
             if (service && (job ?? (n >= 0 ? a.Jobs[n] : null)) is { } usb && (MaintenanceJobs.UsbReconnect(usb.Kind) ||
                 MaintenanceJobs.KeyboardSupport(usb.Kind)) && (a.ServiceVersion != ReleaseVersion.Current ||
                 LinuxStation(a) || usb.Origin != F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin ||
-                usb.Kind == MaintenanceJobs.KeyboardInstall && job == null && !UcalReady(a) || usb.Color != null ||
+                usb.Kind == MaintenanceJobs.KeyboardInstall && job == null && !KeyboardReady(a, usb.KeyboardModel, usb.KeyboardInstance) || usb.Color != null ||
                 usb.BrowserChanges != null || usb.RestartConsent != null || usb.RestartReason != null))
             {
                 // A delivered job may already be executing. Withhold it without rewriting the result.

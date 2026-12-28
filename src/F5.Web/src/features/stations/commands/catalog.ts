@@ -176,7 +176,7 @@ names.set(commandId.RgbMsiBoth, 'Подсветка платы и памяти')
 names.set(commandId.UpdateRgbSdk, 'Библиотеки подсветки');
 names.set(commandId.UpdateKeyboardCheck, 'Проверка клавиатуры и ПО Redragon');
 names.set(commandId.UpdateKeyboardCache, 'Загрузка пакетов клавиатуры в кэш');
-names.set(commandId.UpdateKeyboardInstall, 'Установка Redragon 2.0 для клавиатуры UCAL');
+names.set(commandId.UpdateKeyboardInstall, 'Установка ПО Redragon · UCAL и ELF K649PY-RGB');
 names.set(commandId.RgbKeyboard, 'Временный цвет клавиатуры');
 names.set(commandId.RgbKeyboardRestore, 'Возврат эффекта клавиатуры');
 export const browsers = [

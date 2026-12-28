@@ -20,6 +20,8 @@ public record Snapshot(
     bool PeripheralHealthReady = false,
     bool TargetGameUpdateReady = false,
     bool LinuxLightingCommands = false,
+    string[]? MinecraftVersions = null,
+    string? ElfInstance = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         ViceLinkMenuReport? ViceLinkMenu = null);
 
@@ -83,7 +85,11 @@ public record Job(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         bool ConfirmNvidiaAppTerms = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-        bool WaitForDesktop = false);
+        bool WaitForDesktop = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string? KeyboardModel = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string? KeyboardInstance = null);
 
 /// <summary>Отложенная смена цвета мыши, связанная с отдельным заданием обновления G HUB.</summary>
 public record MouseContinuation(string JobId, string Color)

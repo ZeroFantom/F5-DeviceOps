@@ -306,6 +306,21 @@ try{
             assert.deepEqual(await pending(pc),[]);
         }
         assert.deepEqual(await sendNotice({kind:'center'}),[{id:a.id,status:'cooldown'}]);
+        const [tracked] = await sendNotice({track:true});
+        assert.match(tracked.batch, /^[a-f0-9]{32}$/);
+        const receipt = async () => (await call(noticePath+'/'+tracked.batch))[0];
+        const [item] = await pending(a);
+        await ackNotice(b,item.id);
+        assert.equal((await receipt()).status,'queued');
+        const update=(status,expected=204)=>call('agent/'+a.id+'/guest-notice/ack','POST',a.token,{id:item.id,status},expected);
+        await update('bogus',400);
+        assert.equal((await pending(a)).length,1);
+        await ackNotice(a,item.id);
+        assert.equal((await receipt()).status,'shown');
+        await update('blocked');
+        await update('released');
+        await ackNotice(a,item.id);
+        assert.deepEqual(await receipt(),{id:a.id,status:'released'});
         console.log('PASS: timed notices, agent compatibility, multi-target delivery, center priority, cooldown and isolated ACK without guest login or AI');
     }
     const uiPolicy={agentIds:[a.id],enabled:true,confirmed:true};

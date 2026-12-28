@@ -16,6 +16,7 @@ sealed class GuestSupport {
     readonly string hiddenWidgetsPath;
     readonly HashSet<string> hiddenWidgets;
     readonly Dictionary<string,List<GuestNotice>> queues=new();
+    readonly NoticeReceipts receipts=new();
     readonly Dictionary<string,DateTimeOffset> centerSent=new();
     readonly SemaphoreSlim refreshing=new(1,1);
     GuestKnowledge knowledge;
@@ -23,7 +24,7 @@ sealed class GuestSupport {
     static readonly HttpClient Http=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(20)};
     record Config(string[] AgentIds,bool Enabled,bool Confirmed);
     record WidgetConfig(string[] AgentIds,bool? Enabled,bool Confirmed);
-    record NoticeRequest(string[] AgentIds,string Kind,string Text,bool Confirmed,int? DurationSeconds=null);
+    record NoticeRequest(string[] AgentIds,string Kind,string Text,bool Confirmed,int? DurationSeconds=null,bool Track=false);
     public GuestSupport(string root){
         configPath=Path.Combine(root,"guest-support.json");knowledgePath=Path.Combine(root,"guest-knowledge.json");networkPath=Path.Combine(root,"guest-network-tools.json");networkTools=new HashSet<string>(Read<string[]>(networkPath)??[],StringComparer.Ordinal);
         enabled=new HashSet<string>(Read<string[]>(configPath)??[],StringComparer.Ordinal);
@@ -43,7 +44,7 @@ sealed class GuestSupport {
     static void Save<T>(string path,T value){var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";try{File.WriteAllText(tmp,JsonSerializer.Serialize(value,Json));File.Move(tmp,path,true);}finally{File.Delete(tmp);}}
     internal bool Enabled(string id){lock(gate)return enabled.Contains(id);}
     internal bool AccountsEnabled(string id){lock(gate)return accountsEnabled.Contains(id);}
-    void Prune(){var now=DateTimeOffset.UtcNow;foreach(var id in queues.Keys.ToArray()){queues[id].RemoveAll(n=>n.Expires<=now);if(queues[id].Count==0)queues.Remove(id);}foreach(var id in centerSent.Where(x=>now-x.Value>TimeSpan.FromMinutes(2)).Select(x=>x.Key).ToArray())centerSent.Remove(id);}
+    void Prune(){var now=DateTimeOffset.UtcNow;receipts.Prune(now);foreach(var id in queues.Keys.ToArray()){queues[id].RemoveAll(n=>n.Expires<=now);if(queues[id].Count==0)queues.Remove(id);}foreach(var id in centerSent.Where(x=>now-x.Value>TimeSpan.FromMinutes(2)).Select(x=>x.Key).ToArray())centerSent.Remove(id);}
     public GuestState State(string id){
         lock(gate){
             Prune();
@@ -55,7 +56,14 @@ sealed class GuestSupport {
                 DesktopWidget:active&&!hiddenWidgets.Contains(id),AccountsEnabled:accountsEnabled.Contains(id));
         }
     }
-    void Ack(string id,string notice){lock(gate){Prune();if(queues.TryGetValue(id,out var q))q.RemoveAll(x=>x.Id==notice);}}
+    bool Ack(string id,GuestNoticeAck ack){
+        lock(gate){
+            Prune();
+            if(!receipts.Accept(id,ack))return false;
+            if(queues.TryGetValue(id,out var q))q.RemoveAll(x=>x.Id==ack.Id);
+            return true;
+        }
+    }
     static string[] Targets(string[]? ids,Store store){if(ids==null||ids.Length is <1 or >100||ids.Any(id=>id==null||!Guid.TryParseExact(id,"N",out _)||!store.Exists(id)))throw new InvalidDataException("Выберите от 1 до 100 зарегистрированных ПК.");return ids.Distinct().ToArray();}
     static void CheckClubTargets(string[] ids,Store store){
         var club=store.RequireClub();
@@ -156,6 +164,10 @@ sealed class GuestSupport {
                 foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
             }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         });
+        admin.MapGet("/guest-support/notice/{batch}",(string batch)=>{
+            if(!Guid.TryParseExact(batch,"N",out _))return Results.BadRequest();
+            lock(gate)return Results.Ok(receipts.Read(batch,DateTimeOffset.UtcNow));
+        });
         admin.MapPost("/guest-support/notice",(HttpContext ctx,NoticeRequest req)=>{
             if(!AdminSessions.SameOrigin(ctx))return Results.Unauthorized();
             try{
@@ -164,6 +176,7 @@ sealed class GuestSupport {
                 if(!req.Confirmed||req.Kind is not ("center" or "toast")||string.IsNullOrWhiteSpace(text)||text.Length>1000||text.Any(c=>char.IsControl(c)&&c!='\n'&&c!='\r'&&c!='\t'))
                     return Results.BadRequest(new{error="Подтвердите сообщение длиной 1–1000 символов и выберите тип."});
                 var center=req.Kind=="center";
+                var batch=Guid.NewGuid().ToString("N");
                 var maxSeconds=center?30:300;
                 if(req.DurationSeconds is {} duration&&(duration<1||duration>maxSeconds))
                     return Results.BadRequest(new{error=$"Выберите длительность от 1 до {maxSeconds} секунд."});
@@ -184,7 +197,10 @@ sealed class GuestSupport {
                         if(q.Count>=3){result.Add(new{id,status="busy"});continue;}
                         q.Add(new(Guid.NewGuid().ToString("N"),req.Kind,text,expires,timed?req.DurationSeconds:null));
                         if(center)centerSent[id]=now;
-                        result.Add(new{id,status="queued"});
+                        if(req.Track){
+                            receipts.Track(batch,id,q[^1]);
+                            result.Add(new{id,status="queued",batch});
+                        }else result.Add(new{id,status="queued"});
                         signals.Wake(id,false);
                     }
                 }
@@ -193,7 +209,7 @@ sealed class GuestSupport {
         });
         admin.MapPost("/guest-support/knowledge/refresh",async (HttpContext ctx)=>{await Refresh(ctx.RequestAborted);return Results.Ok(Sources());});
         agent.MapGet("/guest-knowledge",(HttpContext ctx,string id)=>{if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!Enabled(id))return Results.StatusCode(403);lock(gate)return Results.Ok(knowledge);});
-        agent.MapPost("/guest-notice/ack",(HttpContext ctx,string id,GuestNoticeAck ack)=>{if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!Guid.TryParseExact(ack.Id,"N",out _))return Results.BadRequest();Ack(id,ack.Id);return Results.NoContent();});
+        agent.MapPost("/guest-notice/ack",(HttpContext ctx,string id,GuestNoticeAck ack)=>{if(!store.Auth(id,bearer(ctx)))return Results.Unauthorized();if(!Guid.TryParseExact(ack.Id,"N",out _))return Results.BadRequest();return Ack(id,ack)?Results.NoContent():Results.BadRequest();});
     }
     object[] Sources(){lock(gate)return new[]{GuestSources.Rules,GuestSources.Langame}.Select(url=>{var s=knowledge.Sources.FirstOrDefault(x=>x.Url==url);return (object)new{url,fetched=s?.Fetched,fresh=s!=null&&DateTimeOffset.UtcNow-s.Fetched<TimeSpan.FromHours(24)};}).ToArray();}
     public async Task Run(CancellationToken ct){while(!ct.IsCancellationRequested){bool needed;lock(gate)needed=enabled.Count>0&&(knowledge.Sources.Length!=2||knowledge.Sources.Any(x=>DateTimeOffset.UtcNow-x.Fetched>TimeSpan.FromHours(6)));if(needed)await Refresh(ct);await Task.Delay(TimeSpan.FromMinutes(10),ct);}}

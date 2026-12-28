@@ -29,6 +29,34 @@ internal static class GuestGtaRoomLaunch {
 }
 
 internal sealed partial class GuestLanWindow {
+    readonly Func<GtaSessionPhase>? readGtaPhase;
+    GuestLanRoomView? gameRoom;
+    bool GtaFree=>(readGtaPhase?.Invoke()??GtaSessionPhase.Free)==GtaSessionPhase.Free;
+
+    /// <summary>Сохраняет инструкцию после обновлений только у запущенной игры и прежней комнаты.</summary>
+    void RefreshGtaState()
+    {
+        if(readGtaPhase==null||closed||busy||!lobbyFresh)return;
+        var phase=readGtaPhase();
+        if(phase==GtaSessionPhase.Free)
+        {
+            if(gameRoom!=null)
+            {
+                ClearLaunchHint(gameRoom.HostId==selfId?hostLaunchHint:guestLaunchHint);
+                gameRoom=null;
+            }
+            return;
+        }
+        var host=hostConnection.IsVisible;
+        if(!host&&!playGuest.IsVisible)return;
+        var room=allRooms.FirstOrDefault(x=>x.HostId==(host?selfId:gtaHost));
+        bool same=GuestGtaRoomLaunch.Matches(gameRoom,room,DateTimeOffset.UtcNow);
+        var text=phase==GtaSessionPhase.WindowConfirmed&&same?GuestGtaRoomLaunch.Guidance(true,true):GuestGtaLaunch.SessionHint(phase);
+        if(text==null)return;
+        var hint=host?hostLaunchHint:guestLaunchHint;
+        hint.Text=text;hint.Foreground=Ink;hint.IsVisible=true;
+    }
+
     readonly TextBlock guestLaunchHint=Hint(""),hostLaunchHint=Hint("");
 
     static void ClearLaunchHint(TextBlock hint){
@@ -53,7 +81,7 @@ internal sealed partial class GuestLanWindow {
     Button GtaLaunchButton(bool host){
         var hint=host?hostLaunchHint:guestLaunchHint;
         ClearLaunchHint(hint);
-        return Button("Запустить GTA 6",()=>PlayViceLink(host),message=>ShowLaunchHint(host,message));
+        return Button("Играть",()=>PlayViceLink(host),message=>ShowLaunchHint(host,message));
     }
 
     void ShowLaunchHint(bool host,string message,bool warning=true){
@@ -83,6 +111,7 @@ internal sealed partial class GuestLanWindow {
             return allowed()&&lobbyFresh&&gtaLanAllowed&&GuestGtaRoomLaunch.Matches(expected,Room(),DateTimeOffset.UtcNow)&&
                 (host?viceLink.ReadyToPlay:HasGtaRoom()&&CanCopyJoin());
         }
+        if(!GtaFree){RefreshGtaState();return;}
         ShowLaunchHint(host,"Проверяем комнату…",false);
         if(!await RefreshRoom()){
             if(closed)return;
@@ -90,6 +119,7 @@ internal sealed partial class GuestLanWindow {
             ShowLaunchHint(host,GtaRoomUnavailable(host));
             return;
         }
+        if(!GtaFree||!IsEffectivelyVisible||current!=(host?Hosting:Rooms))return;
         ShowLaunchHint(host,"Запускаем GTA 6…",false);
         var result=await playGta();
         if(closed)return;
@@ -104,6 +134,8 @@ internal sealed partial class GuestLanWindow {
             ShowLaunchHint(host,"Игра запущена. "+GtaRoomUnavailable(host));
             return;
         }
+        gameRoom=expected;
+        if(!host)joinProgress.Text=expected!.Name+" · окно GTA 6 подтверждено. Вход в комнату выполните в игре.";
         ShowLaunchHint(host,guidance,false);
     }
 }

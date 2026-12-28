@@ -22,7 +22,8 @@ public static class GuestWarmupPolicy {
     public static bool WithinBudget(DateTimeOffset start,DateTimeOffset now)=>start!=default&&start<=now&&now-start<Budget;
 }
 /// <summary>Подтверждение обработки объявления по его идентификатору.</summary>
-public sealed record GuestNoticeAck(string Id);
+public sealed record GuestNoticeAck(string Id,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Status=null);
 /// <summary>Запрос гостя на вызов администратора по выбранной категории.</summary>
 public sealed record GuestTicketRequest(string Category,bool Confirmed);
 /// <summary>Статус обращения гостя со временем создания и последнего изменения.</summary>

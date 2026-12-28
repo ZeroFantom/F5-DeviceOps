@@ -64,17 +64,12 @@ internal static partial class Program {
         return code;
     }
 
-    static string OpenClient(string path,string[] publishers,Func<bool> guard,Func<string>? starter=null){
+    static string OpenClient(string path,string[] publishers,Func<bool> guard){
         LauncherWorkflow.RequireOrdinaryFile(path);
         using var pin=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
         VerifyLauncherFile(path,publishers,null,()=>CheckApp(guard));
         CheckApp(guard);
-        if(starter!=null){
-            var status=starter();
-            if(status!="starter-ready")return status;
-            CheckApp(guard);
-            if(!GuestUiAutomation.GuestDesktop())return "starter-unconfirmed";
-        }else if(!GuestUiAutomation.GuestDesktop())
+        if(!GuestUiAutomation.GuestDesktop())
             return DesktopShell.OpenAsDesktopUser(path,guard)?"opened":"shell-unavailable";
         using var process=Process.Start(new ProcessStartInfo(path){WorkingDirectory=Path.GetDirectoryName(path)!,UseShellExecute=false});
         return process!=null?"opened":"failed";
@@ -102,11 +97,6 @@ internal static partial class Program {
                 var path=ClientTarget(parent,folder.LinkTarget??folder.Name,file);
                 if(path!=null&&SoftwareInventory.LocalPath(path,false))candidates.Add(path);
             }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException){}
-        }
-        if(key=="tlauncher"){
-            var roaming=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            if(Path.IsPathFullyQualified(roaming)&&roaming.Length>2&&LauncherLocation.Supported(roaming[..2].ToUpperInvariant()))
-                Check(Path.Combine(roaming,".minecraft"),"TLauncher.exe");
         }
         if(key is "epic" or "ea-app"){
             foreach(var root in LauncherInventory.Roots){
@@ -138,6 +128,7 @@ internal static partial class Program {
     internal static async Task<string> RunDesktopApp(Job job,Func<bool> guard,Func<Task<bool>> waitForVendor,CancellationToken ct,Action<GameProgress>? gameProgress=null,
         GtaLaunchHooks? hooks=null){
         if(!DesktopApps.Allowed(job)||!guard()||!DesktopApps.OpenOnly(job.Kind)&&!GuestUiAutomation.GuestDesktop())return "declined";
+        if(job.Kind==LangameLaunch.Command)return await LaunchLangame(guard,ct);
         if(ManagedApplications.Open(job.Kind) is {} utility)
             return await ClientPreparation.Open(utility,guard,ct);
         if(DesktopApps.LocalGame(job.Kind))return await LocalGameLaunch.Open(job.Kind,guard,ct,gameProgress,hooks);
@@ -155,10 +146,8 @@ internal static partial class Program {
         if(DesktopApps.Product(job.Kind) is not {} product)return "declined";
         var key=product.Key;
         if(job.Kind=="app-site-"+key)return BrowseSite(DesktopApps.Website(key),guard,"site");
-        // The publisher's manual instructions do not require a discoverable installation.
-        if(job.Kind=="app-refresh-tlauncher")return BrowseSite(DesktopApps.Website(key),guard,"manual");
+        if(key=="tlauncher")return await RunTLauncher(job.Kind,guard,ct);
         var (client,before)=Locate(key);
-        if(job.Kind=="app-open-tlauncher")return OpenTLauncher(client,before.InstallDrive,product.Publishers,guard);
         if(client==null&&before.InstallDrive=="unknown"&&job.Kind=="app-open-"+key)
             client=OpenLocation(key);
         if(client==null)return "missing";

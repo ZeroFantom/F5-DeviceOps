@@ -12,8 +12,17 @@ internal static partial class KeyboardSupport {
     const string RegistryPath=@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{76530E21-07FB-47B8-B210-97D89A04DAC3}_is1";
     // Files from the verified Redragon K673RGB-PRO 2.0 distribution, 20240910.
     // A model selects one profile only. The other profile being present proves nothing.
-    sealed record Profile(string Model,string Folder,long Length,string Hash);
+    sealed record Profile(string Model,string Folder,long Length,string Hash){
+        public bool Elf=>Folder=="ELF";
+        public string Name=>Elf?"Redragon K649-RGB":Product;
+        public string Version=>Elf?"1.6.6":"2.0";
+        public string Registry=>Elf?@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{6D3DD918-AC2B-49E6-9527-DBB1636FAF98}_is1":RegistryPath;
+        public string App=>Elf?"KeyboardDrv.exe":"OemDrv.exe";
+        public string Config=>Elf?"Cfg.ini":Path.Combine("Dev","kb",Folder,"KB.ini");
+        public string Files=>App+" и "+Path.GetFileName(Config);
+    }
     static Profile? Exact(string? model)=>model switch{
+        PeripheralNames.ElfModel or PeripheralNames.ElfCandidate=>new(model,"ELF",6270,"450D7A87F7D9520F3059F4C77982AC41062831523C6DFD285DAE3E387AA0827A"),
         Pro=>new(Pro,"PRO",6064,"4AB8FB0F30C949A49830663193EEC30DF54BAFBD309FA5D1E9F92245AA86B8CA"),
         Max=>new(Max,"PRO-MAX",6054,"8A753BA17F0BCC63A33DC473BF41E7E28860B682A86EDC06654BA3785A65EE2B"),
         _=>null
@@ -31,31 +40,33 @@ internal static partial class KeyboardSupport {
     }
     static JobResult Installed(Profile profile){
         using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry32);
-        using var key=machine.OpenSubKey(RegistryPath);
+        using var key=machine.OpenSubKey(profile.Registry);
         var programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
         if(string.IsNullOrEmpty(programFiles))programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-        var root=Path.Combine(programFiles,Product);
+        var root=Path.Combine(programFiles,profile.Name);
         // Never open a path supplied by Uninstall metadata. Verify the expected
         // machine-wide install and hash files under the system-known location.
-        if(!Path.IsPathFullyQualified(root)||key?.GetValue("DisplayName") as string!=Product||
-           key.GetValue("DisplayVersion") as string!="2.0"||key.GetValue("InstallLocation") is not string location||
+        if(!Path.IsPathFullyQualified(root)||key?.GetValue("DisplayName") as string!=profile.Name||
+           key.GetValue("DisplayVersion") as string!=profile.Version||key.GetValue("InstallLocation") is not string location||
            !string.Equals(Path.TrimEndingDirectorySeparator(location),root,StringComparison.OrdinalIgnoreCase))
-            return new("failed",$"{profile.Model}. Стандартная установка Redragon 2.0 не подтверждена. Проверка файлов пропущена.");
-        bool exe=Verified(Path.Combine(root,"OemDrv.exe"),2642944,"4F3EAB8B3F6A7D15CEB89A1350D1ABEBFE9B9153DC036EECFD662DC22452DC70");
-        bool ini=Verified(Path.Combine(root,"Dev","kb",profile.Folder,"KB.ini"),profile.Length,profile.Hash);
-        return new(exe&&ini?"completed":"failed",$"{profile.Model}. Redragon 2.0 · "+
-            $"OemDrv.exe {(exe?"проверен":"не подтверждён")}, профиль {profile.Folder} {(ini?"проверен":"не подтверждён")} по SHA-256. Программа не запускалась.");
+            return new("failed",$"{profile.Model}. Стандартная установка Redragon {profile.Version} не подтверждена. Проверка файлов пропущена.");
+        bool exe=profile.Elf
+            ?Verified(Path.Combine(root,profile.App),2127872,"A456E6F176E6E0F717E3BF66E2D471211C2C0C2BD9BB01EF4A11CA2AC5922CC9")
+            :Verified(Path.Combine(root,profile.App),2642944,"4F3EAB8B3F6A7D15CEB89A1350D1ABEBFE9B9153DC036EECFD662DC22452DC70");
+        bool ini=Verified(Path.Combine(root,profile.Config),profile.Length,profile.Hash);
+        return new(exe&&ini?"completed":"failed",$"{profile.Model}. Redragon {profile.Version} · "+
+            $"{profile.App} {(exe?"проверен":"не подтверждён")}, профиль {profile.Folder} {(ini?"проверен":"не подтверждён")} по SHA-256. Программа не запускалась.");
     }
     static bool Allowed(Job job)=>job is {Kind:Cache or Check,Origin:F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin,Color:null,MouseAfterGHub:null,
         BrowserChanges:null,ConfirmNvidiaBundle:false,RestartConsent:null,RestartReason:null}&&Guid.TryParseExact(job.Id,"N",out _);
     internal static Task<JobResult> Run(Job job,Action<string> progress,CancellationToken cancel)=>
         job.Kind==Install?InstallProgram(job,progress,cancel,UcalSoftware.ServiceContext,Probe,Inspect,UcalSoftware.Stage):
-        Execute(job,progress,cancel,KeyboardDrivers.Attached,id=>PeripheralNames.UcalModel(id,true),
+        Execute(job,progress,cancel,KeyboardDrivers.Attached,PeripheralNames.RedragonSoftware,
             Installed,UcalSoftware.Prepare,KeyboardDrivers.DownloadFor);
 
     static async Task<JobResult> Execute(Job job,Action<string> progress,CancellationToken cancel,
         Func<KeyboardDrivers.Device[]> attached,Func<string,string?> model,Func<Profile,JobResult> installed,
-        Func<CancellationToken,Task<string>> prepare,Func<string,Action<string>,CancellationToken,Task<Outcome>> download){
+        Func<bool,CancellationToken,Task<string>> prepare,Func<string,Action<string>,CancellationToken,Task<Outcome>> download){
         if(!Allowed(job))return new("declined","Команда клавиатуры доступна только администратору из веб-панели.");
         if(job.Created<DateTimeOffset.UtcNow.AddMinutes(-2)||job.Created>DateTimeOffset.UtcNow.AddMinutes(2))
             return new("declined","Срок запуска проверки клавиатуры истёк.");
@@ -72,14 +83,14 @@ internal static partial class KeyboardSupport {
             try{profile=Exact(model(id));}
             catch(Exception e) when(e is not OperationCanceledException){profile=null;}
             cancel.ThrowIfCancellationRequested();
-            const string Unknown="Точная модель Redragon Ucal Pro не подтверждена.";
+            const string Unknown="Точная модель Redragon UCAL или ELF не подтверждена.";
             if(job.Kind==Check)return profile==null?new("declined",Unknown+" Проверка ПО пропущена."):installed(profile);
             if(profile==null)software=new(Unknown+" Подготовка ПО пропущена.");
             else{
-                progress(profile.Model+" · проверяем официальный пакет Redragon 2.0.");
+                progress($"{profile.Model} · проверяем официальный пакет Redragon {profile.Version}.");
                 try{
-                    await prepare(cancel);
-                    software=new($"{profile.Model}. Архив Redragon 2.0 готов в кэше F5. SHA-256 архива и установщика проверены. Установка не запускалась.",Status.Ready);
+                    await prepare(profile.Elf,cancel);
+                    software=new($"{profile.Model}. Архив Redragon {profile.Version} готов в кэше F5. SHA-256 архива и установщика проверены. Установка не запускалась.",Status.Ready);
                 }catch(OperationCanceledException) when(cancel.IsCancellationRequested){throw;}
                 catch(Exception e){
                     software=new(profile.Model+". "+(e switch{
@@ -119,7 +130,7 @@ internal static partial class KeyboardSupport {
             probes++;
             return Enumerable.Repeat(new KeyboardDrivers.Device("local",[]),count).ToArray();
         },id=>{reads++;return id=="local"?name:null;},p=>{checks++;return new("completed",p.Folder);},
-        _=>{caches++;return fail?throw new IOException("private metadata"):Task.FromResult("private metadata");},
+        (_,_)=>{caches++;return fail?throw new IOException("private metadata"):Task.FromResult("private metadata");},
         (id,_,_)=>{drivers++;return Task.FromResult(id=="local"?windows:new("unexpected",Status.Failed));}).GetAwaiter().GetResult();
         foreach(var denied in new[]{job with{Origin=null},job with{Origin="guest"},job with{Origin="local-service"},
             job with{Kind=CommandId.UpdateGhub},job with{Kind=Check,Origin="ADMIN-API"},job with{Color="#ffffff"},
@@ -147,6 +158,9 @@ internal static partial class KeyboardSupport {
         result=Test(job);
         if(result.State!="completed"||!result.Summary.Contains("policy")||result.Summary.Contains("private metadata")||
            reads!=7||caches!=2||drivers!=4)throw new Exception("Keyboard cache response");
+        name=PeripheralNames.ElfCandidate;
+        if(Test(job with{Kind=Check}).Summary!="ELF"||Test(job).State!="completed")
+            throw new Exception("ELF profile detection");
         Console.WriteLine("PASS: physical keyboard, exact UCAL profile, independent driver and software cache, admin origin");
     }
 }

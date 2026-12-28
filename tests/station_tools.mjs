@@ -130,6 +130,11 @@ try{
  assert.equal((await station(d)).appsStatus,'shell');
  assert.equal((await station(d)).launcherOpenReady,true);
  const diagnostics=['app-check-gta6','app-check-gta-session','app-check-profile','app-check-installation','app-check-tlauncher'];
+ const langame='app-langame-cs2';
+ for(const bad of [{},{confirmServicing:true,color:'730'},{confirmServicing:true,game:'apex'},
+        {confirmServicing:true,confirmInstallation:true}])await start(langame,bad,400);
+ await start('app-langame-apex',{confirmServicing:true},400);
+ assert.equal((await start(langame,{confirmServicing:true}))[0].status,'old-agent');
  const local=['app-open-vodka','app-open-gta6','app-open-gta6-plus',...diagnostics];
  for(const kind of local){
    assert.deepEqual((await start(kind,{agentIds:[a.id,d.id]})).map(row=>row.status),['service-offline','not-ready']);
@@ -155,17 +160,24 @@ try{
  assert.equal((await station(d)).jobs.find(j=>j.id===revoked.jobId).state,'declined');
  await serviceState(ready);
  const apps=(await call('admin/jobs/catalog')).filter(x=>x.kind.startsWith('app-'));
- assert.equal(apps.filter(app=>!app.kind.startsWith('app-close-')).length,33+diagnostics.length);
+ const tlMaintenance=['app-refresh-tlauncher-repair','app-refresh-tlauncher-auto-on','app-refresh-tlauncher-auto-off'];
+ for(const kind of tlMaintenance){
+   assert.equal(apps.filter(app=>app.kind===kind).length,1);
+   await start(kind,{},400);
+   await start(kind,{confirmInstallation:true,color:'https://example.org'},400);
+ }
+ assert.equal(apps.filter(app=>!app.kind.startsWith('app-close-')).length,34+tlMaintenance.length+diagnostics.length);
  assert.equal(apps.filter(app=>app.kind.startsWith('app-close-')).length,12);
  for(const kind of local)assert.equal(apps.filter(app=>app.kind===kind).length,1);
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:{machine:'Layout-D',os:'Windows',devices:[],agentVersion:'1.4.8'},pinProtection:true,stationTools:true,remoteCommands:true});
  await serviceState(shell);
+ assert.equal((await start(langame,{confirmServicing:true}))[0].status,'not-ready');
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
  await serviceState(ready);
  for(const {kind,maxTargets,executor} of apps){
    assert.equal(maxTargets,100);assert.equal(executor,'service');
-   const approvals=kind.startsWith('app-close-')?{confirmServicing:true}:kind.startsWith('app-refresh-')?{confirmInstallation:true}:
+   const approvals=kind===langame||kind.startsWith('app-close-')?{confirmServicing:true}:kind.startsWith('app-refresh-')?{confirmInstallation:true}:
      ['app-discord','app-youtube','app-stop-media'].includes(kind)?{confirmNetwork:true}:{};
    const [result]=await start(kind,approvals);
    if(kind==='app-youtube'||kind==='app-discord'){
@@ -181,7 +193,8 @@ try{
    assert.equal(dispatch.serviceJob.id,job.id);assert.equal(dispatch.job,null);
    await call('service/'+d.id+'/jobs/'+job.id+'/result','POST',d.serviceToken,{state:'completed',summary:'Fixture only'});
  }
- console.log('PASS: 50 app commands, ordinary session only for VODKA and both GTA 6 launch modes, regional start restriction, media stop, revocation and matching desktop delivery');
+ assert.equal((await start(langame,{confirmServicing:true}))[0].status,'busy');
+ console.log('PASS: one-shot LANGAME and confirmed app commands, ordinary session only for VODKA and both GTA 6 launch modes, regional start restriction, media stop, revocation and matching desktop delivery');
  }
  {
  const rec='admin/agents/'+d.id+'/recording',rx='service/'+d.id+'/recording';

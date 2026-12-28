@@ -39,6 +39,10 @@ internal sealed class AdminBatchEndpoints(IRequestAccess access, Releases releas
     /// <summary>Требует явного списка уникальных станций и исключает команды с отдельным протоколом подтверждения.</summary>
     static IResult? ValidateRequest(BatchJob req)
     {
+        if (req.ElfStations is {} elf && (req.Kind != MaintenanceJobs.KeyboardInstall ||
+            req.AgentIds == null || elf.Count == 0 || elf.Count > req.AgentIds.Length ||
+            elf.Any(pair => !req.AgentIds.Contains(pair.Key) || !Store.ValidElfInstance(pair.Value))))
+            return Results.BadRequest(new { error = "Подтвердите модель ELF отдельно для выбранных ПК." });
         if (req.Kind == MaintenanceJobs.PreparationRecheck)
             return Results.BadRequest(new { error = "Используйте отдельную проверку выбранной станции" });
         if (req.Kind == MaintenanceJobs.BrowserRollback)
@@ -94,7 +98,9 @@ internal sealed class AdminBatchEndpoints(IRequestAccess access, Releases releas
         if (DesktopApps.Network(req.Kind) && !req.ConfirmNetwork || DesktopApps.Upgrade(req.Kind) && !req.ConfirmInstallation)
             return Results.BadRequest(new { error = "Подтвердите сетевое действие или обновление приложения." });
         if (Store.ManagedCommand(req.Kind) && !Store.ManagedRequest(req))
-            return Results.BadRequest(new { error = "Подтвердите закрытие приложения и уберите лишние параметры." });
+            return Results.BadRequest(new { error = req.Kind == LangameLaunch.Command
+                ? "Подтвердите выдачу Counter-Strike 2 через LANGAME без дополнительных параметров."
+                : "Подтвердите закрытие приложения и уберите лишние параметры." });
         if ((MaintenanceJobs.NetworkFix(req.Kind) || MaintenanceJobs.NetworkStop(req.Kind)) && !req.ConfirmNetwork)
             return Results.BadRequest(new { error = "Требуется явное подтверждение сетевой команды." });
         if (MaintenanceJobs.PackageStage(req.Kind) && !req.ConfirmInstallation)

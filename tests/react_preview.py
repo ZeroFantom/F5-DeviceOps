@@ -76,6 +76,19 @@ with tempfile.TemporaryDirectory() as temp:
             process_pc2='9'*32
             process_leases, process_stops, process_closes = {}, [], []
             catalog = {'revision':1,'maxSteps':4,'dialogs':[{'id':'sound','name':'Окно звука','tabs':['Запись'],'buttons':['Свойства']}],'source':'built-in','aiEnabled':False}
+            wheel_options=['Wheel','Колесико','Колёсико','Колесо']
+            mouse_tabs=['Параметры указателя',*wheel_options]
+            catalog['dialogs'][0]['tabs'].append('Воспроизведение')
+            catalog['dialogs'].append(dict(id='mouse',name='Окно мыши',tabs=mouse_tabs,buttons=[]))
+            graph_nodes=[dict(id='node-'+str(i),kind='action',element=dict(kind='tab',name=caption),timeoutMs=5000,
+                              next='node-'+str(i+1),onFailure='node-5' if i<5 else 'node-7',onTimeout='node-8')
+                         for i,caption in enumerate(mouse_tabs,1)]
+            for i in range(6,9):
+                graph_nodes.append(dict(id='node-'+str(i),kind='condition',element=dict(kind='tab',name='Wheel'),
+                                        whenTrue='node-'+str(i+3),whenFalse='node-12'))
+            graph_nodes.extend(dict(id='node-'+str(i),kind='end',result='success' if i==9 else 'failure') for i in range(9,13))
+            draft_fixture=dict(key='synthetic-graph',revision=1,name='Граф из 12 узлов',description='',dialog='mouse',
+                               entry='node-1',nodes=graph_nodes,positions=[])
             state = {'active':False,'saved':False}
             trust_path='admin/game-trust/'+pcid
             game_trust_requests=[]
@@ -160,7 +173,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/guest-scenario-catalog':catalog,
                 'admin/recordings':[],
                 'admin/guest-scenario-drafts':[],
-                'admin/guest-scenario-graph-drafts':[],
+                'admin/guest-scenario-graph-drafts':[draft_fixture],
                 'admin/guest-scenario-library':{'keyId':None,'scenarios':[]},
                 'admin/guest-graph-library':{'keyId':None,'graphs':[]},
                 'admin/releases':{'versions':[],'targets':[]},
@@ -172,7 +185,9 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/guest-tickets':[],
                 'admin/guest-accounts':[{'id':'1'*32,'nick':'TestGuest','created':now,'lastLogin':now,'session':{'id':'2'*32,'stationId':pcid,'station':'LAB-01','started':now,'expires':now,'stationOnline':True}},{'id':'3'*32,'nick':'OfflineGuest','session':None}],
                 'admin/game-rooms/presets':[],
-                'admin/game-rooms/control':{'stations':[{**station,'guest':{'id':'1'*32,'nick':'LAB-01'}},{**station,'id':'b'*32,'name':'LAB-02','guest':{'id':'2'*32,'nick':'LAB-02'}},{**station,'id':'9'*32,'name':'NO-GUEST','guest':None}],'rooms':[],'preparations':[]},
+                'admin/game-rooms/control':{
+                    'quick':[dict(game='minecraft',key='creative',title='Строительство',description='Плоский мир',preset=dict(minecraft=dict(world='Мой мир',mode='creative',worldType='flat',difficulty='peaceful',cheats=False)))],
+                    'stations':[{**station,'minecraftVersions':['1.21.4','1.20.1'],'guest':{'id':'1'*32,'nick':'LAB-01'}},{**station,'id':'b'*32,'name':'LAB-02','guest':{'id':'2'*32,'nick':'LAB-02'}},{**station,'id':'9'*32,'name':'NO-GUEST','guest':None}],'rooms':[],'preparations':[]},
                 'admin/peripheral-incidents':{'rows':[{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'pnp-repeated-error','device':'Fixture mouse','errorCode':10,'jobId':None}},{'stationId':pcid,'stationName':'LAB-01','evidence':{'at':now,'kind':'operator-issue','device':None,'errorCode':None,'jobId':'c'*32,'findings':[{'key':'audio-right','state':'attention'}]}}],'total':2,'limit':50,'offset':0,'from':now},
                 'admin/incidents':{'rows':[
                     {'stationId':pcid,'stationName':'LAB-01','detail':{'evidence':{'recordId':3,'at':now,'provider':'User32','eventId':1074,'process':'wmiprvse.exe','eventProcessId':3504,'wmiClientPid':4212,'wmiClientProcess':'fixture.exe','reasonCode':0x50001,'bootAt':(datetime.now(timezone.utc)-timedelta(hours=2)).isoformat()}}},
@@ -391,16 +406,18 @@ with tempfile.TemporaryDirectory() as temp:
                         row['transitions']=[{'control':'mouse-left','presses':60,'releases':59,'rapid':9,'holdDrops':3,'rapidMinutes':3,'holdDropMinutes':3},{'control':'keyboard-group','presses':45,'releases':44,'rapid':1,'holdDrops':0,'rapidMinutes':1,'holdDropMinutes':0}]
                         row['alerts']=[{'priority':'planned','control':'transition-mouse-left','reason':'Проверьте повторяющиеся переходы','evidence':1741700060000}]
                     return route.fulfill(status=204)
+                if path == 'admin/guest-support/notice/'+'4'*32 and method=='GET':
+                    return route.fulfill(json=[dict(id=pcid,status='denied')])
                 if path == 'admin/guest-support/notice' and method=='POST':
                     body=route.request.post_data_json
                     assert not fixtures['admin/guest-support/'+pcid]['enabled']
                     mode,seconds=('toast',9) if not notices else ('center',5)
                     expected={pcid:'queued',notice_live:'busy'}
                     if mode=='center': expected.update({notice_old:'cooldown',notice_live:'offline'})
-                    assert body=={'confirmed':True,'kind':mode,'durationSeconds':seconds,'text':notice_text,'agentIds':body['agentIds']}
+                    assert body=={'confirmed':True,'kind':mode,'durationSeconds':seconds,'text':notice_text,'agentIds':body['agentIds'],**({'track':True} if mode=='center' else {})}
                     assert sorted(body['agentIds'])==sorted(expected)
                     notices.append(body)
-                    return route.fulfill(json=[dict(id=k,status=v) for k,v in reversed(list(expected.items()))])
+                    return route.fulfill(json=[dict(id=k,status=v,**({'batch':'4'*32} if mode=='center' and v=='queued' else {})) for k,v in reversed(list(expected.items()))])
                 if path == 'admin/guest-support/ai-stations' and method == 'GET':
                     active=fixtures['admin/guest-support/'+pcid]['enabled']
                     ai_row={'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'enabled':active,'accountsEnabled':fixtures['admin/guest-support/'+pcid].get('accountsEnabled',False),'guestModeSupported':True,**fixtures['admin/guest-support/'+pcid+'/ai-profile']['state']}
@@ -455,6 +472,7 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'admin/game-rooms/prepare' and method == 'POST':
                     payload=route.request.post_data_json
                     assert payload['hostId']==pcid and payload['targetIds']==['b'*32] and payload['game']=='cs2' and payload['autoStart'] is True,payload
+                    assert payload['autoPort'] is True
                     assert payload['preset']['cs2']['mode']=='competitive'
                     assert payload['teams']==[{'stationId':pcid,'team':'a'},{'stationId':'b'*32,'team':'b'}],payload
                     plan={**payload,'id':'d'*32,'expires':now}
@@ -1878,6 +1896,7 @@ with tempfile.TemporaryDirectory() as temp:
             notice_confirm.get_by_role('button',name='Показать важное уведомление с блокировкой').click()
             expect(report.get_by_role('row').filter(has_text='LAB-Legacy')).to_contain_text('за последнюю минуту')
             expect(report.get_by_role('row').filter(has_text='LAB-Live')).to_contain_text('Агент не в сети')
+            expect(report).to_contain_text('Windows отклонила ограничение ввода')
             assert len(notices)==2 and not commands
             page.locator('.compact-station-picker summary').click()
             for name in ('LAB-Legacy','LAB-Live'):
@@ -2061,9 +2080,31 @@ with tempfile.TemporaryDirectory() as temp:
                 expect(page.locator('.batch-result')).to_contain_text('Fixture · '+kind)
             assert check_requests==list(read_checks) and not commands
             page.unroute(hold_path,check_route)
-            fixtures['admin/agents']=[station]
             picker.get_by_role('button',name='Игровые лаунчеры',exact=True).click()
-            assert picker.locator('.command-card').count()==3
+            assert picker.locator('.command-card').count()==4
+            # LANGAME issues a single fixed title. Never dispatch from a search, a preview, or a cancelled review.
+            issue_requests=[]
+            def langame_route(route):
+                body=route.request.post_data_json
+                assert body==dict(kind='app-langame-cs2',agentIds=[pcid],confirmServicing=True),body
+                issue_requests.append(body)
+                job_id='cd'*16
+                fixtures['admin/agents'][0]['jobs']=[dict(id=job_id,kind=body['kind'],state='failed',created=now,result='LANGAME · выдача не подтверждена')]
+                route.fulfill(json=[dict(id=pcid,status='queued',jobId=job_id)])
+            page.route(hold_path,langame_route)
+            issue_title='Выдать Counter-Strike 2 через LANGAME'
+            picker.get_by_role('button',name=issue_title,exact=True).click()
+            page.evaluate('window.reviewAction=true')
+            launch_once.click()
+            expect(approval).to_contain_text(issue_title)
+            expect(approval).to_contain_text('клубный аккаунт')
+            approval.get_by_role('button',name='Отмена',exact=True).click()
+            assert not issue_requests
+            review_action(launch_once.click,issue_title,'LAB-01')
+            expect(page.locator('.batch-result')).to_contain_text('LANGAME · выдача не подтверждена')
+            assert len(issue_requests)==1
+            page.unroute(hold_path,langame_route)
+            fixtures['admin/agents']=[station]
             for action in ('Открыть лаунчер','Сайт лаунчера','Обновить лаунчер'):
                 picker.get_by_role('button',name=action,exact=True).click()
                 page.get_by_role('combobox',name='Лаунчер',exact=True).click()
@@ -4031,6 +4072,70 @@ with tempfile.TemporaryDirectory() as temp:
             observe_keyboard('Gaming Keyboard','b')
             expect(page.locator('.hw-presence')).to_contain_text('Gaming Keyboard')
             expect(install).to_have_count(0)
+            # Automatic inventory uses exact observations. A typed label must never grant a driver or lighting action.
+            pending=page.get_by_role('region',name='Незарегистрированные устройства')
+            expect(pending).to_contain_text('Gaming Keyboard')
+            original_passports=fixtures['admin/peripheral-assets']
+            auto_id='F5-K-000001CCDD'
+            auto=dict(tag=auto_id,kind='keyboard',stationId=pcid,model='Gaming Keyboard',revision=1,automatic=True,
+                      identity='local',instance='b'*64,updatedAt=now,history=[dict(at=now,fromStation=None,toStation=pcid)],
+                      possibleAt=now,possibleFromStation='LAB-Old',nominalPerSwitch=None,nominalSource=None,
+                      hints=[dict(at=now,fromStation='LAB-Old',toStation=pcid,basis='possible')])
+            departed=dict(tag='F5-D-00EEF',kind='monitor',stationId='LAB-New',model='Screen fixture',revision=2,
+                          automatic=True,identity='serial',instance='d'*64,updatedAt=now,
+                          history=[dict(at=now,fromStation=pcid,toStation='LAB-New',basis='serial')],
+                          hints=[dict(at=now,fromStation=pcid,toStation='LAB-Pending',basis='seen')])
+            fixtures['admin/peripheral-assets']=[*original_passports,auto,departed]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            journal=page.get_by_role('region',name='Журнал перемещений')
+            expect(journal).to_contain_text('Возможный перенос')
+            expect(journal).to_contain_text('LAB-Old')
+            journal.get_by_role('combobox',name='Устройство').select_option('monitor')
+            journal.get_by_role('combobox',name='Событие').select_option('Замечено на ПК')
+            expect(journal).to_contain_text('LAB-Pending')
+            expect(journal).to_contain_text('Отключение на прежнем ПК не подтверждено')
+            journal.get_by_role('combobox',name='Событие').select_option('Перенос')
+            expect(journal).not_to_contain_text('LAB-Pending')
+            event=journal.get_by_role('row').filter(has_text='Screen fixture').filter(has_text='LAB-New')
+            expect(event).to_contain_text('LAB-01')
+            expect(event).to_contain_text('LAB-New')
+            expect(event).to_contain_text('По серийному номеру')
+            expect(journal).not_to_contain_text('LAB-Old')
+            journal.get_by_label('Поиск в журнале').fill('Отсутствует')
+            expect(event).to_have_count(0)
+            journal.get_by_label('Поиск в журнале').clear()
+            page.get_by_label('Показать перемещения').select_option('all')
+            expect(event).to_be_visible()
+            page.get_by_label('Показать перемещения').select_option('pc')
+            label_posts=[]
+            alias='Redragon Ucal Pro · K673RGB-PRO'
+            def edit_caption(route):
+                payload=route.request.post_data_json
+                assert payload==dict(tag=auto_id,revision=1,stationId=pcid,kind='keyboard',instance='b'*64,
+                    observedAt=fixtures[presence_path]['at'],model=alias,nominalPerSwitch=None,nominalSource=None,
+                    editLabel=True,confirmed=True)
+                label_posts.append(payload)
+                auto.update(revision=2,model=alias,automatic=False)
+                route.fulfill(json=auto)
+            label_url='**/admin/peripheral-assets/assign'
+            page.route(label_url,edit_caption)
+            page.evaluate('window.reviewAction=true')
+            page.get_by_role('button',name='Название в клубе · '+auto_id).click()
+            editor=page.get_by_role('form',name='Название '+auto_id)
+            editor.get_by_role('textbox').fill(alias)
+            editor.get_by_role('button',name='Сохранить',exact=True).click()
+            expect(keyboard).to_contain_text(alias)
+            expect(page.locator('.hw-presence')).to_contain_text('Gaming Keyboard')
+            expect(page.locator('.hw-presence')).to_contain_text('Название в клубе · '+alias)
+            expect(install).to_have_count(0)
+            expect(keyboard.get_by_role('button',name='Применить',exact=True)).to_be_disabled()
+            expect(approval).to_have_count(0)
+            assert len(label_posts)==1
+            page.evaluate('window.reviewAction=false')
+            page.unroute(label_url,edit_caption)
+            fixtures['admin/peripheral-assets']=original_passports
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(keyboard).not_to_contain_text(alias)
             # Shared VID/PID must not become a confirmed model or unlock UCAL controls.
             observed=page.locator('.hw-presence')
             elf=observed.get_by_text('Возможная модель · Redragon Elf K649',exact=True)
@@ -4357,6 +4462,20 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Создать комнату',exact=True).click()
             games=page.get_by_role('group',name='Игра для комнаты')
             expect(games.locator('svg.game-art')).to_have_count(3)
+            games.get_by_role('button',name='Minecraft Java',exact=True).click()
+            expect(page.get_by_role('spinbutton',name='Порт',exact=True)).to_have_count(0)
+            page.get_by_role('combobox',name='Хост комнаты',exact=True).select_option(value=pcid)
+            page.get_by_role('button',name='Параметры игры',exact=True).click()
+            version=page.get_by_label('Версия Minecraft Java',exact=True)
+            version.fill('../1.21')
+            expect(page.get_by_role('button',name='Отправить задание хосту',exact=True)).to_be_disabled()
+            page.get_by_role('group',name='Версии на хосте').get_by_role('button',name='1.21.4',exact=True).click()
+            build=page.get_by_role('group',name='Готовые настройки комнаты').get_by_role('button',name=re.compile('Строительство'))
+            build.click()
+            expect(build).to_have_attribute('aria-pressed','true')
+            expect(version).to_have_value('1.21.4')
+            expect(page.get_by_role('combobox',name='Генерация',exact=True)).to_have_value('flat')
+            page.get_by_role('button',name='Основное',exact=True).click()
             for title in ['Minecraft Java','Dota 2','Counter-Strike 2']:
                 card=games.get_by_role('button',name=title,exact=True)
                 card.hover()
@@ -4889,6 +5008,123 @@ with tempfile.TemporaryDirectory() as temp:
                     return r.left>=card.left && r.right<=card.right && r.bottom<=card.bottom
                 })
             })''')
+
+            # SCN-01..04. Synthetic editor exercise only, no publication or station dispatch.
+            page.set_viewport_size({'width':1441,'height':1013})
+            graph_svg=page.locator('svg[aria-label="Граф сценария"]')
+            def check_routes(count, edges):
+                problems=graph_svg.evaluate("""(svg, [count, edges])=>{
+                  const errors=[], cards=[...svg.querySelectorAll('.studio-graph-node')]
+                  const paths=[...svg.querySelectorAll('path.studio-edge')]
+                  if(cards.length!==count||paths.length!==edges) errors.push([cards.length,paths.length])
+                  const boxes=new Map(cards.map(card=>{
+                    const rect=card.querySelector('rect').getBoundingClientRect()
+                    for(const text of card.querySelectorAll('text')){
+                      const r=text.getBoundingClientRect()
+                      if(r.left<rect.left||r.right>rect.right||r.top<rect.top||r.bottom>rect.bottom)
+                        errors.push(text.textContent)
+                    }
+                    const view=svg.parentNode.getBoundingClientRect()
+                    if(count===3 && (rect.left<view.left||rect.right>view.right)) errors.push('clipped')
+                    return [card.dataset.nodeId,rect]
+                  }))
+                  for(const path of paths){
+                    const length=path.getTotalLength(), matrix=path.getScreenCTM()
+                    const at=d=>path.getPointAtLength(d).matrixTransform(matrix)
+                    const {source,target,branch}=path.dataset
+                    const start=at(0), end=at(length)
+                    if(Math.abs(start.x-boxes.get(source).right)>1||Math.abs(end.x-boxes.get(target).left)>1||
+                        at(1).x<=start.x||at(length-1).x>=end.x) errors.push(['ports',source,target,branch])
+                    for(let d=0;d<length;d+=2){
+                      const {x,y}=at(d)
+                      for(const [id,b] of boxes){
+                        if(id!==source&&id!==target&&x>b.left&&x<b.right&&y>b.top&&y<b.bottom)
+                          errors.push([source,target,id])
+                      }
+                    }
+                  }
+                  return errors
+                }""",[count,edges])
+                assert not problems,problems[:3]
+            def check_zoom(count, edges):
+                check_routes(count,edges)
+                page.get_by_role('button',name='Увеличить масштаб').click()
+                expect(page.locator('.studio-canvas-tools .toolbar')).to_contain_text('100%')
+                check_routes(count,edges)
+                page.locator('.studio-canvas-tools').get_by_text('100%',exact=True).click()
+            check_zoom(4,5)
+            page.evaluate('window.reviewAction=true')
+            template_names=['Гарнитура · открыть устройства воспроизведения','Гарнитура · открыть устройства записи',
+                            'Мышь · открыть параметры указателя']
+            template=page.locator('.studio-template strong')
+            title=page.locator('.graph-settings input')
+            title.fill('Проверка отмены')
+            before=graph_svg.locator('.studio-graph-node').all_text_contents()
+            template.filter(has_text=template_names[0]).click()
+            approval.get_by_role('button',name='Отмена').click()
+            expect(title).to_have_value('Проверка отмены')
+            assert graph_svg.locator('.studio-graph-node').all_text_contents()==before
+            page.evaluate('window.reviewAction=false')
+            checked=[]
+            def scenario_response(route):
+                body=route.request.post_data_json
+                if route.request.url.endswith('/validate'):
+                    action,success,failure=body['nodes']
+                    assert action['element']==dict(kind='tab',name=tab) and action['timeoutMs']==5000
+                    assert action['next']==success['id'] and action['onFailure']==action['onTimeout']==failure['id']
+                    checked.append(body)
+                    return route.fulfill(json=dict(valid=True,longestActions=1,longestTimeoutMs=5000))
+                assert body['graph']==checked[-1]
+                action,success,failure=body['graph']['nodes']
+                if not body['observations']:
+                    return route.fulfill(json=dict(state='awaiting-observation',waitingFor=action['id'],
+                                                   trace=[],actionCount=0,timeoutBudgetMs=0))
+                assert body['observations']==[dict(nodeId=action['id'],outcome=outcome)]
+                end=success if outcome=='success' else failure
+                trace=[dict(nodeId=action['id'],kind='action',outcome=outcome,next=end['id']),
+                       dict(nodeId=end['id'],kind='end',outcome=end['result'],next=None)]
+                return route.fulfill(json=dict(state=end['result'],waitingFor=None,trace=trace,actionCount=1,timeoutBudgetMs=5000))
+            scenario_url='**/api/v1/admin/guest-scenario-graph/*'
+            page.route(scenario_url,scenario_response)
+            validate=page.get_by_role('button',name='Проверить граф',exact=True)
+            for name,tab in zip(template_names,['Воспроизведение','Запись','Параметры указателя']):
+                template.filter(has_text=name).click()
+                expect(start.locator('.studio-node-object')).to_have_text('«'+tab+'»')
+                check_zoom(3,3)
+                page.get_by_role('button',name='По ширине',exact=True).click()
+                zoom=page.locator('.studio-canvas-tools .toolbar button').nth(1)
+                assert int(zoom.inner_text().strip('%'))>=95
+                check_routes(3,3)
+                zoom.click()
+                validate.click()
+                for outcome,label,destination in [('success','Успех',2),('failure','Ошибка',3),('timeout','Таймаут',3)]:
+                    page.get_by_role('button',name='Симуляция',exact=True).click()
+                    page.get_by_text('Симуляция · Ожидает результата',exact=True).wait_for()
+                    page.get_by_role('button',name=label,exact=True).click()
+                    trace=page.locator('.studio-trace[aria-label="Маршрут симуляции"] button')
+                    expect(trace).to_have_count(2)
+                    expect(trace.first).to_contain_text('1. Открыть вкладку «'+tab+'» · '+label+' → узел '+str(destination))
+                    expect(trace.last).to_contain_text(str(destination)+'. Завершение')
+            assert len(checked)==3
+            page.unroute(scenario_url,scenario_response)
+            for caption in wheel_options:
+                expect(element.locator('optgroup option')).to_have_count(4)
+                element.select_option(label='Вкладка · '+caption)
+                expect(start.locator('.studio-node-object')).to_have_text('«'+caption+'»')
+                expect(start.locator('.studio-node-title')).to_have_text('Открыть вкладку')
+            # Twelve cards, descending and leftward links, a five-action route, a join
+            # reached by both the shortest and the longest path and a full row skipped.
+            saved_graph=page.locator('.graph-settings select').first
+            saved_graph.select_option('synthetic-graph')
+            expect(graph_svg.locator('.studio-graph-node')).to_have_count(12)
+            check_zoom(12,21)
+            fifth=page.get_by_role('button',name='Действие 5',exact=True)
+            expect(fifth).to_have_attribute('aria-invalid','true')
+            expect(validate).to_be_disabled()
+            page.locator('.studio-issue').filter(has_text='пятое действие').click()
+            expect(fifth).to_be_focused()
+            page.get_by_role('button',name='Упорядочить по связям').click()
+            check_routes(12,21)
 
             page.set_viewport_size({'width':390,'height':844})
             menu=page.get_by_role('button',name='Разделы',exact=True)

@@ -39,13 +39,13 @@ sealed partial class Store
         return rows.ToArray();
     }
 
-    /// <summary>Выделяет новые команды открытия утилит и закрытия проверенных приложений.</summary>
+    /// <summary>Выделяет команды управления приложениями, доступные только через подтверждаемую операцию панели.</summary>
     internal static bool ManagedCommand(string? kind) =>
-        ManagedApplications.Open(kind) != null || ManagedApplications.Close(kind) != null;
+        kind == LangameLaunch.Command || ManagedApplications.Open(kind) != null || ManagedApplications.Close(kind) != null;
 
-    /// <summary>Требует согласия на закрытие и исключает чужие аргументы, включая поля вне схемы.</summary>
+    /// <summary>Требует согласия на закрытие или выдачу игры и исключает чужие аргументы, включая поля вне схемы.</summary>
     internal static bool ManagedRequest(BatchJob req) => ManagedCommand(req.Kind) &&
-        req.ConfirmServicing == (ManagedApplications.Close(req.Kind) != null) &&
+        req.ConfirmServicing == (req.Kind == LangameLaunch.Command || ManagedApplications.Close(req.Kind) != null) &&
         req is { ConfirmInstallation: false, ConfirmNetwork: false, ConfirmRestart: false, WaitForDesktop: false,
             BrowserChanges: null, Color: null, RestartReason: null, UrgentRestart: false, SilentRestart: false,
             ConfirmGHubBeforeMouse: false, ConfirmNvidiaAppTerms: false, ConfirmNvidiaBundle: false,
@@ -58,6 +58,14 @@ sealed partial class Store
             return "old-service";
         if (station.LastSeen is not { } last || DateTimeOffset.UtcNow - last >= TimeSpan.FromSeconds(45))
             return "offline";
+        if (kind == LangameLaunch.Command)
+        {
+            if (station.Snapshot?.AgentVersion != ReleaseVersion.Current) return "old-agent";
+            if (!station.DesktopAppsReady || station.AppsStatus != "ready") return "not-ready";
+            // A timed-out UIA invocation may still have allocated a club account.
+            if (station.Jobs.Any(job => job.Kind == kind && job.State is not ("queued" or "delivered") &&
+                DateTimeOffset.UtcNow - job.Updated < TimeSpan.FromMinutes(2))) return "busy";
+        }
         if (ManagedApplications.Open(kind) != null && station.Snapshot?.AgentVersion != ReleaseVersion.Current)
             return "old-agent";
         if (!station.LauncherOpenReady && !station.DesktopAppsReady ||
@@ -185,7 +193,8 @@ sealed partial class Store
             req.ConfirmGHubBeforeMouse,
             req.ConfirmNvidiaAppTerms,
             req.WaitForDesktop,
-            managedConfirmed: managed);
+            managedConfirmed: managed,
+            elfInstance: req.ElfStations?.GetValueOrDefault(id));
         return new(id, j?.State ?? "not-found", j?.State == "queued" ? j.Id : null);
     }
 }

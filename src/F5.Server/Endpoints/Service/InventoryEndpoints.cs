@@ -41,7 +41,7 @@ internal sealed class ServiceInventoryEndpoints(
         PeripheralPresenceSample sample) => store.ServiceWrite(id, Bearer(ctx), (
         ) =>
     {
-        var outcome = peripheralPresence.Append(id, sample, DateTimeOffset.UtcNow);
+        var outcome = peripheralPresence.Append(id, sample, DateTimeOffset.UtcNow, store.ClubOf(id));
         if (outcome == "ok")
             signals.Fleet();
         return outcome switch

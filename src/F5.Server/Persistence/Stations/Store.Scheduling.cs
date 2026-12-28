@@ -111,7 +111,8 @@ sealed partial class Store
         bool confirmGHubBeforeMouse = false,
         bool confirmNvidiaAppTerms = false,
         bool waitForDesktop = false,
-        bool managedConfirmed = false)
+        bool managedConfirmed = false,
+        string? elfInstance = null)
     {
         lock (gate)
         {
@@ -142,7 +143,8 @@ sealed partial class Store
                     return new("", kind, DateTimeOffset.UtcNow, "service-offline");
                 if (a.ServiceVersion != ReleaseVersion.Current)
                     return new("", kind, DateTimeOffset.UtcNow, "old-service");
-                if (kind == MaintenanceJobs.KeyboardInstall && (!UcalReady(a) || PolicyPending(a, k => k == kind)))
+                if (kind == MaintenanceJobs.KeyboardInstall &&
+                    (!KeyboardReady(a, InstallKeyboard(a), elfInstance) || PolicyPending(a, k => k == kind)))
                     return new("", kind, DateTimeOffset.UtcNow, "not-ready");
             }
 
@@ -375,6 +377,8 @@ sealed partial class Store
                 ConfirmNvidiaBundle: confirmNvidiaBundle,
                 ConfirmNvidiaAppTerms: confirmNvidiaAppTerms,
                 WaitForDesktop: waitForDesktop,
+                KeyboardModel: kind == MaintenanceJobs.KeyboardInstall ? InstallKeyboard(a) : null,
+                KeyboardInstance: kind == MaintenanceJobs.KeyboardInstall ? elfInstance : null,
                 Progress: waitForDesktop ? DesktopWaitProgress : null);
             if (waitForDesktop && (!MaintenanceJobs.AuthorizedDesktopWait(j) || confirmGHubBeforeMouse ||
                 DesktopWaitBlock(a) != null))

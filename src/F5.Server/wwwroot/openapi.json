@@ -452,18 +452,95 @@
         "responses": {
           "200": {
             "description": "Актуальные гостевые разрешения без уведомлений и признак конфликтующей операции.",
-            "content": {"application/json": {"schema": {"type": "object", "properties": {"guest": {"$ref": "#/components/schemas/HeartbeatGuest"}, "conflict": {"type": "boolean"}}, "required": ["guest", "conflict"], "additionalProperties": false}}}
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "guest": {
+                      "$ref": "#/components/schemas/HeartbeatGuest"
+                    },
+                    "conflict": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "guest",
+                    "conflict"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
           },
-          "400": {"description": "Недопустимый идентификатор попытки или формат запроса."},
-          "401": {"description": "Требуется токен Agent данной станции."},
-          "403": {"description": "Гостевые аккаунты отключены либо переданный существующий сеанс отозван или не соответствует станции."},
-          "409": {"description": "Нет свежего подтверждения Service, обычного heartbeat, непрерывности либо срок попытки истёк. Запуск не разрешён."},
-          "500": {"description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."}
+          "400": {
+            "description": "Недопустимый идентификатор попытки или формат запроса."
+          },
+          "401": {
+            "description": "Требуется токен Agent данной станции."
+          },
+          "403": {
+            "description": "Гостевые аккаунты отключены либо переданный существующий сеанс отозван или не соответствует станции."
+          },
+          "409": {
+            "description": "Нет свежего подтверждения Service, обычного heartbeat, непрерывности либо срок попытки истёк. Запуск не разрешён."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
+          }
         },
-        "security": [{"bearerAuth": []}],
-        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}, "description": "ID зарегистрированной станции."}, {"name": "X-F5-Guest-Session", "in": "header", "required": false, "schema": {"type": "string"}, "description": "Только действующий ранее выданный гостевой сеанс; проверка без продления, выдачи или повторной авторизации."}],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"attempt": {"type": "string", "pattern": "^[a-fA-F0-9]{32}$"}, "advanced": {"type": "boolean", "default": false}}, "required": ["attempt"], "additionalProperties": false}}}},
-        "tags": ["Задания и связь"],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "ID зарегистрированной станции."
+          },
+          {
+            "name": "X-F5-Guest-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Только действующий ранее выданный гостевой сеанс; проверка без продления, выдачи или повторной авторизации."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "attempt": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "advanced": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                },
+                "required": [
+                  "attempt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "tags": [
+          "Задания и связь"
+        ],
         "operationId": "post_v1_agent_id_guest_warmup_status",
         "x-access": "Токен агента этой станции."
       }
@@ -1321,6 +1398,15 @@
                       }
                     },
                     "description": "Только для browser-overrides. Не более одного изменения на браузер."
+                  },
+                  "elfStations": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": {
+                      "type": "string",
+                      "pattern": "^[A-F0-9]{64}$"
+                    },
+                    "description": "Только для установки ПО Redragon ELF K649PY-RGB. Каждому ID выбранного ПК с проверенной маркировкой соответствует отметка elfInstance из его снимка."
                   }
                 }
               },
@@ -2447,7 +2533,10 @@
             "name": "X-F5-Rollback-Verified",
             "in": "header",
             "required": false,
-            "schema": {"type": "string", "const": "1"},
+            "schema": {
+              "type": "string",
+              "const": "1"
+            },
             "description": "Поддержка нового протокола подтверждённого отката."
           },
           {
@@ -6314,7 +6403,10 @@
             "name": "provisionedAt",
             "in": "query",
             "required": false,
-            "schema": { "type": "string", "format": "date-time" },
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
             "description": "Успешное завершение ранее разрешённого управляемого SSH: точное время исходного отчёта. Одноразовое подтверждение; вход всё равно проверяется с закреплённым ключом."
           },
           {
@@ -10035,11 +10127,17 @@
                     "description": "SshProfile; см. BOOTSTRAP.md и SshManagement.cs"
                   },
                   "autoRefreshSshLogin": {
-                    "type": ["boolean", "null"],
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
                     "description": "Разрешить периодическую проверку входа после прежней успешной проверки; только при свежей привязке и текущей политике, не чаще 5 минут, без автоматического повтора неудачи. Отсутствие или null сохраняет существующий выбор, а для новой политики означает true."
                   },
                   "autoLegacyMigration": {
-                    "type": ["boolean", "null"],
+                    "type": [
+                      "boolean",
+                      "null"
+                    ],
                     "description": "Автоматический подписанный переход только ранее доверенных старых станций. Отсутствие или null сохраняет существующий выбор, для новой политики означает true."
                   }
                 },
@@ -12801,6 +12899,11 @@
                       }
                     ],
                     "default": 5
+                  },
+                  "track": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Вернуть для поставленных в очередь объявлений идентификатор пакета для чтения отчёта о показе."
                   }
                 },
                 "required": [
@@ -12852,6 +12955,10 @@
                           "cooldown",
                           "skipped"
                         ]
+                      },
+                      "batch": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
                       }
                     },
                     "required": [
@@ -12991,6 +13098,22 @@
                   "id": {
                     "type": "string",
                     "pattern": "^[a-fA-F0-9]{32}$"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "shown",
+                      "blocked",
+                      "denied",
+                      "focus",
+                      "desktop",
+                      "scroll",
+                      "unavailable",
+                      "timeout",
+                      "released",
+                      "release-unknown"
+                    ],
+                    "description": "Без статуса подтверждается только показ. Отчёт привязан к своей станции и объявлению."
                   }
                 },
                 "required": [
@@ -13525,7 +13648,10 @@
                     "default": false
                   },
                   "roomInstance": {
-                    "type": ["string", "null"],
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "pattern": "^[a-fA-F0-9]{32}$"
                   }
                 },
@@ -17684,60 +17810,60 @@
                                       "$ref": "#/components/schemas/UpdatePersistenceContext"
                                     },
                                     "ssh": {
-                              "anyOf": [
-                                {
-                                  "type": "object",
-                                  "properties": {
-                                    "state": {
-                                      "type": "string",
-                                      "enum": [
-                                        "unknown",
-                                        "conflict",
-                                        "likely-protected",
-                                        "likely-unprotected",
-                                        "transition-pending"
-                                      ]
-                                    },
-                                    "observedAt": {
-                                      "type": "string",
-                                      "format": "date-time"
-                                    },
-                                    "bootAt": {
                                       "anyOf": [
                                         {
-                                          "type": "string",
-                                          "format": "date-time"
+                                          "type": "object",
+                                          "properties": {
+                                            "state": {
+                                              "type": "string",
+                                              "enum": [
+                                                "unknown",
+                                                "conflict",
+                                                "likely-protected",
+                                                "likely-unprotected",
+                                                "transition-pending"
+                                              ]
+                                            },
+                                            "observedAt": {
+                                              "type": "string",
+                                              "format": "date-time"
+                                            },
+                                            "bootAt": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string",
+                                                  "format": "date-time"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            },
+                                            "transitionAt": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string",
+                                                  "format": "date-time"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "state",
+                                            "observedAt",
+                                            "bootAt",
+                                            "transitionAt"
+                                          ]
                                         },
                                         {
                                           "type": "null"
                                         }
                                       ]
                                     },
-                                    "transitionAt": {
-                                      "anyOf": [
-                                        {
-                                          "type": "string",
-                                          "format": "date-time"
-                                        },
-                                        {
-                                          "type": "null"
-                                        }
-                                      ]
-                                    }
-                                  },
-                                  "required": [
-                                    "state",
-                                    "observedAt",
-                                    "bootAt",
-                                    "transitionAt"
-                                  ]
-                                },
-                                {
-                                  "type": "null"
-                                }
-                              ]
-                            },
-                            "revision": {
+                                    "revision": {
                                       "type": "integer",
                                       "format": "int64",
                                       "minimum": 0
@@ -19198,7 +19324,27 @@
                     ]
                   },
                   "preset": {
-                    "type": "object"
+                    "type": "object",
+                    "description": "Для Minecraft в minecraft.version укажите идентификатор клиента, например 1.21.4. Без версии хост уточнит её по LAN-миру.",
+                    "properties": {
+                      "minecraft": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "minLength": 1,
+                            "maxLength": 64,
+                            "pattern": "^(?!.*\\.\\.)[A-Za-z0-9](?:[A-Za-z0-9._+-]{0,62}[A-Za-z0-9])?$"
+                          }
+                        }
+                      }
+                    }
                   },
                   "targetIds": {
                     "type": "array",
@@ -19238,6 +19384,11 @@
                         }
                       }
                     }
+                  },
+                  "autoPort": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Хост проверяет фактический порт игрового процесса. Поле port остаётся предпочтением для прежних агентов."
                   }
                 }
               }
@@ -23077,6 +23228,14 @@
               "type": "string"
             },
             "description": "Метка для отбора результатов."
+          },
+          {
+            "name": "history",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Включить устройства, побывавшие на станции. Без stationId возвращает историю по клубу без счётчиков и записей об обслуживании."
           }
         ],
         "responses": {
@@ -31233,7 +31392,10 @@
                         "description": "Независимая сохранённая политика гостевых аккаунтов."
                       },
                       "guestModeSupported": {
-                        "type": ["boolean", "null"],
+                        "type": [
+                          "boolean",
+                          "null"
+                        ],
                         "description": "Windows по последнему снимку агента; null — ОС не подтверждена."
                       },
                       "automatic": {
@@ -31267,19 +31429,32 @@
                       },
                       "progress": {
                         "anyOf": [
-                          {"$ref": "#/components/schemas/AiModelProgress"},
-                          {"type": "null"}
+                          {
+                            "$ref": "#/components/schemas/AiModelProgress"
+                          },
+                          {
+                            "type": "null"
+                          }
                         ]
                       },
                       "runtimeAt": {
-                        "type": ["string", "null"],
+                        "type": [
+                          "string",
+                          "null"
+                        ],
                         "format": "date-time"
                       },
                       "prepared": {
-                        "type": ["boolean", "null"]
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
                       },
                       "paused": {
-                        "type": ["boolean", "null"]
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
                       },
                       "setupStage": {
                         "type": [
@@ -33661,6 +33836,85 @@
           }
         }
       }
+    },
+    "/api/v1/admin/guest-support/notice/{batch}": {
+      "get": {
+        "summary": "Проверить показ объявления на выбранных ПК",
+        "description": "Временная сводка без текста. Без повторной доставки. Отчёт Windows о вводе не проверяет физическую клавиатуру в игре.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "ИИ и модели"
+        ],
+        "operationId": "get_v1_admin_guest_support_notice_batch",
+        "parameters": [
+          {
+            "name": "batch",
+            "description": "Идентификатор отчёта, полученный при отправке с track.",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Состояния станций до истечения срока хранения. После перезапуска список пуст.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-fA-F0-9]{32}$"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "queued",
+                          "expired",
+                          "shown",
+                          "blocked",
+                          "denied",
+                          "focus",
+                          "desktop",
+                          "scroll",
+                          "unavailable",
+                          "timeout",
+                          "released",
+                          "release-unknown"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "status"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный запрос или отсутствует требуемое подтверждение."
+          },
+          "401": {
+            "description": "Требуемая авторизация не подтверждена."
+          },
+          "500": {
+            "description": "Непредвиденная серверная ошибка; errorId при возможности сформировать ответ."
+          }
+        },
+        "x-access": "Авторизация администратора клуба. Для отдельных действий действуют дополнительные проверки полномочий."
+      }
     }
   },
   "components": {
@@ -34514,7 +34768,10 @@
             "description": "Service supports explicit read-only preparation recheck."
           },
           "preparationAutomatic": {
-            "type": ["boolean", "null"],
+            "type": [
+              "boolean",
+              "null"
+            ],
             "description": "Service periodically refreshes the read-only preparation report; older services omit this."
           }
         },
@@ -38551,6 +38808,26 @@
               }
             ],
             "description": "Последняя попытка настройки языка Vice Link в текущем сеансе агента. До первой попытки поле отсутствует."
+          },
+          "elfInstance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-F0-9]{64}$",
+            "description": "Отметка текущего подключения ELF для разовой установки ПО. Не используется для учёта переносов между ПК."
+          },
+          "minecraftVersions": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "description": "Проверенные локальные идентификаторы версий без имён игроков, путей и токенов."
           }
         },
         "required": [
@@ -39927,15 +40204,25 @@
           },
           "progress": {
             "anyOf": [
-              {"$ref": "#/components/schemas/AiModelProgress"},
-              {"type": "null"}
+              {
+                "$ref": "#/components/schemas/AiModelProgress"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "prepared": {
-            "type": ["boolean", "null"]
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "paused": {
-            "type": ["boolean", "null"]
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "profile": {
             "anyOf": [
@@ -44310,7 +44597,8 @@
             "enum": [
               "mouse",
               "keyboard",
-              "headset"
+              "headset",
+              "monitor"
             ]
           },
           "model": {
@@ -44368,6 +44656,15 @@
                     "string",
                     "null"
                   ]
+                },
+                "basis": {
+                  "type": "string",
+                  "enum": [
+                    "manual",
+                    "observed",
+                    "serial"
+                  ],
+                  "description": "Основание записи о назначении или перемещении."
                 }
               },
               "required": [
@@ -44408,6 +44705,38 @@
             "items": {
               "$ref": "#/components/schemas/PeripheralMaintenanceEntry"
             }
+          },
+          "identity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "local",
+              "serial",
+              "duplicate",
+              null
+            ],
+            "description": "Способ сопоставления по экземпляру Windows либо по USB или EDID. Одинаковые серийные номера остаются локальными."
+          },
+          "automatic": {
+            "type": "boolean",
+            "description": "Временная запись F5 без ручной подписи."
+          },
+          "possibleFromStation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Гипотеза по времени исчезновения той же модели. Не изменяет привязку."
+          },
+          "possibleAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Когда было замечено возможное перемещение."
           }
         },
         "required": [
@@ -44432,7 +44761,8 @@
             "enum": [
               "mouse",
               "keyboard",
-              "headset"
+              "headset",
+              "monitor"
             ]
           },
           "model": {
@@ -44486,6 +44816,34 @@
           "clearLink": {
             "type": "boolean",
             "default": false
+          },
+          "editLabel": {
+            "type": "boolean",
+            "description": "Обновить подпись текущего устройства. Пустая модель возвращает название из наблюдения."
+          },
+          "newTag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 48,
+            "description": "Новая уникальная метка паспорта при editLabel."
+          },
+          "replaceAutoTag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 48,
+            "description": "Метка заменяемой временной записи на принимающей станции."
+          },
+          "replaceAutoRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Текущая версия временной записи."
           }
         },
         "required": [
@@ -44525,6 +44883,19 @@
             ],
             "minimum": 0,
             "maximum": 65535
+          },
+          "usbHeadset": {
+            "type": "boolean",
+            "default": false,
+            "description": "Единственный активный выход физической USB-гарнитуры. Микрофон не учитывается повторно."
+          },
+          "usbIdentity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Необязательный обезличенный отпечаток USB или EDID только от службы. Не возвращается панели."
           }
         },
         "required": [
@@ -44583,6 +44954,10 @@
                 "type": "boolean"
               }
             }
+          },
+          "registrationReady": {
+            "type": "boolean",
+            "description": "Служба поддерживает автоматический учёт клавиатур, мышей и мониторов."
           }
         },
         "required": [
