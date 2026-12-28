@@ -833,6 +833,7 @@ export function StationSoftware({
   }
   function canUpdate(c: Component) {
     return (
+      c.key !== 'tlauncher' &&
       !workerReason(pc) &&
       pc.launcherWorkflowReady === true &&
       age <= 180000 &&
@@ -985,9 +986,12 @@ export function StationSoftware({
     const enabled = appReady(pc, 'app-open-' + c.key) && pc.online && pc.serviceOnline && !m.busy;
     const located = clientLocated(c);
     const observationOnly = /^[A-Z]:$/.test(c.installDrive || '') && !['C:', 'D:'].includes(c.installDrive || '');
-    const native = c.key === 'steam' || c.key === 'riot' || c.key === 'tlauncher';
+    const manual = c.key === 'tlauncher';
+    const native = c.key === 'steam' || c.key === 'riot';
     const client = names[c.key] || c.key;
-    const updateIssue = observationOnly
+    const updateIssue = manual
+      ? (!pc.desktopAppsReady ? launcherStatus(pc) : '')
+      : observationOnly
       ? 'Этот диск доступен только для описи, запуск и обслуживание F5 не подтверждены.'
       : !pc.desktopAppsReady
       ? launcherStatus(pc)
@@ -1011,12 +1015,12 @@ export function StationSoftware({
           type="button"
           className="secondary"
           title={updateIssue || undefined}
-          aria-label={'Обновить у издателя · ' + client}
-          disabled={!enabled || !pc.desktopAppsReady || !located || (!native && !c.version)}
+          aria-label={(manual ? 'Обновить вручную · ' : 'Обновить у издателя · ') + client}
+          disabled={!enabled || !!updateIssue}
           onClick={() => void desktopApp('app-refresh-' + c.key)}
         >
           <Download size={15} />
-          {c.key === 'tlauncher' ? 'Инструкция' : 'Обновить'}
+          {manual ? 'Инструкция' : 'Обновить'}
         </button>
         <button
           type="button"
@@ -1033,7 +1037,8 @@ export function StationSoftware({
           className="secondary"
           aria-label={'Обслужить клиент · ' + client}
           title={
-            !canUpdate(c) ? 'Нужны версия клиента, подтверждённый путь и допуск к обслуживанию.' : undefined
+            manual ? 'Версия Java-клиента не подтверждена. Переустановка заблокирована.'
+            : !canUpdate(c) ? 'Нужны версия клиента, подтверждённый путь и допуск к обслуживанию.' : undefined
           }
           disabled={m.busy || !canUpdate(c)}
           onClick={() => void updateLauncher(c)}
@@ -1041,6 +1046,7 @@ export function StationSoftware({
           <Wrench size={15} />
           Профиль клуба
         </button>
+        {manual && <small>Версия Java-клиента не подтверждена. Обновление доступно вручную.</small>}
       </div>
     );
   }

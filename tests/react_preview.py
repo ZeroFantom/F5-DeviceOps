@@ -1793,6 +1793,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(report).to_contain_text('В очереди · 1 из 3')
             expect(report.get_by_role('row').filter(has_text='LAB-Live')).to_contain_text('Очередь уведомлений заполнена')
             center.click()
+            expect(report).to_have_count(0)
             expect(duration).to_have_value('5')
             expect(composer).to_have_value(notice_text)
             for value in ('0','1.5','31'):
@@ -1876,6 +1877,100 @@ with tempfile.TemporaryDirectory() as temp:
             second_pc.uncheck()
             first_pc.check()
             page.locator('.compact-station-picker summary').click()
+            fixtures['admin/agents']=[station]
+            # A filter may not leave a callable action outside the current result set.
+            search=picker.get_by_role('searchbox',name='Поиск команды')
+            search.fill('инвентаризацию')
+            search.press('Enter')
+            expect(page.locator('.command-selection strong')).to_have_text('Обновить инвентаризацию')
+            search.fill('SMART')
+            expect(picker.locator('[aria-pressed=true]')).to_have_count(0)
+            expect(page.locator('.dispatch-action')).to_have_count(0)
+            expect(page.locator('.command-selection')).not_to_contain_text('инвентаризацию')
+            search.press('Enter')
+            expect(page.locator('.command-selection strong')).to_have_text('SMART')
+            picker.get_by_role('button',name='Игровые лаунчеры',exact=True).click()
+            expect(page.locator('.dispatch-action')).to_have_count(0)
+            # Selecting a non-default launcher must update the card, inspector and exact confirmation.
+            fixtures['admin/agents']=[{**station,'desktopAppsReady':True,'appsStatus':'ready'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            launch_card=picker.get_by_role('button',name='Открыть лаунчер',exact=True)
+            launch_card.click()
+            launcher_field=page.get_by_role('combobox',name='Лаунчер',exact=True)
+            expect(launcher_field).to_have_text('Steam')
+            launcher_field.click()
+            page.get_by_role('option',name='TLauncher',exact=True).click()
+            expect(launcher_field).to_have_text('TLauncher')
+            expect(launch_card).to_contain_text('TLauncher')
+            expect(launch_card).not_to_contain_text('Steam')
+            expect(page.locator('.command-selection strong')).to_have_text('Открыть · TLauncher')
+            search.fill('Steam')
+            expect(page.locator('.dispatch-action')).to_have_count(0)
+            search.fill('TLauncher')
+            launch_card.click()
+            expect(launcher_field).to_have_text('TLauncher')
+            page.evaluate('window.reviewAction=true')
+            launch_once=page.get_by_role('button',name='Выполнить · 1 ПК',exact=True)
+            launch_once.click()
+            expect(approval).to_contain_text('Открыть · TLauncher')
+            expect(approval).not_to_contain_text('Steam')
+            expect(approval).to_contain_text('LAB-01')
+            # Losing eligibility even briefly invalidates an already open review.
+            fixtures['admin/agents']=[{**station,'online':False}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(launch_once).to_be_disabled()
+            fixtures['admin/agents']=[{**station,'desktopAppsReady':True,'appsStatus':'ready'}]
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(launch_once).to_be_enabled()
+            approval.get_by_role('button',name='Подтвердить',exact=True).click()
+            expect(page.get_by_text('Состояние ПК изменилось. Проверьте выбор и подтвердите заново.',exact=True)).to_be_visible()
+            assert not commands
+            # Hold the real form POST. The old response must not populate a different form.
+            held_launch=[]
+            hold_path='**/admin/jobs/batch'
+            page.route(hold_path,lambda route: held_launch.append(route))
+            launch_once.click()
+            with page.expect_request(lambda r:r.url.endswith('/jobs/batch')):
+                approval.get_by_role('button',name='Подтвердить',exact=True).click()
+            expect(launch_once).to_be_disabled()
+            assert len(held_launch)==1
+            posted=held_launch[0].request.post_data_json
+            assert posted['kind']=='app-open-tlauncher' and posted['agentIds']==[pcid]
+            page.evaluate("pc=>location.hash='stations?pc='+pc",pcid)
+            quick=page.get_by_role('group',name='Быстрая диагностика')
+            expect(quick).to_be_visible()
+            held_launch[0].fulfill(json=[dict(id=pcid,status='busy',jobId=None)])
+            page.unroute(hold_path)
+            expect(quick.get_by_role('button',name='После замены USB')).to_be_enabled()
+            expect(page.get_by_text(re.compile('Ни одна команда не поставлена в очередь'))).to_have_count(0)
+            expect(quick.get_by_role('button')).to_have_count(3)
+            quick.get_by_role('button',name='Проверить диски').click()
+            expect(page.locator('.command-selection strong')).to_have_text('SMART')
+            expect(page.locator('.command-targets')).to_contain_text('LAB-01')
+            expect(page.locator('.batch-results')).to_have_count(0)
+            expect(approval).to_have_count(0)
+            # Prepare only completed allowlisted jobs, with one station and a fresh approval.
+            diagnostic_jobs=['preparation-recheck','inventory','fix-windows-diagnose','fix-storage-health',
+                             'fix-boot-diagnose','fix-apex-diagnose','fix-game-network-diagnose','update-software-scan']
+            history=[dict(id=f'{i+50:032x}',kind=k,created=now,state='completed')
+                     for i,k in enumerate(diagnostic_jobs+['restart-pc'])]
+            history.append(dict(id='f'*32,kind='inventory',created=now,state='cancelled'))
+            fixtures['admin/agents']=[{**station,'jobs':history}]
+            page.evaluate("pc=>location.hash='stations?pc='+pc+'&tab=jobs'",pcid)
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            repeat=page.get_by_role('button',name='Подготовить повтор',exact=True)
+            expect(repeat).to_have_count(8)
+            page.locator('.diagnostic-row').filter(has_text='инвентаризацию').get_by_role('button',name='Подготовить повтор').click()
+            expect(page.locator('.command-selection strong')).to_have_text('Обновить инвентаризацию')
+            expect(page.locator('.command-targets')).to_contain_text('LAB-01')
+            expect(approval).to_have_count(0)
+            launch_once.click()
+            expect(approval).to_contain_text('Обновить инвентаризацию')
+            expect(approval).to_contain_text('LAB-01')
+            approval.get_by_role('button',name='Отмена',exact=True).click()
+            page.evaluate('window.reviewAction=false')
+            assert not commands
+            page.get_by_role('button',name='К общему выбору',exact=True).click()
             fixtures['admin/agents']=[station]
             picker.get_by_role('button',name='Игровые лаунчеры',exact=True).click()
             assert picker.locator('.command-card').count()==3
@@ -2068,6 +2163,7 @@ with tempfile.TemporaryDirectory() as temp:
             expect(run_selected).to_be_enabled(timeout=8000)
             page.get_by_role('button',name='Выполнить · 1 ПК').click()
             page.get_by_text('LAB-01 · В очереди',exact=True).wait_for()
+            expect(page.locator('.batch-results')).to_contain_text('Открыть агент · Ответ получен')
             assert len(commands)==1 and commands[0]['kind']=='agent-fullscreen'
             page.get_by_text('Ожидаем запись задания в истории',exact=True).wait_for()
             expect(run_selected).to_be_disabled()
@@ -3680,6 +3776,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('tab',name='Команды',exact=True).click()
             expect(toast).to_be_visible()
             center.click()
+            expect(report).to_have_count(0)
             expect(duration).to_have_value('5')
             expect(send_notice).to_be_disabled()
             notice_ui.get_by_role('button',name='К каталогу').click()
@@ -4571,6 +4668,13 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='+ Действие',exact=True).click()
             node=page.get_by_role('button',name='Действие 1, вход',exact=True)
             node.wait_for()
+            expect(node.locator('.studio-node-title')).to_have_text('Открыть вкладку')
+            expect(node.locator('.studio-node-object')).to_have_text('«Запись»')
+            expect(node.locator('.studio-branch-destination')).to_have_text(['Нет связи']*3)
+            element=page.locator('.studio-inspector select').first
+            element.select_option(label='Кнопка · Свойства')
+            expect(node.locator('.studio-node-title')).to_have_text('Нажать кнопку')
+            expect(node.locator('.studio-node-object')).to_have_text('«Свойства»')
             before=node.get_attribute('transform')
             node.focus()
             node.press('ArrowRight')
@@ -4592,6 +4696,9 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('Основные связи заполнены',exact=True).wait_for()
             assert page.locator('.studio-graph-node').count()==3
             start=page.get_by_role('button',name='Действие 1, вход',exact=True)
+            expect(start.locator('.studio-branch-label')).to_have_text(['Успех','Ошибка','Таймаут'])
+            expect(start.locator('.studio-branch-destination')).to_have_text(['2. Успех','3. Ошибка','3. Ошибка'])
+            expect(start).to_have_attribute('aria-description',re.compile('Таймаут → 3. Завершение · Ошибка'))
             start.focus()
             page.keyboard.press('ArrowRight')
             assert start.get_attribute('transform')=='translate(60 40)'
@@ -4599,6 +4706,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert start.get_attribute('transform')=='translate(40 40)'
             page.get_by_role('button',name='Соединить: Успех',exact=True).click()
             page.get_by_role('button',name='Завершение 3',exact=True).click()
+            expect(start.locator('.studio-branch-destination').first).to_have_text('3. Ошибка')
             page.get_by_text('Замечаний:',exact=False).wait_for()
             page.get_by_role('button',name=re.compile('2.*нет пути от входа')).click()
             unreachable=page.get_by_role('button',name='Завершение 2',exact=True)
@@ -4609,6 +4717,19 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Завершение 2',exact=True).click()
             page.get_by_text('Основные связи заполнены',exact=True).wait_for()
             page.screenshot(path=str(root/'react-studio.png'),full_page=True)
+            page.get_by_role('button',name=re.compile('^Проверка и действие')).click()
+            condition=page.get_by_role('button',name='Условие 1, вход',exact=True)
+            expect(condition.locator('.studio-node-title')).to_have_text('Проверить вкладку')
+            expect(condition.locator('.studio-branch-label')).to_have_text(['Истина','Ложь'])
+            expect(condition.locator('.studio-branch-destination')).to_have_text(['2. Действие','4. Ошибка'])
+            expect(condition).to_have_attribute('aria-description',re.compile('Истина → 2. Открыть вкладку «Запись»'))
+            assert page.locator('.studio-graph-node').evaluate_all('''nodes=>nodes.every(node=>{
+                const card=node.querySelector('rect').getBoundingClientRect()
+                return [...node.querySelectorAll('text')].every(text=>{
+                    const r=text.getBoundingClientRect()
+                    return r.left>=card.left && r.right<=card.right && r.bottom<=card.bottom
+                })
+            })''')
 
             page.set_viewport_size({'width':390,'height':844})
             menu=page.get_by_role('button',name='Разделы',exact=True)

@@ -1,6 +1,7 @@
 import { commandId } from '../../config/commands.ts';
 import { vendorVersions } from '../../config/vendors';
 import { Progress, CancelJobButton, CurrentJob, gameLaunch } from './JobProgress';
+import { useCommandAction, useCommandScope } from './commands/useCommandScope';
 import { submitBatch } from './commands/batch';
 import { prepareTargets } from './commands/targets';
 import { BatchProgress } from './commands/BatchProgress';
@@ -50,6 +51,7 @@ import {
   mediaCommand,
   localLaunch,
   localLaunchIssue,
+  appCheck,
   gtaLaunch,
   gtaModes,
   gtaPlus,
@@ -155,6 +157,8 @@ import {
   representative,
   groupTitles,
   commandCards,
+  diagnosticShortcuts,
+  repeatableDiagnostics,
   groupSearch,
   names,
   browsers,
@@ -630,7 +634,12 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     [kind, setKind] = useState<string>(commandId.AgentFullscreen),
     [color, setColor] = useState('#ff7867'),
     [filter, setFilter] = useState('all'),
-    [result, setBatchResult] = useState<BatchResult[]>([]),
+    [receipt, setReceipt] = useState<{
+      form: string;
+      command: string;
+      receivedAt: string;
+      rows: BatchResult[];
+    } | null>(null),
     [pinOpen, setPinOpen] = useState(false),
     [groupId, setGroupId] = useState(''),
     [search, setSearch] = useState('');
@@ -682,8 +691,9 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   const detailTab = linux && !linuxTabs.some(([key]) => key === requestedTab) ? 'tools' : requestedTab;
   const [notice, setNotice] = useState<NoticeKind | null>(null);
   const [recipientPickerOpen,setRecipientPickerOpen]=useState(false);
+  const [preparedFor, setPreparedFor] = useState<string | null>(null);
   useEffect(() => {
-    if (view !== 'commands') {setNotice(null);setRecipientPickerOpen(false);}
+    if (view !== 'commands') {setNotice(null);setRecipientPickerOpen(false);setPreparedFor(null);}
   }, [view]);
   const processClose = kind === 'process-close';
   const usbReconnect = usbKinds.has(kind);
@@ -789,7 +799,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   // accepted job reserved until that exact ID appears, even across other batches.
   const [awaiting, setAwaiting] = useState<Record<string, string>>({});
   /** Резервирует ПК до появления подтверждённого номера задания в новом списке станций. */
-  function setResult(next: BatchResult[]) {
+  function setResult(next: BatchResult[], command = kind) {
     const accepted = next.filter((r) => r.status === 'queued');
     if (accepted.some((r) => typeof r.jobId !== 'string' || !r.jobId)) {
       fleet.refresh();
@@ -800,7 +810,9 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
         ...previous,
         ...Object.fromEntries(accepted.map((r) => [r.id, r.jobId!])),
       }));
-    setBatchResult(next);
+    if (action.scope.active) {
+      setReceipt(next.length ? { form, command, receivedAt: new Date().toISOString(), rows: next } : null);
+    }
   }
   useEffect(() => {
     if (!fleet.data || !Object.keys(awaiting).length) return;
@@ -857,6 +869,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   );
   /** Объясняет первую причину недоступности выбранной команды на конкретном ПК. */
   function channelIssue(p: Pc, picking = false) {
+    if (!kind) return stationAvailable(p) ? null : 'Нет связи';
     if (kind === vpnToggle) {
       if (!vpn.data?.configured || vpn.error) return 'Настройте переключатель в разделе «Администрирование → VPN LANGAME».';
       if (!vpn.data.targets?.some(name => name.toUpperCase() === p.name.toUpperCase()) || rows.filter(x => x.name.toUpperCase() === p.name.toUpperCase()).length !== 1)
@@ -907,7 +920,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     }
     if (kind.startsWith('restart-')) return restartIssue(p, kind === commandId.RestartFirmware, restartMode);
     if (kind.startsWith('app-') && !appReady(p, kind)) {
-      if (localLaunch(kind)) return localLaunchIssue(p);
+      if (localLaunch(kind) || appCheck(kind)) return localLaunchIssue(p);
       if (kind === commandId.AppStopMedia && p.appsStatus !== 'paused') return 'Обновите службу Windows';
       if (kind.startsWith('app-refresh-') && p.launcherOpenReady && p.appsStatus === 'shell')
         return 'Доступен только запуск через Проводник. Проверьте, что агент запущен без повышения прав.';
@@ -958,9 +971,38 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   const allReady = idleTargets.length === selected.length && selected.length > 0;
   // An expired selection must never silently turn a batch into a different job.
   const missing = selected.length - ids.length;
+  const availableCommand = !!kind && names.has(kind) && catalog.some(([, key]) => key === group);
+  const form = JSON.stringify([
+    view, view === 'policies' && policy, notice, selected, preparedFor,
+    targets.map((pc) => [pc.id, pc.name]).sort(([a], [b]) => a.localeCompare(b)),
+    kind, restartMode, color, brightness, devicesForColor, browserChanges,
+  ]);
+  const action = useCommandAction(m, props.session, JSON.stringify([form, detailId, detailTab]));
+  // Polling can change readiness while the dialog is open. Freeze eligibility separately
+  // from the form so an accepted job becoming busy does not invalidate its own receipt.
+  const reviewScope = useCommandScope(props.session, JSON.stringify([
+    form, fresh, availableCommand, plan.ids, plan.names, plan.skipped, afterGame.checked,
+    kind === openDevice && idleTargets.map((p) => directDevices(p).find((d) => d.target === devicesForColor[p.id])?.name),
+    kind === commandId.FixBrowserPrivacyRollback && idleTargets.map(browserBackup),
+    view === 'policies' && targets.map((p) => [p.id, commandState(p), browsers.map(([key]) => browserReady(p, key))]),
+  ]));
+  function submitReviewed(send: () => Promise<void>) {
+    if (!reviewScope.active) {
+      if (action.scope.active) m.setError('Состояние ПК изменилось. Проверьте выбор и подтвердите заново.');
+      return;
+    }
+    return action.run(send);
+  }
+  const result = receipt?.form === form ? receipt.rows : [];
   const resultRows = result.map((r) => {
     const station = rows.find((p) => p.id === r.id),
-      first = r.jobId ? station?.jobs.find((j) => j.id === r.jobId) : undefined;
+      first = r.jobId ? station?.jobs.find((j) =>
+        j.id === r.jobId && (
+          j.kind === receipt?.command ||
+          // The server can stage a G HUB update as the first job of a mouse request.
+          (receipt?.command === commandId.RgbMouse && j.kind === commandId.UpdateGhub && !!j.mouseAfterGHub)
+        ),
+      ) : undefined;
     const follow = first?.state === 'completed' ? first.mouseAfterGHub : null;
     const job = follow
       ? station?.jobs.find((j) => j.id === follow.jobId && j.kind === commandId.RgbMouse)
@@ -1076,11 +1118,25 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       ? [{ key: 'disconnected', label: 'Отключения', value: disconnected.length }]
       : []),
   ];
+  useLayoutEffect(() => {
+    if (kind && view === 'commands' && !notice && !availableCommand) chooseKind('');
+  }, [kind, availableCommand, view, notice]);
   /** Сбрасывает режим перезапуска, чтобы он не переносился на следующее действие. */
   function chooseKind(next: string) {
+    setPreparedFor(null);
     setKind(next);
     setDevicesForColor({});
     setRestartMode('ask');
+  }
+  /** Prefill the normal confirmation flow for this station only. This never dispatches a job. */
+  function prepareDiagnostic(next: string) {
+    if (!pc || linux || !fresh || m.busy || !repeatableDiagnostics.has(next)) return;
+    chooseKind(next);
+    setNotice(null);
+    setReceipt(null);
+    setSelected([pc.id]);
+    setPreparedFor(pc.id);
+    openView('commands');
   }
   /** Проверяет состав группы, запрашивает нужные подтверждения и отправляет команду один раз. */
   async function batch() {
@@ -1093,14 +1149,15 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       m.busy ||
       !ids.length ||
       selected.length > limits.stationBatch ||
-      !names.has(kind) ||
+      !availableCommand ||
+      (preparedFor && (ids.length !== 1 || ids[0] !== preparedFor)) ||
       (privacy && !browserChanges.length) ||
       (installKeyboard && !keyboardConsent.accepted)
     )
       return;
     if (kind === vpnToggle) {
       if (!(await askConfirm('Переключить VPN: ' + plan.names + '?\nКаждая станция изменит текущее состояние на противоположное. Связь может прерваться. Команда отправляется только один раз.' + plan.omitted))) return;
-      await m.run(async () => {
+      await submitReviewed(async () => {
         setResult([]);
         setVpnBefore(Object.fromEntries(targets.filter(p => ids.includes(p.id)).map(p => [p.id, p.networkBadges?.publicIp || null])));
         const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
@@ -1110,6 +1167,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
           throw new Error('Ответ неполный. Проверьте VPN перед повтором.');
         setResult([...response, ...plan.skipped]);
         fleet.refresh();
+        if (!action.scope.active) return;
         if (!response.some(r => r.status === 'sent')) m.setError('Отправка не подтверждена. Проверьте состояние VPN перед повтором.');
       });
       return;
@@ -1131,7 +1189,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                   .join(', ')
               : commandDescription(kind);
       if (!(await askConfirm(names.get(kind) + ' · ' + plan.names + '?\n' + detail + plan.omitted))) return;
-      await m.run(async () => {
+      await submitReviewed(async () => {
         setResult([]);
         const response = await submitScoped(
           props.session,
@@ -1142,6 +1200,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
         );
         setResult([...response, ...plan.skipped]);
         fleet.refresh();
+        if (!action.scope.active) return;
         if (!response.some((r) => r.status === 'queued'))
           m.setError('Ни одна команда не поставлена в очередь. Причины указаны по каждому ПК.');
         else if (kind === commandId.PreparationRecheck) m.setNotice(preparationNotice);
@@ -1190,7 +1249,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
           )?.trim()
         : null;
     if ((urgent || silent) && (!reason || reason.length > 200)) return;
-    if (nvidiaApp && !appTarget) return;
+    if (!action.scope.active || (nvidiaApp && !appTarget)) return;
     const review = appScope.current,
       confirmNvidiaAppTerms = !!appTarget && termsFor === appTarget;
     const waitReview = afterGame.revision.current,
@@ -1227,7 +1286,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       idleTargets.some((p) => !linuxMode(p)),
     );
     if (afterGame.checked) afterGame.clear();
-    if (!approval) return;
+    if (!approval || !action.scope.active) return;
     if (
       (nvidiaApp && review !== appScope.current) ||
       (installKeyboard && keyboardReview !== keyboardConsent.revision.current) ||
@@ -1236,7 +1295,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       m.setError('Состояние ПК изменилось. Проверьте выбор и повторите подтверждение.');
       return;
     }
-    await m.run(async () => {
+    await submitReviewed(async () => {
       setResult([]);
       const r = await submitBatch(
         props.session,
@@ -1285,6 +1344,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       );
       setResult([...r, ...plan.skipped]);
       fleet.refresh();
+      if (!action.scope.active) return;
       if (!r.some((x) => x.status === 'queued'))
         m.setError('Ни одна команда не поставлена в очередь. Причины указаны по каждому ПК.');
     });
@@ -1306,10 +1366,11 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       ))
     )
       return;
-    await m.run(async () => {
+    await submitReviewed(async () => {
       const r = await submitBatch(props.session, { agentIds: recipients.ids, kind: command, color: null });
-      setResult([...r, ...recipients.skipped]);
+      setResult([...r, ...recipients.skipped], command);
       fleet.refresh();
+      if (!action.scope.active) return;
       m.setNotice(
         'В очереди: ' +
           r.filter((x) => x.status === 'queued').length +
@@ -1336,11 +1397,12 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       ))
     )
       return;
-    await m.run(async () => {
+    await action.run(async () => {
       try {
         const path =
           '/agents/' + encodeURIComponent(station.id) + '/jobs/' + encodeURIComponent(job.id) + '/cancel';
         const ack = await writeAdmin<Job>(path + (delivered ? '?active=true' : ''), props.session);
+        if (!action.scope.active) return;
         if (!ack || ack.id !== job.id) throw Error('Нет подтверждения отмены. Проверьте историю команд.');
         if (ack.state === 'cancelled') m.setNotice(station.name + ' · отменено «' + jobTitle(job) + '».');
         else if (!delivered || ack.state !== 'delivered' || ack.cancelRequested !== true)
@@ -1398,6 +1460,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   );
   const commandRecipients = (
     <RecipientPicker
+      warnOutsideFilter
       scope={notice || !processClose ? scope(false) : undefined}
       expanded={recipientPickerOpen}
       onExpandedChange={setRecipientPickerOpen}
@@ -1418,12 +1481,14 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     result.length > 0 ? (
       <div className="settings-card batch-results">
         <h3>Результат отправки</h3>
+        {receipt && <small>{names.get(receipt.command)} · Ответ получен {date(receipt.receivedAt)}</small>}
         {resultRows.some(row => row.state === 'sent' || row.state === 'uncertain')
           ? <small>Передано: {resultRows.filter(row => row.state === 'sent').length} из {resultRows.length} · VPN не подтверждён</small>
           : <BatchProgress states={resultRows.map((row) => row.state)} />}
         <div className="batch-outcomes">
           {resultRows.map(({ r, station, job, state, first }) => (
-            <article key={r.id} className="batch-result" data-state={state}>
+            <article key={r.id} className="batch-result" data-state={state}
+              data-station-id={r.id} data-job-id={r.jobId || undefined} data-command={receipt?.command}>
               <p
                 role="status"
                 className={
@@ -1913,13 +1978,14 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                 change={(next) => {
                   m.setError('');
                   m.setNotice('');
+                  if (next && preparedFor) chooseKind('');
                   setNotice(next);
                 }}
                 session={props.session}
                 targets={targets}
                 fresh={fresh}
                 missing={missing}
-                action={m}
+                action={action}
                 recipients={commandRecipients}
               />
               {!notice && (
@@ -1931,15 +1997,15 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                       linuxOnly={linuxOnly}
                       entries={catalog}
                       search={groupSearch}
-                      value={group}
+                      value={kind}
                       onChange={chooseKind}
                       disabled={m.busy}
                     />
                     <div className="operations-inspector">
-                      <div className="command-selection">
+                      <div className="command-selection" data-command={availableCommand ? kind : undefined}>
                         {!simple && <small>Выбранное действие</small>}
-                        <strong>{names.get(kind) || kind}</strong>
-                        {!simple && <p>{commandDescription(kind)}</p>}
+                        <strong>{availableCommand ? names.get(kind) : 'Выберите действие в каталоге'}</strong>
+                        {availableCommand && !simple && <p>{commandDescription(kind)}</p>}
                       </div>
                       {kind === vpnToggle && targets.length > 0 && (
                         <section aria-label="VPN LANGAME по внешнему IP" className="batch-preflight">
@@ -2174,14 +2240,18 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                       )}
                       <div className="command-targets">
                         <span className="eyebrow">ЦЕЛЕВЫЕ СТАНЦИИ</span>
-                        {commandRecipients}
+                        {preparedFor ? (
+                          <button type="button" className="secondary" disabled={m.busy} onClick={() => chooseKind('')}>
+                            К общему выбору
+                          </button>
+                        ) : commandRecipients}
                         <p>
                           {targets.length
                             ? targets.map((p) => p.name).join(' · ')
                             : 'Выберите получателей'}
                         </p>
                       </div>
-                      {processClose && selected.length !== 1 ? (
+                      {!availableCommand ? null : processClose && selected.length !== 1 ? (
                         <p className="command-help" role="status">
                           В разделе «Выбор ПК» отметьте один компьютер.
                         </p>
@@ -2270,7 +2340,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                           )}
                         </section>
                       )}
-                      {!processClose && (
+                      {availableCommand && !processClose && (
                         <div className="toolbar dispatch-action">
                           <button
                             disabled={
@@ -2583,6 +2653,17 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
               >
                 {detailTab === 'overview' && (
                   <>
+                    {!linux && (
+                      <div className="toolbar" role="group" aria-label="Быстрая диагностика">
+                        {diagnosticShortcuts.map(([label, next]) => (
+                          <button type="button" className="secondary" key={next}
+                            title={names.get(next)} disabled={m.busy || !fresh}
+                            onClick={() => prepareDiagnostic(next)}>
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <StationConsole
                       key={'ssh-' + pc.id}
                       {...props}
@@ -2702,7 +2783,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                         (Math.min(jobPage, Math.max(0, Math.ceil(pc.jobs.length / 12) - 1)) + 1) * 12,
                       )
                       .map((j) => (
-                        <article key={j.id} className="diagnostic-row">
+                        <article key={j.id} className="diagnostic-row" data-job-id={j.id} data-command={j.kind} data-station-id={pc.id}>
                           <strong>
                             {jobTitle(j)} · {jobStatus(j)}
                           </strong>
@@ -2718,6 +2799,12 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                             </>
                           )}
                           {fresh && <CancelJobButton station={pc} job={j} cancel={cancel} />}
+                          {!linux && j.state === 'completed' && repeatableDiagnostics.has(j.kind) && (
+                            <button type="button" className="secondary" disabled={m.busy || !fresh}
+                              onClick={() => prepareDiagnostic(j.kind)}>
+                              Подготовить повтор
+                            </button>
+                          )}
                           {j.cancelledBy && (
                             <p>
                               {j.state === 'cancelled' ? 'Отменил' : 'Запросил отмену'} · {j.cancelledBy}

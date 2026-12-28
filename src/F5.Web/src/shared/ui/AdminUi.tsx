@@ -43,6 +43,7 @@ type StationPickerProps<T extends Station> = {
   available?: (pc: T) => boolean;
   busyState?: (pc: T) => 'queued' | 'delivered' | undefined;
   blockedReason?: (pc: T) => string | null;
+  warnOutsideFilter?: boolean;
 };
 
 /** Local selection controls; scope choices only change the recipients, never run an action. */
@@ -68,6 +69,7 @@ export function StationPicker<T extends Station>({
   available = stationAvailable,
   busyState,
   blockedReason,
+  warnOutsideFilter = false,
 }: StationPickerProps<T>) {
   const prefix = useId(),
     [page, setPage] = useState(0),
@@ -81,6 +83,9 @@ export function StationPicker<T extends Station>({
   const jobs = new Map(stations.map((s) => [s.id, busyState?.(s)]));
   const allowed = new Set(stations.filter((s) => !jobs.get(s.id) && available(s)).map((s) => s.id));
   const picked = new Set(selected);
+  const hidden = warnOutsideFilter && query.trim()
+    ? stations.filter((s) => picked.has(s.id) && !rows.includes(s))
+    : [];
   const waiting = selected.filter((id) => jobs.get(id)).length;
   const remaining = selected.filter((id) => allowed.has(id) || jobs.get(id));
   const full = selected.length >= max;
@@ -157,6 +162,15 @@ export function StationPicker<T extends Station>({
           Выбрано {selected.length} / {max} · {waiting ? 'с заданием ' + waiting : 'доступно ' + allowed.size}
         </small>
       </div>
+      {hidden.length > 0 && (
+        <div className="fleet-warning" role="status">
+          Выбраны вне фильтра · {hidden.map((s) => s.name).join(', ')}
+          <button type="button" className="secondary" disabled={disabled}
+            onClick={() => onChange(selected.filter((id) => !hidden.some((s) => s.id === id)))}>
+            Снять выбор вне фильтра
+          </button>
+        </div>
+      )}
       {remaining.length !== selected.length && (
         <div className="fleet-warning" role="status">
           Недоступно среди выбранных · {selected.length - remaining.length}

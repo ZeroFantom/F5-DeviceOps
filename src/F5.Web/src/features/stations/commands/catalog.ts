@@ -95,6 +95,20 @@ export const commands = [
   ['Перезагрузка', commandId.RestartPc],
   ['Перезагрузка в UEFI', commandId.RestartFirmware],
 ] as const;
+/** These read-only tasks can be prepared from history. Never reuse job IDs, payloads or approvals. */
+export const diagnosticShortcuts = [
+  ['После замены USB', commandId.Inventory],
+  ['Проверить игровые сайты', commandId.FixGameNetworkDiagnose],
+  ['Проверить диски', commandId.FixStorageHealth],
+] as const;
+export const repeatableDiagnostics: ReadonlySet<string> = new Set([
+  ...diagnosticShortcuts.map(([, kind]) => kind),
+  commandId.PreparationRecheck,
+  commandId.FixWindowsDiagnose,
+  commandId.FixBootDiagnose,
+  commandId.FixApexDiagnose,
+  commandId.UpdateSoftwareScan,
+]);
 export const servicing: ReadonlySet<string> = new Set([
   commandId.FixWindowsChkdskRead,
   commandId.FixWindowsSfcVerify,

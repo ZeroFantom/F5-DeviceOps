@@ -1,4 +1,4 @@
-import { vpnToggle } from './catalog';
+import { commands, names, representative, vpnToggle } from './catalog';
 import { searchTerms, includesTerms } from '../../../shared/search/match.ts';
 import { commandId } from '../../../config/commands.ts';
 import { minimum } from '../../../config/compatibility';
@@ -32,7 +32,7 @@ const categories = [
 ] as const;
 type Category = (typeof categories)[number][0];
 function category(key: string): Category {
-  if (key.startsWith('usb-reconnect-')) return 'health';
+  if (key.startsWith('usb-reconnect-') || key.startsWith('app-check-')) return 'health';
   if (managedApp(key)) return 'software';
   if (mediaCommand(key)) return 'network';
   if (key.startsWith('app-')) return 'launchers';
@@ -165,11 +165,12 @@ export function CommandPicker({
   onChange: (key: string) => void;
   disabled?: boolean;
 }) {
-  const [group, setGroup] = useState<Category>(() => (showAll ? 'all' : category(value))),
+  const active = representative(value);
+  const [group, setGroup] = useState<Category>(() => (showAll || !active ? 'all' : category(active))),
     [query, setQuery] = useState('');
   useEffect(() => {
-    setGroup((old) => (old === 'all' || old === category(value) ? old : category(value)));
-  }, [value]);
+    if (active) setGroup((old) => (old === 'all' ? old : category(active)));
+  }, [active]);
   const q = query.trim().toLowerCase();
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -198,13 +199,31 @@ export function CommandPicker({
     observer.observe(grid);
     return () => observer.disconnect();
   }, [showAll, value]);
-  const terms = searchTerms(q);
-  const found = entries.filter(
-    ([label, key]) =>
-      (q || group === 'all' || category(key) === group) &&
-      (!q ||
-        includesTerms(label + ' ' + key + ' ' + commandDescription(key) + ' ' + (search[key] || ''), terms)),
-  );
+  // The card represents a family. Search, inspector and dispatch must refer to the same member.
+  function matches(query: string, filter: Category) {
+    const terms = searchTerms(query);
+    return entries.flatMap(([label, key]) => {
+      if (!terms.length && filter !== 'all' && category(key) !== filter) return [];
+      if (terms.length && !includesTerms([label, key, commandDescription(key), search[key]].join(' '), terms))
+        return [];
+      const variants = terms.length
+        ? commands.filter(([name, id]) => representative(id) === key && includesTerms([label, name, id].join(' '), terms))
+        : [];
+      const selected = key === active && (!variants.length || variants.some(([, id]) => id === value));
+      const target = selected ? value : variants[0]?.[1] || key;
+      return [{ label, key, target, selected }];
+    });
+  }
+  const found = matches(q, group);
+  function filter(query: string, category: Category) {
+    setQuery(query);
+    setGroup(category);
+    if (value && !matches(query, category).some((entry) => entry.selected)) onChange('');
+  }
+  // An explicit choice in the inspector supersedes a narrower text filter.
+  useLayoutEffect(() => {
+    if (q && value && !found.some((entry) => entry.selected)) setQuery('');
+  }, [q, value, found]);
   const counts = (id: Category) =>
     id === 'all' ? entries.length : entries.filter((x) => category(x[1]) === id).length;
   return (
@@ -235,15 +254,15 @@ export function CommandPicker({
               placeholder="Найти действие…"
               disabled={disabled}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') setQuery('');
+                if (e.key === 'Escape') filter('', group);
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing && found.length === 1) {
                   e.preventDefault();
-                  onChange(found[0][1]);
+                  onChange(found[0].target);
                   setQuery('');
                 }
               }}
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => filter(e.target.value, group)}
             />
           </div>
         </>
@@ -263,10 +282,7 @@ export function CommandPicker({
                   aria-label={label}
                   aria-pressed={!q && group === id}
                   disabled={disabled}
-                  onClick={() => {
-                    setGroup(id);
-                    setQuery('');
-                  }}
+                  onClick={() => filter('', id)}
                 >
                   <Glyph path={path} />
                   <span>{label}</span>
@@ -278,7 +294,7 @@ export function CommandPicker({
             <label>
               Группа действий
               <select aria-label="Группа действий" value={group} disabled={disabled}
-                onChange={(e) => {setGroup(e.target.value as Category);setQuery('');}}>
+                onChange={(e) => filter('', e.target.value as Category)}>
                 {categories.filter(([id]) => counts(id)>0).map(([id,label]) => <option key={id} value={id}>{label} · {counts(id)}</option>)}
               </select>
             </label>
@@ -291,25 +307,30 @@ export function CommandPicker({
             <small>Найдено · {found.length}</small>
           </div>}
       <div className="command-grid" ref={list} role="group" aria-label="Выбор команды">
-        {found.map(([label, key]) => (
+        {found.map(({ label, key, target, selected }) => (
           <button
             type="button"
             key={key}
             className="command-card"
+            data-command={target}
             aria-label={label}
-            aria-pressed={key === value}
+            aria-pressed={selected}
+            aria-description={names.get(target)}
             disabled={disabled}
-            onClick={() => onChange(key)}
+            onClick={() => onChange(target)}
           >
             <span className="command-glyph">
               <Glyph path={categories.find((x) => x[0] === category(key))![2]} />
             </span>
             <span className="command-text">
               <strong>{label}</strong>
-              <small className="command-description">{commandDescription(key)}</small>
+              <small className="command-description">
+                {(selected || target !== key) && names.get(target) !== label ? names.get(target) + ' · ' : ''}
+                {commandDescription(target)}
+              </small>
             </span>
             <span className="command-check" aria-hidden="true">
-              {value === key ? '✓' : ''}
+              {selected ? '✓' : ''}
             </span>
           </button>
         ))}
