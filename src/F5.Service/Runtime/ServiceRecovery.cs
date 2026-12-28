@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using F5.Shared;
 
 /// <summary>Повторное обнаружение ранее доверенного сервера; не выдаёт новые полномочия.</summary>
-internal static class ServiceRecovery {
+internal static partial class ServiceRecovery {
     static readonly byte[] Query=Encoding.ASCII.GetBytes(BootstrapPairing.RecoveryQuery);
 
     // UDP is untrusted. Without a previously pinned certificate, do not switch authority.
@@ -43,18 +43,32 @@ internal static class ServiceRecovery {
         return null;
     }
 
-    /// <summary>Сохраняет только адрес, не меняет идентификатор, токен и остальные поля регистрации.</summary>
-    internal static void Persist(string path,ServiceSettings before,ServiceSettings after){
+    /// <summary>Проверяет неизменность регистрации перед передачей результата и перед сохранением адреса.</summary>
+    internal static Uri ValidateChange(string path,ServiceSettings before,ServiceSettings after){
         if(before with{Server=after.Server}!=after||before.TlsPin==null)
             throw new InvalidDataException("Recovery may only change a pinned server address");
-        _=ServiceTransport.Validate(after);
+        var origin=ServiceTransport.Validate(after);
         if(ServiceTransport.Load(path).Settings!=before)
             throw new IOException("Service settings changed during recovery");
+        return origin;
+    }
+
+    /// <summary>Сохраняет только адрес, не меняет идентификатор, токен и остальные поля регистрации.</summary>
+    internal static void Persist(string path,ServiceSettings before,ServiceSettings after){
+        ValidateChange(path,before,after);
         var node=JsonNode.Parse(File.ReadAllText(path)) as JsonObject??throw new InvalidDataException("Invalid service settings");
         var keys=node.Select(pair=>pair.Key).Where(k=>k.Equals("server",StringComparison.OrdinalIgnoreCase)).ToArray();
         if(keys.Length!=1)throw new InvalidDataException("Ambiguous server setting");
         node[keys[0]]=after.Server;
         InstallerProtocol.Write(path,node);
+    }
+
+    /// <summary>Завершает фоновые задачи старого сеанса. Штатная отмена при смене адреса не прерывает переподключение.</summary>
+    internal static async Task Drain(CancellationToken session, params Task[] tasks)
+    {
+        var all = Task.WhenAll(tasks);
+        try { await all; }
+        catch (OperationCanceledException) when (session.IsCancellationRequested && all.IsCanceled) { }
     }
 
     internal static void SelfTest(){
@@ -73,6 +87,7 @@ internal static class ServiceRecovery {
             var obj=System.Text.Json.JsonSerializer.SerializeToNode(cfg)!.AsObject();obj["futureField"]="preserve";
             InstallerProtocol.Write(path,obj);
             var next=cfg with{Server="https://new.example:5275/"};
+            DeliverySelfTest(dir,cfg,next).GetAwaiter().GetResult();
             Persist(path,cfg,next);
             if(ServiceTransport.Load(path).Settings!=next||JsonNode.Parse(File.ReadAllText(path))!["futureField"]!.GetValue<string>()!="preserve")
                 throw new InvalidOperationException("Recovery settings roundtrip");

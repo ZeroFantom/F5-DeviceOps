@@ -2,25 +2,10 @@ import { Headphones, Keyboard, Monitor, Mouse, Unplug } from 'lucide-react';
 import { date } from '../../../shared/stations/TelemetryUi';
 import './PeripheralLinks.css';
 
-const names = { mouse: 'Мышь', keyboard: 'Клавиатура', monitor: 'Монитор', headset: 'Наушники' };
-const icons = { mouse: Mouse, keyboard: Keyboard, monitor: Monitor, headset: Headphones };
-type Kind = keyof typeof names;
-interface Link {
-  kind: Kind;
-  connected: boolean | null;
-  since: string;
-}
-export interface PeripheralLinks {
-  at: string;
-  devices: Link[];
-}
+import { names, missingLabel, missingLinks, type Kind, type PeripheralLinks } from './peripheralStatus';
+export { missingLabel, missingLinks, type PeripheralLinks } from './peripheralStatus';
 
-export const missingLinks = (report?: PeripheralLinks | null) =>
-  report?.devices?.filter((x) => x.connected === false && Object.hasOwn(names, x.kind)) ?? [];
-export const missingLabel = (report?: PeripheralLinks | null) => {
-  const labels = missingLinks(report).map((x) => names[x.kind].toLowerCase());
-  return labels.length ? 'Нет подключения · ' + labels.join(', ') : '';
-};
+const icons = { mouse: Mouse, keyboard: Keyboard, monitor: Monitor, headset: Headphones };
 export function MissingDevices({ report }: { report?: PeripheralLinks | null }) {
   const missing = missingLinks(report);
   if (!missing.length) return null;

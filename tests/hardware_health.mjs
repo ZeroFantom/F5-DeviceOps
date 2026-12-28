@@ -18,7 +18,12 @@ try{
  await call(a+'/heartbeat','POST',pc.token,{snapshot});
  let d=await call(path);checkResponse('get','/api/v1/admin/agents/{id}/hardware',d);assert.equal(d.inventory.displays[0].hertz,165);assert.equal(d.health.score,null);
  checkResponse('get','/api/v1/admin/agents/{id}/software',await call('admin/agents/'+pc.id+'/software'));
- checkResponse('get','/api/v1/admin/diagnostics/recommendations/{id}',await call('admin/diagnostics/recommendations/'+pc.id));
+ const firstReport=await call('admin/diagnostics/recommendations/'+pc.id);
+ checkResponse('get','/api/v1/admin/diagnostics/recommendations/{id}',firstReport);
+ assert.equal(firstReport.stationId,pc.id);
+ for(const field of ['hardwareAt','networkAt','softwareAt']) assert.equal(firstReport[field]??null,null);
+ for(const code of ['hardware-stale','network-stale','software-stale','service-offline'])
+    assert.ok(firstReport.recommendations.some(row=>row.code===code),code);
  checkResponse('get','/api/v1/admin/network-traffic/{id}',await call('admin/network-traffic/'+pc.id));
  const capture=path+'/peripheral-baseline',confirm={confirm:true,inventoryAt:stamp};
  assert.equal(d.peripheralBaseline.state,'match');
@@ -49,6 +54,10 @@ try{
  await call(s+'/hardware','POST',pc.serviceToken,{...sample,eventHealth:{at:stamp,groups:[]}},400);
  await call(s+'/heartbeat','POST',pc.serviceToken,{version:'0.9.9',fixesReady:true,windowsHealthReady:true});
  await call(s+'/hardware','POST',pc.serviceToken,sample,204);
+ const measured=await call('admin/diagnostics/recommendations/'+pc.id);
+ checkResponse('get','/api/v1/admin/diagnostics/recommendations/{id}',measured);
+ assert.ok(Number.isFinite(Date.parse(measured.hardwareAt)));
+ assert.ok(!measured.recommendations.some(row=>row.code==='hardware-stale'));
  await call('admin/hardware/load','GET',pc.token,undefined,401);
  const load=await call('admin/hardware/load');
  checkResponse('get','/api/v1/admin/hardware/load',load);
