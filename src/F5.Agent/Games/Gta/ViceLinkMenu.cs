@@ -7,6 +7,10 @@ namespace F5.AgentInternal;
 internal static partial class ViceLinkMenu
 {
     const int MaxBytes = 256 * 1024;
+    static ViceLinkMenuReport? last;
+
+    /// <summary>Последняя попытка настройки в этом процессе. Игра и файлы при чтении статуса не опрашиваются.</summary>
+    internal static ViceLinkMenuReport? Last => Volatile.Read(ref last);
 
     // A legacy server has no language field. A standard agent can also meet a localized server.
     static string? Select(string? requested, bool russian) => requested switch
@@ -19,10 +23,36 @@ internal static partial class ViceLinkMenu
 
     internal static void Apply(LocalGameFiles.Installation app, string? requested, Func<bool> allowed)
     {
-        if (Select(requested, ViceLinkEdition.Russian) is not {} language) return;
-        var folder = Path.Combine(ViceLinkPackage.Mods(app), "ViceLink");
-        if (!LocalGameCache.LocalDirectory(folder)) throw new InvalidDataException();
-        Publish(Path.Combine(folder, "mp.ini"), language, allowed);
+        ApplySelection(requested, ViceLinkEdition.Russian, language =>
+        {
+            var folder = Path.Combine(ViceLinkPackage.Mods(app), "ViceLink");
+            if (!LocalGameCache.LocalDirectory(folder)) throw new InvalidDataException();
+            Publish(Path.Combine(folder, "mp.ini"), language, allowed);
+        });
+    }
+
+    /// <summary>Успех означает совпадение проверенного файла с выбранным языком. При сбое сохраняем только код и передаём исключение вызывающему коду.</summary>
+    static void ApplySelection(string? requested, bool russian, Action<string> publish)
+    {
+        var version = russian ? ViceLinkEdition.LocalizedVersion : ViceLinkEdition.StandardVersion;
+        void Record(string status, string? language = null) =>
+            Volatile.Write(ref last, new ViceLinkMenuReport(version, status, language, DateTimeOffset.UtcNow));
+
+        try
+        {
+            if (Select(requested, russian) is not { } language)
+            {
+                if (requested == "ru") Record(ViceLinkMenuReport.Unsupported);
+                return;
+            }
+            publish(language);
+            Record(ViceLinkMenuReport.Written, language);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Record(ViceLinkMenuReport.Error);
+            throw;
+        }
     }
 
     /// <summary>Сохраняет байты комментариев, пробелы, BOM, переносы строк и одноимённые ключи других разделов.</summary>

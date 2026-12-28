@@ -16,3 +16,9 @@
 .gta-menu-language>div{display:grid;gap:4px;flex:1 1 270px;min-width:0}
 .gta-menu-language label{font-weight:550}
 .gta-menu-language select{flex:0 1 210px;max-width:100%;min-width:0}
+.gta-vice-station{display:grid;min-width:0;gap:12px;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.gta-vice-station .gta-menu-language{border:0;padding:0}
+.gta-vice-station select{flex-basis:260px}
+.gta-menu-report{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;border-inline-start:3px solid currentColor;padding-inline-start:10px;color:#f4c38c}
+.gta-menu-report[data-verified=true]{color:#79e0be}
+@media(max-width:620px){.gta-vice-station select{flex-grow:1}}

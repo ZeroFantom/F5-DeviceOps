@@ -19,7 +19,9 @@ public record Snapshot(
     AiRuntime? Ai = null,
     bool PeripheralHealthReady = false,
     bool TargetGameUpdateReady = false,
-    bool LinuxLightingCommands = false);
+    bool LinuxLightingCommands = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        ViceLinkMenuReport? ViceLinkMenu = null);
 
 /// <summary>Сообщение агента интерактивного сеанса со снимком при изменениях и дополнительными измерениями.</summary>
 public record Heartbeat(

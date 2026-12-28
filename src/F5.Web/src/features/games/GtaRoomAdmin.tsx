@@ -14,15 +14,10 @@ import { vendorVersions } from '../../config/vendors';
 import { commandId } from '../../config/commands';
 import { localLaunchIssue, localLaunchers } from '../stations/commands/DesktopApps';
 import { submitBatch } from '../stations/commands/batch';
+import { ViceLinkStationMenu, menuLanguages, menuNames, type MenuLanguage } from './ViceLinkStationMenu';
 import './GtaRoomAdmin.css';
 
-const menuNames = { keep: 'Оставить как на ПК', ru: 'Русский', en: 'English', ar: 'العربية' };
-type MenuLanguage = keyof typeof menuNames;
 type Options = { viceLink: boolean; viceLinkLanguage?: MenuLanguage; viceLinkRussian?: boolean };
-
-function menuLanguages(russian?: boolean) {
-  return (Object.keys(menuNames) as MenuLanguage[]).filter(code => code !== 'ru' || russian === true);
-}
 
 /** The LAN switch belongs to the whole club. The existing owner-only GET/POST remain authoritative. */
 export function GtaMultiplayerSettings(props:PageProps){
@@ -35,8 +30,8 @@ export function GtaMultiplayerSettings(props:PageProps){
     if (locked || !selected || selected === language || !languages.includes(language)) return;
     await m.run(async () => {
       const prompt = language === 'keep'
-        ? 'Оставлять язык меню Vice Link на каждом ПК без изменений?'
-        : 'Выбрать «' + menuNames[language] + '» для меню Vice Link во всём клубе?';
+        ? 'Оставлять язык меню Vice Link на ПК с общей настройкой без изменений?'
+        : 'Выбрать «' + menuNames[language] + '» для меню Vice Link на всех ПК с общей настройкой?';
       if (!(await askConfirm(prompt + ' Настройка действует со следующего запуска мультиплеера. Текущие игры продолжатся.'))) return;
       try {
         await writeAdmin('/gta6/lan', props.session, { language, expectedLanguage: selected, confirmed: true });
@@ -64,14 +59,16 @@ export function GtaMultiplayerSettings(props:PageProps){
       }finally{settings.refresh();}
     });
   }
-  return <PanelCard icon={Network} title="Мультиплеер GTA · Vice Link" description="Общая настройка клуба. Не относится к отдельному компьютеру." className="gta-global-settings"
+  return <PanelCard icon={Network} title="Мультиплеер GTA · Vice Link" description="Мультиплеер включается для всего клуба. Язык меню можно проверить на одном ПК." className="gta-global-settings"
     action={known&&!settings.error&&<FeatureSwitch label="Мультиплеер GTA · Vice Link" checked={current!.viceLink} disabled={locked} onChange={v=>void toggle(v)}/> }>
       <p>{settings.error?'Настройка недоступна. Требуется доступ владельца клуба.':!known?'Чтение настройки…':current!.viceLink?'Включён для всего клуба.':'Выключен для всего клуба.'}</p>
       {known && !settings.error && (selected && languages.includes(selected) ? (
+        <>
+        <ViceLinkStationMenu {...props} clubLanguage={selected} refreshClub={settings.refresh} />
         <div className="gta-menu-language">
           <div>
             <label htmlFor="gta-vice-language">Язык меню Vice Link</label>
-            <small id="gta-vice-hint">Со следующего запуска мультиплеера. Язык игры и лаунчера останется прежним.
+            <small id="gta-vice-hint">Общая настройка для ПК без индивидуального выбора. Со следующего запуска мультиплеера. Язык игры и лаунчера останется прежним.
               {current?.viceLinkRussian && ' Для русского меню на ПК нужен агент с русской сборкой Vice Link.'}</small>
           </div>
           <select id="gta-vice-language" aria-describedby="gta-vice-hint" value={selected} disabled={locked}
@@ -79,6 +76,7 @@ export function GtaMultiplayerSettings(props:PageProps){
             {languages.map(code => <option key={code} value={code} lang={code === 'keep' ? 'ru' : code}>{menuNames[code]}</option>)}
           </select>
         </div>
+        </>
       ) : <small>Для выбора языка меню Vice Link обновите сервер.</small>)}
       <small>Комнату создаёт гость с компьютера-хоста в агенте F5. Другие гости входят в профиль и выбирают комнату или принимают приглашение. В Vice Link нужно подключиться вручную через F11. Пароли в каталоге скрыты. Отключение закроет каталог GTA. Запущенные игры продолжат работать.</small>
       <Feedback error={settings.error||m.error} notice={m.notice}/>

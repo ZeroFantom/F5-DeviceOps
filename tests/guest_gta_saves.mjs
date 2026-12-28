@@ -77,31 +77,38 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     const status=(pc,session,expected=200)=>call('agent/'+pc.id+'/gaming-profile/gta6/status','GET',pc.token,undefined,expected,session?.token??null);
     const empty={saved:false,bytes:0,slots:0,updatedAt:null,viceLink:true};
     const starter=()=>request(a,null,null,{},'gta6-base');
-    const stationSettings=()=>call('agent/'+a.id+'/gta6-settings','GET',a.token);
+    const stationSettings=(pc=a)=>call('agent/'+pc.id+'/gta6-settings','GET',pc.token);
     async function login({login,password}){
         const res=await fetch(base+'/api/v1/auth/session',{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify({login,password})});
         assert.equal(res.status,200);
         return {Cookie:res.headers.get('set-cookie').split(';')[0],Authorization:'Bearer '+(await res.json()).token};
     }
-    const admin=async (headers,expected,body)=>{
+    const admin=async (headers,expected,body,suffix)=>{
         const zip=Buffer.isBuffer(body),lan=body&&!zip;
-        const res=await send(base+'/api/v1/admin/gta6'+(lan?'/lan':''),{
+        const res=await send(base+'/api/v1/admin/gta6'+(suffix??(lan?'/lan':'')),{
             method:body?'POST':'GET',headers:{...headers,...(body?{'Content-Type':zip?'application/zip':'application/json'}:{})},
             body:lan?JSON.stringify(body):body,signal:AbortSignal.timeout(10000)
         });
-        assert.equal(res.status,expected);
+        if(Array.isArray(expected))assert(expected.includes(res.status),res.status);
+        else assert.equal(res.status,expected);
         if(expected===200)return res.json();
         await res.arrayBuffer();
+        return res.status;
     };
+    const readOne=(headers,expected=200,id=a.id)=>admin(headers,expected,undefined,'?stationId='+encodeURIComponent(id));
+    const setOne=(headers,expected,change)=>admin(headers,expected,change,'/lan/station');
     const owner=await login(ownerFixture),staff=await login(staffFixture);
     const enable={enabled:true,confirmed:true};
     const menu={language:'en',expectedLanguage:'keep',confirmed:true};
+    const assignment={...menu,stationId:a.id,language:'keep',expectedLanguage:'inherit',expectedClubLanguage:'en'};
     for(const headers of [staff,{Authorization:'Bearer '+key}]){
         await admin(headers,403);
         await admin(headers,403,third);
         await admin(headers,403,enable);
         await admin(headers,403,menu);
+        await readOne(headers,403);
+        await setOne(headers,403,assignment);
     }
     await admin({...owner,Origin:'https://other.invalid'},401,third);
     await admin(owner,400,{enabled:true,confirmed:false});
@@ -122,6 +129,29 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     await admin(owner,204,{...menu,expectedLanguage:initial.viceLinkLanguage});
     await admin(owner,409,{...menu,expectedLanguage:initial.viceLinkLanguage,language:'ar'});
     assert.deepEqual(await stationSettings(),{...initial,viceLinkLanguage:'en'});
+    // An override is a rule for the registered station, not an acknowledgement from the current client.
+    const english={...initial,viceLinkLanguage:'en'};
+    assert.deepEqual(await readOne(owner),{...english,stationId:a.id,stationLanguage:'inherit',effectiveLanguage:'en'});
+    await readOne(owner,400,'../');
+    await admin(owner,400,undefined,'?stationId='+a.id+'&stationId='+b.id);
+    await readOne(owner,404,'f'.repeat(32));
+    await setOne(owner,404,{...assignment,stationId:'f'.repeat(32)});
+    await setOne({...owner,Origin:'https://other.invalid'},401,assignment);
+    for(const patch of [{confirmed:false},{stationId:'../'},{stationId:undefined},{expectedClubLanguage:undefined},
+        {expectedLanguage:undefined},{language:'en\nport=42'},{enabled:true},{expectedClubLanguage:'inherit'}])
+        await setOne(owner,400,{...assignment,...patch});
+    if(!viceLinkRussian)await setOne(owner,400,{...assignment,language:'ru'});
+    await admin(owner,400,{...assignment,expectedLanguage:'en'});
+    await admin(owner,400,{...menu,language:'inherit',expectedLanguage:'en'});
+    await admin(owner,400,{...menu,language:'ar',expectedLanguage:'en'},'/lan?stationId='+a.id);
+    const edits=await Promise.all(['ar','keep'].map(language=>setOne(owner,[204,409],{...assignment,language})));
+    assert.deepEqual([...edits].sort(),[204,409]);
+    if(edits[0]===204)await setOne(owner,204,{...assignment,expectedLanguage:'ar'});
+    assert.deepEqual(await readOne(owner),{...english,stationId:a.id,stationLanguage:'keep',effectiveLanguage:'keep'});
+    assert.deepEqual(await admin(owner,200),english);
+    assert.deepEqual(await stationSettings(),{...english,viceLinkLanguage:'keep'});
+    assert.deepEqual(await stationSettings(b),english);
+    assert.deepEqual(await call('agent/'+b.id+'/gta6-settings?stationId='+a.id,'GET',b.token),english);
     const installed=await starter();
     assert.equal(installed.status,200);
     assert.equal(sha(installed.bytes),factoryHash);
@@ -146,7 +176,13 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     await admin(owner,204,{...menu,language:'ar',expectedLanguage:'en'});
     const active={...initial,baseSha256:sha(third),viceLink:true,viceLinkLanguage:'ar'};
     assert.deepEqual(await admin(owner,200),active);
-    assert.deepEqual(await stationSettings(),active);
+    assert.deepEqual(await stationSettings(),{...active,viceLinkLanguage:'keep'});
+    assert.deepEqual(await stationSettings(b),active);
+    const restore={...assignment,language:'inherit',expectedLanguage:'keep'};
+    await setOne(owner,409,restore); // The club changed from English to Arabic since the owner's review.
+    const assigned=viceLinkRussian?'ru':'en';
+    await setOne(owner,204,{...restore,language:assigned,expectedClubLanguage:'ar'});
+    assert.deepEqual(await stationSettings(),{...active,viceLinkLanguage:assigned});
     assert.equal((await request({...a,token:b.token},null,null,{},'gta6-base')).status,401);
     assert.deepEqual(await starter(),{status:200,tag:tag(third),bytes:third});
 
@@ -202,8 +238,12 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     assert.deepEqual(writes.map(r=>r.status).sort(),[204,412]);
     const latest=writes[0].status===204?second:third;
     await restart();
-    assert.deepEqual(await stationSettings(),active);
     const nextOwner=await login(ownerFixture);
+    assert.deepEqual(await stationSettings(),{...active,viceLinkLanguage:assigned});
+    assert.deepEqual(await readOne(nextOwner),{...active,stationId:a.id,stationLanguage:assigned,effectiveLanguage:assigned});
+    await setOne(nextOwner,204,{...restore,expectedClubLanguage:'ar',expectedLanguage:assigned});
+    assert.deepEqual(await readOne(nextOwner),{...active,stationId:a.id,stationLanguage:'inherit',effectiveLanguage:'ar'});
+    assert.deepEqual(await stationSettings(),active);
     await admin(nextOwner,204,{...enable,enabled:false});
     assert.deepEqual(await stationSettings(),{...active,viceLink:false});
     await admin(nextOwner,204,{...menu,language:initial.viceLinkLanguage,expectedLanguage:'ar'});
@@ -224,5 +264,5 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     await status(a,returned,503);
     assert.equal((await request(a,returned)).status,503);
     assert.equal((await request(a,returned,first,{'If-Match':tag(latest)})).status,503);
-    console.log('PASS: GTA 6 owner settings, Vice Link, starter installation, widget status, consent, guest isolation, station move, concurrent writes, restart and NAS failure');
+    console.log('PASS: GTA 6 owner settings, Vice Link station policy, inheritance, stale edits, starter installation, widget status, consent, guest isolation, station move, concurrent writes, restart and NAS failure');
 }

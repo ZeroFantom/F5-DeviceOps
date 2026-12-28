@@ -1,3 +1,4 @@
+using F5.Shared;
 using System.Text;
 
 namespace F5.AgentInternal;
@@ -32,6 +33,7 @@ internal static partial class ViceLinkMenu
         var fixture = "\uFEFF[Mp] ; options\r\nnickname=Игрок\r\n; language=en\n\tLanguage = en  # menu\r\n[ui]\nlanguage=en";
         var before = Encoding.UTF8.GetBytes(fixture);
         var after = Encoding.UTF8.GetBytes(fixture.Replace(" = en ", " = ar "));
+        var previousReport = Last;
         var folder = Directory.CreateTempSubdirectory("f5-menu-");
         try
         {
@@ -60,9 +62,35 @@ internal static partial class ViceLinkMenu
             Publish(file, "ar", () => ++guards == 1);
             Check(guards == 1 && folder.GetFiles().Length == 1);
             File.Delete(file);
-            Publish(file, "en", () => true);
+            void Write(string language) => Publish(file, language, () => true);
+            ApplySelection("en", false, Write);
             Check(File.ReadAllText(file) == "[mp]\r\nlanguage=en\r\n");
+            Check(Last is { Version: ViceLinkEdition.StandardVersion, Status: "written", Language: "en" });
+            ApplySelection("ru", false, Write);
+            Check(Last is { Version: ViceLinkEdition.StandardVersion, Status: "unsupported", Language: null });
+            Check(File.ReadAllText(file) == "[mp]\r\nlanguage=en\r\n");
+
+            ApplySelection("ru", true, Write);
+            var report = Last ?? throw new InvalidOperationException("Missing Vice Link report.");
+            Check(report is { Version: ViceLinkEdition.LocalizedVersion, Status: "written", Language: "ru" });
+            Check(File.ReadAllText(file) == "[mp]\r\nlanguage=ru\r\n");
+            ApplySelection("keep", true, Write);
+            Check(ReferenceEquals(Last, report));
+
+            File.WriteAllText(file, "[mp]\nlanguage=en\nlanguage=ar");
+            Reject(() => ApplySelection("ru", true, Write));
+            Check(Last is { Status: "error", Language: null });
+            var now = DateTimeOffset.UtcNow;
+            bool Valid(ViceLinkMenuReport? item) => ViceLinkMenuReport.Valid(item, now);
+            Check(Valid(null) && Valid(report) && Valid(Last));
+            Check(!Valid(report with { Version = ViceLinkEdition.StandardVersion }) &&
+                !Valid(report with { Status = "error" }) && !Valid(report with { Status = "unknown" }) &&
+                !Valid(report with { Language = "untrusted" }) && !Valid(report with { At = now.AddHours(1) }));
         }
-        finally { folder.Delete(true); }
+        finally
+        {
+            Volatile.Write(ref last, previousReport);
+            folder.Delete(true);
+        }
     }
 }

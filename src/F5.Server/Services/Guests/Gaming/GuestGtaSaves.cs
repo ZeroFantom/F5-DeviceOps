@@ -1,12 +1,22 @@
 using F5.Shared;
 using Microsoft.AspNetCore.Http.Features;
 using System.Security.Cryptography;
+using System.Text.Json.Serialization;
 
 internal sealed class GuestGtaSaves(ClubStorage storage,GuestLanRooms rooms){
     // Include slow request bodies and response writes in the memory bound.
     readonly SemaphoreSlim transfers=new(3,3);
     const string Zip="application/zip";
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     sealed record LanChange(bool? Enabled,bool Confirmed,string? Language=null,string? ExpectedLanguage=null);
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    sealed record StationMenuChange(string? StationId,string? Language,string? ExpectedLanguage,string? ExpectedClubLanguage,bool Confirmed);
+    static bool StationId(string? value,out Guid station) =>
+        Guid.TryParseExact(value,"N",out station)&&station!=Guid.Empty&&station.ToString("N")==value;
+
+    static bool InCurrentClub(Store store,string id) =>
+        store.ClubOf(id) is {} club && store.ClubState() is { Conflict:false,Name:{} current } && club==current;
+
     static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
     static string Tag(byte[] bytes)=>"\""+Hash(bytes)+"\"";
 
@@ -21,11 +31,26 @@ internal sealed class GuestGtaSaves(ClubStorage storage,GuestLanRooms rooms){
         }finally{transfers.Release();}
     }
 
-    async Task<IResult> Settings(HttpContext ctx){
+    /// <summary>Агент получает только итоговый язык своего ПК. Владелец видит оба правила и может отменить исключение.</summary>
+    async Task<IResult> Settings(HttpContext ctx,Func<bool> authorized,Guid? station=null,bool owner=false){
         var bytes=await storage.GtaBase(ctx.RequestAborted);
-        return Results.Ok(new{baseSha256=bytes==null?null:Hash(bytes),viceLink=rooms.ViceLink,
-            viceLinkLanguage=storage.ReadViceLinkLanguage(),viceLinkRussian=ViceLinkEdition.Russian});
+        var menu=await storage.ViceLinkLanguage(station,ctx.RequestAborted);
+        if(!authorized())return owner?Results.StatusCode(403):Results.Unauthorized();
+        var baseSha256=bytes==null?null:Hash(bytes);
+        var viceLink=rooms.ViceLink;
+        var viceLinkRussian=ViceLinkEdition.Russian;
+        if(owner&&station is {} id){
+            return Results.Ok(new{baseSha256,viceLink,viceLinkRussian,viceLinkLanguage=menu.Club,
+                stationId=id.ToString("N"),stationLanguage=menu.Station,effectiveLanguage=menu.Effective});
+        }
+        return Results.Ok(new{baseSha256,viceLink,viceLinkRussian,viceLinkLanguage=menu.Effective});
     }
+
+    static IResult Changed(ClubStorage.SaveOutcome result) => result switch{
+        ClubStorage.SaveOutcome.Stored=>Results.NoContent(),
+        ClubStorage.SaveOutcome.Stale=>Results.Conflict(),
+        _=>Results.StatusCode(403)
+    };
 
     static async Task<IResult> Download(HttpContext ctx,byte[]? bytes,Func<bool> authorized){
         if(!authorized())return Results.StatusCode(403);
@@ -73,29 +98,48 @@ internal sealed class GuestGtaSaves(ClubStorage storage,GuestLanRooms rooms){
     internal void Map(RouteGroupBuilder admin,RouteGroupBuilder agent,Store store,GuestSupport support,GuestAccounts accounts,
         Func<HttpContext,string> bearer,Func<HttpContext,bool> staffOwner){
         bool Owner(HttpContext ctx)=>AdminSessions.SameOrigin(ctx)&&staffOwner(ctx);
-        admin.MapGet("/gta6",(Func<HttpContext,Task<IResult>>)(ctx=>
-            Owner(ctx)?Transfer(ctx,()=>Settings(ctx)):Task.FromResult(Results.StatusCode(403))));
+        admin.MapGet("/gta6",async Task<IResult>(HttpContext ctx)=>{
+            if(!Owner(ctx))return Results.StatusCode(403);
+            if(!ctx.Request.Query.TryGetValue("stationId",out var values))
+                return await Transfer(ctx,()=>Settings(ctx,()=>Owner(ctx),owner:true));
+            if(values.Count!=1||!StationId(values[0],out var station))return Results.BadRequest();
+            var id=station.ToString("N");
+            if(!InCurrentClub(store,id))return Results.NotFound();
+            return await Transfer(ctx,()=>Settings(ctx,()=>Owner(ctx)&&InCurrentClub(store,id),station,owner:true));
+        });
         admin.MapPost("/gta6",(Func<HttpContext,Task<IResult>>)(ctx=>
             Owner(ctx)?Transfer(ctx,()=>Receive(ctx,true,bytes=>storage.StoreGtaBase(bytes,()=>Owner(ctx),ctx.RequestAborted)))
                 :Task.FromResult(Results.StatusCode(403))));
         admin.MapPost("/gta6/lan",async Task<IResult>(HttpContext ctx,LanChange req)=>{
             if(!Owner(ctx))return Results.StatusCode(403);
-            if(!req.Confirmed)return Results.BadRequest();
+            if(!req.Confirmed||ctx.Request.Query.ContainsKey("stationId"))return Results.BadRequest();
             if(req.Language!=null||req.ExpectedLanguage!=null){
                 if(req.Enabled!=null||req.Language is not {} language||req.ExpectedLanguage is not {} expected||
                    !ClubStorage.SupportsViceLinkLanguage(language)||!ClubStorage.SupportsViceLinkLanguage(expected))return Results.BadRequest();
-                return await Transfer(ctx,async ()=>{
-                    var result=await storage.StoreViceLinkLanguage(language,expected,()=>Owner(ctx),ctx.RequestAborted);
-                    if(result==ClubStorage.SaveOutcome.Stale)return Results.Conflict();
-                    return result==ClubStorage.SaveOutcome.Stored?Results.NoContent():Results.StatusCode(403);
-                });
+                return await Transfer(ctx,async ()=>Changed(await storage.StoreViceLinkLanguage(
+                    language,expected,()=>Owner(ctx),ctx.RequestAborted)));
             }
             if(req.Enabled is not bool enabled)return Results.BadRequest();
             return await Transfer(ctx,async ()=>await storage.StoreGtaLan(enabled,()=>Owner(ctx),rooms.SetViceLink,ctx.RequestAborted)
                 ==ClubStorage.SaveOutcome.Stored?Results.NoContent():Results.StatusCode(403));
         });
-        agent.MapGet("/gta6-settings",(HttpContext ctx,string id)=>
-            store.Auth(id,bearer(ctx))?Transfer(ctx,()=>Settings(ctx)):Task.FromResult(Results.Unauthorized()));
+        // A separate write route prevents older servers from interpreting a station change as a club-wide edit.
+        admin.MapPost("/gta6/lan/station",async Task<IResult>(HttpContext ctx,StationMenuChange req)=>{
+            if(!Owner(ctx))return Results.StatusCode(403);
+            if(!req.Confirmed||!StationId(req.StationId,out var station)||ctx.Request.Query.ContainsKey("stationId")||
+               req.Language is not {} language||!ClubStorage.SupportsViceLinkLanguage(language,true)||
+               req.ExpectedLanguage is not {} expected||!ClubStorage.SupportsViceLinkLanguage(expected,true)||
+               req.ExpectedClubLanguage is not {} club||!ClubStorage.SupportsViceLinkLanguage(club))return Results.BadRequest();
+            var id=station.ToString("N");
+            if(!InCurrentClub(store,id))return Results.NotFound();
+            return await Transfer(ctx,async ()=>Changed(await storage.StoreViceLinkLanguage(
+                language,expected,()=>Owner(ctx)&&InCurrentClub(store,id),ctx.RequestAborted,station,club)));
+        });
+        agent.MapGet("/gta6-settings",(HttpContext ctx,string id)=>{
+            bool Auth()=>store.Auth(id,bearer(ctx));
+            if(!Auth())return Task.FromResult(Results.Unauthorized());
+            return Transfer(ctx,()=>Settings(ctx,Auth,StationId(id,out var station)?station:null));
+        });
         agent.MapGet("/gta6-base",(HttpContext ctx,string id)=>{
             bool Auth()=>store.Auth(id,bearer(ctx));
             if(!Auth())return Task.FromResult(Results.Unauthorized());

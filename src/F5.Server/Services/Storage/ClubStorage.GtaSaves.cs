@@ -110,30 +110,48 @@ sealed partial class ClubStorage {
         }finally{gtaLanChanges.Release();}
     }
 
-    internal static bool SupportsViceLinkLanguage(string? language) =>
-        language is "keep" or "en" or "ar" || language == "ru" && ViceLinkEdition.Russian;
-
-    /// <summary>Хранится отдельно от разрешения на LAN. Смена редакции не включает комнаты и не меняет язык на неподдерживаемый.</summary>
-    internal string ReadViceLinkLanguage(){
-        CheckNotLink(dataDir);
-        using var file=OpenSave(Path.Combine(dataDir,GtaLanguage));
-        if(file==null)return ViceLinkEdition.Russian?"ru":"keep";
-        if(file.Length is not (2 or 4))return "keep";
-        Span<byte> bytes=stackalloc byte[(int)file.Length];
-        file.ReadExactly(bytes);
-        var language=System.Text.Encoding.ASCII.GetString(bytes);
-        return SupportsViceLinkLanguage(language)?language:"keep";
+    internal sealed record ViceLinkLanguages(string Club, string Station){
+        internal string Effective => Station=="inherit" ? Club : Station;
     }
 
-    /// <summary>Сравнение с подтверждённым владельцем значением и публикация выполняются под одной блокировкой.</summary>
-    internal async Task<SaveOutcome> StoreViceLinkLanguage(string language,string expected,Func<bool> authorized,CancellationToken ct){
-        if(!SupportsViceLinkLanguage(language)||!SupportsViceLinkLanguage(expected))throw new InvalidDataException();
+    internal static bool SupportsViceLinkLanguage(string? language, bool station=false) =>
+        language is "keep" or "en" or "ar" || language=="ru" && ViceLinkEdition.Russian || station && language=="inherit";
+
+    // Only canonical registration IDs can contribute to the filename, never a station name or a request path.
+    string LanguageFile(Guid? station) => Path.Combine(dataDir,
+        station is {} id ? $"gta6-vice-link-{id:N}.txt" : GtaLanguage);
+
+    /// <summary>Отсутствие правила для станции означает наследование. «Оставить как есть» запрещает изменение даже при активной политике клуба.</summary>
+    string ReadLanguage(Guid? station){
+        CheckNotLink(dataDir);
+        using var file=OpenSave(LanguageFile(station));
+        if(file==null)return station.HasValue?"inherit":ViceLinkEdition.Russian?"ru":"keep";
+        var length=file.Length;
+        if(length is not (2 or 4 or 7))return "keep";
+        Span<byte> bytes=stackalloc byte[(int)length];
+        file.ReadExactly(bytes);
+        var language=System.Text.Encoding.ASCII.GetString(bytes);
+        return SupportsViceLinkLanguage(language,station.HasValue)?language:"keep";
+    }
+
+    /// <summary>Оба значения относятся к одному моменту времени, даже если два владельца одновременно меняют правила.</summary>
+    internal async Task<ViceLinkLanguages> ViceLinkLanguage(Guid? station,CancellationToken ct){
+        await gtaLanChanges.WaitAsync(ct);
+        try{return new(ReadLanguage(null),station.HasValue?ReadLanguage(station):"inherit");}
+        finally{gtaLanChanges.Release();}
+    }
+
+    /// <summary>Сверяет выбор владельца и язык клуба под общей блокировкой. Разрешение на LAN хранится независимо.</summary>
+    internal async Task<SaveOutcome> StoreViceLinkLanguage(string language,string expected,Func<bool> authorized,
+        CancellationToken ct,Guid? station=null,string? expectedClub=null){
+        if(!SupportsViceLinkLanguage(language,station.HasValue)||!SupportsViceLinkLanguage(expected,station.HasValue)||
+           (station.HasValue?!SupportsViceLinkLanguage(expectedClub):expectedClub!=null))throw new InvalidDataException();
         await gtaLanChanges.WaitAsync(ct);
         try{
             if(!authorized())return SaveOutcome.Revoked;
-            if(ReadViceLinkLanguage()!=expected)return SaveOutcome.Stale;
+            if(ReadLanguage(station)!=expected||station.HasValue&&ReadLanguage(null)!=expectedClub)return SaveOutcome.Stale;
             var bytes=System.Text.Encoding.ASCII.GetBytes(language);
-            return await PublishGtaFile(dataDir,Path.Combine(dataDir,GtaLanguage),bytes,true,authorized,ct);
+            return await PublishGtaFile(dataDir,LanguageFile(station),bytes,true,authorized,ct);
         }finally{gtaLanChanges.Release();}
     }
 
