@@ -531,12 +531,16 @@ Require(openJoinCalls==1&&transportField.Text==fixtureTransport&&transportField.
     openGuide.Text?.Contains(fixtureTransport)==false&&openGuide.Text.Contains("192.168.")==false&&
     ((GuestLanJoin)LanField("receivedJoin")).OpenTransportPassword==null&&clipboard.TryGetTextAsync().GetAwaiter().GetResult()=="fixture-sentinel","Open GTA secret visibility, retention or automatic clipboard");
 var launchHint=(TextBlock)LanField("guestLaunchHint");
+var admissionStatus=(TextBlock)LanField("joinProgress");
+var originalAdmission=admissionStatus.Text;
+Require(admissionStatus.IsEffectivelyVisible&&originalAdmission?.Contains("Адрес получен")==true,"Missing admitted GTA status");
 Frame("multiplayer-rejected");
 Require(playModes.Last()==(true,true)&&launchHint.IsEffectivelyVisible&&launchHint.Text==blockedGame&&
     !Visible<TextBlock>().Any(x=>x.Text?.Contains("F11")==true),"Failed guest launch offered a connection or hid the refusal");
 launchAccepted=true;
 InvokeButton("Играть");Frame("multiplayer-confirmed");
 Require(launchHint.IsEffectivelyVisible&&launchHint.Text?.Contains("F11")==true,"Verified launch missing current room instructions");
+Require(!admissionStatus.IsEffectivelyVisible,"Window and admission states shown twice");
 var starts=playModes.Count;
 Complete((Task)lanType.GetMethod("RefreshLive",flags)!.Invoke(lan,null)!);
 LanCall("Navigate",0);LanCall("Navigate",1);Frame("multiplayer-refreshed");
@@ -547,9 +551,13 @@ Require(playModes.Count==starts,"A running game accepted a second launch");
 foreach(var phaseName in new[]{"GameProcess","Restoring","SaveDecision"}){
     Phase(phaseName);LanCall("RefreshPeerSelection");
     Require(launchHint.Text?.Contains("F11")==false&&!Find("Играть").IsEnabled,"Background game or restoration misreported");
+    Require(admissionStatus.IsEffectivelyVisible&&admissionStatus.Text==originalAdmission,
+        "An old GTA window confirmation survived "+phaseName);
 }
 Phase("Free");LanCall("RefreshPeerSelection");
 Require(Find("Играть").IsEnabled&&!launchHint.IsVisible,"A recovered game cannot restart");
+Require(admissionStatus.IsEffectivelyVisible&&admissionStatus.Text==originalAdmission,
+    "A closed GTA window still appears confirmed in the room");
 InvokeButton("Копировать пароль");Require(clipboard.TryGetTextAsync().GetAwaiter().GetResult()==fixtureTransport,"Explicit admitted GTA copy missing");
 // Replace the exact host room before copying: fresh lobby check revokes the old display, without touching clipboard.
 roomDirectory=roomDirectory.Select(x=>x.HostId==openHost?x with{RoomInstance=Guid.NewGuid().ToString("N")}:x).ToArray();

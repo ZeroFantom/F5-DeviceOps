@@ -135,7 +135,6 @@ internal sealed partial class GuestLanWindow {
             return;
         }
         gameRoom=expected;
-        if(!host)joinProgress.Text=expected!.Name+" · окно GTA 6 подтверждено. Вход в комнату выполните в игре.";
         ShowLaunchHint(host,guidance,false);
     }
 }

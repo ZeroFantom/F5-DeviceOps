@@ -71,7 +71,11 @@ internal sealed partial class GuestLanWindow
                 if(!Current())return;
                 if(detected!=null)
                 {
-                    if(type=="minecraft")preset=AlignWorld(preset,detected.Version);
+                    if(type=="minecraft")
+                    {
+                        preset=await Task.Run(()=>AlignWorld(preset,detected.Version));
+                        if(!Current())return;
+                    }
                     var request=new GuestLanOpen(type,detected.Port,ips,true,title,secret,preset,minutes,
                         preparation?.Id,VerifyServer:verify,OpenToClub:openToClub);
                     if(type=="gta6")
@@ -119,7 +123,7 @@ internal sealed partial class GuestLanWindow
     static GuestGamePreset AlignWorld(GuestGamePreset preset,string? actual)
     {
         var world=preset.Minecraft!;
-        if(world.Version is {} wanted&&!string.Equals(wanted,actual,StringComparison.OrdinalIgnoreCase))
+        if(world.Version is {} wanted&&!MinecraftVersions.MatchesWorld(wanted,actual))
             throw new InvalidDataException("Версия открытого мира отличается от выбранной. Проверьте клиент и моды или выберите «Определить по миру LAN».");
         return world.Version==null&&GuestGamePresets.ValidMinecraftVersion(actual)
             ?preset with{Minecraft=world with{Version=actual}}:preset;
