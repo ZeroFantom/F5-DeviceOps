@@ -56,6 +56,21 @@ test('release diagnosis distinguishes HTTPS and the optional SSH transition with
   assert.match(check({ decision: { allowed: false, state: 'diskless' } }).title, /бездисков/i);
 });
 
+test('waiting-evidence describes only an active assignment on a protected station', () => {
+  const decision = { allowed: false, state: 'waiting-evidence' };
+  const waiting = { decision };
+  assert.match(check(waiting).title, /Назначения нет/);
+  assert.match(withTarget({ state: 'cancelled' }, waiting).title, /Назначение отменено/);
+  assert.match(withTarget({ state: 'failed' }, waiting).title, /Установка не выполнена/);
+  assert.match(withTarget({ state: 'rolled-back' }, waiting).title, /откат/);
+  assert.match(withTarget({ state: 'failed', version: '1.2.2' }, waiting).title, /Назначения нет/);
+  for (const state of ['queued', 'waiting', 'downloading'])
+    assert.match(withTarget({ state }, waiting).title, /Ожидается сверка допуска/);
+  assert.match(withTarget({ state: 'applying' }, waiting).next, /Не выключайте/);
+  assert.match(withTarget({ state: 'failed' }, { ...waiting, transition: { state: 'quarantined' } }).next, /ZIP/);
+  assert.match(withTarget({ state: 'failed' }, { decision: { allowed: false, state: 'reported-frozen' } }).title, /Допуск отозван/);
+});
+
 test('release diagnosis distinguishes assignment age, busy station, active write and terminal evidence', () => {
   const delayed = { updated: at(605_000) };
   assert.match(withTarget(delayed).next, /F5DeviceOpsUpdater/);

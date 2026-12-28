@@ -16,9 +16,9 @@ internal sealed class AutomaticLegacyTransition(Database db,Store store,Bootstra
     StationSshTrust.Candidate? Trusted(string id,SshProfile? policy){
         using var c=db.Open();return StationSshTrust.MaintenanceTarget(c,null,id,policy,DateTimeOffset.UtcNow);
     }
+    /// <summary>Читает состояние без подтверждения обновления. Снятие карантина по свежим отчётам выполняет фоновая проверка.</summary>
     internal Status View(string id,bool owner){
         var row=ledger.View(id);var pc=store.Views().FirstOrDefault(x=>x.Id==id);var policy=bootstrap.RemoteDefaults();
-        if(Current(pc)){ledger.ConfirmHealthy(pc!,DateTimeOffset.UtcNow);row=ledger.View(id);}
         var releasePolicy=bootstrap.ReleaseDefaults();var automatic=releasePolicy?.AutoLegacyMigration==true;
         var state=row.State;var detail=row.Detail;
         // Waiting() preserves a confirmed rollback. Re-evaluate the current blocker without resetting its counter.

@@ -122,7 +122,6 @@ export function updateDiagnosis({ station: pc, releases, decision, transition, s
   const agent = pc.snapshot?.agentVersion;
   const problem = updaterAdvice(pc);
   if (problem) return problem;
-  // На защищённой станции без активной попытки допустим ответ waiting-evidence даже при совпадении версий.
   if (decision && !decision.allowed && decision.state !== 'waiting-evidence' && decision.state !== 'unknown')
     return diskAdvice(decision.state, ssh);
   if (!assigned && pc.serviceVersion === releaseVersion && pc.online && agent === releaseVersion &&
@@ -136,7 +135,9 @@ export function updateDiagnosis({ station: pc, releases, decision, transition, s
     return warning('Пилотный ПК задан неверно', 'Проверьте идентификатор пилотной станции на сервере.');
   if (pilot && pilot.toLowerCase() !== pc.id.toLowerCase())
     return info('Обновляется только пилотный ПК', 'Эта станция вне пилотной группы. Проверьте выбранный ПК на сервере.');
-  if (decision && !decision.allowed) return diskAdvice(decision.state, ssh);
+  // ReleasePersistenceGate возвращает waiting-evidence и при отсутствии активной попытки, включая отмену и откат.
+  if (decision && !decision.allowed && (assigned || decision.state !== 'waiting-evidence'))
+    return diskAdvice(decision.state, ssh);
   if (t && assigned) {
     if (!releases.versions.includes(t.version))
       return warning('Пакет назначения недоступен', 'Проверьте комплект версии ' + t.version + ' и его подпись на сервере.');
