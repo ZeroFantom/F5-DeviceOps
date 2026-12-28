@@ -33,7 +33,37 @@ internal static class LegacyPreparationRefresh {
             void Save(StationSshTrust.Candidate row){using var c=db.Open();using var t=c.BeginTransaction();Database.Put(c,t,"settings",StationSshTrust.Key(id),Database.Json(row));t.Commit();}
             void Check(bool good,string label){if(!good)throw new InvalidOperationException("Legacy preparation: "+label);}
             bool Queue(BootstrapDefaults? p=null,bool supported=true,bool eligible=true,AgentView? pc=null)=>TryQueue(db,store,pc??Pc(),p??policy,now,supported,eligible);
-            Check(!Queue(),"unknown pin");Save(stale with{Id="wrong-station"});Check(!Queue(),"mismatched stored station identity");Save(stale with{State="conflict"});Check(!Queue(),"conflicted pin");
+            string? Issue()=>LegacyTransitionDiagnostics.SshIssue(db,id,profile,now);
+            var absent=Issue();
+            Check(absent!=null&&!Queue(),"missing SSH evidence has a next step but cannot queue");
+            Save(stale with{Id="other",State="conflict"});
+            Check(Issue()==absent,"another station's conflict must not be shown");
+            Save(stale with{State="conflict"});
+            Check(Issue()?.Contains("Конфликт")==true,"conflict requires fingerprint review");
+            Save(stale with{ProbeState="denied"});
+            Check(Issue() is {} denied&&denied.Contains("Подготовка")&&!denied.Contains(stale.Ip)&&
+                !denied.Contains(stale.HostPublicKey)&&!denied.Contains(stale.AdminUser),"failed probe action without credentials");
+            Save(stale with{ProbeState="checking",LastProbe=now.AddSeconds(-5)});
+            Check(Issue()?.Contains("Ожидается результат")==true,"probe in progress");
+            Save(stale with{ProbeState="checking",LastProbe=now.AddMinutes(-2)});
+            Check(Issue()?.Contains("Подготовка")==true,"interrupted probe cannot keep promising a result");
+            Save(stale);
+            Check(Issue()==null,"verified old report still uses the automatic refresh explanation");
+            var component=new SshDeployment.ComponentDiagnostic("running","present","present",UpdaterVersion:"1.2.2");
+            Check(LegacyTransitionDiagnostics.ComponentIssue(component with{UpdaterVersion=null}).Contains("Updater")&&
+                LegacyTransitionDiagnostics.ComponentIssue(component with{AgentFiles="unsafe"}).Contains("Agent"),
+                "unknown updater and unsafe agent have distinct actions");
+            Check(!LegacyTransitionDiagnostics.PreflightIssue(component).Contains("признаки входа")&&
+                LegacyTransitionDiagnostics.PreflightIssue(component with{InteractiveLogons="present"}).Contains("RDP"),
+                "an inconclusive preflight must not invent a logged-in user");
+            Check(LegacyTransitionDiagnostics.RecentWait(now,stale.LastProbe,now)&&
+                !LegacyTransitionDiagnostics.RecentWait(now,now.AddSeconds(1),now.AddSeconds(2))&&
+                !LegacyTransitionDiagnostics.RecentWait(now,stale.LastProbe,now.AddMinutes(4)),
+                "a fresh login or an expired preflight invalidates an old explanation");
+            using(var c=db.Open())Check(EquipmentHistory.Read<StationSshTrust.Candidate>(c,null,StationSshTrust.Key(id))==stale,
+                "diagnostic read leaves the existing SSH evidence unchanged");
+            Console.WriteLine("PASS: safe legacy SSH diagnostics, station isolation, expiry and read-only evidence");
+            Save(stale with{Id="wrong-station"});Check(!Queue(),"mismatched stored station identity");Save(stale with{State="conflict"});Check(!Queue(),"conflicted pin");
             Save(stale with{ProbeState="unconfirmed"});Check(!Queue(),"unconfirmed identity");Save(stale with{ProbeState="denied"});Check(!Queue(),"failed login requires review");
             Save(stale with{ObservedAt=now.AddMinutes(-1)});Check(!Queue(),"fresh report");Save(stale);
             using(var c=db.Open())Check(StationSshTrust.MaintenanceTarget(c,null,id,profile,now)==null&&
@@ -47,6 +77,12 @@ internal static class LegacyPreparationRefresh {
             var second=store.CreateBatch([new("PC-02","PC-02","LAB")])[0].Id;store.Poll(second,null,true,heartbeat);
             var candidate=stale with{Id=second,Ip="192.168.10.3",Machine="PC-02",HostPublicKey=KeyMaterial(3)};
             using(var c=db.Open())using(var t=c.BeginTransaction()){Database.Put(c,t,"settings",StationSshTrust.Key(second),Database.Json(candidate));t.Commit();}
+            Save(stale with {HostPublicKey=candidate.HostPublicKey});
+            Check(Issue()?.Contains("Конфликт")==true,"key collision also blocks the first verified station");
+            Save(stale with {Ip=candidate.Ip});
+            Check(Issue()?.Contains("Конфликт")==true,"address collision also blocks the first verified station");
+            Save(stale);
+            Check(Issue()==null,"cleared collision does not leave a stale diagnostic");
             var pc2=store.Views().Single(x=>x.Id==second);
             Check(TryQueue(db,store,pc2,policy,now,true,true)&&!TryQueue(db,store,pc2,policy,now,true,true),"one automatic job only");
             var job=store.Poll(second,null,true,heartbeat);Check(job is {Kind:MaintenanceJobs.PreparationRecheck,Origin:Origin}&&store.Complete(second,job.Id,new("completed","fixture"),true),"old Service receives the existing local read-only job");

@@ -36666,6 +36666,42 @@
             "type": "string",
             "format": "date-time"
           },
+          "hardwareAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Время последнего отчёта для проверки оборудования. Может быть устаревшим или отсутствовать."
+          },
+          "networkAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Время последнего отчёта для проверки сети. Может быть устаревшим или отсутствовать."
+          },
+          "softwareAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Время последнего отчёта для проверки программ и игр. Может быть устаревшим или отсутствовать."
+          },
           "recommendations": {
             "type": "array",
             "items": {
@@ -40272,6 +40308,29 @@
               "inventory-failed",
               "inventory-completed",
               "hardware-failed",
+              "ssh-repair-policy",
+              "ssh-repair-account",
+              "ssh-repair-conflict",
+              "ssh-repair-failed",
+              "ssh-repair-completed",
+              "ssh-repair-external",
+              "ssh-repair-stopped",
+              "ssh-repair-rollback",
+              "ssh-repair-rollback-failed",
+              "ssh-repair-unlisted",
+              "ssh-repair-capability",
+              "ssh-repair-restart",
+              "ssh-repair-download",
+              "ssh-repair-verification",
+              "ssh-repair-msi",
+              "ssh-repair-service",
+              "ssh-repair-config",
+              "ssh-repair-timeout",
+              "ssh-repair-evidence",
+              "chrome-driver-ready",
+              "chrome-driver-failed",
+              "rgb-sdk-failed",
+              "rgb-sdk-reboot",
               "software-failed",
               "software-completed",
               "device-tests-opened",
@@ -40283,6 +40342,13 @@
               "local-source-opened",
               "local-rgb-applied",
               "local-rgb-failed",
+              "rgb-mouse-failed",
+              "rgb-restore-keyboard-failed",
+              "rgb-keyboard-failed",
+              "rgb-package-failed",
+              "rgb-pawn-reboot",
+              "rgb-openrgb-fallback",
+              "rgb-switch-failed",
               "rgb-restore-board-failed",
               "rgb-restore-dram-failed",
               "rgb-restore-mouse-failed",
@@ -40307,7 +40373,17 @@
               "result-delivery-failed",
               "desktop-operation-failed",
               "realtime-unavailable",
-              "realtime-wake-failed"
+              "realtime-wake-failed",
+              "heartbeat-registration-rejected",
+              "heartbeat-station-not-found",
+              "heartbeat-server-unavailable",
+              "heartbeat-timeout",
+              "heartbeat-ipc-access-denied",
+              "heartbeat-invalid-response",
+              "heartbeat-ipc-failed",
+              "heartbeat-transport-failed",
+              "heartbeat-request-failed",
+              "server-address-recovered"
             ]
           },
           "jobId": {

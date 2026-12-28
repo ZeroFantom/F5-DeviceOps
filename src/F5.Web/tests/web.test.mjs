@@ -1,5 +1,7 @@
 import './hardware-readings.mjs';
 import test from 'node:test';
+import './updateDiagnosis.test.mjs';
+import './stationCheckup.test.mjs';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join, sep } from 'node:path';
