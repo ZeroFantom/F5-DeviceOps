@@ -19,7 +19,8 @@ internal sealed class AgentHeartbeatEndpoints(
     GuestAccounts guestAccounts,
     StationGroups stationGroups,
     StationTransfers stationTransfers,
-    DeviceUseStore deviceUse)
+    DeviceUseStore deviceUse,
+    GuestInternetAccess guestInternet)
 {
     /// <summary>Регистрирует операции модуля в существующей группе маршрутов.</summary>
     internal void Map(RouteGroupBuilder agent)
@@ -142,6 +143,7 @@ internal sealed class AgentHeartbeatEndpoints(
             NetworkBadges: badges,
             RgbRefresh: store.RgbRefresh(id),
             ClubGameDigest: clubGameDigest,
-            DeviceTransitionEnabled: deviceUse.TransitionEnabled(id)));
+            DeviceTransitionEnabled: deviceUse.TransitionEnabled(id),
+            GuestInternet: ctx.Request.IsHttps && !pause && guestInternet.Visible(id) ? true : null));
     }
 }

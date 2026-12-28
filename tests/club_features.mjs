@@ -3,7 +3,7 @@ import {checkResponse} from './openapi_response.mjs';
 // Real isolated HTTP/SQLite integration: no real router, PC, browser policy or external network.
 import assert from 'node:assert/strict';
 import {initializedFixture,ownerFixture} from './initialized_fixture.mjs';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -37,6 +37,9 @@ async function call(path,method='GET',auth=key,body,expected=200,guestToken=unde
 }
 try{
     await initializedFixture(root,'LAB');
+    const oldVpnPath=join(root,'langame-vpn-token.json');
+    const oldVpnBytes='{"retired":"fixture"}';
+    await writeFile(oldVpnPath,oldVpnBytes);
     await start();
     await call('admin/server-club','POST',key,{name:'LAB',confirm:true});
     const a=await call('admin/agents','POST',key,{name:'LAB-01',club:'LAB'}),b=await call('admin/agents','POST',key,{name:'LAB-02',club:'LAB'});
@@ -373,8 +376,10 @@ try{
     const guestVpn={target:'langame-vpn',requestId:uuid(),confirm:true};
     await call(connection,'POST',a.token,guestVpn,403,null);
     await call(connection,'POST',b.token,guestVpn,401,guestProfile.token);
-    await call(connection,'POST',a.token,{...guestVpn,confirm:false},400);
-    await call(connection,'POST',a.token,guestVpn,409); // no real LANChat token in the fixture
+    for (const payload of [guestVpn,{...guestVpn,confirm:false},{target:guestVpn.target}])
+        await call(connection,'POST',a.token,payload,410);
+    await call(connection,'POST',a.token,{...guestVpn,target:'zapret'},400);
+    await call('admin/operations/'+guestVpn.requestId,'GET',key,undefined,404);
 
     await call('admin/guest-support/network','POST',key,hideWidget,204);
     console.log('PASS: guest profile network permission, account and station binding, fixed goals and unavailable target');
@@ -384,29 +389,46 @@ try{
     const ownerLogin=await fetch(base+'/api/v1/auth/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({login:ownerFixture.login,password:ownerFixture.password})});
     assert.equal(ownerLogin.status,200);
     const ownerHeaders={Authorization:'Bearer '+(await ownerLogin.json()).token,Cookie:ownerLogin.headers.get('set-cookie').split(';')[0],'Content-Type':'application/json'};
-    // Synthetic static wrapper. No real EXE or club key; import never sends LANChat requests.
-    const importToken='synthetic-import-vpn-token-123456';
-    const importScript=['@echo off','Setlocal EnableDelayedExpansion','set msgtpUrl=https://msgtp.langame.ru/api/channels/send','set msgtpToken='+importToken,
-        'set PC[1]=LAB-01','set PC[2]=LAB-02',':start',
-        String.raw`curl -s -X POST "%msgtpUrl%" -H "Authorization: Bearer %msgtpToken%" -H "Content-Type: application/json" -d "{\"text\":\"VPN!PC[%choice%]!\",\"mediaIds\":[\"\"]}"`].join('\n');
-    const wrapped=Buffer.alloc(77894+Buffer.byteLength(importScript)+37),wrapperKey=Buffer.from('SativaSmok');
-    wrapped.write('MZ',0);wrapped.writeUInt32LE(224,60);wrapped.write('PE',224);wrapped.writeUInt16LE(0x14c,228);
-    for(const [i,v] of Buffer.from(importScript).entries())wrapped[77894+i]=(v+wrapperKey[i%10]+wrapperKey[(i+1)%10])&255;
-    async function importSwitcher(query,auth=ownerHeaders,bytes=wrapped,expected=200){
-        const r=await fetch(base+'/api/v1/admin/langame-vpn/import?'+query,{method:'POST',headers:{...auth,'Content-Type':'application/octet-stream'},body:bytes});
-        const raw=await r.text();assert.equal(r.status,expected,raw.slice(0,200));assert(!raw.includes(importToken));
-        return raw&&r.headers.get('content-type')?.includes('json')?JSON.parse(raw):null;
+    // Old control URLs must remain unavailable even with an active owner session.
+    const retiredToggle={agentIds:[a.id],requestId:uuid(),confirm:true};
+    for (const [path,body] of [['',null],['/config',{token:'fixture',confirm:true}],['/toggle',retiredToggle],
+        ['/import?confirm=false',Buffer.from('fixture')],['/import?confirm=true&sha256='+'0'.repeat(64),Buffer.from('fixture')]]) {
+        const binary=Buffer.isBuffer(body);
+        const headers=binary?{...ownerHeaders,'Content-Type':'application/octet-stream'}:ownerHeaders;
+        const response=await fetch(base+'/api/v1/admin/langame-vpn'+path,{
+            method:body?'POST':'GET',headers,body:binary?body:body?JSON.stringify(body):undefined});
+        assert.equal(response.status,404,path);
     }
-    await importSwitcher('confirm=false',{Authorization:'Bearer '+key},wrapped,403);
-    await importSwitcher('confirm=false',ownerHeaders,Buffer.alloc(262145),413);
-    const switcherPreview=await importSwitcher('confirm=false');
-    assert.deepEqual(switcherPreview.targets,['LAB-01','LAB-02']);assert.equal(switcherPreview.matched,2);
-    assert.equal((await call('admin/langame-vpn')).configured,false);
-    await importSwitcher('confirm=true&sha256='+'0'.repeat(64),ownerHeaders,wrapped,409);
-    const imported=await importSwitcher('confirm=true&sha256='+switcherPreview.sha256);
-    assert.equal(imported.configured,true);assert.equal(imported.imported,true);assert.deepEqual(imported.targets,['LAB-01','LAB-02']);
-    assert.deepEqual(imported.guestTargets,[]);checkResponse('get','/api/v1/admin/langame-vpn',await call('admin/langame-vpn'));
-    console.log('PASS: owner-only switcher preview, bounded binary import, digest recheck, no token disclosure');
+    await call('admin/operations/'+retiredToggle.requestId,'GET',key,undefined,404);
+    assert.equal(await readFile(oldVpnPath,'utf8'),oldVpnBytes);
+    console.log('PASS: retired VPN requests denied for guests and owner, no operation, old file preserved');
+
+    const internet='admin/guest-support/internet';
+    const initialInternet={revision:0,enabled:false,overrides:{},canEdit:false};
+    assert.deepEqual(await call(internet),initialInternet);
+    await call(internet,'GET',a.token,undefined,401);
+    const changes={revision:0,enabled:false,overrides:{[a.id]:true},confirm:true};
+    await call(internet,'POST',key,changes,403);
+    async function configureInternet(body,expected) {
+        const response=await fetch(base+'/api/v1/'+internet,{method:'POST',headers:ownerHeaders,body:JSON.stringify(body)});
+        assert.equal(response.status,expected);
+        if(expected===200)return response.json();
+    }
+    await configureInternet({...changes,confirm:false},400);
+    await configureInternet({...changes,overrides:{[uuid()]:true}},400);
+    const enabledInternet=await configureInternet(changes,200);
+    assert.deepEqual(enabledInternet,{revision:1,enabled:false,overrides:{[a.id]:true},canEdit:true});
+    await configureInternet(changes,409);
+    assert.deepEqual(await call(internet),{...enabledInternet,canEdit:false});
+    assert.notEqual((await agent(a,{})).guestInternet,true);
+    const beforeLogin='service/'+a.id+'/guest-internet';
+    await call(beforeLogin,'POST',a.token,{target:'zapret'},401);
+    await call(beforeLogin,'POST',b.serviceToken,{target:'zapret'},401);
+    await call(beforeLogin,'POST',a.serviceToken,{target:'zapret'},403);
+    await call(beforeLogin,'POST',a.serviceToken,{target:'zapret',agentId:b.id},400);
+    await call(guestPath(a)+'guest-internet','POST',a.token,{target:'zapret'},404);
+    await configureInternet({...changes,revision:1,overrides:{}},200);
+    console.log('PASS: internet before login is off by default, owner-only policy, station binding and isolated service role');
 
     async function configurePool(revision,enabled,hosts){
         const r=await fetch(base+'/api/v1/admin/station-pool',{method:'POST',headers:ownerHeaders,body:JSON.stringify({revision,enabled,hosts,gameHosts:[]})});

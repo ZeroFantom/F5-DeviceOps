@@ -1,7 +1,7 @@
 /// <summary>Собирает серверные доказательства для финального шага мастера.
 /// Не публикует квитанцию и не открывает обычную авторизацию.
 /// Вызывать только в авторизованном сериализованном setup-сеансе, после включения общего шлюза.</summary>
-internal sealed class InitializationReadiness(Store store,InitializationOwner owner,InitializationTelegram binding,TelegramClub telegram,ClubStorage storage,InitializationTls? tls){
+internal sealed class InitializationReadiness(Store store,InitializationOwner owner,ClubStorage storage,InitializationTls? tls){
     internal sealed record Result(string[] Missing,ServerInitialization.Evidence? Evidence);
     static async Task<T?> Check<T>(Func<Task<T?>> operation,CancellationToken ct) where T:class{
         try{return await operation();}
@@ -17,8 +17,6 @@ internal sealed class InitializationReadiness(Store store,InitializationOwner ow
         var pin=store.InitializationPinRevision(club);
         var tlsPin=tls==null?null:await Check(()=>tls.Verify(ct),ct);
         var sshPin=await Check(()=>SshDeployment.VerifyInitializationIdentity(ct),ct);
-        // Telegram is optional; do not make a network request if no verified link exists.
-        var link=selected==null||telegram.StaffBotId()==0?null:await Check(async()=>binding.Verified(telegram.StaffBotId())==null?null:await telegram.VerifyInitializationOwner(club,binding,ct),ct);
         var storageRevision=await Check<string>(async()=>await storage.VerifyForInitialization(club,ct),ct);
         ct.ThrowIfCancellationRequested();
         var current=store.ClubState();
@@ -28,10 +26,9 @@ internal sealed class InitializationReadiness(Store store,InitializationOwner ow
         if(pin==null||store.InitializationPinRevision(club)!=pin)missing.Add("pin");
         if(tlsPin==null)missing.Add("https");
         if(sshPin==null)missing.Add("ssh");
-        if(link!=null&&(link.OwnerId!=selected?.Id||binding.Verified(link.BotId)!=link))link=null;
         if(storageRevision==null||storage.Revision(club)!=storageRevision)missing.Add("nas");
         if(missing.Count!=0)return new(missing.ToArray(),null);
-        return new([],new ServerInitialization.Evidence(club,selected!.Id,link?.BotId??0,link?.UserId??0,tlsPin!,sshPin!,storageRevision!,
-            true,true,true,true,link!=null,link!=null,true,pin,true));
+        return new([],new ServerInitialization.Evidence(club,selected!.Id,tlsPin!,sshPin!,storageRevision!,
+            true,true,true,true,true,pin,true));
     }
 }

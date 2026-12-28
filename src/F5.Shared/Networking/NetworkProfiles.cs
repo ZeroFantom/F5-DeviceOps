@@ -28,9 +28,17 @@ public sealed record GuestConnectionStatus(string JobId,string State,string Mess
 public static class GuestConnection {
     /// <summary>Метка происхождения сетевого задания из гостевого профиля.</summary>
     public const string Origin="guest-profile";
+    /// <summary>Разрешение без входа существует только в паре с проверенным сеансом службы.</summary>
+    public const string ConsoleOrigin="guest-console";
+    /// <summary>Одноразовая привязка запроса к локальному разрешению службы. Не является токеном аккаунта.</summary>
+    public const string ConsoleHeader="X-F5-Guest-Console";
+    /// <summary>Оба гостевых источника требуют проверки действующего разрешения при доставке.</summary>
+    public static bool IsGuest(string? origin)=>origin is Origin or ConsoleOrigin;
+    /// <summary>До входа разрешены только два фиксированных сетевых действия.</summary>
+    public static bool ConsoleTarget(string? target)=>target is "zapret" or "zapret-warp";
     /// <summary>Находит команду для выбранной гостем цели подключения.</summary>
     public static string? Command(string? target)=>target switch{
         "zapret" or "discord" or "youtube"=>CommandId.FixApexNetwork,"warp" or "zapret-warp"=>CommandId.FixApexWarp,_=>null};
     /// <summary>Сверяет происхождение задания и соответствие команды заявленной цели.</summary>
-    public static bool Valid(Job j)=>j.Origin==Origin&&Command(j.Actor) is {} kind&&kind==j.Kind&&j.Color==null;
+    public static bool Valid(Job j)=>(j.Origin==Origin||j.Origin==ConsoleOrigin&&ConsoleTarget(j.Actor))&&Command(j.Actor) is {} kind&&kind==j.Kind&&j.Color==null;
 }

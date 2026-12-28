@@ -10,7 +10,6 @@ export interface NetworkReport {
   zapret?: boolean | null;
   warp?: boolean | null;
   fixnet?: boolean | null;
-  langameVpnByIp?: boolean | null;
 }
 type Latest = NetworkReport | null | undefined;
 const flags = {
@@ -40,12 +39,6 @@ function marked(data: Latest, key: NetworkFilter) {
 }
 export const networkMatch = (data: Latest, filters: NetworkFilter[]) =>
   filters.every((key) => marked(data, key));
-
-export function langameVpnLabel(data: Latest) {
-  if (data?.langameVpnByIp === true) return 'VPN LANGAME · вероятно включён (IP вне РФ: ' + (country(data) || '—') + ')';
-  if (data?.langameVpnByIp === false) return 'VPN LANGAME · вероятно выключен (IP РФ)';
-  return 'VPN LANGAME · неизвестно: ' + (data?.warp || data?.fixnet ? 'активен WARP/Fixnet' : 'нет свежих данных');
-}
 
 export function networkDescription(data: Latest) {
   if (!data) return;

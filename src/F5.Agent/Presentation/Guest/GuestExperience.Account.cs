@@ -197,8 +197,12 @@ internal sealed partial class GuestExperience {
         }
         var content=new StackPanel{Spacing=17,Children={heading,choices,fields,error,buttons}};
         Control page;
+        Action? refreshInternet=null;
         if(gameValid==null){
-            page=GuestLauncher.SignIn(content,choices,GtaActions(),(compact,stack)=>{
+            var openInternet=Portal.Button("Интернет без входа",quiet:true);
+            openInternet.IsVisible=false;
+            content.Children.Add(openInternet);
+            var signIn=GuestLauncher.SignIn(content,choices,GtaActions(),(compact,stack)=>{
                 Arrange(buttons,stack,3);Arrange(fields,stack,compact?5:8);
                 title.FontSize=compact?17:21;
                 foreach(Button button in choices.Children)button.MinHeight=compact?27:36;
@@ -211,7 +215,28 @@ internal sealed partial class GuestExperience {
                 enter.MinHeight=compact?33:44;
                 toggle.MinHeight=compact?28:36;
                 toggle.Padding=compact?new(5,3):new(8,6);
+                openInternet.MinHeight=compact?28:36;
+                openInternet.Padding=toggle.Padding;
             });
+            Control? connections=null;
+            void Back(){
+                signIn.IsVisible=true;
+                if(connections!=null)connections.IsVisible=false;
+            }
+            connections=GuestConnections(Back,out var updateNetwork,beforeLogin:true);
+            openInternet.Click+=(_,_)=>{
+                if(!InternetBeforeLogin||!openInternet.IsEffectivelyVisible)return;
+                password.Text="";
+                signIn.IsVisible=false;
+                connections.IsVisible=true;
+                updateNetwork();
+            };
+            refreshInternet=()=>{
+                openInternet.IsVisible=InternetBeforeLogin;
+                if(!openInternet.IsVisible)Back();
+                updateNetwork();
+            };
+            page=new Grid{Children={signIn,connections}};
         }else{
             // The GTA prompt already supplies the card and the single vertical scroll area.
             Arrange(buttons,false,6);
@@ -223,6 +248,7 @@ internal sealed partial class GuestExperience {
         if(gameValid==null)clearCredentials=()=>{password.Text="";nick.Text="";};
         void Error(string text){error.Text=text;error.IsVisible=text.Length>0;}
         refresh=()=>{
+            refreshInternet?.Invoke();
             if(!enabled&&afterLogin==Destination.Assistant)afterLogin=Destination.Profile;
             title.Text=creating?(gameValid==null?"Регистрация":"Новый профиль"):"Вход в F5";
             choices.IsEnabled=fields.IsEnabled=buttons.IsEnabled=!accountBusy&&Available();

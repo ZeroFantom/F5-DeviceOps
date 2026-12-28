@@ -37,7 +37,8 @@ sealed partial class NetworkTrafficStore {
             var traffic=new NetworkTrafficStore(new ClubAnalytics(db)){AddressesChanged=()=>refreshes++};
             var store=new Store(db){NetworkTraffic=traffic};
             store.ConfigureClub("LAB");
-            var id=store.CreateBatch([new("PC-01","PC-01","LAB")])[0].Id;
+            var pc=store.CreateBatch([new("PC-01","PC-01","LAB")])[0];
+            var id=pc.Id;
             var ready=new ServiceHeartbeat(ReleaseVersion.Current,FixesReady:true,ApexNetworkReady:true,
                 WarpFallbackReady:true,CombinedNetworkReady:true,DesktopAppsReady:false,LauncherOpenReady:true,AppsStatus:"shell");
             var now=DateTimeOffset.UtcNow;
@@ -131,8 +132,8 @@ sealed partial class NetworkTrafficStore {
                 if(Status(kind)!="region-blocked"||store.Queue(id,kind,origin:F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin)?.State!="region-blocked")
                     throw new Exception("Region gate missing for "+kind);
             }
-            foreach(var origin in new[]{"telegram","local-service"})
-                if(Status("fix-apex-network",origin)!="region-blocked")throw new Exception("Origin bypass");
+            if(Status("fix-apex-network","telegram")!="not-ready"||Status("fix-apex-network","local-service")!="region-blocked")
+                throw new Exception("Origin bypass");
             if(store.Views().Single().Jobs.Length!=0)throw new Exception("Blocked commands entered queue");
             if(Status(DesktopApps.Stop)!="queued"||Poll() is not {Kind:DesktopApps.Stop} stop||
                 !store.Complete(id,stop.Id,new("completed","Fixture"),true))throw new Exception("Media stop denied");
@@ -174,6 +175,7 @@ sealed partial class NetworkTrafficStore {
             invalidated.Request(store,id,"first",new("discord"));
             if(invalidated.Permit(id,"second",true)!=null||Poll()!=null||store.Views().Single().Jobs.Last().State!="declined")
                 throw new Exception("Guest network request survived logout");
+            GuestConsoleNetworkTest(root.FullName,db,store,pc,ready);
             Console.WriteLine("PASS: guest profile network goals, session revocation, progress and package denial");
             Console.WriteLine("PASS: Zapret RU code, fresh IP, missing lookup, role isolation, pre-dispatch recheck and independent stop");
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();root.Delete(true);}

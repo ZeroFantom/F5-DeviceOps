@@ -145,12 +145,23 @@ sealed partial class Store {
     /// <summary>Возвращает клуб зарегистрированной станции.</summary>
     public string? ClubOf(string id){lock(gate)return FindStation(id)?.Club;}
 
+    /// <summary>Проверяет версии обоих компонентов, принадлежность клубу и активность интерактивного агента.</summary>
+    internal bool ConsoleInternetReady(string id,string club){
+        lock(gate)return FindStation(id) is {} pc && pc.Club==club && !records.Any(a=>a.Club!=club) &&
+            CurrentConsoleAgent(pc) && ServiceOnline(pc) && pc.ServiceVersion==ReleaseVersion.Current &&
+            pc.FixesReady && pc.ApexNetworkReady && ZapretAllowed(id);
+    }
+
+    static bool CurrentConsoleAgent(AgentRecord station)=>!LinuxStation(station) &&
+        station.Snapshot?.AgentVersion==ReleaseVersion.Current && station.LastSeen is {} seen &&
+        DateTimeOffset.UtcNow-seen<TimeSpan.FromSeconds(45);
+
     /// <summary>Проверяет, связан ли сетевой пакет с действующей командой.</summary>
     internal bool ActiveNetworkJob(string id,string jobId,string product){
         lock(gate){
             var station=FindStation(id);
             return station!=null&&ExpiredCopy(station).Jobs.Any(j=>j.Id==jobId&&j.State=="delivered"&&
-                j.Origin!=GuestConnection.Origin&&NetworkInstaller.InScope(j.Kind,product)&&(!MaintenanceJobs.StartsZapret(j.Kind)||ZapretAllowed(id)));
+                !GuestConnection.IsGuest(j.Origin)&&NetworkInstaller.InScope(j.Kind,product)&&(!MaintenanceJobs.StartsZapret(j.Kind)||ZapretAllowed(id)));
         }
     }
 

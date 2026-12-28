@@ -149,6 +149,12 @@ sealed partial class Store
 
             a = DispatchPolicy(a, service);
             var n = a.Jobs.FindIndex(j => j.State == "delivered" && MaintenanceJobs.Privileged(j.Kind) == service);
+            // После обновления старую доставку можно завершить или отменить, но нельзя повторить.
+            if (n >= 0 && RetiredJob(a, a.Jobs[n]))
+            {
+                Save(a);
+                return null;
+            }
             if (service && n >= 0 && heartbeat?.JobId == a.Jobs[n].Id && heartbeat.Progress != null &&
                 a.Jobs[n].Progress != heartbeat.Progress)
             {
@@ -358,8 +364,10 @@ sealed partial class Store
                 return null;
             }
 
-            if (service && (job ?? (n >= 0 ? a.Jobs[n] : null)) is { Origin: GuestConnection.Origin } guestJob &&
+            if (service && (job ?? (n >= 0 ? a.Jobs[n] : null)) is { } guestJob && GuestConnection.IsGuest(guestJob.Origin) &&
                 (guestJob.Id != guestPermit || !GuestConnection.Valid(guestJob) ||
+                guestJob.Origin == GuestConnection.ConsoleOrigin && (!CurrentConsoleAgent(a) || !a.FixesReady ||
+                    !a.ApexNetworkReady || guestJob.Actor == "zapret-warp" && !a.WarpFallbackReady) ||
                 a.ServiceVersion != ReleaseVersion.Current ||
                 job == null && DateTimeOffset.UtcNow - guestJob.Created > TimeSpan.FromSeconds(15)))
             {

@@ -3,12 +3,10 @@ import type { PageProps } from '../../shared/hooks/useResource';
 import { sectionIndex } from './routeCatalog.ts';
 export { descriptions } from './routeCatalog.ts';
 import { NasStoragePanel } from '../../features/storage/NasStoragePanel';
-import { TelegramPanel } from '../../features/notifications/TelegramPanel';
 import { StaffPanel } from '../../features/access/StaffPanel';
 import { IncidentsPanel } from '../../features/diagnostics/IncidentsPanel';
 import { HardwarePanel } from '../../features/hardware/HardwarePanel';
 import { LanPanel } from '../../features/network/LanPanel';
-import { LangameVpnPanel } from '../../features/network/LangameVpnPanel';
 import { TrafficPanel } from '../../features/network/TrafficPanel';
 import { AnalyticsPanel } from '../../features/analytics/AnalyticsPanel';
 import { TicketsPanel } from '../../features/access/TicketsPanel';
@@ -49,8 +47,6 @@ export const pages: Record<string, ComponentType<PageProps>> = {
   guests: GuestAccountsPanel,
   tickets: TicketsPanel,
   events: EventsPanel,
-  telegram: TelegramPanel,
-  'langame-vpn': LangameVpnPanel,
   staff: StaffPanel,
   ai: AiSettingsPanel,
   guestai: GuestAiStations,

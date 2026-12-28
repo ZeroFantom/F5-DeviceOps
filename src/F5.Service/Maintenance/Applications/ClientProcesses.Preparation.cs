@@ -17,7 +17,7 @@ internal static partial class ClientProcesses
         if (poll.ServiceJob != null)
             return poll.Job == null && hub?.Matches(poll.ServiceJob) == true ? "ghub" : null;
         var job = poll.Job;
-        if (job is not {State:"delivered", CancelRequested:false, Origin:DeviceOpsDefaults.Server.AdminJobOrigin or "telegram",
+        if (job is not {State:"delivered", CancelRequested:false, Origin:DeviceOpsDefaults.Server.AdminJobOrigin,
             BrowserChanges:null, MouseAfterGHub:null, ConfirmNvidiaAppTerms:false, ConfirmNvidiaBundle:false,
             RestartReason:null, RestartConsent:null, WaitForDesktop:false, GameMaintenanceWindowId:null} ||
             !Guid.TryParseExact(job.Id,"N",out _) || !MaintenanceJobs.Valid(job.Kind, job.Color)) return null;

@@ -91,6 +91,26 @@ public static class LocalTransport {
     public const string DesktopWorkPath=DesktopSlidesWorkPath+"&placement=1";
     /// <summary>Фиксированный запрос состояния гостевой политики во время локального прогрева; не обычный heartbeat.</summary>
     public const string GuestWarmupPath="guest-warmup/status";
+    /// <summary>Локальный канал двух сетевых запросов для активной консоли до входа.</summary>
+    public const string GuestInternetPath="guest-internet";
+    static readonly JsonSerializerOptions InternetJson=new(JsonSerializerDefaults.Web){
+        AllowDuplicateProperties=false,
+        PropertyNameCaseInsensitive=false,
+        UnmappedMemberHandling=System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+    };
+
+    /// <summary>Допускает только выбор одной цели или чтение статуса по ID без произвольных полей.</summary>
+    public static GuestConnectionRequest? InternetRequest(LocalAgentRequest r){
+        if(r.Path!=GuestInternetPath||r.Method!="POST"||r.Body is not {Length:>0 and <=192}||
+           r.GuestToken!=null||r.WorkerAvailable!=null||r.WorkerDeclined!=null||r.AppsSupported||
+           r.AppResult!=null||r.AppsStatus!=null||r.GameStatus!=null||r.WorkerStart!=null||r.HubSupported)return null;
+        try{
+            var input=JsonSerializer.Deserialize<GuestConnectionRequest>(r.Body,InternetJson);
+            if(input is not {RequestId:null,Confirm:false})return null;
+            return (input.JobId==null?GuestConnection.ConsoleTarget(input.Target):
+                input.Target==null&&Guid.TryParseExact(input.JobId,"N",out _))?input:null;
+        }catch(JsonException){return null;}
+    }
     static bool WarmupRequest(LocalAgentRequest r){
         if(r.Method!="POST"||r.Body is not {Length:>0 and <=128}||r.WorkerAvailable!=null||r.WorkerDeclined!=null||r.AppsSupported||r.AppResult!=null||r.AppsStatus!=null||r.GameStatus!=null||r.WorkerStart!=null||r.HubSupported)return false;
         try{return JsonSerializer.Deserialize<GuestWarmupRequest>(r.Body,new JsonSerializerOptions(JsonSerializerDefaults.Web)) is {} request&&Guid.TryParseExact(request.Attempt,"N",out _);}
@@ -120,7 +140,7 @@ public static class LocalTransport {
         (!r.HubSupported||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable!=null)&&
         (r.WorkerStart==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable==true&&r.WorkerDeclined==null&&r.WorkerStart.Valid())&&
         (r.GameStatus==null||r.Method=="POST"&&r.Path=="heartbeat"&&r.WorkerAvailable!=null&&r.AppResult==null&&r.GameStatus.Valid())&&
-        (r.GuestToken==null||(RequiresGuestSession(r.Path)||r.Path==GuestWarmupPath)&&ValidGuestToken(r.GuestToken))&&(r.Path==GuestWarmupPath?WarmupRequest(r):r.Method switch {
+        (r.GuestToken==null||(RequiresGuestSession(r.Path)||r.Path==GuestWarmupPath)&&ValidGuestToken(r.GuestToken))&&(r.Path==GuestInternetPath?InternetRequest(r)!=null:r.Path==GuestWarmupPath?WarmupRequest(r):r.Method switch {
         "GET"=>(r.Path is "gaming-profile/gta6/status" or "guest-club" or "download-rules" or "software" or "guest-knowledge" or "desktop/work" or "desktop/work?shortcuts=1" or DesktopImagesWorkPath or DesktopFoldersWorkPath or DesktopSlidesWorkPath or DesktopWorkPath or "guest-ticket" or "game-rooms" or "game-rooms/invitations" or "game-rooms/lobby" or "guest-friends" or "guest-scenario-library" or "guest-graph-library"||ChatPath(r.Path))&&r.Body==null,
         "WAIT"=>r.Path=="wake"&&long.TryParse(r.Body,out _),
         "POST"=>r.Body!=null&&r.Body.Length<=(r.Path=="desktop/result"?DesktopResultLimit:512*1024)&&(r.Path is "download-alert" or "device-use/record" or "guest-club" or "guest-faceit" or "guest-network" or "guest-pool/submit" or "guest-pool/read" or "guest-pool/cancel" or "pool-worker/poll" or "pool-worker/result" or "pool-worker/minecraft" or "game-rooms/minecraft-host" or "heartbeat" or "events" or "process-view" or "guest-notice/ack" or "guest-browser-request/claim" or "guest-browser-request/decision" or "guest-ticket" or "guest-account/register" or "guest-account/login" or "guest-account/renew" or "guest-account/logout" or "guest-ideas" or "guest-bonus-estimate" or "game-rooms/open" or "game-rooms/launch" or "game-rooms/extend" or "game-rooms/close" or "game-rooms/invite" or "game-rooms/invite-peers" or "game-rooms/invite-friend" or "guest-friends/request" or "guest-friends/decision" or "game-rooms/join" or "game-rooms/attendance" or "gaming-profile/issue" or "gaming-profile/redeem" or "ai-download/claim" or "ai-download/finish" or "admin-pin/local-operation" or "admin-pin/verify" or "admin-pin/logout" or "admin-pin/software" or "admin-pin/peripheral-report" or "recording/play" or "desktop/result" or "desktop/archive/upload" or "desktop/archive/read" or "transfer/list" or "transfer/offer" or "transfer/accept" or "transfer/cancel" or "transfer/upload" or "transfer/read" or "transfer/receipt" || ResultPath(r.Path)||GamePermitPath(r.Path)|| InvitationPath(r.Path)||ChatPath(r.Path)),
@@ -155,6 +175,16 @@ public static class LocalTransport {
 
         var id=Guid.NewGuid().ToString("N");var token=new string('A',64);
         var good=new LocalAgentRequest(id,token,"GET","software",null);
+        var internet=good with{Path=GuestInternetPath,Method="POST",Body="""{"target":"zapret"}"""};
+        if(!Valid(internet)||!Valid(internet with{Body="""{"target":"zapret-warp"}"""})||
+           !Valid(internet with{Body=JsonSerializer.Serialize(new{jobId=id})})||
+           Valid(internet with{GuestToken=token})||Valid(internet with{Method="GET"})||
+           Valid(internet with{AppsSupported=true})||Valid(internet with{WorkerAvailable=true})||
+           Valid(internet with{Body="""{"target":"warp"}"""})||Valid(internet with{Body="""{"target":"langame-vpn"}"""})||
+           Valid(internet with{Body="""{"target":"zapret","station":"other"}"""})||
+           Valid(internet with{Body="""{"target":"zapret","target":"zapret-warp"}"""})||
+           Valid(internet with{Body=JsonSerializer.Serialize(new{jobId=id,target="zapret"})}))
+            throw new InvalidDataException("Console network IPC scope");
         var issue=new WorkerStartReport(Guid.NewGuid().ToString("N"),21);
         var worker=good with{Method="POST",Path="heartbeat",Body="{}",WorkerAvailable=true,WorkerStart=issue};
         if(!Valid(worker)||Valid(worker with{WorkerStart=issue with{Id="invalid"}})||Valid(worker with{WorkerStart=issue with{ExitCode=2}})||

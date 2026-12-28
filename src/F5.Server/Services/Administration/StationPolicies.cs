@@ -121,7 +121,7 @@ sealed partial class Store {
 
     // One transaction for the whole accepted subset. The in-memory records are replaced only
     // after commit, and the same gate protects dispatch, cancellation and result processing.
-    internal PolicyReceipt[] AssignPolicies(string[] ids,PolicyStep[] steps,string actor,bool telegram=false){
+    internal PolicyReceipt[] AssignPolicies(string[] ids,PolicyStep[] steps,string actor){
         lock(gate){
             var now=DateTimeOffset.UtcNow;
             var updates=new Dictionary<string,AgentRecord>();
@@ -129,11 +129,11 @@ sealed partial class Store {
                 var current=records.Find(x=>x.Id==id);
                 if(current==null)return new PolicyReceipt(id,"not-found");
                 var a=ExpiredCopy(current);
-                if(steps.Any(s=>s.Kind==MaintenanceJobs.KeyboardInstall)&&(telegram||steps.Length!=1))
+                if(steps.Any(s=>s.Kind==MaintenanceJobs.KeyboardInstall)&&steps.Length!=1)
                     return new PolicyReceipt(id,"not-ready");
                 if(PolicyPending(a))return new PolicyReceipt(id,"busy");
                 if(!steps.All(x=>PolicyReady(a,x)))return new PolicyReceipt(id,"not-ready");
-                var plan=new StationPolicyPlan(Guid.NewGuid().ToString("N"),now,actor,steps,telegram);
+                var plan=new StationPolicyPlan(Guid.NewGuid().ToString("N"),now,actor,steps);
                 updates.Add(id,a with{Policy=plan});
                 return new PolicyReceipt(id,"accepted",plan.PlanId);
             }).ToArray();
@@ -164,7 +164,7 @@ sealed partial class Store {
     // Materialize at most one ordinary job at a time, on the matching authenticated poll.
     // Poll has already copied Jobs, updated the live capabilities and checked maintenance pause.
     AgentRecord DispatchPolicy(AgentRecord a,bool service){
-        if(a.Policy is not {} plan||!plan.Steps.Any(s=>s.State=="waiting")||
+        if(a.Policy is not {} plan||plan.Telegram||!plan.Steps.Any(s=>s.State=="waiting")||
             a.Jobs.Any(j=>j.State is "queued" or "delivered")||RecordingActive?.Invoke(a.Id)==true)return a;
         var now=DateTimeOffset.UtcNow;
         var steps=plan.Status(a,now);
@@ -172,7 +172,7 @@ sealed partial class Store {
         if(index<0)return a with{Policy=plan with{Steps=steps}};
         var step=steps[index];
         if(step.Kind==MaintenanceJobs.KeyboardInstall){
-            if(plan.Telegram||steps.Length!=1||!step.Valid()){
+            if(steps.Length!=1||!step.Valid()){
                 steps[index]=step with{State="declined"};
                 return a with{Policy=plan with{Steps=steps}};
             }
@@ -184,7 +184,7 @@ sealed partial class Store {
             // A policy targets the board, never the independent DRAM zone.
             var kind=step.Kind==CommandId.RgbPc&&!LinuxStation(a)?
                 MaintenanceJobs.MsiBoard:step.Kind;
-            var job=new Job(Guid.NewGuid().ToString("N"),kind,now,Color:step.Color,Origin:plan.Telegram?"telegram":F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin,Actor:plan.Actor);
+            var job=new Job(Guid.NewGuid().ToString("N"),kind,now,Color:step.Color,Origin:F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin,Actor:plan.Actor);
             a.Jobs.Add(job);
             TrimJobs(a.Jobs);
             steps[index]=step with{State="queued",JobId=job.Id};

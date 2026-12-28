@@ -58,7 +58,13 @@ GuestLanRoomView[] roomDirectory=[new("host-cs","Pixel","cs2",now.AddHours(1),"�
 GuestLanInvitation[] roomInvites=[];
 GuestLanChatMessage[] roomMessages=[new("1","Pixel","Встречаемся у входа?",now),new("2","NightFox","Иду!",now){FromThisStation=true}];
 int statusChecks=0;
+var networkRequests=new List<(string Path,string? Target,string? Token)>();
 Task<HttpResponseMessage> Send(HttpMethod method,string path,object? body,string? token){
+    if(method==HttpMethod.Post&&path is LocalTransport.GuestInternetPath or "guest-network"&&body is GuestConnectionRequest connection){
+        networkRequests.Add((path,connection.Target,token));
+        var result=new GuestConnectionStatus(Guid.NewGuid().ToString("N"),"completed","Проверка завершена.");
+        return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(result)});
+    }
     if(path=="gaming-profile/gta6/status"&&method==HttpMethod.Get){
         statusChecks++;
         return Task.FromResult(new HttpResponseMessage{Content=JsonContent.Create(new{saved=false,viceLink=viceLinkPolicy})});
@@ -147,8 +153,13 @@ void Matrix(string state){
     Resize(768,364,state+"-768");
     void Resize(int width,int height,string name){
         window.Width=width;window.Height=height;
+        // The headless backend can coalesce consecutive application size requests.
+        // Force measurement and verify the actual viewport before counting scrolls.
+        window.InvalidateMeasure();
+        window.UpdateLayout();
         if(state=="home")((Action<bool>)type.GetField("pollGta",flags)!.GetValue(guest)!)(true);
         Frame(name);
+        Require(host.Bounds.Size==new Size(width,height),$"Stale viewport at {name}: {host.Bounds}");
         var scrolls=Visible<ScrollViewer>().Count(v=>v.Extent.Height>v.Viewport.Height+1);
         Require(scrolls<=1&&Visible<ScrollViewer>().All(v=>v.Extent.Width<=v.Viewport.Width+1),"Nested or horizontal scroll");
         if(state=="home"){CheckHit("Выйти");CheckHit("ИИ-помощник");}
@@ -174,6 +185,46 @@ void KeyStroke(PhysicalKey key){
 void Open(string label){
     Require(Find(label).Focus(NavigationMethod.Tab),"Cannot focus "+label);
     KeyStroke(PhysicalKey.Space);
+}
+void InternetPolicy(bool? available,bool allowed=true)=>
+    Call("UpdateRegion",new PollResponse(null,ZapretAllowed:allowed,GuestInternet:available));
+bool HasButton(string label)=>Visible<Button>().Any(b=>(AutomationProperties.GetName(b)??b.Content as string)==label);
+void NetworkChoices(params string[] labels){
+    var options=(Grid)Find("Zapret").Parent!;
+    var actual=options.Children.OfType<Button>().Where(b=>b.IsEffectivelyVisible)
+        .Select(b=>AutomationProperties.GetName(b)??b.Content as string);
+    Require(actual.SequenceEqual(labels),"Unexpected network actions: "+string.Join(", ",actual));
+}
+// Only the two console actions may run without credentials. A grant is never a guest session.
+void CheckInternetBeforeLogin(){
+    const string entry="Интернет без входа";
+    Require(!HasButton(entry),"Anonymous access was offered without a policy");
+    InternetPolicy(false);
+    Require(!HasButton(entry),"Disabled anonymous access was offered");
+    InternetPolicy(true);
+    Frame("internet-login");
+    CheckHit(entry);
+    Visible<TextBox>().Last().Text="clear-on-switch";
+    Open(entry);
+    Frame("internet-before-sign-in");
+    NetworkChoices("Zapret","Zapret + WARP");
+    CheckHit("Включить Zapret");
+    Open("Включить Zapret");
+    Open("Zapret + WARP");
+    Open("Включить Zapret + WARP");
+    Require(networkRequests.Count==2&&networkRequests[0]==(LocalTransport.GuestInternetPath,"zapret",null)&&
+        networkRequests[1]==(LocalTransport.GuestInternetPath,"zapret-warp",null),"Anonymous request used the wrong IPC or credentials");
+    InternetPolicy(true,allowed:false);
+    Require(!Find("Включить Zapret + WARP").IsEnabled,"A missing regional approval still allows a request");
+    InternetPolicy(false);
+    Frame("internet-disabled");
+    Require(!HasButton(entry)&&!HasButton("Zapret")&&Visible<TextBox>().Last().Text=="","Revocation did not restore a clean login");
+    InternetPolicy(true);
+    Open(entry);
+    Set("consoleInternetUntil",Environment.TickCount64);
+    ((Action)type.GetField("refreshAccount",flags)!.GetValue(guest)!)();
+    Require(!HasButton(entry)&&!HasButton("Zapret")&&networkRequests.Count==2,"Stale console access survived expiry");
+    InternetPolicy(null,allowed:false);
 }
 // Render the actual pre-launch form inside the GTA shell, without signing in or starting a game.
 void CheckGamePrompt(int width, int height)
@@ -215,6 +266,7 @@ Frame("initial-gta-actions");
 Require(Visible<Button>().Any(b=>AutomationProperties.GetName(b)=="Играть"||b.Content as string=="Играть"),"Single solo GTA action missing");
 Require(Visible<Button>().Any(b=>(AutomationProperties.GetName(b)=="Мультиплеер"||b.Content as string=="Мультиплеер")&&!b.IsEnabled),"Multiplayer must be visible but disabled without current access");
 Matrix("login");
+CheckInternetBeforeLogin();
 Set("accountBusy",true);
 Open("Играть");
 Require(playModes.Count==0&&Visible<TextBlock>().Any(x=>x.Text?.Contains("Профиль обновляется")==true),"Busy profile silently ignored play");
@@ -288,8 +340,16 @@ Require(type.GetField("accountPage",flags)!.GetValue(guest)==null&&
 PolicyHeartbeat();
 Open("Мой профиль");
 Frame("profile-after-lobby");
+InternetPolicy(true);
 Open("Подключения");
 Frame("network");
+NetworkChoices("Zapret","Zapret + WARP","Discord","YouTube");
+Open("Включить Zapret");
+Require(networkRequests.Count==3&&networkRequests[2]==("guest-network","zapret",grant.Token),
+    "Signed-in action did not use authenticated networking");
+InternetPolicy(false);
+Require(GuestCheck()=='1'&&HasButton("Discord")&&ReferenceEquals(type.GetField("guestAccount",flags)!.GetValue(guest),grant),
+    "Console revocation affected the signed-in guest");
 Open("‹   Назад");
 Open("Чат клуба");
 Frame("club");

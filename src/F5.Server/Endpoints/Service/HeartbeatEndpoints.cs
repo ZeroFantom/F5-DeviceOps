@@ -12,6 +12,7 @@ internal sealed class ServiceHeartbeatEndpoints(
     LanDiscovery discovery,
     NetworkTrafficStore traffic,
     GuestNetworkAccess guestNetwork,
+    GuestInternetAccess guestInternet,
     GuestAccounts guestAccounts,
     GuestSupport guestSupport,
     AltHistory altHistory)
@@ -47,9 +48,14 @@ internal sealed class ServiceHeartbeatEndpoints(
         Dictionary<string, LanLabels.Station>? stationIps = null;
         var relays = ctx.Request.IsHttps ? discovery.CabinetRelays(id, ip =>
             (stationIps ??= traffic.StationNames(store.LanStations())).ContainsKey(ip)) : null;
-        return guestNetwork.Dispatch(id, guestAccounts.BrowserRequestSession(id), guestSupport.State(id).NetworkTools,
-                guestPermit => store.ServiceWrite(id, Bearer(ctx), (
-            ) =>
+        if (ctx.Request.Headers.ContainsKey(GuestConnection.ConsoleHeader))
+            return guestInternet.Dispatch(id, GuestInternetAccess.ConsoleKey(ctx),
+                ctx.Request.IsHttps && !pause && req.Version == ReleaseVersion.Current, Poll);
+
+        guestInternet.Revoke(id);
+        return guestNetwork.Dispatch(id, guestAccounts.BrowserRequestSession(id), guestSupport.State(id).NetworkTools, Poll);
+
+        IResult Poll(string? guestPermit) => store.ServiceWrite(id, Bearer(ctx), () =>
         {
             var job = store.Poll(id, null, true, req, pause, fromServerHost: ctx.Request.IsHttps &&
                 BootstrapBundles.SameHost(ctx), guestPermit: guestPermit);
@@ -63,6 +69,6 @@ internal sealed class ServiceHeartbeatEndpoints(
                 ZapretAllowed: store.ZapretAllowed(id),
                 CabinetRelays: relays,
                 AltHints: hints));
-        }));
+        });
     }
 }

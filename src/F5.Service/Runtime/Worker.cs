@@ -8,7 +8,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 /// <summary>Оркестратор службы: heartbeat, очереди заданий и блокировка обслуживания.</summary>
-sealed class Worker(ILogger<Worker> log):BackgroundService {
+sealed class Worker(ILogger<Worker> log, GuestInternetSessionWitness witness):BackgroundService {
     readonly ServiceRecovery.DiscoveryWindow discovery=new();
     protected override async Task ExecuteAsync(CancellationToken stoppingToken){
         var path=Path.Combine(Operations.Root,"settings.json");
@@ -30,11 +30,12 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
         using var http=new HttpClient(LocalTls.Handler(u,cfg.TlsPin)){Timeout=TimeSpan.FromSeconds(10)};
         Task<HttpResponseMessage> Post(string path,object body)=>ServiceTransport.Post(http,u,cfg,path,body,stoppingToken);
         var journal=new EventJournal(Path.Combine(Operations.Root,"journal"),code=>log.LogWarning("Local event journal: {Code}",code));journal.Bind(cfg.Id);bool connected=false; var hardwareCollector=new HardwareMonitor(cfg.Id);
-        var localWake=new LocalWake();var localBridge=LocalAgentBridge.Run(u,cfg.Id,cfg.Token,http,localWake,stoppingToken,log,code=>journal.Add(code),cfg.AllowInsecureLab);
         using var central=new CentralClient(u,cfg.Id,cfg.Token,cfg.TlsPin);
         FileStream? operationGate=null;
         using var wake=new SemaphoreSlim(0,1);
         void Wake(){try{wake.Release();}catch(SemaphoreFullException){}catch(ObjectDisposedException){}}
+        var consoleInternet=new GuestConsoleBridge(witness,Wake);
+        var localWake=new LocalWake();var localBridge=LocalAgentBridge.Run(u,cfg.Id,cfg.Token,http,localWake,consoleInternet,stoppingToken,log,code=>journal.Add(code),cfg.AllowInsecureLab);
         long lastProgressWake=0,zapretUntil=0;
         bool ZapretAllowed()=>!stoppingToken.IsCancellationRequested&&Environment.TickCount64<Volatile.Read(ref zapretUntil);
         await using var realtime=new JobSignal(cfg.Server,cfg.Id,cfg.Token,true,()=>{Wake();localWake.Pulse();},relay:true,tlsPin:cfg.TlsPin,diagnostic:code=>{log.LogWarning("Optional realtime channel: {Code}",code);journal.Add(code);});
@@ -149,11 +150,11 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                 var altChecks=learning.Pending();
                 var heartbeat=new ServiceHeartbeat(ReleaseVersion.Current,active?.Id,Volatile.Read(ref progress),automationStatus=="ready",migrationPaused&&active==null,RestartOperation.FirmwareReady(),FixesReady:true,ApexNetworkReady:zapret.CanPrepare,NetworkProbe:new(zapret.Evidence,warp.Evidence),ZapretStageReady:true,CombinedNetworkReady:true,ExtendedWebsiteRules:true,ClubNetworkInstallers:central.CanFetchNetwork,WarpFallbackReady:warp.CanPrepare,WindowsHealthReady:true,WindowsServicingReady:true,StorageHealthReady:true,BootHealthReady:true,GameNetworkReady:true,BrowserRollbackReady:true,WebsitePolicyReport:webReport,Compatibility:StationCompatibility.Fresh(compatibility,DateTimeOffset.UtcNow)?compatibility:null,RestartConsentReady:true,LauncherWorkflowReady:automationStatus=="on-demand"||automationStatus=="ready"&&LauncherClientUpdate.WorkerReady(),BrowserModes:BrowserPolicy.Report(),Updater:UpdaterEvidence.Observe(Operations.Root),AutomationStatus:automationStatus,LauncherOpenReady:!migrationPaused&&AppDispatch.CanOpen,DesktopAppsReady:!migrationPaused&&AppDispatch.Ready,AppsStatus:migrationPaused?"paused":AppDispatch.Status,AltCatalog:AltCheck.Catalog,AltChecks:altChecks,AgentImageState:AgentImageObservation.Observe());
                 heartbeatPending=true;
-                using var resp=await Post("heartbeat",heartbeat);
+                using var resp=await consoleInternet.Heartbeat(http,u,cfg,heartbeat,stoppingToken);
                 resp.EnsureSuccessStatusCode();var data=await resp.Content.ReadFromJsonAsync<PollResponse>(cancellationToken:stoppingToken);if(data==null)throw new InvalidDataException("Empty heartbeat response");try{InstallerProtocol.Write(Path.Combine(Operations.Root,StationFiles.ServiceHealth),new {version=ReleaseVersion.Current,utc=DateTimeOffset.UtcNow});}catch(Exception e){log.LogWarning("Local health marker: {Type}",e.GetType().Name);}
                 heartbeatPending=false;discovery.Reset();connectionRetry.Reset();
                 learning.Ack(altChecks);
-                Volatile.Write(ref activeGuestRequest,data.Job?.Origin==GuestConnection.Origin?data.Job.Id:null);
+                Volatile.Write(ref activeGuestRequest,data.Job is {} candidate&&GuestConnection.IsGuest(candidate.Origin)?candidate.Id:null);
                 keepAlive.Update(data.CabinetRelays);
                 // Never reuse a previous affirmative answer across an offline or stale session.
                 Volatile.Write(ref zapretUntil,data.ZapretAllowed?Environment.TickCount64+45_000:0);
@@ -196,7 +197,8 @@ sealed class Worker(ILogger<Worker> log):BackgroundService {
                     cancellation.Observe(data);
                     var cancel=cancellation.Token;
                     var plan=new F5.Network.AltPlan(learning,data.AltHints,j.Kind==CommandId.FixApexWarp);
-                    bool MayConnect()=>ZapretAllowed()&&(j.Origin!=GuestConnection.Origin||Volatile.Read(ref activeGuestRequest)==j.Id);
+                    bool MayConnect()=>ZapretAllowed()&&(!GuestConnection.IsGuest(j.Origin)||
+                        Volatile.Read(ref activeGuestRequest)==j.Id&&(j.Origin!=GuestConnection.ConsoleOrigin||consoleInternet.Permits(j)));
                     Volatile.Write(ref maintenanceActive,1);journal.Add("job-started",j.Id);
                     Volatile.Write(ref progress,cancel.IsCancellationRequested?"Запрошена отмена":"Подготовка");
                     work=Task.Run(async()=>{

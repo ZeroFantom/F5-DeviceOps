@@ -90,7 +90,7 @@ sealed partial class Store
                 Updated = DateTimeOffset.UtcNow
             };
             var done = a.Jobs[i];
-            if (!LinuxStation(a) && done is { State: "completed", Origin: F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin or "telegram" } &&
+            if (!LinuxStation(a) && done is { State: "completed", Origin: F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin } &&
                 (OpenRgbMachine.ColorJob(done.Kind) || MaintenanceJobs.MsiColor(done.Kind) ||
                 done.Kind is CommandId.RgbPc or CommandId.RgbMouse or CommandId.RgbKeyboardPersist or
                 CommandId.RgbKeyboardRestore) && MaintenanceJobs.Valid(done.Kind, done.Color))
@@ -125,7 +125,7 @@ sealed partial class Store
                 };
             }
 
-            var mouseQueued = ContinueMouse(a, job, done);
+            var mouseQueued = !RetiredJob(a, job) && ContinueMouse(a, job, done);
             Save(a);
             Changed?.Invoke();
             if (mouseQueued)

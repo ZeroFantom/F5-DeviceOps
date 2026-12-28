@@ -6,8 +6,8 @@ internal sealed class InitializationOwner(Database database,AdminAccounts accoun
     const string Key="initialization-owner:v1";
     readonly object gate=new();
     sealed record Selection(string OwnerId);
-    internal sealed record OwnerView(string Id,string Login,string Name,bool TelegramLinked);
-    static OwnerView View(AdminAccounts.Account a)=>new(a.Id,a.Login,a.Name,a.TelegramId!=null);
+    internal sealed record OwnerView(string Id,string Login,string Name);
+    static OwnerView View(AdminAccounts.Account a)=>new(a.Id,a.Login,a.Name);
     string? ReadId(){
         using var c=database.Open();using var cmd=Database.Command(c,null,"SELECT payload FROM settings WHERE id=$id",("$id",Key));
         if(cmd.ExecuteScalar() is not string json)return null;

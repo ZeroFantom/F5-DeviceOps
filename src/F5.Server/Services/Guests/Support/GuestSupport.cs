@@ -10,6 +10,16 @@ sealed class GuestSupport {
     readonly string configPath,knowledgePath,networkPath,automationPath,displayPath,peripheralPath,explorationPath;
     readonly HashSet<string> uiAutomation,displayChanges,peripheralChanges,windowExploration;
     readonly HashSet<string> networkTools;
+    readonly Dictionary<string,long> networkRevocations=new(StringComparer.Ordinal);
+
+    /// <summary>Отзыв любой из двух политик инвалидирует разрешение даже при повторном включении до следующего опроса.</summary>
+    void RevokeNetwork(IEnumerable<string> stations){
+        foreach(var station in stations)networkRevocations[station]=networkRevocations.GetValueOrDefault(station)+1;
+    }
+
+    internal T ObserveNetwork<T>(string id,Func<bool,bool,long,T> observe){
+        lock(gate)return observe(networkTools.Contains(id),accountsEnabled.Contains(id),networkRevocations.GetValueOrDefault(id));
+    }
     readonly HashSet<string> enabled;
     readonly string accountsPath;
     readonly HashSet<string> accountsEnabled;
@@ -110,6 +120,7 @@ sealed class GuestSupport {
                         var next=new HashSet<string>(accountsEnabled,StringComparer.Ordinal);
                         foreach(var id in ids){if(req.Enabled)next.Add(id);else next.Remove(id);}
                         Save(accountsPath,next.ToArray());accountsEnabled.Clear();accountsEnabled.UnionWith(next);
+                        if(!req.Enabled)RevokeNetwork(ids);
                     }
                 });
                 foreach(var id in ids)signals.Wake(id,false);
@@ -136,7 +147,7 @@ sealed class GuestSupport {
         });
         admin.MapPost("/guest-support/network",(Config req)=>{
             try{var ids=Targets(req.AgentIds,store);if(!req.Confirmed)return Results.BadRequest(new{error="Требуется подтверждение."});
-                lock(gate){var next=new HashSet<string>(networkTools);foreach(var id in ids){if(req.Enabled){if(!accountsEnabled.Contains(id)&&!enabled.Contains(id))return Results.BadRequest(new{error="Сначала включите гостевые аккаунты."});next.Add(id);}else next.Remove(id);}Save(networkPath,next.ToArray());networkTools.Clear();networkTools.UnionWith(next);}
+                lock(gate){var next=new HashSet<string>(networkTools);foreach(var id in ids){if(req.Enabled){if(!accountsEnabled.Contains(id)&&!enabled.Contains(id))return Results.BadRequest(new{error="Сначала включите гостевые аккаунты."});next.Add(id);}else next.Remove(id);}Save(networkPath,next.ToArray());networkTools.Clear();networkTools.UnionWith(next);if(!req.Enabled)RevokeNetwork(ids);}
                 foreach(var id in ids)signals.Wake(id,false);return Results.NoContent();
             }catch(InvalidDataException e){return Results.BadRequest(new{error=e.Message});}
         });

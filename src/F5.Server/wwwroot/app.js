@@ -268,7 +268,7 @@ function jobProgress(j){
 }
 let visibleOperations={};
 async function storageTracked(path,options={},prefix='storage',consume=async r=>r){const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join(''),auth=key;visibleOperations[prefix]=id;const panel=$(prefix+'Operation'),bar=$(prefix+'Progress'),stage=$(prefix+'Stage');panel.hidden=false;bar.removeAttribute('value');stage.textContent='Подготовка…';let busy=false;const tick=async()=>{if(busy||key!==auth||visibleOperations[prefix]!==id)return;busy=true;try{const s=await api('/operations/'+id);if(key!==auth||visibleOperations[prefix]!==id)return;stage.textContent=s.stage;if(s.percent==null)bar.removeAttribute('value');else bar.value=s.percent;}catch{}finally{busy=false;}};const timer=setInterval(tick,700);try{const r=await fetch('/api/v1/admin'+path,{...options,headers:{Authorization:'Bearer '+auth,'X-F5-Operation':id,...options.headers}});if(!r.ok){let msg='HTTP '+r.status;try{msg=(await r.json()).error||msg;}catch{}throw Error(msg);}const result=await consume(r);if(key===auth&&visibleOperations[prefix]===id){bar.value=100;stage.textContent='Завершено';}return result;}catch(e){if(key===auth&&visibleOperations[prefix]===id){bar.value=0;stage.textContent='Ошибка: '+e.message;}throw e;}finally{clearInterval(timer);if(visibleOperations[prefix]===id)delete visibleOperations[prefix];}}
-function refreshStaff(){if(key&&authenticated)$('tgAccountManage').click();}
+function refreshStaff(){if(key&&authenticated)$('staffAccountManage').click();}
 let ticketEpoch=0,ticketBusy=false;
 const ticketCategories={general:'Помощь администратора',audio:'Звук / микрофон',peripheral:'Периферия',game:'Игра / приложение',network:'Сеть'},ticketStates={new:'Новое',accepted:'Принято',closed:'Закрыто'};
 async function refreshTickets(){
@@ -494,7 +494,7 @@ function renderMap(rows){
 $('toggleMap').onclick=()=>{const hide=!$('pcMap').hidden;$('pcMap').hidden=hide;$('toggleMap').textContent=hide?'Показать карту':'Свернуть карту';$('toggleMap').setAttribute('aria-expanded',String(!hide));};
 function filterApi(){const q=$('apiSearch').value.toLowerCase().trim(),verb=$('apiVerb').value;let n=0;for(const row of $('endpoints').children){row.hidden=!!((verb&&row.dataset.verb!==verb)||(q&&!row.textContent.toLowerCase().includes(q)));if(!row.hidden)n++;}$('apiCount').textContent=n+' методов';}
 $('apiSearch').oninput=filterApi;$('apiVerb').onchange=filterApi;
-const pages={"stations":["Парк компьютеров","Состояние рабочих станций, периферия и задания."],"hardware":["Мониторинг","Телеметрия, состояние оборудования и история показателей."],"network":["Локальная сеть","Обнаружение и проверка доступности рабочих станций."],"webrules":["Правила сайтов","Категории запрещённых доменов и назначение станциям."],"traffic":["Сетевой трафик","Скорость, нагрузка и сетевые приложения."],"analytics":["Аналитика","Рейтинги игр, приложений и сетевой нагрузки."],"deployment":["Развёртывание","Регистрация, политика клуба и установка компонентов."],"storage":["Хранилище клуба","Файлы и кеш на сервере или NAS."],"assets":["Пакеты и сценарии","Библиотека установок и сценариев автоматизации."],"releases":["Обновления F5","Подписанные релизы, назначение и состояние обновлений."],"operations":["Центр операций","Текущие серверные операции и сохранённая история."],"staff":["Аккаунты администраторов","Управление персональным доступом."],"tickets":["Обращения гостей","Запросы помощи с рабочих станций."],"events":["Журнал событий","История операций и диагностика ошибок."],"telegram":["Telegram","Подключение бота, сотрудники и уведомления."],"api":["Документация API","Интерфейс интеграции F5 DeviceOps."]};
+const pages={"stations":["Парк компьютеров","Состояние рабочих станций, периферия и задания."],"hardware":["Мониторинг","Телеметрия, состояние оборудования и история показателей."],"network":["Локальная сеть","Обнаружение и проверка доступности рабочих станций."],"webrules":["Правила сайтов","Категории запрещённых доменов и назначение станциям."],"traffic":["Сетевой трафик","Скорость, нагрузка и сетевые приложения."],"analytics":["Аналитика","Рейтинги игр, приложений и сетевой нагрузки."],"deployment":["Развёртывание","Регистрация, политика клуба и установка компонентов."],"storage":["Хранилище клуба","Файлы и кеш на сервере или NAS."],"assets":["Пакеты и сценарии","Библиотека установок и сценариев автоматизации."],"releases":["Обновления F5","Подписанные релизы, назначение и состояние обновлений."],"operations":["Центр операций","Текущие серверные операции и сохранённая история."],"staff":["Аккаунты администраторов","Управление персональным доступом."],"tickets":["Обращения гостей","Запросы помощи с рабочих станций."],"events":["Журнал событий","История операций и диагностика ошибок."],"api":["Документация API","Интерфейс интеграции F5 DeviceOps."]};
 function navActive(id){for(const b of document.querySelectorAll('#mainNav button[data-route]')){b.classList.toggle('active',b.id===id);if(b.id===id)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}}
 function showPage(route,{load=true,scroll=true}={}){
  if(!Object.hasOwn(pages,route))route='stations';
@@ -502,7 +502,7 @@ function showPage(route,{load=true,scroll=true}={}){
  navActive(button.id);$('fleet').dataset.page=route;$('fleet').hidden=!authenticated||route==='api'||!serverClub.name||serverClub.conflict;$('serverClubSetup').hidden=!authenticated||!!serverClub.name&&!serverClub.conflict||route==='api';$('login').hidden=authenticated||route==='api';$('apiPage').hidden=route!=='api';$('logout').hidden=!authenticated;$('add').hidden=!authenticated||route!=='stations'||!serverClub.name||serverClub.conflict;$('refresh').hidden=!authenticated||route==='api';
  $('pageTitle').textContent=pages[route][0];$('subtitle').textContent=pages[route][1];if(scroll)$('navToggle').setAttribute('aria-expanded','false');
  if(scroll)window.scrollTo(0,0);
- if(load&&authenticated&&serverClub.name&&!serverClub.conflict){if(route==='storage')initStorage();if(route==='hardware')refreshHardware();if(route==='network')refreshLan();if(route==='deployment')refreshSetupWizard();if(route==='traffic')refreshTraffic();if(route==='analytics')refreshAnalytics();if(route==='webrules')refreshWebRules();if(route==='releases')refreshReleases();if(route==='assets')refreshAssets();if(route==='operations')refreshOperations();if(route==='tickets')refreshTickets();if(route==='staff')refreshStaff();if(route==='events')$('eventRefresh').click();if(route==='telegram')$('tgRefresh').click();}
+ if(load&&authenticated&&serverClub.name&&!serverClub.conflict){if(route==='storage')initStorage();if(route==='hardware')refreshHardware();if(route==='network')refreshLan();if(route==='deployment')refreshSetupWizard();if(route==='traffic')refreshTraffic();if(route==='analytics')refreshAnalytics();if(route==='webrules')refreshWebRules();if(route==='releases')refreshReleases();if(route==='assets')refreshAssets();if(route==='operations')refreshOperations();if(route==='tickets')refreshTickets();if(route==='staff')refreshStaff();if(route==='events')$('eventRefresh').click();}
 }
 function navigatePage(route){if(!Object.hasOwn(pages,route))route='stations';if(location.hash!=='#'+route)location.hash=route;showPage(route);}
 for(const b of document.querySelectorAll('#mainNav button[data-route]'))b.onclick=()=>navigatePage(b.dataset.route);
@@ -759,7 +759,7 @@ function syncChoice(inputId){
   ['Существующие группы',[...new Set(groupState.groups.map(g=>g.name))].map(n=>[n,n])]
  ]:[
   ['Зарегистрированные клубы',registered.map(n=>[n,n])],
-  ...(inputId==='tgClub'?[]:[['Официальный каталог F5',officialClubChoices.map(([name,address])=>['F5 '+name,'F5 '+name+' · '+address])]])
+  ['Официальный каталог F5',officialClubChoices.map(([name,address])=>['F5 '+name,'F5 '+name+' · '+address])]
  ];
  const signature=JSON.stringify([items,current,input.readOnly,input.disabled]);
  if(state.signature===signature)return;state.signature=signature;
@@ -796,7 +796,7 @@ function syncServerClub(){
  $('serverClubStatus').textContent=serverClub.conflict?'В старых данных найдены разные клубы: '+serverClub.existingClubs.join(', ')+'. Сохраните резервную копию и разделите данные по отдельным серверам. Ничего не удалено.':'Выберите один клуб для этого сервера.';
  $('serverClubSave').disabled=serverClub.conflict||!!name;
  $('serverClubName').disabled=serverClub.conflict||!!name;
- for(const id of ['bootstrapClub','lanClub','storageEditClub','tgClub']){$(id).value=name;$(id).readOnly=true;}
+ for(const id of ['bootstrapClub','lanClub','storageEditClub']){$(id).value=name;$(id).readOnly=true;}
  syncClubChoices();
 }
 $('serverClubSave').onclick=async()=>{
@@ -983,3 +983,39 @@ async function refreshAnalytics(){
 $('analyticsRefresh').onclick=refreshAnalytics;$('analyticsPc').onchange=refreshAnalytics;$('analyticsDays').onchange=refreshAnalytics;
 document.addEventListener('f5-admin-session-ended',()=>{analyticsEpoch++;analyticsGameRows=[];$('analyticsGame').replaceChildren();for(const id of analyticsIds)$(id).replaceChildren();$('analyticsPc').replaceChildren(new Option('Весь клуб',''));for(const id of ['analyticsRx','analyticsTx','analyticsGameHours','analyticsAppHours'])$(id).textContent='—';$('analyticsStatus').textContent='';});
 setInterval(()=>{if(key&&!document.hidden&&$('fleet').dataset.page==='analytics')refreshAnalytics();},60000);
+
+// Local accounts and password management for the staff view.
+(()=>{
+ const node=id=>document.getElementById(id);
+function make(tag,text){const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;}
+let resetTarget=null;
+function closeReset(){resetTarget=null;node('staffResetPanel').hidden=true;node('staffResetPassword').value='';}
+async function loadProfile(){
+ const session=key;try{
+ const a=await api('/accounts/me');if(key!==session||node('staffAccountPanel').hidden)return;
+ node('staffMyProfile').hidden=!a.personal;
+ node('staffMyIdentity').textContent=a.personal?a.name+' · '+a.login+' · Администратор':'';
+ }catch(e){if(key===session)node('staffAccountNotice').textContent=e.message;}
+}
+node('staffMyEventsRefresh').onclick=async()=>{const session=key;try{const rows=await api('/accounts/me/events');if(key!==session||node('staffAccountPanel').hidden)return;const root=node('staffMyEvents');root.replaceChildren();for(const e of rows)root.append(make('p',new Date(e.at).toLocaleString('ru-RU')+' · '+e.code));if(!rows.length)root.append(make('p','Нет записей.'));}catch(e){node('staffAccountNotice').textContent=e.message;}};
+node('staffChangePassword').onclick=async()=>{const currentPassword=node('staffCurrentPassword').value,newPassword=node('staffNewPassword').value;if(!confirm('Сменить пароль? Все ваши веб-сессии будут завершены.'))return;node('staffCurrentPassword').value=node('staffNewPassword').value='';try{await api('/accounts/me/password','POST',{currentPassword,newPassword});expireAdminSession();}catch(e){node('staffAccountNotice').textContent=e.message;}};
+node('staffResetCancel').onclick=closeReset;
+node('staffResetApply').onclick=async()=>{const id=resetTarget,newPassword=node('staffResetPassword').value;if(!id||!confirm('Сбросить пароль и завершить все сессии аккаунта?'))return;closeReset();try{await api('/accounts/'+encodeURIComponent(id)+'/reset-password','POST',{newPassword,confirm:true});node('staffAccountNotice').textContent='Пароль изменён.';await loadAccounts();}catch(e){node('staffAccountNotice').textContent=e.message;}};
+async function loadAccounts(){
+ const session=typeof key==='undefined'?null:key;if(!authenticated)return;
+ const root=node('staffAccountRows');try{
+ const rows=await api('/accounts');if(!authenticated||(session!==null&&key!==session)||node('staffAccountPanel').hidden)return;
+ root.replaceChildren();
+ if(!rows.length)root.append(make('p','Аккаунтов пока нет.'));
+ for(const a of rows){const row=make('article');row.className='staff-member';const line=make('div');line.className='inline';line.append(make('strong',a.name),make('span',a.login+' · '+(a.enabled?'Активен':'Заблокирован')));const button=make('button',a.enabled?'Заблокировать':'Восстановить');button.className='secondary';button.onclick=async()=>{if(!confirm((a.enabled?'Заблокировать аккаунт и завершить все его сессии?':'Восстановить доступ аккаунта?')))return;button.disabled=true;try{await api('/accounts/'+encodeURIComponent(a.id)+(a.enabled?'':'/enable'),a.enabled?'DELETE':'POST');await loadAccounts();}catch(e){node('staffAccountNotice').textContent=e.message;}finally{button.disabled=false;}};const reset=make('button','Сбросить пароль');reset.className='secondary';reset.onclick=()=>{resetTarget=a.id;node('staffResetTitle').textContent='Сброс пароля · '+a.login;node('staffResetPassword').value='';node('staffResetPanel').hidden=false;};
+ line.append(button,reset);
+ row.append(line);root.append(row);}
+ }catch(e){node('staffAccountNotice').textContent=e.message;}
+}
+function closeAccounts(){closeReset();node('staffMyProfile').hidden=true;node('staffMyIdentity').textContent='';node('staffMyEvents').replaceChildren();node('staffCurrentPassword').value=node('staffNewPassword').value='';node('staffAccountPanel').hidden=true;node('staffAccountRows').replaceChildren();node('staffAccountName').value='';node('staffAccountLogin').value='';node('staffAccountPassword').value='';node('staffAccountNotice').textContent='';}
+node('staffAccountManage').onclick=()=>{node('staffAccountPanel').hidden=false;node('staffAccountNotice').textContent='';loadAccounts();loadProfile();};
+node('staffAccountClose').onclick=closeAccounts;
+node('staffAccountCreate').onclick=async()=>{const name=node('staffAccountName').value.trim(),login=node('staffAccountLogin').value.trim(),password=node('staffAccountPassword').value;node('staffAccountPassword').value='';node('staffAccountCreate').disabled=true;try{await api('/accounts','POST',{name,login,password});node('staffAccountName').value='';node('staffAccountLogin').value='';node('staffAccountNotice').textContent='Аккаунт создан.';await loadAccounts();}catch(e){node('staffAccountNotice').textContent=e.message;}finally{node('staffAccountCreate').disabled=false;}};
+node('logout').addEventListener('click',closeAccounts);
+document.addEventListener('f5-admin-session-ended',closeAccounts);
+})();

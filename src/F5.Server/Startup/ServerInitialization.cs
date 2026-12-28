@@ -10,6 +10,7 @@ internal sealed class ServerInitialization
     const int MaxBytes = 8192;
     readonly string path;
     readonly object gate = new();
+    // Схемы 1 и 2 содержат привязку старой установки. Новые установки используют схему 3.
     internal sealed record Receipt(
         int Schema,
         string Club,
@@ -25,8 +26,6 @@ internal sealed class ServerInitialization
     internal sealed record Evidence(
         string Club,
         string OwnerId,
-        long BotId,
-        long TelegramId,
         string TlsFingerprint,
         string SshFingerprint,
         string StorageRevision,
@@ -34,8 +33,6 @@ internal sealed class ServerInitialization
         bool TlsConfirmed,
         bool SshConfirmed,
         bool OwnerConfirmed,
-        bool BotConfirmed,
-        bool TelegramConfirmed,
         bool StorageConfirmed,
         string? PinRevision = null,
         bool PinConfirmed = false);
@@ -116,15 +113,14 @@ internal sealed class ServerInitialization
             if (ReadCore() != null)
                 throw new InvalidOperationException("Server initialization already completed");
             if (!(evidence.ClubConfirmed && evidence.TlsConfirmed && evidence.SshConfirmed && evidence.OwnerConfirmed &&
-                evidence.StorageConfirmed && (evidence.BotId == 0 && evidence.TelegramId == 0 ? !evidence.BotConfirmed &&
-                !evidence.TelegramConfirmed : evidence.BotConfirmed && evidence.TelegramConfirmed) && evidence.PinConfirmed))
+                evidence.StorageConfirmed && evidence.PinConfirmed))
                 throw new InvalidOperationException("Mandatory initialization checks are incomplete");
             var r = new Receipt(
-                evidence.BotId == 0 && evidence.TelegramId == 0 ? 3 : 2,
+                3,
                 evidence.Club,
                 evidence.OwnerId,
-                evidence.BotId,
-                evidence.TelegramId,
+                0,
+                0,
                 evidence.TlsFingerprint,
                 evidence.SshFingerprint,
                 evidence.StorageRevision,
@@ -161,13 +157,9 @@ internal sealed class ServerInitialization
             var e = new Evidence(
                 "CI",
                 Guid.NewGuid().ToString("N"),
-                123456,
-                123457,
                 new string ('A', 64),
                 new string ('B', 64),
                 "1",
-                true,
-                true,
                 true,
                 true,
                 true,
@@ -194,14 +186,6 @@ internal sealed class ServerInitialization
                 e with
                 {
                     OwnerConfirmed = false
-                },
-                e with
-                {
-                    BotConfirmed = false
-                },
-                e with
-                {
-                    TelegramConfirmed = false
                 },
                 e with
                 {
@@ -256,11 +240,20 @@ internal sealed class ServerInitialization
             var offlineRoot = Path.Combine(root, "offline");
             Directory.CreateDirectory(offlineRoot);
             var offline = new ServerInitialization(offlineRoot);
-            var offlineReceipt = offline.Complete(e with { BotId = 0, TelegramId = 0, BotConfirmed = false,
-                TelegramConfirmed = false });
+            var offlineReceipt = offline.Complete(e);
             if (offlineReceipt.Schema != 3 || offline.Read() != offlineReceipt || !offline.IsOwner(e.OwnerId) ||
                 offline.CanManageStaff(null))
                 throw new Exception("Offline initialization failed or weakened owner policy");
+            foreach (var schema in new[] { 1, 2 })
+            {
+                var old = offlineReceipt with { Schema = schema, BotId = 123456, TelegramId = 123457,
+                    PinRevision = schema == 1 ? null : offlineReceipt.PinRevision };
+                File.WriteAllText(Path.Combine(offlineRoot, FileName), JsonSerializer.Serialize(old));
+                var existing = new ServerInitialization(offlineRoot);
+                if (existing.Read() != old || !existing.IsOwner(e.OwnerId) || existing.CanManageStaff(null))
+                    throw new InvalidOperationException("Legacy initialization did not retain the owner");
+            }
+
             var r = init.Complete(e);
             var reopened = new ServerInitialization(root);
             if (reopened.Read() != r)

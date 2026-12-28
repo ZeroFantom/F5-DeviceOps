@@ -2,18 +2,16 @@ import { WorkspacePicker } from '../../app/workspace/Workspace';
 import { askConfirm } from '../../shared/ui/ActionDialog';
 import { adminPasswordBounds, adminPasswordHint } from '../../shared/ui/FormValidation';
 import { WorkspaceTabs, WorkspaceTabPanel } from '../../shared/ui/WorkspaceUi';
-import { ContactRound, UserRoundPlus, Send, UserRoundCog } from 'lucide-react';
+import { ContactRound, UserRoundPlus, UserRoundCog } from 'lucide-react';
 import { useEffect, useState, useRef } from 'react';
 import type { FormEvent } from 'react';
 import { readAdmin, writeAdmin, deleteAdmin, ApiError, messageOf } from '../../shared/api/api';
 import type { Session } from '../../shared/api/api';
-import type { Bot } from '../notifications/TelegramPanel';
 interface Account {
   id: string;
   login: string;
   name: string;
   enabled: boolean;
-  telegramId?: number | null;
   role: string;
 }
 interface Profile {
@@ -22,54 +20,25 @@ interface Profile {
   id?: string;
   name?: string;
   login?: string;
-  telegramId?: number | null;
 }
 interface Audit {
   at: string;
   code: string;
 }
-interface Invitation {
-  id: string;
-  login: string;
-  name: string;
-  target: string;
-  expires: string;
-  userId: number | null;
-  username: string | null;
-  delivered: boolean;
-}
-interface Challenge {
-  id: string;
-  command: string;
-  expires: string;
-}
 interface Props {
   session: Session;
   onExpire: () => void;
 }
-const invitePath = '/accounts/invitations';
 export function StaffPanel({ session, onExpire }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]),
-    [bots, setBots] = useState<Bot[]>([]),
     [me, setMe] = useState<Profile | null>(null),
-    [events, setEvents] = useState<Audit[] | null>(null),
-    [invitations, setInvitations] = useState<Invitation[]>([]),
-    [challenge, setChallenge] = useState<Challenge | null>(null);
-  const [ownerChallenge, setOwnerChallenge] = useState<Challenge | null>(null),
-    [ownerTarget, setOwnerTarget] = useState(''),
-    [ownerStatus, setOwnerStatus] = useState<{
-      id: string;
-      userId: number | null;
-      username: string | null;
-      delivered: boolean;
-    } | null>(null);
+    [events, setEvents] = useState<Audit[] | null>(null);
   const [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
     [reset, setReset] = useState<Account | null>(null);
-  const secret = useRef<HTMLInputElement>(null),
-    newSecret = useRef<HTMLInputElement>(null),
+  const newSecret = useRef<HTMLInputElement>(null),
     current = useRef<HTMLInputElement>(null),
     next = useRef<HTMLInputElement>(null),
     active = useRef(false);
@@ -84,36 +53,21 @@ export function StaffPanel({ session, onExpire }: Props) {
     window.addEventListener('hashchange', update);
     return () => window.removeEventListener('hashchange', update);
   }, []);
-  const bot = bots.length === 1 ? bots[0] : null,
-    isOwner = me?.personal === true && me.owner === true;
+  const isOwner = me?.personal === true && me.owner === true;
   const tabs = [
     ['list', 'Сотрудники', ContactRound],
-    ...(isOwner
-      ? ([
-          ['create', 'Локальный аккаунт', UserRoundPlus],
-          ['invite', 'Приглашения Telegram', Send],
-        ] as const)
-      : []),
+    ...(isOwner ? ([['create', 'Локальный аккаунт', UserRoundPlus]] as const) : []),
     ...(me?.personal ? ([['profile', 'Мой профиль', UserRoundCog]] as const) : []),
   ] as const;
   const tab = tabs.find(([id]) => id === requested)?.[0] ?? 'list';
   async function refresh(signal?: AbortSignal) {
-    const [a, b, p] = await Promise.all([
+    const [a, p] = await Promise.all([
       readAdmin<Account[]>('/accounts', session, signal),
-      readAdmin<Bot[]>('/telegram', session, signal),
       readAdmin<Profile>('/accounts/me', session, signal),
     ]);
     if (signal?.aborted) return;
     setAccounts(a);
-    setBots(b);
     setMe(p);
-    if (p.personal && p.owner) {
-      const pending = await readAdmin<Invitation[]>(invitePath, session, signal);
-      if (!signal?.aborted) setInvitations(pending);
-    } else {
-      setInvitations([]);
-      setChallenge(null);
-    }
   }
   useEffect(() => {
     const c = new AbortController();
@@ -151,32 +105,6 @@ export function StaffPanel({ session, onExpire }: Props) {
       window.clearInterval(timer);
     };
   }, [tab, loading, busy, session, onExpire]);
-  useEffect(() => {
-    if (!isOwner || tab !== 'invite') return;
-    const c = new AbortController();
-    let polling = false;
-    const tick = async () => {
-      if (polling || active.current) return;
-      polling = true;
-      try {
-        const rows = await readAdmin<Invitation[]>(invitePath, session, c.signal);
-        if (!c.signal.aborted) {
-          setInvitations(rows);
-          setChallenge((old) => (old && rows.some((r) => r.id === old.id) ? old : null));
-        }
-      } catch (e) {
-        if (!c.signal.aborted && e instanceof ApiError && e.status === 401) onExpire();
-      } finally {
-        polling = false;
-      }
-    };
-    void tick();
-    const timer = window.setInterval(tick, 2500);
-    return () => {
-      c.abort();
-      clearInterval(timer);
-    };
-  }, [isOwner, session, onExpire, tab]);
   async function run(action: () => Promise<void>) {
     if (active.current) return;
     active.current = true;
@@ -194,27 +122,6 @@ export function StaffPanel({ session, onExpire }: Props) {
     }
   }
   const path = (a: Account) => '/accounts/' + encodeURIComponent(a.id);
-  async function create(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = e.currentTarget,
-      data = new FormData(form);
-    const password = String(data.get('password') || '');
-    if (secret.current) secret.current.value = '';
-    if (!isOwner) return;
-    await run(async () => {
-      const result = await writeAdmin<Challenge>(invitePath, session, {
-        name: String(data.get('name') || '').trim(),
-        login: String(data.get('login') || '').trim(),
-        target: String(data.get('target') || '').trim(),
-        password,
-        confirm: data.has('confirm'),
-      });
-      form.reset();
-      setChallenge(result);
-      await refresh();
-      setNotice('Приглашение создано. Передайте одноразовую команду сотруднику лично.');
-    });
-  }
   async function createLocal(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget,
@@ -275,7 +182,6 @@ export function StaffPanel({ session, onExpire }: Props) {
               <div className="section-heading">
                 <div>
                   <h2>Администраторы клуба</h2>
-                  <p>Личные аккаунты, доступ и подтверждённая привязка Telegram.</p>
                 </div>
               </div>
               {!loading && !isOwner && (
@@ -302,9 +208,7 @@ export function StaffPanel({ session, onExpire }: Props) {
                               {a.name}
                               {isOwner && a.id === me?.id ? ' · Старший администратор' : ''}
                             </strong>
-                            <p>
-                              {a.login} · {a.telegramId ? 'Telegram ' + a.telegramId : 'Telegram не привязан'}
-                            </p>
+                            <p>{a.login}</p>
                           </div>
                         </div>
                         <span className={a.enabled ? 'online' : 'muted'}>
@@ -375,7 +279,6 @@ export function StaffPanel({ session, onExpire }: Props) {
           {tab === 'create' && isOwner && (
             <section className="panel">
               <h2>Локальные аккаунты</h2>
-              <p>Для входа в веб-панель Telegram не требуется.</p>
               <form className="settings-card settings-form" onSubmit={createLocal}>
                 <label>
                   Имя
@@ -414,212 +317,6 @@ export function StaffPanel({ session, onExpire }: Props) {
             <section className="panel section-heading">
               <h2>Рабочее пространство</h2>
               <WorkspacePicker profile />
-            </section>
-          )}
-          {tab === 'profile' && isOwner && bot && (
-            <section className="panel">
-              <h2>Telegram старшего администратора</h2>
-              <label>
-                Telegram ID или @username (необязательно)
-                <input
-                  value={ownerTarget}
-                  onChange={(e) => setOwnerTarget(e.target.value)}
-                  maxLength={40}
-                  disabled={busy}
-                />
-              </label>
-              <button
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    setOwnerStatus(null);
-                    setOwnerChallenge(
-                      await writeAdmin<Challenge>('/telegram/owner/link', session, { target: ownerTarget }),
-                    );
-                  })
-                }
-              >
-                Получить код привязки
-              </button>
-              {ownerChallenge && (
-                <>
-                  <p>
-                    Отправьте боту команду до {new Date(ownerChallenge.expires).toLocaleTimeString('ru-RU')}.
-                  </p>
-                  <pre>{ownerChallenge.command}</pre>
-                  <button
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        setOwnerStatus(
-                          await readAdmin<{
-                            id: string;
-                            userId: number | null;
-                            username: string | null;
-                            delivered: boolean;
-                          } | null>('/telegram/owner/link', session),
-                        );
-                      })
-                    }
-                  >
-                    Проверить подтверждение
-                  </button>
-                </>
-              )}
-              {ownerStatus?.delivered && ownerStatus.userId != null && (
-                <button
-                  disabled={busy}
-                  onClick={async () => {
-                    if (await askConfirm('Подтвердить Telegram ID ' + ownerStatus.userId + '?'))
-                      void run(async () => {
-                        await writeAdmin('/telegram/owner/confirm', session, {
-                          challengeId: ownerStatus.id,
-                          userId: ownerStatus.userId,
-                          confirm: true,
-                        });
-                        setOwnerChallenge(null);
-                        setOwnerStatus(null);
-                        await refresh();
-                        setNotice('Telegram владельца подтверждён.');
-                      });
-                  }}
-                >
-                  Подтвердить {ownerStatus.userId}
-                </button>
-              )}
-            </section>
-          )}
-          {tab === 'invite' && isOwner && (
-            <section className="panel">
-              <h2>Приглашения администраторов в Telegram</h2>
-              <p>
-                Доступ через бота предоставляется только после подтверждения личного Telegram и окончательной
-                активации владельцем. Незавершённое приглашение действует 10 минут и не сохраняется после
-                перезапуска.
-              </p>
-              {!bot ? (
-                <p role="status">Сначала подключите Telegram-бота клуба.</p>
-              ) : (
-                <form className="settings-card settings-form" onSubmit={create}>
-                  <h3>Новый администратор</h3>
-                  <label>
-                    Имя
-                    <input name="name" required maxLength={80} disabled={busy} />
-                  </label>
-                  <label>
-                    Логин
-                    <input
-                      name="login"
-                      required
-                      pattern={'[A-Za-z0-9_.\\-]{3,48}'}
-                      title="От 3 до 48 символов: латинские буквы, цифры, точка, дефис или подчёркивание."
-                      autoComplete="off"
-                      disabled={busy}
-                    />
-                  </label>
-                  <label>
-                    Пароль
-                    <input
-                      name="password"
-                      ref={secret}
-                      type="password"
-                      required
-                      {...adminPasswordBounds}
-                      placeholder={adminPasswordHint}
-                      autoComplete="new-password"
-                      disabled={busy}
-                    />
-                  </label>
-                  <label>
-                    Telegram ID или @username
-                    <input name="target" required maxLength={40} disabled={busy} />
-                  </label>
-                  <label className="check">
-                    <input name="confirm" type="checkbox" required disabled={busy} />
-                    Подтверждаю создание приглашения сотрудника.
-                  </label>
-                  <button disabled={busy}>Создать приглашение</button>
-                </form>
-              )}
-              {challenge && (
-                <section className="settings-card">
-                  <h3>Одноразовая команда</h3>
-                  <p>
-                    Сотрудник должен отправить эту команду в личный чат бота {bot ? '@' + bot.username : ''}.
-                    Действует до {new Date(challenge.expires).toLocaleTimeString('ru-RU')}. Не публикуйте
-                    команду.
-                  </p>
-                  <pre>{challenge.command}</pre>
-                </section>
-              )}
-              <div className="account-list">
-                {invitations.map((i) => (
-                  <article className="settings-card" key={i.id}>
-                    <div className="section-heading">
-                      <div>
-                        <strong>
-                          {i.name} · {i.login}
-                        </strong>
-                        <p>
-                          {i.target} · до {new Date(i.expires).toLocaleTimeString('ru-RU')}
-                        </p>
-                      </div>
-                      <span>
-                        {i.delivered
-                          ? 'Telegram подтверждён'
-                          : i.userId
-                            ? 'Ожидается доставка'
-                            : 'Ожидается сообщение'}
-                      </span>
-                    </div>
-                    {i.userId != null && (
-                      <p>
-                        Подтверждённый ID: {i.userId}
-                        {i.username ? ' · @' + i.username : ''}
-                      </p>
-                    )}
-                    <div className="toolbar">
-                      {i.delivered && i.userId != null && (
-                        <button
-                          disabled={busy}
-                          onClick={async () => {
-                            if (
-                              await askConfirm('Активировать ' + i.login + ' с Telegram ID ' + i.userId + '?')
-                            )
-                              void run(async () => {
-                                await writeAdmin(
-                                  invitePath + '/' + encodeURIComponent(i.id) + '/confirm',
-                                  session,
-                                  { userId: i.userId, confirm: true },
-                                );
-                                setChallenge((old) => (old?.id === i.id ? null : old));
-                                await refresh();
-                                setNotice('Администратор активирован.');
-                              });
-                          }}
-                        >
-                          Активировать
-                        </button>
-                      )}
-                      <button
-                        className="secondary"
-                        disabled={busy}
-                        onClick={() =>
-                          void run(async () => {
-                            await deleteAdmin(invitePath + '/' + encodeURIComponent(i.id), session);
-                            setChallenge((old) => (old?.id === i.id ? null : old));
-                            await refresh();
-                            setNotice('Приглашение отменено.');
-                          })
-                        }
-                      >
-                        Отменить
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-              {!invitations.length && <p>Нет ожидающих приглашений.</p>}
             </section>
           )}
           {tab === 'profile' && me?.personal && (

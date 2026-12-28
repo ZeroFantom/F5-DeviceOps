@@ -15,4 +15,3 @@ internal record EnrollmentCreated(
 /// <summary>Подтверждаемая смена PIN клуба.</summary>
 internal record ClubPinChange(string Pin, bool Confirm);
 /// <summary>Идентификатор сотрудника для подтверждения приглашения.</summary>
-internal record StaffInvitationConfirmation(long UserId, bool Confirm);

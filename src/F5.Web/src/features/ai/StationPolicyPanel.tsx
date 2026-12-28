@@ -1,3 +1,4 @@
+import { GuestInternetRule } from '../network/GuestInternetRule';
 import { useResource, type PageProps } from '../../shared/hooks/useResource';
 import { useMutation } from '../../shared/hooks/useMutation';
 import { timing } from '../../config/runtime';
@@ -151,6 +152,9 @@ function StationPolicyPanel({ mode, ...props }: PageProps & { mode: 'ai' | 'gues
         )
       }
     >
+      {guest && currentClub && club.data?.conflict === false && (
+        <GuestInternetRule key={currentClub} {...props} club={currentClub} locked={!scopeReady || mutation.busy} />
+      )}
       <StationPolicyFilters
         guest={guest}
         search={search}

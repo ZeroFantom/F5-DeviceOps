@@ -146,11 +146,8 @@ jobs:
         run: |
           & ./out/server/F5.Server.exe --ssh-deployment-self-test
           if ($LASTEXITCODE -ne 0) { throw 'SSH deployment trust test failed' }
-      - name: Validate Telegram signature contract
-        shell: pwsh
-        run: |
-          & ./out/server/F5.Server.exe --telegram-self-test
-          if ($LASTEXITCODE -ne 0) { throw "Telegram signature validation failed" }
+      - name: Verify default-off internet policy and station exceptions
+        run: dotnet run --project tests/GuestInternetPolicy -c Release
       - name: Validate early server startup diagnostics
         shell: pwsh
         run: |
@@ -231,7 +228,6 @@ jobs:
           node --check src/F5.Server/wwwroot/visuals.js
           node tests/visuals.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Visualization geometry failed' }
-          node --check src/F5.Server/wwwroot/telegram-admin.js
           node tests/realtime_client.cjs
       - name: Mandatory first-run gate on published server
         run: node tests/initialization_gate.mjs out/server/F5.Server.exe
@@ -448,17 +444,10 @@ jobs:
             src/F5.Web/react-ux-*.png
             src/F5.Web/react-preview.png
           if-no-files-found: ignore
-      - name: Verify Telegram employee editing
-        run: python tests/telegram_staff_ui.py
-      - name: Verify native Telegram widget fleet, pagination and denied access
-        env:
-          F5_TELEGRAM_SCREENSHOT: telegram-widget.png
-        run: python tests/telegram_ui.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: F5-telegram-design-mock
-          path: telegram-*.png
-          if-no-files-found: ignore
+      - name: Verify removed bot and Mini App are absent
+        run: |
+          test ! -e src/F5.Server/wwwroot/telegram
+          test ! -e src/F5.Server/wwwroot/telegram-admin.js
+          test ! -e src/F5.Server/Services/Telegram/TelegramClub.cs
       - name: Verify 24-hour smooth chart rendering
         run: python tests/chart_load.py

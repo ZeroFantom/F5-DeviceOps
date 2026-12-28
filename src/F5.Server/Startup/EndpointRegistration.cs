@@ -33,8 +33,6 @@ internal static class EndpointRegistration
         var initializationGate = app.Services.GetRequiredService<InitializationGate>();
         var initializationSessions = app.Services.GetRequiredService<InitializationSession>();
         var initializationOwner = app.Services.GetRequiredService<InitializationOwner>();
-        var initializationTelegram = app.Services.GetRequiredService<InitializationTelegram>();
-        var staffInvitations = app.Services.GetRequiredService<StaffInvitations>();
         var signals = app.Services.GetRequiredService<RealtimeSignals>();
         var events = app.Services.GetRequiredService<EventStore>();
         var operations = app.Services.GetRequiredService<OperationTracker>();
@@ -104,49 +102,19 @@ internal static class EndpointRegistration
         ClubStorage.Map(admin, clubStorage, operations, store, discovery);
         var powerControl = new PowerControl(database, app.Logger, store.UniqueStation);
         new AdminPowerEndpoints(store, powerControl, access).Map(admin);
-        var telegram = new TelegramClub(dataDir, app.Services.GetRequiredService<IDataProtectionProvider>(), accounts);
         var initializationEndpoints = new InitializationEndpoints(
             initialization,
             initializationSessions,
             store,
             initializationOwner,
             accounts,
-            initializationTelegram,
-            telegram,
             clubStorage,
             initializationTls);
         initializationEndpoints.Map(app);
         var console = new InitializationWorker(initializationGate, initializationEndpoints,
             app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>(), desktop);
         workerDiagnostics.Register(app.Lifetime, "initialization-console", console.RunAsync);
-        TelegramClub.Map(
-            admin,
-            app,
-            telegram,
-            store,
-            software,
-            vendorCatalog,
-            hardware,
-            events,
-            releases,
-            live,
-            traffic,
-            trafficLimits,
-            guestTickets,
-            guestLanRooms,
-            initialization,
-            access.CanManageStaff);
         new AdminGameTrustEndpoints(store, access, releases).Map(admin);
-        new AdminStaffEndpoints(telegram, initializationTelegram, access, staffInvitations, accounts, initialization,
-            adminSessions).Map(admin);
-        RegisterOperational("telegram-health", ct => telegram.DeliverHealthAlerts(store, hardware, database, events, ct));
-        RegisterOperational("telegram-guest", ct => telegram.DeliverGuestAlerts(store, database, events, ct));
-        RegisterOperational("telegram-equipment", ct => telegram.DeliverEquipmentAlerts(store, database, events, ct));
-        RegisterOperational("telegram-notices", ct => telegram.DeliverNotices(store, events, ct));
-        workerDiagnostics.Register(app.Lifetime, "telegram-local-polling", ct =>
-                telegram.PollLocalBot(store, ct, initializationTelegram, (
-            ) => initializationGate.Ready, (
-            ) => initializationGate.Damaged, staffInvitations, powerControl, releases, guestTickets, hardware, stationGroups));
         new AdminHistoryEndpoints(operations, events, store).Map(admin);
         var updatePilot = Releases.ReadPilot();
         new AdminReleaseEndpoints(releases, stationRelease, updatePilot, store, bootstrap).Map(admin);
@@ -156,9 +124,6 @@ internal static class EndpointRegistration
         RegisterOperational("website-feeds", ct => websitePolicies.Run(app.Logger, ct));
         new AdminWebPolicyEndpoints(websitePolicies, app, events, store).Map(admin);
         new AdminFleetEndpoints(store, clubMap, hardware, events, stationGroups).Map(admin);
-        var langameVpn = new LangameVpnSwitch(dataDir, app.Services.GetRequiredService<IDataProtectionProvider>());
-        app.Lifetime.ApplicationStopped.Register(langameVpn.Dispose);
-        new LangameVpnEndpoints(langameVpn, store, operations, events, access).Map(admin);
         TelemetryEndpoints.MapNetwork(admin, store, analytics, traffic, trafficLimits, events);
         var lanLabels = new LanLabels(database);
         var deploymentGate = app.Services.GetRequiredService<DeploymentOperationGate>().Value;
@@ -209,7 +174,8 @@ internal static class EndpointRegistration
         new AgentLocalApprovalEndpoints(store).Map(agent);
         guestAccounts.Map(admin, agent, store, guestSupport, Bearer);
         var guestNetwork = new GuestNetworkAccess();
-        new AgentGuestNetworkEndpoints(store, guestSupport, guestAccounts, guestNetwork, langameVpn, operations, events).Map(agent);
+        var guestInternet = new GuestInternetAccess(database, store, guestAccounts, guestSupport);
+        new AgentGuestNetworkEndpoints(store, guestSupport, guestAccounts, guestNetwork).Map(agent);
         guestFriends.Map(agent, store, guestSupport, Bearer);
         var faceitLinks = new FaceitLinks(database, FaceitClient.FromEnvironment());
         var guestClub = new GuestClub(store, guestAccounts, guestFriends, guestSupport, faceitLinks);
@@ -264,11 +230,12 @@ internal static class EndpointRegistration
             guestSupport, guestAccounts,
             stationGroups,
             stationTransfers,
-            deviceUse).Map(agent);
+            deviceUse, guestInternet).Map(agent);
         // Game content is maintained by the club image/snapshot system, never by DeviceOps.
         new AgentLocalAdminEndpoints(store, software, vendorCatalog).Map(agent);
         new AgentResultEndpoints(store, live).Map(agent);
         var service = app.MapGroup(DeviceOpsDefaults.Protocol.Service);
+        new GuestInternetEndpoints(guestInternet, store, access, signals).Map(admin, service);
         new ServicePoolWorkerEndpoints(store, inferencePool, poolAccess).Map(service);
         new ServiceManagementEndpoints(store, bootstrap).Map(service);
         // Service token and current club policy, not the guest or Agent token.
@@ -289,6 +256,7 @@ internal static class EndpointRegistration
             discovery,
             traffic,
             guestNetwork,
+            guestInternet,
             guestAccounts,
             guestSupport,
             altHistory).Map(service);

@@ -73,6 +73,7 @@ internal sealed partial class LocalWindow {
                     return await Maintenance.Run(job,()=>false,()=>control.Requested);
                 return AgentJobControl.Cancelled();
             }
+            if(job.Origin=="telegram")return new("declined","Источник задания больше не поддерживается.");
             if(job.Kind=="inventory")return await RemoteInventory(control.Token);
             if(!RemoteJob(job))return new("declined","Рабочий стол Windows недоступен или станция занята.");
             if(KeyboardLighting.Command(job.Kind)){
@@ -90,7 +91,7 @@ internal sealed partial class LocalWindow {
                 return await Task.Run(()=>GuestBrowserPilot.Diagnose(job.Kind,Allowed,control.Token),control.Token);
             }
             if(MaintenanceJobs.LightingSetup(job.Kind)){
-                if(job.Origin is not (F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin or "telegram")||job.Color!=null)return new("declined","Настройка доступна только администратору.");
+                if(job.Origin!=F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin||job.Color!=null)return new("declined","Настройка доступна только администратору.");
                 bool Allowed()=>LightingPermission(()=>RemoteJob(job)&&!localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen&&
                     DateTimeOffset.UtcNow<job.Created.AddMinutes(3));
                 var outcome=await Task.Run(async()=>{
@@ -119,7 +120,7 @@ internal sealed partial class LocalWindow {
                 Open(url);return new("completed","Открыт официальный источник. Установка не выполнялась.");
             }
             var applied=await Task.Run(()=>Maintenance.Run(job,()=>RemoteJob(job),()=>control.Requested,
-                ()=>LightingPermission(()=>RemoteJob(job)&&job.Origin is (F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin or "telegram")&&
+                ()=>LightingPermission(()=>RemoteJob(job)&&job.Origin==F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin&&
                     !localBusy&&!testing&&!desktopJobPending&&!InteractionOpen&&!automationOpen),control.Token));
             if(applied.State=="completed"&&(MaintenanceJobs.MsiColor(job.Kind)||OpenRgbMachine.ColorJob(job.Kind)||job.Kind is CommandId.RgbPc or CommandId.RgbMouse)){
                 refreshRgb=true;

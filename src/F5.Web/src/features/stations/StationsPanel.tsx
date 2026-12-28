@@ -100,7 +100,6 @@ import {
   NetworkBadges,
   NetworkFilters,
   networkDescription,
-  langameVpnLabel,
   networkMatch,
   type NetworkFilter,
 } from '../network/NetworkBadges';
@@ -144,7 +143,6 @@ import {
 } from './commands/approval';
 import { zapretChecks } from './commands/zapretChecks';
 import {
-  vpnToggle,
   keyboardColors,
   keyboardService,
   usbOptions,
@@ -704,8 +702,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       ? 'Звук и микрофон временно отключатся. Windows может изменить громкость и устройство по умолчанию. Проверьте их после подключения.'
       : 'Ввод с переподключаемого устройства может ненадолго прерваться.';
   const nvidiaApp = kind === commandId.UpdateNvidiaApp;
-  const vpn = useResource<{ configured: boolean; targets: string[] }>(view === 'commands' && kind === vpnToggle ? '/langame-vpn' : null, props, timing.poll.fleet);
-  const [vpnBefore, setVpnBefore] = useState<Record<string, string | null>>({});
   const targets = rows.filter((p) => ids.includes(p.id));
   const [brightness, setBrightness] = useState(75);
   const [devicesForColor, setDevicesForColor] = useState<Record<string, string>>({});
@@ -872,12 +868,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
   /** Объясняет первую причину недоступности выбранной команды на конкретном ПК. */
   function channelIssue(p: Pc, picking = false) {
     if (!kind) return stationAvailable(p) ? null : 'Нет связи';
-    if (kind === vpnToggle) {
-      if (!vpn.data?.configured || vpn.error) return 'Настройте переключатель в разделе «Администрирование → VPN LANGAME».';
-      if (!vpn.data.targets?.some(name => name.toUpperCase() === p.name.toUpperCase()) || rows.filter(x => x.name.toUpperCase() === p.name.toUpperCase()).length !== 1)
-        return 'ПК не входит в список переключателя VPN или его имя неоднозначно.';
-      return null;
-    }
     if (kind === commandId.RgbSetupGhub || kind === commandId.RgbSetupMsi) {
       if (!p.snapshot?.rgb?.setupAvailable) return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
       if (!p.policyRgbReady) return 'Проверьте разрешение на настройку подсветки.';
@@ -1157,23 +1147,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       (installKeyboard && !keyboardConsent.accepted)
     )
       return;
-    if (kind === vpnToggle) {
-      if (!(await askConfirm('Переключить VPN: ' + plan.names + '?\nКаждая станция изменит текущее состояние на противоположное. Связь может прерваться. Команда отправляется только один раз.' + plan.omitted))) return;
-      await submitReviewed(async () => {
-        setResult([]);
-        setVpnBefore(Object.fromEntries(targets.filter(p => ids.includes(p.id)).map(p => [p.id, p.networkBadges?.publicIp || null])));
-        const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
-        const response = await writeAdmin<BatchResult[]>('/langame-vpn/toggle', props.session, { requestId, agentIds: ids, confirm: true });
-        const expected = new Set(ids);
-        if (!Array.isArray(response) || response.length !== ids.length || response.some(row => !row || !expected.delete(row.id) || typeof row.detail !== 'string'))
-          throw new Error('Ответ неполный. Проверьте VPN перед повтором.');
-        setResult([...response, ...plan.skipped]);
-        fleet.refresh();
-        if (!action.scope.active) return;
-        if (!response.some(r => r.status === 'sent')) m.setError('Отправка не подтверждена. Проверьте состояние VPN перед повтором.');
-      });
-      return;
-    }
     if (scopedCommand(kind)) {
       const detail =
         kind === commandId.PreparationRecheck
@@ -1484,9 +1457,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       <div className="settings-card batch-results">
         <h3>Результат отправки</h3>
         {receipt && <small>{names.get(receipt.command)} · Ответ получен {date(receipt.receivedAt)}</small>}
-        {resultRows.some(row => row.state === 'sent' || row.state === 'uncertain')
-          ? <small>Передано: {resultRows.filter(row => row.state === 'sent').length} из {resultRows.length} · VPN не подтверждён</small>
-          : <BatchProgress states={resultRows.map((row) => row.state)} />}
+        <BatchProgress states={resultRows.map((row) => row.state)} />
         <div className="batch-outcomes">
           {resultRows.map(({ r, station, job, state, first }) => (
             <article key={r.id} className="batch-result" data-state={state}
@@ -1509,16 +1480,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                     : jobStates[state] || state}
               </p>
               {r.detail && <small>{r.detail}</small>}
-              {kind === vpnToggle && ['sent', 'uncertain'].includes(r.status) && (
-                <small className="vpn-by-ip-result">
-                  {langameVpnLabel(fresh ? station?.networkBadges : null)}
-                  {fresh && vpnBefore[r.id] && station?.networkBadges?.publicIp
-                    ? vpnBefore[r.id] === station.networkBadges.publicIp
-                      ? ' · Внешний IP пока не изменился'
-                      : ' · Внешний IP изменился'
-                    : ''}
-                </small>
-              )}
               {r.status === 'queued' && (
                 <>
                   {fresh && first?.mouseAfterGHub && (
@@ -2009,12 +1970,6 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                         <strong>{availableCommand ? names.get(kind) : 'Выберите действие в каталоге'}</strong>
                         {availableCommand && !simple && <p>{commandDescription(kind)}</p>}
                       </div>
-                      {kind === vpnToggle && targets.length > 0 && (
-                        <section aria-label="VPN LANGAME по внешнему IP" className="batch-preflight">
-                          <small>Оценка по последнему IP, не подтверждение VPN от API.</small>
-                          {targets.map(p => <p key={p.id}>{p.name} · {langameVpnLabel(fresh ? p.networkBadges : null)}</p>)}
-                        </section>
-                      )}
                       {usbReconnect ? (
                         <>
                           <SelectField
@@ -2476,7 +2431,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
               <div>
                 <strong>Единый PIN клуба</strong>
                 <small>
-                  Для ручных команд на ПК. Веб-панель, Telegram и автоматические задания работают без PIN.
+                  Для ручных команд на ПК. Веб-панель и автоматические задания работают без PIN.
                 </small>
               </div>
               <button

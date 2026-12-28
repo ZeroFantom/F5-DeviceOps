@@ -81,7 +81,7 @@ sealed partial class Store
         MaintenanceReceipt Status(string status) => new(id, status);
         if (a == null)
             return Status("not-found");
-        if (GameRecovery.Guide(req.Kind) != null)
+        if (RetiredOrigin(origin) || GameRecovery.Guide(req.Kind) != null)
             return Status("not-ready");
         if (req.Kind == CommandId.UpdateSteam)
             return Status("not-ready");

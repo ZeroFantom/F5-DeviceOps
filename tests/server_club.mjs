@@ -22,14 +22,11 @@ await call('deployment/enroll','POST',[{machine:'WRONG-PC',name:'WRONG-PC',club:
 const pc=await call('agents','POST',{name:'INHERITED-CLUB'});
 try{
  const fleet=await call('agents');
- const vpn=await call('langame-vpn');assert.equal(vpn.configured,false);assert.equal(vpn.canChange,false);
- await call('langame-vpn','GET',undefined,401,'invalid');
- const vpnReq={requestId:'a'.repeat(32),agentIds:[pc.id],confirm:true};
- await call('langame-vpn/toggle','POST',{...vpnReq,confirm:false},400);
- await call('langame-vpn/toggle','POST',vpnReq,409);
- await call('langame-vpn/config','POST',{token:'synthetic-fixture-token',confirm:true},403);
- assert.equal((await call('langame-vpn')).configured,false);
- console.log('PASS: LANChat VPN route authentication, confirmation and missing-key refusal (no external call)');
+ await call('langame-vpn','GET',undefined,404);
+ await call('langame-vpn/toggle','POST',{requestId:'a'.repeat(32),agentIds:[pc.id],confirm:true},404);
+ await call('langame-vpn/config','POST',{token:'synthetic-fixture-token',confirm:true},404);
+ await call('langame-vpn/import?confirm=false','POST',{},404);
+ console.log('PASS: retired LANGAME VPN routes absent for administrators');
  const beforeRules=await call('website-rules');
  const assigned=beforeRules.categories.map(c=>c.id==='casino'?{...c,enabled:true,agentIds:[pc.id],domains:['example.org']}:c);
  const appliedRules=await call('website-rules','POST',{confirm:true,revision:beforeRules.revision,categories:assigned});

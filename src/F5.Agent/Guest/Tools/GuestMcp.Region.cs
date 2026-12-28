@@ -22,12 +22,12 @@ internal sealed partial class GuestMcp {
 }
 
 internal sealed partial class GuestExperience {
-    NetworkBadges? guestNetworkBadges;
-    long guestNetworkAt;
-    NetworkBadges? GuestNetworkCurrent()=>Environment.TickCount64-guestNetworkAt<=45_000?guestNetworkBadges:null;
+    long consoleInternetUntil;
+    bool InternetBeforeLogin=>GuestEntryAvailable&&!accountBusy&&guestAccount==null&&networkTools&&
+        Environment.TickCount64<consoleInternetUntil;
     internal void UpdateRegion(PollResponse? poll){
         mcp.UpdateRegion(poll);
-        guestNetworkBadges=poll?.NetworkBadges;guestNetworkAt=Environment.TickCount64;
+        consoleInternetUntil=poll?.GuestInternet==true?Environment.TickCount64+45_000:0;
         refreshAccount?.Invoke();
     }
 }

@@ -72,6 +72,8 @@ with tempfile.TemporaryDirectory() as temp:
             network_calls=[]
             policy_requests, policy_wallpapers, room_actions = [], [], []
             guest_policy_requests=[]
+            internet_requests=[]
+            internet_path='admin/guest-support/internet'
             bulk_guest_states={}
             process_pc2='9'*32
             process_leases, process_stops, process_closes = {}, [], []
@@ -158,7 +160,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/analytics/heatmap':{'from':now,'to':now,'stations':1,'utcOffsetMinutes':0,'cells':[{'weekday':3,'hour':15,'runningSeconds':3600,'activeSeconds':1800,'observedStarts':2,'observedHours':1}]},
                 'admin/diagnostics/stations':[{'id':'diag-station','stationId':pcid,'component':'service','at':now,'receivedAt':now,'severity':'error','code':'heartbeat-registration-rejected','jobId':None,'recommendation':'Проверьте регистрацию.'}],
                 'admin/diagnostics/errors':{'entries':[{'id':'diag-server','at':now,'severity':'warning','code':'NAS_NETWORK_FAILED','component':'server','context':'storage-network','errorId':None,'status':None,'recommendation':'Проверьте NAS.'}],'droppedSinceStart':0,'retentionDays':7,'maxEntries':5000},
-                'admin/diagnostics/workers':[{'name':'telegram-health','state':'running','changedAt':now,'failureCount':0,'lastFailureAt':None,'lastCode':None,'recommendation':None}],
+                'admin/diagnostics/workers':[{'name':'fleet-health','state':'running','changedAt':now,'failureCount':0,'lastFailureAt':None,'lastCode':None,'recommendation':None}],
                 'admin/bootstrap':{'ready':False,'automaticReady':False,'origin':None,'defaults':None,'suggestions':{'agentUser':'USER'},'sshSetup':{'client':'missing','identity':'missing','hostTrust':'missing','reason':'openssh-client-missing'},'pending':[]},
                 'admin/deployment/remote':{'ready':False,'version':'1.1.0','sshReady':False,'sshTrusted':[]},
                 'admin/storage/defaults':{'root':nasroot,'user':'fixture','serverPasswordAvailable':True},
@@ -194,16 +196,13 @@ with tempfile.TemporaryDirectory() as temp:
                     'coverage':{'stations':1,'missing':0,'stale':0,'limited':1},'affectedStations':1,'linkedJobs':1,'wmiRequests':1,
                     'total':3,'limit':50,'offset':0,'from':(datetime.now(timezone.utc)-timedelta(days=7)).isoformat()},
                 'admin/events':[{'id':'event','at':now,'source':'server','code':'Fixture event','jobId':None,'received':now}],
-                'admin/telegram':[],
                 'admin/accounts':[],
-                'admin/accounts/invitations':[],
                 'admin/guest-support/enabled-stations':[],
+                internet_path:{'revision':0,'enabled':False,'overrides':{},'canEdit':True},
                 'admin/accounts/me':{'personal':False},
-                'admin/langame-vpn':{'configured':False,'canChange':False},
             }
             activity_hint_reads=[]
             release_retry_requests=[]
-            vpn_requests=[]
             held_fleet=[]
             def mock(route):
                 url = route.request.url.split('?')[0]
@@ -245,24 +244,6 @@ with tempfile.TemporaryDirectory() as temp:
                 if path=='admin/operations/history' and 'offset=50' in route.request.url:
                     report=fixtures[path]
                     return route.fulfill(json={**report,'offset':50,'rows':report['rows'][-1:]})
-                if path=='admin/langame-vpn/config' and method=='POST':
-                    body=route.request.post_data_json
-                    assert body=={'token':'synthetic-ui-token-12345','confirm':True}
-                    fixtures['admin/langame-vpn']={'configured':True,'canChange':True,'targets':['PC37'],'guestTargets':['PC37'],'imported':False,'mediaField':'mediaIds'}
-                    return route.fulfill(json=fixtures['admin/langame-vpn'])
-                if path=='admin/langame-vpn/import' and method=='POST':
-                    assert route.request.post_data_buffer==b'MZ synthetic switcher'
-                    if 'confirm=false' in route.request.url:
-                        return route.fulfill(json={'sha256':'a'*64,'targets':['F01LAB','F02LAB'],'guestTargets':['F01LAB','F02LAB'],'mediaField':'SEMiaIds','matched':1,'registered':1})
-                    assert 'confirm=true' in route.request.url and 'sha256='+'a'*64 in route.request.url
-                    fixtures['admin/langame-vpn']={'configured':True,'canChange':True,'targets':['F01LAB','F02LAB'],'guestTargets':['F01LAB','F02LAB'],'imported':True,'mediaField':'SEMiaIds'}
-                    return route.fulfill(json=fixtures['admin/langame-vpn'])
-                if path=='admin/langame-vpn/toggle' and method=='POST':
-                    body=route.request.post_data_json
-                    assert set(body)=={'requestId','agentIds','confirm'} and re.fullmatch('[a-f0-9]{32}',body['requestId']) and body['confirm'] and body['agentIds']==[pcid]
-                    vpn_requests.append(body)
-                    fixtures['admin/agents']=[{**pc,'networkBadges':dict(publicIp='203.0.113.72',countryCode='DE',country='Germany',region=None,zapret=False,warp=False,fixnet=False,vpn=None,langameVpnByIp=True)} if pc['id']==pcid else pc for pc in fixtures['admin/agents']]
-                    return route.fulfill(json=[{'id':pcid,'status':'sent','jobId':None,'detail':'API ответ получен. VPN не подтверждён.'}])
                 if path==trust_path and method=='POST':
                     info=fixtures[path]
                     assert info['owner']
@@ -416,6 +397,20 @@ with tempfile.TemporaryDirectory() as temp:
                     assert sorted(body['agentIds'])==sorted(expected)
                     notices.append(body)
                     return route.fulfill(json=[dict(id=k,status=v,**({'batch':'4'*32} if mode=='center' and v=='queued' else {})) for k,v in reversed(list(expected.items()))])
+                if path == internet_path and method == 'POST':
+                    saved=fixtures[path]
+                    body=route.request.post_data_json
+                    assert saved['canEdit'] and set(body)=={'revision','enabled','overrides','confirm'}
+                    assert body['confirm'] is True and type(body['enabled']) is bool
+                    assert all(key in (pcid,'c'*32) and type(value) is bool for key,value in body['overrides'].items())
+                    internet_requests.append(body)
+                    if state.pop('internet_conflict',False):
+                        saved['overrides']['c'*32]=False
+                        saved['revision']+=1
+                    if body['revision']!=saved['revision']:
+                        return route.fulfill(status=409,json={'error':'Конфликт настроек'})
+                    saved.update(revision=saved['revision']+1,enabled=body['enabled'],overrides=body['overrides'])
+                    return route.fulfill(json=saved)
                 if path == 'admin/guest-support/ai-stations' and method == 'GET':
                     active=fixtures['admin/guest-support/'+pcid]['enabled']
                     ai_row={'id':pcid,'name':'LAB-01','club':'Fixture','online':True,'enabled':active,'accountsEnabled':fixtures['admin/guest-support/'+pcid].get('accountsEnabled',False),'guestModeSupported':True,**fixtures['admin/guest-support/'+pcid+'/ai-profile']['state']}
@@ -704,8 +699,6 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'admin/bootstrap/ssh-identity' and method == 'POST':
                     assert route.request.post_data_json == {'confirm':True}
                     return route.fulfill(status=409,json={'error':'Проверьте права каталога SSH.','code':'trust-permissions'})
-                if path == 'admin/telegram/bot-fixture/diagnose' and method == 'POST':
-                    return route.fulfill(json={'at':now,'steps':[{'key':'getMe','state':'ok','detail':'Токен действителен'},{'key':'webhook','state':'error','detail':'Активен webhook'}]})
                 if path == 'admin/storage/preview' and method == 'GET':
                     return route.fulfill(json={'kind':'text','content':'<script>plain text</script>','bytes':27})
                 if path == 'admin/storage/trash-action' and method == 'POST':
@@ -1097,7 +1090,9 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Справка и обучение',exact=True).click()
             simple_help=page.get_by_role('dialog',name='Справка и обучение')
             simple_help.get_by_role('searchbox').fill('импортировать VPN токен')
-            simple_help.get_by_role('button',name=re.compile('Импортировать VPN-токен LANGAME')).click()
+            expect(simple_help.get_by_role('button',name=re.compile('Импортировать VPN-токен LANGAME'))).to_have_count(0)
+            simple_help.get_by_role('searchbox').fill('Проверить обновления F5')
+            simple_help.get_by_role('button',name=re.compile('Проверить обновления F5')).click()
             expect(simple_help.get_by_text('Режим не меняется автоматически.',exact=False)).to_be_visible()
             expect(simple_help.get_by_role('link')).to_have_count(0)
             simple_help.get_by_role('button',name='Закрыть справку',exact=True).click()
@@ -3456,6 +3451,23 @@ with tempfile.TemporaryDirectory() as temp:
             network=guest_mode.get_by_role('switch',name='Сетевая диагностика',exact=True)
             expect(account).not_to_be_checked()
             expect(network).to_be_disabled()
+            internet=guest_mode.get_by_role('combobox',name='Интернет без входа на LAB-01')
+            expect(internet).to_have_value('inherit')
+            page.evaluate('window.reviewAction=true')
+            internet.select_option('allow')
+            approval.get_by_role('button',name='Отмена').click()
+            expect(internet).to_have_value('inherit')
+            assert not internet_requests
+            def change_internet(value,label):
+                review_action(lambda:internet.select_option(value),label,'LAB-01')
+                expect(internet).to_have_value(value)
+            change_internet('allow','Разрешить')
+            assert internet_requests[-1]==dict(revision=0,enabled=False,overrides={pcid:True},confirm=True)
+            expect(guest_mode).to_contain_text('включите гостевые аккаунты и сетевую диагностику')
+            change_internet('deny','Запретить')
+            change_internet('inherit','Как в клубе')
+            assert internet_requests[-1]['overrides']=={} and not internet_requests[-1]['enabled']
+            change_internet('allow','Разрешить')
             page.evaluate('window.reviewAction=true')
             account.click()
             expect(approval).to_contain_text('Гостевые аккаунты')
@@ -3597,6 +3609,21 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('tab',name='Гостевой режим',exact=True).click()
             guest_table=page.get_by_role('heading',name='Гостевой режим',exact=True)
             expect(guest_table).to_be_visible()
+            club_internet=page.get_by_role('switch',name='Интернет без входа в клубе')
+            expect(club_internet).not_to_be_checked()
+            state['internet_conflict']=True
+            review_action(club_internet.click,'Разрешить','Исключения')
+            expect(page.locator('.guest-internet')).to_contain_text('Настройки изменились')
+            expect(page.locator('.guest-internet')).to_contain_text('Исключений · 2')
+            expect(club_internet).not_to_be_checked()
+            assert len(internet_requests)==5
+            review_action(club_internet.click,'Разрешить','Исключения')
+            expect(club_internet).to_be_checked()
+            assert internet_requests[-1]==dict(revision=5,enabled=True,overrides={pcid:True,'c'*32:False},confirm=True)
+            fixtures[internet_path]['canEdit']=False
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            expect(club_internet).to_be_disabled()
+            assert len(internet_requests)==6
             expect(page.get_by_role('switch',name='Гостевые аккаунты на LAB-UNKNOWN')).to_be_disabled()
             page.get_by_role('button',name='Выбрать все ПК клуба').click()
             expect(page.get_by_text('Выбрано ПК · 2 из 2')).to_be_visible()
@@ -3799,7 +3826,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_text('История · 1',exact=True).click()
             page.get_by_text('server / NAS_NETWORK_FAILED',exact=True).wait_for()
             diagnostics.get_by_role('button',name='Фоновые задачи').click()
-            page.get_by_text('telegram-health',exact=True).wait_for()
+            page.get_by_text('fleet-health',exact=True).wait_for()
             nav.get_by_role('link',name='Администрирование',exact=True).click()
             page.get_by_role('link',name='Хранилище',exact=True).click()
             page.get_by_role('heading',name='Файлы сервера').wait_for()
@@ -4594,12 +4621,14 @@ with tempfile.TemporaryDirectory() as temp:
                      typeSource='http-fingerprint',reachable=True,ports=['HTTP'],checkedAt=now,lastSeen=now),
                 dict(ip='192.168.9.51',hostname=None,nameSource='none',deviceModel='Tiandy',deviceType='video-device',
                      typeSource='neighbor',reachable=True,ports=['HTTP'],checkedAt=now,lastSeen=now)]
-            for link in ['Проблемы и логи','Сеть клуба','Аналитика','Развёртывание F5','Сценарии','Гости','Telegram','Администраторы','Документация API']:
+            for link in ['Проблемы и логи','Сеть клуба','Аналитика','Развёртывание F5','Сценарии','Гости','Администраторы','Документация API']:
                 if link=='Администраторы':
                     fixtures['admin/accounts']=[{'id':'other','name':'Shift','login':'shift','enabled':True,'role':'admin'}]
-                    fixtures['admin/telegram']=[{'id':'bot-fixture','club':'Fixture','username':'fixture_bot','employees':[]}]
-                if link in ['Развёртывание F5','Telegram','Администраторы','Документация API']:
+                if link in ['Развёртывание F5','Администраторы','Документация API']:
                     nav.get_by_role('link',name='Администрирование',exact=True).click()
+                    page.get_by_role('link',name=link,exact=True).wait_for()
+                    for obsolete in ['Telegram','VPN LANGAME']:
+                        expect(page.get_by_role('link',name=obsolete,exact=True)).to_have_count(0)
                     page.get_by_role('link',name=link,exact=True).click()
                 elif link=='Сценарии':
                     nav.get_by_role('link',name='Действия на ПК',exact=True).click()
@@ -4612,13 +4641,14 @@ with tempfile.TemporaryDirectory() as temp:
                 if link=='Администраторы':
                     expect(page.get_by_role('tab',name='LANGAME',exact=True)).to_have_count(0)
                     expect(page.get_by_label('Пароль LANGAME',exact=True)).to_have_count(0)
-                    for child in ['Локальный аккаунт','Приглашения Telegram','Мой профиль','Сотрудники']:
+                    expect(page.get_by_role('tab',name='Приглашения Telegram',exact=True)).to_have_count(0)
+                    for child in ['Локальный аккаунт','Мой профиль','Сотрудники']:
                         item=page.get_by_role('tab',name=child,exact=True)
                         item.click()
                         expect(item).to_have_attribute('aria-selected','true')
                         if child=='Сотрудники':
                             page.get_by_role('button',name='Сбросить пароль',exact=True).click()
-                        # Account creation, Telegram invites, profile changes and owner resets share the same bounds.
+                        # Account creation, profile changes and owner resets share the same bounds.
                         password=page.locator('.staff-workspace input[autocomplete="new-password"]')
                         expect(password).to_have_attribute('minlength','6')
                         expect(password).to_have_attribute('maxlength','128')
@@ -4628,8 +4658,9 @@ with tempfile.TemporaryDirectory() as temp:
                         assert password.evaluate('el=>el.validity.valid'),child
                         password.fill('x'*129)
                         assert len(password.input_value())==128,child
+                    page.evaluate("location.hash='telegram'")
+                    page.get_by_role('heading',level=1,name='Рабочие станции',exact=True).wait_for()
                     fixtures['admin/accounts']=[]
-                    fixtures['admin/telegram']=[]
                 if link=='Сеть клуба':
                     page.get_by_role('tab',name='Поиск в LAN',exact=True).click()
                     lan=page.locator('.lan-overview')
@@ -4681,16 +4712,6 @@ with tempfile.TemporaryDirectory() as temp:
                     expect(nav.locator('a[href="#traffic"]')).to_have_attribute('aria-current','page')
                 page.wait_for_timeout(350)
                 assert not errors, errors
-            fixtures['admin/telegram']=[{'id':'bot-fixture','club':'Fixture','username':'fixture_bot','employees':[],'connection':{'at':now,'state':'online'},'delivery':{'at':now,'state':'error','detail':'Ошибка отправки ответа'}}]
-            nav.get_by_role('link',name='Администрирование',exact=True).click()
-            page.get_by_role('link',name='Telegram',exact=True).click()
-            page.get_by_role('button',name='Проверить API',exact=True).click()
-            page.get_by_text('Активен webhook',exact=True).wait_for()
-            page.get_by_text('Ошибка отправки ответа',exact=True).wait_for()
-            page.get_by_role('button',name='Добавить ID',exact=True).click()
-            page.get_by_label('Telegram ID',exact=True).fill('1e3')
-            page.get_by_role('button',name='Сохранить приглашения',exact=True).click()
-            page.get_by_text('Строка 1: Telegram ID — положительное целое число до 4503599627370495.',exact=True).wait_for()
             nav.get_by_role('link',name='Администрирование',exact=True).click()
             page.get_by_role('link',name='Развёртывание F5',exact=True).click()
             page.get_by_role('tab',name='Первое подключение').click()
@@ -5262,42 +5283,18 @@ with tempfile.TemporaryDirectory() as temp:
             expect(failed.get_by_role('button',name='Повторить только этот ПК')).to_have_count(0)
             fixtures['admin/agents'],fixtures['admin/releases']=previous_agents,previous_releases
             fixtures.pop(safety_path,None);state.pop('rollout_fixture',None)
-            fixtures['admin/langame-vpn']={'configured':False,'canChange':True}
+            # Legacy bookmarks return to stations. The mock rejects requests for retired APIs.
             page.evaluate("location.hash='langame-vpn'")
-            expect(page.get_by_role('heading',name='VPN LANGAME',exact=True)).to_be_visible()
-            vpn_input=page.get_by_label('API-токен LANGAME',exact=True)
-            expect(vpn_input).to_have_attribute('type','password')
-            expect(vpn_input).to_have_value('')
-            vpn_input.fill('synthetic-ui-token-12345')
-            review_action(lambda:page.get_by_role('button',name='Сохранить токен').click(),'Сохранить API-токен','не отправляются')
-            expect(page.get_by_text('Настроено',exact=True)).to_be_visible()
-            expect(vpn_input).to_have_value('')
-            expect(page.get_by_role('button',name='Проверить EXE',exact=True)).to_be_disabled()
-            page.get_by_label('Файл переключателя VPN (.exe)').set_input_files({'name':'synthetic.exe','mimeType':'application/octet-stream','buffer':b'MZ synthetic switcher'})
-            page.get_by_role('button',name='Проверить EXE',exact=True).click()
-            expect(page.get_by_text('Найдено 2 имён ПК',exact=True)).to_be_visible()
-            assert fixtures['admin/langame-vpn']['imported']==False
-            review_action(lambda:page.get_by_role('button',name='Применить переключатель',exact=True).click(),'Применить переключатель','не отправляются')
-            expect(page.get_by_text('Импортированный переключатель',exact=True)).to_be_visible()
-            expect(vpn_input).to_have_value('')
-            fixtures['admin/agents']=[{**station,'name':'F01LAB','jobs':[],'networkBadges':dict(publicIp='203.0.113.74',countryCode='RU',country='Russia',region=None,zapret=False,warp=False,fixnet=False,vpn=None,langameVpnByIp=False)}]
+            page.get_by_role('heading',level=1,name='Рабочие станции',exact=True).wait_for()
+            expect(page.get_by_label('API-токен LANGAME',exact=True)).to_have_count(0)
+            expect(page.get_by_label('Файл переключателя VPN (.exe)')).to_have_count(0)
             page.evaluate("location.hash='stations?view=commands'")
             page.get_by_role('heading',name='Действия на ПК',exact=True).wait_for()
             picker=page.locator('.command-picker')
             picker.get_by_role('button',name='Сеть и подключения',exact=True).click()
             expect(picker.get_by_role('button',name='Сеть и подключения',exact=True)).to_have_attribute('aria-pressed','true')
-            picker.get_by_role('button',name='Переключить VPN (LANGAME)',exact=True).click()
-            page.locator('.compact-station-picker summary').click()
-            vpn_pc=page.get_by_role('checkbox',name=re.compile('F01LAB'))
-            expect(vpn_pc).to_be_enabled()
-            vpn_pc.check()
-            expect(page.get_by_role('region',name='VPN LANGAME по внешнему IP').get_by_text('F01LAB · VPN LANGAME · вероятно выключен (IP РФ)',exact=True)).to_be_visible()
-            review_action(lambda:page.get_by_role('button',name='Выполнить · 1 ПК',exact=True).click(),'на противоположное','только один раз')
-            expect(page.get_by_text('F01LAB · Команда передана',exact=True)).to_be_visible()
-            expect(page.get_by_text('API ответ получен. VPN не подтверждён.',exact=True)).to_be_visible()
-            expect(page.locator('.vpn-by-ip-result')).to_contain_text('вероятно включён (IP вне РФ: DE)')
-            expect(page.locator('.vpn-by-ip-result')).to_contain_text('Внешний IP изменился')
-            assert len(vpn_requests)==1
+            expect(picker.get_by_role('button',name='Переключить VPN (LANGAME)',exact=True)).to_have_count(0)
+            expect(picker.get_by_role('button',name='Zapret и WARP',exact=True)).to_be_visible()
             # Preparation remains a compact report; routine jobs are not exposed as primary controls.
             prep_at=datetime.now(timezone.utc).isoformat()
             fixtures['admin/agents']=[station]

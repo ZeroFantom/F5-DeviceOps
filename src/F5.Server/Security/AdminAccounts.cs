@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 
 // Personal admins and the designated owner share credentials policy. Owner-only actions check the setup receipt.
 internal sealed class AdminAccounts {
+    // Старое поле остаётся только на диске для совместимости при обновлении. Авторизация локальная.
     internal sealed record Account(string Id,string Login,string Name,string Salt,string Hash,long? TelegramId,bool Disabled=false,Workspace? Workspace=null);
     internal sealed record Workspace(string Layout,string SimpleLayout,bool Simple,bool Cards,string[] Order);
     internal sealed record Credentials(string Login,string Password,string? Name=null);
@@ -75,7 +76,6 @@ internal sealed class AdminAccounts {
             return true;
         }
     }
-    internal Account? FindTelegram(long id){lock(gate)return rows.FirstOrDefault(x=>x.TelegramId==id&&!x.Disabled);}
     internal Account? Authenticate(Credentials? input){
         var login=Normalize(input?.Login);
         if(login==null||input==null||!ValidPassword(input.Password))return null;
@@ -83,36 +83,14 @@ internal sealed class AdminAccounts {
         var actual=Hash(input.Password,account==null?DummySalt:Convert.FromHexString(account.Salt));
         return account!=null&&!account.Disabled&&CryptographicOperations.FixedTimeEquals(actual,Convert.FromHexString(account.Hash))?account:null;
     }
-    internal Account? Create(Credentials? input,long? telegramId=null){
-        var login=Normalize(input?.Login);var name=input?.Name?.Trim();
-        if(login==null||input==null||!ValidPassword(input.Password)||!ValidName(name)||telegramId is <=0 or >4503599627370495)return null;
-        var salt=RandomNumberGenerator.GetBytes(32);
-        var account=new Account(Guid.NewGuid().ToString("N"),login,name!,Convert.ToHexString(salt),Convert.ToHexString(Hash(input.Password,salt)),telegramId);
-        lock(gate){
-            if(rows.Length>=100||rows.Any(x=>x.Login==login||telegramId!=null&&x.TelegramId==telegramId))return null;
-            Save([..rows,account]);return account;
-        }
-    }
-    /// <summary>Готовит хеш пароля для временного приглашения, не добавляя аккаунт в хранилище.</summary>
-    internal Account? PrepareInvitation(Credentials? input){
+    internal Account? Create(Credentials? input){
         var login=Normalize(input?.Login);var name=input?.Name?.Trim();
         if(login==null||input==null||!ValidPassword(input.Password)||!ValidName(name))return null;
-        lock(gate){if(rows.Length>=100||rows.Any(x=>x.Login==login))return null;}
         var salt=RandomNumberGenerator.GetBytes(32);
-        return new(Guid.NewGuid().ToString("N"),login,name!,Convert.ToHexString(salt),Convert.ToHexString(Hash(input.Password,salt)),null,true);
-    }
-    internal bool TelegramInUse(long id){lock(gate)return rows.Any(x=>x.TelegramId==id);}
-    /// <summary>Активирует новый аккаунт только после проверенного Telegram и сохранения допуска бота.
-    /// Callback вызывается под блокировкой аккаунтов; вызывающий уже владеет блокировкой записи бота.</summary>
-    internal Account? ActivateInvitation(Account draft,long telegramId,Action persistBotAccess){
-        if(!draft.Disabled||draft.TelegramId!=null||telegramId is <=0 or >4503599627370495)return null;
+        var account=new Account(Guid.NewGuid().ToString("N"),login,name!,Convert.ToHexString(salt),Convert.ToHexString(Hash(input.Password,salt)),null);
         lock(gate){
-            if(rows.Length>=100||rows.Any(x=>x.Id==draft.Id||x.Login==draft.Login||x.TelegramId==telegramId))return null;
-            var account=draft with{TelegramId=telegramId,Disabled=false};
-            var next=rows.Append(account).ToArray();ValidateRows(next);
-            // If account storage fails after bot access was saved, the unused entry has no
-            // active account and cannot authorize commands or alerts.
-            persistBotAccess();Save(next);return account;
+            if(rows.Length>=100||rows.Any(x=>x.Login==login))return null;
+            Save([..rows,account]);return account;
         }
     }
     /// <summary>Создаёт первый аккаунт только в пустом хранилище; для мастера первого запуска.</summary>
@@ -120,17 +98,6 @@ internal sealed class AdminAccounts {
         lock(gate){
             if(rows.Length!=0)return null;
             return Create(input);
-        }
-    }
-    internal Account? Link(Credentials? input,long telegramId){
-        if(telegramId is <=0 or >4503599627370495)return null;
-        var account=Authenticate(input);if(account==null)return null;
-        lock(gate){
-            var current=rows.FirstOrDefault(x=>x.Id==account.Id);
-            if(current==null||current.Disabled||current.Hash!=account.Hash||current.TelegramId!=null&&current.TelegramId!=telegramId||rows.Any(x=>x.TelegramId==telegramId&&x.Id!=current.Id))return null;
-            if(current.TelegramId==telegramId)return current;
-            var linked=current with{TelegramId=telegramId};
-            Save(rows.Select(x=>x.Id==linked.Id?linked:x).ToArray());return linked;
         }
     }
     internal Account? FindActive(string id){lock(gate)return rows.FirstOrDefault(x=>x.Id==id&&!x.Disabled);}
@@ -148,23 +115,6 @@ internal sealed class AdminAccounts {
             var current=rows.FirstOrDefault(x=>x.Id==id);
             if(current==null||expectedHash!=null&&(current.Disabled||current.Hash!=expectedHash))return false;
             Save(rows.Select(x=>x.Id==id?x with{Salt=Convert.ToHexString(salt),Hash=hash}:x).ToArray());return true;
-        }
-    }
-    // An authenticated local administrator may explicitly bind an invited Telegram ID.
-    internal bool BindInvitedTelegram(string id,long telegramId){
-        if(telegramId is <=0 or >4503599627370495)return false;
-        lock(gate){
-            var current=rows.FirstOrDefault(x=>x.Id==id&&!x.Disabled);
-            if(current==null||current.TelegramId!=null&&current.TelegramId!=telegramId||rows.Any(x=>x.Id!=id&&x.TelegramId==telegramId))return false;
-            if(current.TelegramId==telegramId)return true;
-            Save(rows.Select(x=>x.Id==id?x with{TelegramId=telegramId}:x).ToArray());return true;
-        }
-    }
-    internal bool UnlinkTelegram(string id,long oldId){
-        lock(gate){
-            var current=rows.FirstOrDefault(x=>x.Id==id);
-            if(current==null||current.TelegramId!=oldId)return false;
-            Save(rows.Select(x=>x.Id==id?x with{TelegramId=null}:x).ToArray());return true;
         }
     }
     internal bool IsActive(string id){lock(gate)return rows.Any(x=>x.Id==id&&!x.Disabled);}
@@ -187,14 +137,19 @@ internal sealed class AdminAccounts {
             Assert(!ValidPassword(null)&&!ValidPassword("short")&&ValidPassword("шесть!")&&
                 ValidPassword(new string('p',128))&&!ValidPassword(new string('p',129)));
             var accounts=new AdminAccounts(root,legacy);Assert(accounts.Authenticate(new("old-operator",password))?.Id==active);Assert(accounts.Authenticate(new("old-viewer",password))==null);Assert(accounts.List().Length==2);
-            Assert(accounts.Link(new("old-operator",password),123456)?.Id==active);Assert(accounts.SetEnabled(active,false));
-            var restored=new AdminAccounts(root,legacy);Assert(restored.Authenticate(new("old-operator",password))==null);Assert(restored.SetEnabled(active,true));Assert(restored.FindTelegram(123456)?.Id==active);
-            Assert(!restored.BindInvitedTelegram(active,456789)&&restored.BindInvitedTelegram(active,123456)&&!restored.BindInvitedTelegram(disabled,123456));
-            Assert(restored.Create(new("bad-name",password,"Test\nName"))==null);Assert(restored.Create(new("bad-id",password,"Test"),-1)==null);
+            accounts.Save(accounts.rows.Select(x=>x.Id==active?x with{TelegramId=123456}:x).ToArray());
+            Assert(accounts.SetEnabled(active,false));
+            var restored=new AdminAccounts(root,legacy);
+            Assert(restored.Authenticate(new("old-operator",password))==null);
+            Assert(restored.SetEnabled(active,true));
+            Assert(restored.Authenticate(new("old-operator",password))?.Id==active);
+            Assert(restored.FindActive(active)?.TelegramId==123456);
+            Assert(!JsonSerializer.Serialize(restored.List()).Contains("TelegramId",StringComparison.OrdinalIgnoreCase));
+            Assert(restored.Create(new("bad-name",password,"Test\nName"))==null);
             var invalid=Path.Combine(root,"invalid");Directory.CreateDirectory(invalid);File.WriteAllText(Path.Combine(invalid,"admin-accounts.json"),JsonSerializer.Serialize(new[]{restored.FindActive(active),restored.FindActive(active)}));
             bool rejected=false;try{_ = new AdminAccounts(invalid);}catch(InvalidDataException){rejected=true;}Assert(rejected);
-            Console.WriteLine("PASS: legacy staff account migration, stable IDs, password hashes, disabled state, Telegram binding, invalid store rejection");
+            Console.WriteLine("PASS: legacy staff account migration, stable IDs, password hashes, disabled state, legacy metadata privacy, invalid store rejection");
         }finally{Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();Directory.Delete(root,true);}
     }
-    internal object[] List(){lock(gate)return rows.Select(x=>(object)new{x.Id,x.Login,x.Name,x.TelegramId,enabled=!x.Disabled,role="admin"}).ToArray();}
+    internal object[] List(){lock(gate)return rows.Select(x=>(object)new{x.Id,x.Login,x.Name,enabled=!x.Disabled,role="admin"}).ToArray();}
 }

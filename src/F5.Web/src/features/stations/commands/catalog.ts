@@ -25,7 +25,6 @@ export const usbScope =
 export const usbWarning =
   'Windows удалит узел каждого устройства и заново обнаружит его. Пакеты драйверов сохранятся, ПК не перезагрузится.';
 /** Identifiers are part of the wire contract. Command grouping changes only the UI. */
-export const vpnToggle = 'langame-network-vpn-toggle';
 export const commands = [
   ...appCommands,
   ['Проверить Chrome и Selenium', commandId.ChromeCheck],
@@ -48,7 +47,6 @@ export const commands = [
   ['Запустить Zapret', commandId.FixApexNetwork],
   ['Перезапустить утверждённый профиль Zapret', commandId.FixApexNetworkRestart],
   ['Zapret → WARP', commandId.FixApexWarp],
-  ['Переключить VPN (LANGAME)', vpnToggle],
   ['CHKDSK · чтение', commandId.FixWindowsChkdskRead],
   ['SFC · проверка', commandId.FixWindowsSfcVerify],
   ['DISM · быстрая проверка', commandId.FixWindowsDismCheck],

@@ -53,10 +53,14 @@ required = {
     ("get", "/api/v1/admin/diagnostics/errors"), ("get", "/api/v1/admin/diagnostics/workers"),
     ("get", "/api/v1/admin/diagnostics/stations"),
     ("get", "/api/v1/admin/diagnostics/recommendations/{id}"),
-    ("post", "/api/v1/admin/accounts/{id}/unlink-telegram"),
+    ("get", "/api/v1/admin/guest-support/internet"), ("post", "/api/v1/admin/guest-support/internet"),
+    ("post", "/api/v1/service/{id}/guest-internet"),
     ("get", "/api/v1/admin/storage/defaults"), ("post", "/api/v1/admin/storage/default"),
     ("delete", "/api/v1/admin/storage"), ("get", "/api/v1/service/{id}/management-address")
 }
+for inventory in (registered, documented):
+    assert not any('telegram' in path or 'langame-vpn' in path or '/admin/accounts/invitations' in path
+                   for _,path in inventory), "Removed integration exposed"
 assert required <= registered.keys(), "Required runtime route absent from static inventory"
 assert required <= documented.keys(), "Required OpenAPI operation absent"
 for key in required:

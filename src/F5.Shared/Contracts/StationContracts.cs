@@ -135,7 +135,9 @@ public record PollResponse(
         AltHints? AltHints = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         string? ClubGameDigest = null,
-    bool DeviceTransitionEnabled = false);
+    bool DeviceTransitionEnabled = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        bool? GuestInternet = null);
 
 /// <summary>Итог выполнения команды с кратким описанием, диагностикой и отдельной заметкой для оператора.</summary>
 public record JobResult(

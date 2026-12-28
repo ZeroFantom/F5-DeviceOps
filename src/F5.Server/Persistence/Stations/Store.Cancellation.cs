@@ -4,6 +4,53 @@ using F5.Shared;
 
 sealed partial class Store
 {
+    static bool RetiredOrigin(string? origin) => origin is "telegram" or "telegram-chat";
+    static bool RetiredJob(AgentRecord station, Job job) => RetiredOrigin(job.Origin) ||
+        station.Policy is { Telegram: true } plan && plan.Steps.Any(step => step.JobId == job.Id);
+
+    /// <summary>При открытии базы отменяет невыданные задания и шаги прежней интеграции.
+    /// Для уже выданных заданий запрашивает отмену и сохраняет возможность получить фактический результат.</summary>
+    void RetireBotWork()
+    {
+        var changed = new Dictionary<string, AgentRecord>();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var station in records)
+        {
+            bool retiredPlan = station.Policy is { Telegram: true };
+            bool Pending(Job job) => job.State == "queued" || job.State == "delivered" && !job.CancelRequested;
+            bool Retired(Job job) => Pending(job) && RetiredJob(station, job);
+            if (!station.Jobs.Any(Retired) && !(retiredPlan && station.Policy!.Steps.Any(step => step.State == "waiting")))
+                continue;
+
+            var updated = Copy(station);
+            for (var i = 0; i < updated.Jobs.Count; i++)
+            {
+                var job = updated.Jobs[i];
+                if (!Retired(job)) continue;
+                updated.Jobs[i] = job with
+                {
+                    State = job.State == "queued" ? "cancelled" : job.State,
+                    Result = job.State == "queued" ? "Канал управления отключён до доставки." : job.Result,
+                    CancelRequested = job.State == "delivered",
+                    Updated = now,
+                    CancelledBy = "server"
+                };
+            }
+            if (updated.Policy is { } plan)
+            {
+                var steps = plan.Status(updated, now);
+                if (retiredPlan)
+                    steps = steps.Select(step => step.State == "waiting" ? step with { State = "cancelled" } : step).ToArray();
+                updated = updated with { Policy = plan with { Steps = steps } };
+            }
+            changed.Add(updated.Id, updated);
+        }
+        if (changed.Count == 0) return;
+        SaveMany(changed.Values);
+        for (var i = 0; i < records.Count; i++)
+            if (changed.TryGetValue(records[i].Id, out var updated)) records[i] = updated;
+    }
+
     /// <summary>До выдачи отмена окончательная. После выдачи результат подтверждает только исполнитель.</summary>
     internal Job? CancelJob(string id, string jobId, string actor, bool active)
     {

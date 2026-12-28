@@ -22,16 +22,12 @@ await req('/admin/accounts','GET',401);
 const unlinked={login:'unlinked-'+randomUUID().slice(0,8),password:randomUUID().slice(0,6),name:'Unlinked'};
 await req('/admin/accounts','POST',401,{},unlinked);
 await req('/admin/accounts','POST',403,emergency,unlinked);
-const invitation={...unlinked,login:'invite-'+randomUUID().slice(0,8),target:'@fixture_staff',confirm:true};
-const invitePath='/admin/accounts/invitations';
-const missingInvite=invitePath+'/'+randomUUID().replaceAll('-','');
-await req(invitePath,'GET',401);
-await req(invitePath,'GET',403,emergency);
-await req(invitePath,'POST',403,emergency,invitation);
-await req(invitePath,'GET',200,owner);
-await req(invitePath,'POST',409,owner,invitation); // no live bot in this isolated installation
-await req(missingInvite+'/confirm','POST',409,owner,{userId:123459,confirm:true});
-await req(missingInvite,'DELETE',404,owner);
+// A prior deployment may contain legacy account bindings. They must never authorize bot actions.
+for (const [path,method] of [
+ ['/admin/telegram','GET'],['/admin/telegram','POST'],['/admin/telegram/owner/link','POST'],
+ ['/admin/accounts/invitations','GET'],['/admin/accounts/invitations','POST'],
+ ['/admin/accounts/'+id+'/unlink-telegram','POST']
+]) await req(path,method,path==='/admin/accounts/invitations'?405:404,owner,method==='POST'?{}:undefined);
 await req('/auth/session','POST',401,{}, {...creds,password:'bad-password-123'});
 const auth=await login(creds,id);
 const workspacePath='/admin/accounts/me/workspace';
@@ -114,10 +110,6 @@ const list=await (await req('/admin/accounts','GET',200,auth)).json();
 const row=list.find(x=>x.id===id);assert.equal(row.role,'admin');assert.equal(row.enabled,true);
 assert(!JSON.stringify(list).includes(creds.password));assert(!('hash' in row));assert(!('salt' in row));
 await req('/admin/accounts','POST',403,auth,unlinked);
-await req(invitePath,'GET',403,auth);
-await req(invitePath,'POST',403,auth,invitation);
-await req(missingInvite+'/confirm','POST',403,auth,{userId:123459,confirm:true});
-await req(missingInvite,'DELETE',403,auth);
 await req('/admin/accounts/'+id,'DELETE',403,auth);
 await req('/admin/accounts/'+id,'DELETE',403,emergency);
 await req('/admin/accounts/'+ownerFixture.id,'DELETE',403,owner);
@@ -129,6 +121,7 @@ await req('/admin/accounts/'+id+'/enable','POST',204,owner);
 await req('/admin/accounts','GET',401,auth);
 const nextAuth=await login(creds,id);
 const profile=await (await req('/admin/accounts/me','GET',200,nextAuth)).json();assert.equal(profile.login,creds.login);
+assert(!Object.keys(profile).some(key=>key.toLowerCase().includes("telegram")));
 const newPassword=randomUUID().slice(0,6);
 await req('/admin/accounts/me/password','POST',400,nextAuth,{currentPassword:'Wrong-password-123',newPassword});
 await req('/admin/accounts/me/password','POST',204,nextAuth,{currentPassword:creds.password,newPassword});
@@ -152,9 +145,6 @@ const local=await (await req('/admin/accounts','POST',200,owner,unlinked)).json(
 assert(local.id);const localAuth=await login({login:unlinked.login,password:unlinked.password},local.id);
 await req('/admin/agents','GET',200,localAuth);
 await req('/admin/accounts','POST',403,localAuth,{...unlinked,login:'denied-'+randomUUID().slice(0,8)});
-await req('/admin/telegram/owner/link','POST',403,localAuth,{target:''});
-await req('/admin/telegram/owner/link','GET',403,emergency);
-await req('/admin/telegram/owner/link','POST',409,owner,{target:''});
 await req('/admin/accounts/'+local.id,'DELETE',204,owner);
 await req('/admin/accounts','GET',401,localAuth);
 console.log('PASS: initialized owner policy, staff equality, owner-only local account creation, credential privacy and session revocation');

@@ -35,7 +35,7 @@ static class Operations {
 
     /// <summary>Выполняет только разрешённую операцию службы с сохранённым маркером задания.</summary>
     internal static async Task<JobResult> Run(Job j,CentralClient central,Action<string> progress,Func<Task<string>> refreshSoftware,string? stationId,CancellationToken cancel,Func<bool> zapretAllowed,F5.Network.AltPlan plan) {
-        if(j.Origin==GuestConnection.Origin&&!GuestConnection.Valid(j))return new("declined","Недопустимый гостевой запрос.");
+        if(j.Origin=="telegram"||GuestConnection.IsGuest(j.Origin)&&!GuestConnection.Valid(j))return new("declined","Недопустимый гостевой запрос.");
         if(j.ConfirmNvidiaBundle&&(j.Kind!=CommandId.UpdateNvidiaDriver||j.Origin!=F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin))
             return new("declined","Подтверждение комплекта NVIDIA не соответствует заданию администратора.");
         if(!MaintenanceJobs.Privileged(j.Kind)||!MaintenanceJobs.Valid(j.Kind,j.Color)||!Guid.TryParseExact(j.Id,"N",out _))return new("declined","Недопустимое или устаревшее задание.");

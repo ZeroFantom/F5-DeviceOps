@@ -4,7 +4,7 @@ using F5.Shared;
 sealed partial class Store {
     internal Func<string,bool>? GHubUpdateAvailable {get;set;}
 
-    // Ordinary colour jobs, background restores, policies, Telegram and guest actions never
+    // Ordinary colour jobs, background restores, policies and guest actions never
     // grant installation rights. This path is entered only by a confirmed web batch.
     static bool MouseAgentReady(AgentRecord a)=>!LinuxStation(a)&&a.RemoteCommands&&PolicyRgbReady(a)&&
         a.Snapshot?.AgentVersion==ReleaseVersion.Current&&a.LastSeen is {} seen&&DateTimeOffset.UtcNow-seen<TimeSpan.FromSeconds(45);

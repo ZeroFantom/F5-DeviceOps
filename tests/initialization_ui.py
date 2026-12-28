@@ -1,4 +1,4 @@
-"""Isolated wizard UI contract; no actual credentials, Telegram, NAS or Windows services."""
+"""Isolated wizard UI contract; no actual credentials, NAS or Windows services."""
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as temp:
             state = {'club': {'name': None, 'conflict': False}, 'owner': None,
                      'existingAccounts': 0, 'pin': None, 'https': None,
                      'ssh': {'client': 'missing', 'identity': 'missing', 'reason': 'fixture'},
-                     'telegram': [], 'link': None, 'nas': None, 'storageLocal': True}
+                     'nas': None, 'storageLocal': True}
             def mock(route):
                 path = route.request.url.split('/api/v1/', 1)[-1]
                 calls.append(path)
@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as temp:
                 if path == 'setup/owner':
                     assert route.request.post_data_json == {'login':'owner', 'name':'Owner', 'password':'abc123',
                                                             'repeatPassword':'abc123', 'existing':False, 'confirm':True}
-                    state.update(owner={'id':'fixture', 'login':'owner', 'name':'Owner', 'telegramLinked':False}, existingAccounts=1)
+                    state.update(owner={'id':'fixture', 'login':'owner', 'name':'Owner'}, existingAccounts=1)
                     return route.fulfill(status=204, body='')
                 if path == 'setup/nas':
                     assert route.request.post_data_json == {'root': r'\\nas\club', 'user': 'fixture', 'password': 'fixture-secret', 'confirm': True}

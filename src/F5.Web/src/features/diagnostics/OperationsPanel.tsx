@@ -37,7 +37,6 @@ const icons: Record<string, typeof Clock3> = {
 };
 const kinds: Record<string, string> = {
   'remote-deployment': 'Удалённое развёртывание',
-  'langame-vpn-toggle': 'Отправка переключения VPN',
   'storage-init': 'Настройка хранилища',
   'storage-browse': 'Чтение каталога',
   'storage-mkdir': 'Создание папки',
