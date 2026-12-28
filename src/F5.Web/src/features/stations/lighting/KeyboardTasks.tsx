@@ -8,7 +8,7 @@ import { panelVersion } from '../../../config/compatibility';
 import { releaseVersion } from '../../../config/release';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Download, Keyboard, PackageCheck, Palette, RotateCcw, ScanLine } from 'lucide-react';
-import { UcalPackage, isElf } from './UcalPackage';
+import { UcalPackage, elfInstance, isElf, missingElfInstance } from './UcalPackage';
 import { askConfirm } from '../../../shared/ui/ActionDialog';
 import { Feedback } from '../../../shared/ui/AdminUi';
 import { date } from '../../../shared/stations/TelemetryUi';
@@ -60,7 +60,7 @@ export interface KeyboardStation extends Station {
   remoteCommands?: boolean;
   appsStatus?: string | null;
   jobs: Job[];
-  snapshot?: { agentVersion?: string | null; os?: string; inventoryError?: string | null } | null;
+  snapshot?: { agentVersion?: string | null; os?: string; inventoryError?: string | null; elfInstance?: string | null } | null;
 }
 const labels: Record<string, string> = {
   queued: 'В очереди',
@@ -152,6 +152,7 @@ export function KeyboardTasks({
   const passport = records.length === 1 ? records[0] : null;
   const model = keys?.length === 1 && keys[0].errorCode === 0 && ucalKeyboard(keys[0]) ? keys[0].name : null;
   const elf = keys?.length === 1 && keys[0].errorCode === 0 && isElf(keys[0].name);
+  const instance = elf ? elfInstance(station.snapshot?.elfInstance) : null;
   const softwareModel = elf ? keys[0].name : model;
   const product = elf ? 'Redragon ELF 1.6.6' : 'Redragon 2.0';
   const modelIssue = !keys
@@ -177,7 +178,7 @@ export function KeyboardTasks({
             ? 'Для установки нужен свободный ПК с доступным рабочим столом.'
             : station.snapshot.inventoryError
               ? 'Дождитесь успешной проверки оборудования.'
-              : '';
+              : elf && !instance ? missingElfInstance : '';
   const device =
     softwareModel && keys?.[0].instance && /^[a-f0-9]{64}$/.test(keys[0].instance) ? keys[0].instance : null;
   // A draft for the next explicit Apply action, never a claim about the stored device profile.
@@ -185,7 +186,7 @@ export function KeyboardTasks({
   const [temporary, setTemporary] = useState(false);
   const persist = supportsPersist && !temporary;
   useLayoutEffect(() => setTemporary(false), [id, model, device, supportsPersist, props.session.token]);
-  const installScope = canService && !installIssue && device ? id + ':' + device + ':' + softwareModel : null;
+  const installScope = canService && !installIssue && device ? JSON.stringify([id, device, softwareModel, instance]) : null;
   const [approved, setApproved] = useState(false);
   const installGeneration = useRef(0);
   useLayoutEffect(() => {
@@ -249,7 +250,7 @@ export function KeyboardTasks({
       if (!lighting(kind) && !serviceReady.current) return;
       const request =
         kind === install
-          ? { agentIds: [id], kind, confirmServicing: true, confirmInstallation: true, elfStations: elf ? [id] : undefined }
+          ? { agentIds: [id], kind, confirmServicing: true, confirmInstallation: true, elfStations: instance ? { [id]: instance } : undefined }
           : coloring(kind)
             ? { agentIds: [id], kind, color }
             : kind === commandId.RgbKeyboardRestore

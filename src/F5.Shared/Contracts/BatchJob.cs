@@ -22,7 +22,7 @@ public record BatchJob(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         bool WaitForDesktop = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        string[]? ElfStations = null)
+        Dictionary<string,string>? ElfStations = null)
 {
     // For USB, reject even unrecognized arguments such as a caller-supplied device path.
     /// <summary>Сохраняет неизвестные поля JSON, чтобы проверка строгих команд могла отклонить лишние параметры.</summary>

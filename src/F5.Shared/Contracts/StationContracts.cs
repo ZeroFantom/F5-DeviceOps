@@ -20,7 +20,8 @@ public record Snapshot(
     bool PeripheralHealthReady = false,
     bool TargetGameUpdateReady = false,
     bool LinuxLightingCommands = false,
-    string[]? MinecraftVersions = null);
+    string[]? MinecraftVersions = null,
+    string? ElfInstance = null);
 
 /// <summary>Сообщение агента интерактивного сеанса со снимком при изменениях и дополнительными измерениями.</summary>
 public record Heartbeat(
@@ -84,7 +85,9 @@ public record Job(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         bool WaitForDesktop = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        string? KeyboardModel = null);
+        string? KeyboardModel = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string? KeyboardInstance = null);
 
 /// <summary>Отложенная смена цвета мыши, связанная с отдельным заданием обновления G HUB.</summary>
 public record MouseContinuation(string JobId, string Color)

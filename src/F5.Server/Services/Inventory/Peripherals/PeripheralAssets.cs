@@ -8,7 +8,7 @@ internal sealed partial class PeripheralAssets(Database database) {
     internal record Move(DateTimeOffset At,string? FromStation,string? ToStation,string Basis="manual");
     internal record Asset(string Tag,string Kind,string Model,long Revision,string? StationId,DateTimeOffset UpdatedAt,long? NominalPerSwitch,string? NominalSource,Move[] History,string? Instance=null,DateTimeOffset? LinkedAt=null,SwitchReading[]? Wear=null,MaintenanceEntry[]? Maintenance=null,
         string? Identity=null,bool Automatic=false,string? PossibleFromStation=null,DateTimeOffset? PossibleAt=null,
-        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Fingerprint=null);
+        [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Fingerprint=null,Move[]? Hints=null);
     internal record Assignment(string Tag,string Kind,string Model,long Revision,string? StationId,long? NominalPerSwitch,string? NominalSource,bool Confirmed,string? Instance=null,DateTimeOffset? ObservedAt=null,bool ClearLink=false,
         bool EditLabel=false,string? NewTag=null,string? ReplaceAutoTag=null,long? ReplaceAutoRevision=null);
     internal record SwitchReading(string Control,long? Count,string? Source,DateTimeOffset At,int Generation=0);
@@ -38,7 +38,7 @@ internal sealed partial class PeripheralAssets(Database database) {
         using var r=cmd.ExecuteReader();var list=new List<Asset>();
         while(r.Read()){
             var item=Database.Decode<Asset>(r.GetString(0));
-            if(item.StationId==station||history&&(station==null||item.PossibleFromStation==station||item.History.Any(x=>x.FromStation==station||x.ToStation==station)))
+            if(item.StationId==station||history&&(station==null||item.PossibleFromStation==station||item.Hints?.Any(x=>x.FromStation==station||x.ToStation==station)==true||item.History.Any(x=>x.FromStation==station||x.ToStation==station)))
                 list.Add(station==null&&history?item with{Wear=null,Maintenance=null}:item);
         }
         return list.ToArray();
@@ -62,6 +62,7 @@ internal sealed partial class PeripheralAssets(Database database) {
         var linkedAt=instance!=null?previous?.LinkedAt:null;
         var identity=previous?.Identity;
         var fingerprint=previous?.Fingerprint;
+        var hints=previous?.Hints;
         if(req.Instance!=null){
             var observed=EquipmentHistory.Read<PeripheralPresenceStore.Saved>(c,t,PeripheralPresenceStore.Key(req.StationId!));
             var expectedKind=req.Kind=="headset"?"audio-endpoint":req.Kind;
@@ -88,6 +89,7 @@ internal sealed partial class PeripheralAssets(Database database) {
                     previous?.Fingerprint!=null&&previous.Fingerprint!=device.UsbIdentity)return ("conflict",null);
                 Database.Execute(c,t,"DELETE FROM settings WHERE id=$id",("$id",Prefix+shadow.Tag));
                 identity=shadow.Identity;
+                if(shadow.Hints!=null)hints=(hints??[]).Concat(shadow.Hints).OrderBy(h=>h.At).TakeLast(100).ToArray();
             }
             if(previous?.Fingerprint!=null&&device.UsbIdentity!=null&&previous.Fingerprint!=device.UsbIdentity)return ("conflict",null);
             fingerprint=device.UsbIdentity;
@@ -102,7 +104,7 @@ internal sealed partial class PeripheralAssets(Database database) {
         var history=previous?.History??[];
         if(previous==null||previous.StationId!=req.StationId)
             history=history.Append(new Move(now,previous?.StationId,req.StationId)).TakeLast(100).ToArray();
-        var asset=new Asset(tag,req.Kind,req.Model.Trim(),(previous?.Revision??0)+1,req.StationId,now,req.NominalPerSwitch,req.NominalSource?.Trim(),history,instance,linkedAt,previous?.Wear,previous?.Maintenance,identity,Fingerprint:fingerprint);
+        var asset=new Asset(tag,req.Kind,req.Model.Trim(),(previous?.Revision??0)+1,req.StationId,now,req.NominalPerSwitch,req.NominalSource?.Trim(),history,instance,linkedAt,previous?.Wear,previous?.Maintenance,identity,Fingerprint:fingerprint,Hints:hints);
         Database.Put(c,t,"settings",Prefix+tag,Database.Json(asset));t.Commit();return ("ok",asset);
     }
     static bool Control(string kind,string? control)=>control!=null&&(kind=="mouse"?control is ("left" or "right" or "middle" or "side1" or "side2"):

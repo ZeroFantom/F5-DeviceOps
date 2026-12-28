@@ -9,7 +9,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience {
     readonly GuestNoticeInbox noticeInbox=new();
-    readonly HashSet<string> acknowledging=new(StringComparer.Ordinal);
+    readonly GuestNoticeAcknowledgements noticeAcks = new();
     GuestNoticeDisplay? displayNotice;
 
     /// <summary>Сохраняет занятость для пула ИИ и загрузки моделей без показа уведомления об обслуживании.</summary>
@@ -84,17 +84,15 @@ internal sealed partial class GuestExperience {
 
     // Station notices are delivered even with the assistant disabled, no guest
     // account, or a game in front. Never wait for an ACK on the heartbeat path.
-    void ReceiveNotices(GuestNotice[] batch){
-        foreach(var id in noticeInbox.Receive(batch,DateTimeOffset.UtcNow))_ = AckNotice(id);
+    void ReceiveNotices(GuestNotice[] batch)
+    {
+        var now = DateTimeOffset.UtcNow;
+        noticeAcks.Prune(now);
+        foreach (var id in noticeInbox.Receive(batch, now))
+            _ = noticeAcks.SendAsync(new GuestNoticeAck(id), send);
         PresentNextNotice();
     }
-    async Task AckNotice(string id,string? status=null){
-        var key=id+":"+status;
-        if(stopping||!acknowledging.Add(key))return;
-        try{using var response=await send(HttpMethod.Post,"guest-notice/ack",new GuestNoticeAck(id,status));}
-        catch(Exception e) when(e is not OutOfMemoryException){/* Retry on redelivery from the server. */}
-        finally{acknowledging.Remove(key);}
-    }
+
     void ChangeNoticeSession(bool available){
         displayNotice?.SetSession(available);
         if(available)PresentNextNotice();
@@ -107,7 +105,11 @@ internal sealed partial class GuestExperience {
         displayNotice?.Close();
         var central=n.Kind=="center";
         var w=WindowBase(400,180,true);
-        var display=new GuestNoticeDisplay(w,n,status=>{_=AckNotice(n.Id,status);});
+        DateTimeOffset? importantUntil = central ? n.Expires : null;
+        var display = new GuestNoticeDisplay(w, n, status =>
+        {
+            _ = noticeAcks.SendAsync(new GuestNoticeAck(n.Id, status), send, importantUntil);
+        });
         notice=w;noticeCentral=central;displayNotice=display;
         w.Closed+=(_,_)=>{
             if(!ReferenceEquals(notice,w))return;
@@ -126,7 +128,7 @@ internal sealed partial class GuestExperience {
             display.Show();
             if(!w.IsVisible)return;
             noticeInbox.Displayed(n);
-            _=AckNotice(n.Id);
+            _ = noticeAcks.SendAsync(new GuestNoticeAck(n.Id), send, importantUntil);
         }catch{
             // A failed native Show must not leave the notification UI wedged or
             // acknowledge delivery. Retry only from a new heartbeat.

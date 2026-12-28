@@ -42,6 +42,7 @@ export interface Asset {
   identity?: 'serial' | 'local' | 'duplicate' | null;
   possibleAt?: string | null;
   possibleFromStation?: string | null;
+  hints?: Asset['history'] | null;
   history: { at: string; fromStation: string | null; toStation: string | null; basis?: string | null }[];
 }
 const controls: Record<string, string> = {

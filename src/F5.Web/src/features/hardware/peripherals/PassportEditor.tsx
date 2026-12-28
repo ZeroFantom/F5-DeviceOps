@@ -29,7 +29,10 @@ export function MovementJournal({ stationId, station, assets }: {
     const history = asset.history.map(h => ({
       ...h, asset, event: !h.fromStation ? 'Регистрация' : !h.toStation ? 'Снятие' : 'Перенос',
     }));
-    if (asset.possibleFromStation && asset.possibleAt && asset.stationId) {
+    for (const hint of asset.hints ?? []) {
+      history.push({ ...hint, asset, event: hint.basis === 'seen' ? 'Замечено на ПК' : 'Возможный перенос' });
+    }
+    if (!asset.hints?.length && asset.possibleFromStation && asset.possibleAt && asset.stationId) {
       history.push({ asset, at: asset.possibleAt, fromStation: asset.possibleFromStation,
         toStation: asset.stationId, event: 'Возможный перенос' });
     }
@@ -52,7 +55,7 @@ export function MovementJournal({ stationId, station, assets }: {
         <label>Событие
           <select value={event} onChange={e => setEvent(e.target.value)}>
             <option value="">Все события</option>
-            {['Перенос', 'Возможный перенос', 'Регистрация', 'Снятие'].map(v => <option key={v}>{v}</option>)}
+            {['Перенос', 'Возможный перенос', 'Замечено на ПК', 'Регистрация', 'Снятие'].map(v => <option key={v}>{v}</option>)}
           </select>
         </label>
         <label>Поиск в журнале
@@ -68,8 +71,9 @@ export function MovementJournal({ stationId, station, assets }: {
             <td>{fromStation ? station(fromStation) : '—'}</td>
             <td>{toStation ? station(toStation) : '—'}</td>
             <td>
-              <strong className={event === 'Возможный перенос' ? 'partial-connection' : undefined}>{event}</strong>
+              <strong className={event === 'Возможный перенос' || basis === 'seen' ? 'partial-connection' : undefined}>{event}</strong>
               <small>{event === 'Возможный перенос' ? 'Совпадение по модели. Перенос не подтверждён.'
+                : basis === 'seen' ? 'Совпал номер. Отключение на прежнем ПК не подтверждено.'
                 : basis === 'serial' ? 'По серийному номеру'
                   : basis === 'manual' ? 'Вручную' : 'По данным паспорта'}</small>
             </td>

@@ -43,6 +43,16 @@ static class Inventory {
             yield return d;
         }
     }
+    /// <summary>Включает отпечаток только для единственной исправной ELF после повторного чтения контейнера тем же способом, что у службы.</summary>
+    static string? ElfInstance(IEnumerable<(PnpDevice Local, Device? Public)> rows, Func<string, Guid?> readContainer){
+        var keys=rows.Where(r=>r.Local.Class.Equals("Keyboard",StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if(keys.Length!=1||keys[0].Public is not {Status:"OK",Name:PeripheralNames.ElfModel or PeripheralNames.ElfCandidate})
+            return null;
+        var key=keys[0].Local;
+        if(Fault(key)||readContainer(key.InstanceId) is not {} actual||Container(key) is {} prior&&actual!=prior)
+            return null;
+        return PeripheralNames.ElfStamp(key.InstanceId,actual);
+    }
     /// <summary>Проверяет видимые устройства по искусственным данным PnP.</summary>
     internal static void SelfTest(){
         KeyboardContainerSelfTest();
@@ -82,6 +92,16 @@ static class Inventory {
         foreach(var unknown in new[]{null,"invalid",Guid.Empty.ToString(),"00000000-0000-0000-ffff-ffffffffffff"})
             if(View(primary with{Container=unknown},alias with{Container=unknown}).Length!=2)
                 throw new Exception("Unconfirmed keyboard group");
+        var elf=primary with{InstanceId=@"HID\VID_258A&PID_0049&MI_00\7&1234&0&0000"};
+        var label=Project(elf,PeripheralNames.ElfCandidate);
+        var stamp=PeripheralNames.ElfStamp(elf.InstanceId,Guid.Parse(a));
+        if(stamp==null||ElfInstance([(elf,label)],_=>Guid.Parse(a))!=stamp||
+            ElfInstance([(elf,Project(elf,PeripheralNames.ElfModel))],_=>Guid.Parse(a))!=stamp||
+            ElfInstance([(elf,label)],_=>Guid.Parse(b))!=null||ElfInstance([(elf,label)],_=>null)!=null||
+            ElfInstance([(elf,label),(other,Project(other,other.Name))],_=>Guid.Parse(a))!=null||
+            ElfInstance([(elf with{Problem=43},label)],_=>Guid.Parse(a))!=null||
+            ElfInstance([(elf,Project(elf,"Gaming Keyboard"))],_=>Guid.Parse(a))!=null)
+            throw new Exception("ELF inventory evidence");
     }
     /// <summary>Возвращает снимок станции или явное состояние ошибки инвентаризации.</summary>
     public static async Task<Snapshot> Read(CancellationToken token=default){
@@ -125,18 +145,20 @@ static class Inventory {
             token.ThrowIfCancellationRequested();
             var items=JsonSerializer.Deserialize<PnpDevice[]>(output)??[];
             // HID firmware and composite USB parents may respond slowly. Do not block the Avalonia dispatcher.
-            var devices=await Task.Run(()=>{
+            var (devices,elfInstance)=await Task.Run(()=>{
                 var outputs=PeripheralLinks.HeadsetOutputs();
-                return Visible(items.Take(Defaults.DeviceLimit),PeripheralLinks.ActiveAudioEndpoint)
+                var rows=Visible(items.Take(Defaults.DeviceLimit),PeripheralLinks.ActiveAudioEndpoint)
                     .OrderByDescending(d=>PeripheralLinks.IsHeadsetOutput(outputs,d.InstanceId))
                     .Select(d=>{
                         token.ThrowIfCancellationRequested();
                         var label=PeripheralNames.Resolve(d.Class,d.InstanceId,d.Name);
                         if(PeripheralLinks.IsHeadsetOutput(outputs,d.InstanceId))label=PeripheralLinks.HeadsetLabel+label;
-                        return Project(d,label);
-                    }).OfType<Device>().ToArray();
+                        return (Local:d,Public:Project(d,label));
+                    }).ToArray();
+                var stamp=items.Length<Defaults.DeviceLimit?ElfInstance(rows,PeripheralNames.ContainerId):null;
+                return (rows.Select(r=>r.Public).OfType<Device>().ToArray(),stamp);
             },token);
-            return new(Environment.MachineName,Environment.OSVersion.VersionString,devices,null,Displays:displays,InventoryAt:at,MinecraftVersions:versions);
+            return new(Environment.MachineName,Environment.OSVersion.VersionString,devices,null,Displays:displays,InventoryAt:at,MinecraftVersions:versions,ElfInstance:elfInstance);
         }catch(OperationCanceledException) when(token.IsCancellationRequested){throw;}
         catch(Exception e){
             var reason=e is TimeoutException?$"Инвентаризация превысила {Defaults.TimeoutSeconds} секунд":"Не удалось получить устройства Windows ("+e.GetType().Name+")";

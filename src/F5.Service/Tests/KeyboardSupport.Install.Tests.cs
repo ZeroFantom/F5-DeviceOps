@@ -16,7 +16,8 @@ internal static partial class KeyboardSupport {
         void Test(string state,int expectedStarts,Job? request=null,Identity? identity=null,bool noDevice=false,
                   bool system=true,Presence before=Presence.Missing,Presence prepared=Presence.Missing,
                   Presence result=Presence.Verified,int? code=0,bool blocked=false,Exception? fail=null,
-                  bool canceled=false,bool late=false,bool unavailable=false,Func<Identity,Identity?>? changed=null){
+                  bool canceled=false,bool late=false,bool unavailable=false,Func<Identity,Identity?>? changed=null,
+                  bool rejectBeforeStage=false){
             using var cancel=new CancellationTokenSource();
             var original=identity??max;
             int reads=0,checks=0,staged=0,starts=0,released=0;
@@ -40,6 +41,7 @@ internal static partial class KeyboardSupport {
                     },()=>released++));
                 }).GetAwaiter().GetResult();
             if(r.State!=state||r.Summary.Contains(privateMessage)||expectedStarts!=starts||staged!=released||
+               rejectBeforeStage&&(staged!=0||checks!=0)||
                starts>0&&(reads!=2||checks<2)||r.State=="completed"&&starts==1&&checks!=3||
                (before!=Presence.Missing||!system||unavailable||noDevice||request!=null&&request.KeyboardModel==null)&&staged>0)
                 throw new InvalidOperationException($"Redragon install result {r.State}, expected {state}, starts {starts}, stages {staged}");
@@ -70,12 +72,24 @@ internal static partial class KeyboardSupport {
         Test("failed",1,code:5);
         Test("failed",1,result:Presence.Missing);
         Test("failed",1,result:Presence.Unconfirmed);
-        var elf=max with{Profile=Exact(PeripheralNames.ElfCandidate)!};
-        Test("declined",0,identity:elf);
-        Test("declined",0,job with{KeyboardModel=PeripheralNames.ElfCandidate},identity:pro);
-        Test("completed",1,job with{KeyboardModel=PeripheralNames.ElfCandidate},identity:elf);
+        var elf=max with{Instance=@"HID\VID_258A&PID_0049&MI_00\7&1234&0&0000",Profile=Exact(PeripheralNames.ElfCandidate)!};
+        var stamp=PeripheralNames.ElfStamp(elf.Instance,elf.Container)??throw new Exception("ELF fixture");
+        var approved=job with{KeyboardModel=PeripheralNames.ElfCandidate,KeyboardInstance=stamp};
+        Test("declined",0,identity:elf,rejectBeforeStage:true);
+        Test("declined",0,approved,identity:pro,rejectBeforeStage:true);
+        Test("declined",0,approved with{KeyboardInstance=null},identity:elf,rejectBeforeStage:true);
+        Test("declined",0,approved with{KeyboardInstance="bad"},identity:elf,rejectBeforeStage:true);
+        Test("declined",0,approved,identity:elf with{Container=Guid.NewGuid()},rejectBeforeStage:true);
+        Test("declined",0,approved,identity:elf with{Instance=elf.Instance+"B"},rejectBeforeStage:true);
+        Test("declined",0,approved with{KeyboardInstance=null},identity:elf with{Container=Guid.Empty},rejectBeforeStage:true);
+        Test("declined",0,approved with{KeyboardModel=Pro},identity:pro,rejectBeforeStage:true);
+        Test("declined",0,approved,identity:elf,changed:k=>k with{Container=Guid.NewGuid()});
+        Test("declined",0,approved,identity:elf,changed:k=>k with{Instance=k.Instance+"B"});
+        Test("completed",1,approved,identity:elf);
+        Test("completed",1,approved with{KeyboardModel=PeripheralNames.ElfModel},
+            identity:elf with{Profile=Exact(PeripheralNames.ElfModel)!});
         Test("completed",1,identity:pro);
         Test("completed",1,identity:max,late:true);
-        Console.WriteLine("PASS: simulated UCAL install, service authority, ACL, pinned file, device recheck, conflicts, no reboot, verification");
+        Console.WriteLine("PASS: simulated UCAL and ELF install, approved instance, service authority, ACL, pinned file, device recheck, conflicts, no reboot, verification");
     }
 }

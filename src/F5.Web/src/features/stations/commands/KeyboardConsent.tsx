@@ -3,7 +3,7 @@ import { releaseVersion } from '../../../config/release';
 import { ucalKeyboard } from '../../hardware/peripherals/PeripheralPresencePanel';
 import type { Pc } from '../types';
 import type { Session } from '../../../shared/api/api';
-import { UcalPackage, isElf } from '../lighting/UcalPackage';
+import { UcalPackage, elfInstance, isElf, missingElfInstance } from '../lighting/UcalPackage';
 
 function model(pc: Pc) {
   const keys = pc.snapshot?.devices?.filter((d) => d.class === 'Keyboard');
@@ -20,13 +20,16 @@ export function keyboardIssue(pc: Pc) {
   if (pc.appsStatus !== 'ready') return 'Требуется свободный рабочий стол.';
   if (pc.snapshot.inventoryError || !model(pc))
     return 'Нужна одна исправная клавиатура UCAL PRO или PRO-MAX либо ELF K649 по USB.';
+  if (isElf(model(pc)) && !elfInstance(pc.snapshot.elfInstance)) return missingElfInstance;
   return null;
 }
 
 /** Bind consent to both the station and the observed model. Revoke it when either changes. */
 export function useKeyboardConsent(active: boolean, pcs: Pc[], session: Session) {
-  const key = active && pcs.length ? JSON.stringify(pcs.map((pc) => [pc.id, model(pc)])) : null;
-  const elfStations = pcs.filter((pc) => isElf(model(pc))).map((pc) => pc.id);
+  const elfStations = pcs.filter((pc) => isElf(model(pc)));
+  const instances = elfStations.map((pc) => [pc.id, elfInstance(pc.snapshot?.elfInstance)] as const);
+  const key = active && pcs.length && instances.every(([, value]) => value)
+    ? JSON.stringify([pcs.map((pc) => [pc.id, model(pc)]), instances]) : null;
   const [approved, approve] = useState(false);
   const revision = useRef(0);
   useLayoutEffect(() => {
@@ -37,13 +40,13 @@ export function useKeyboardConsent(active: boolean, pcs: Pc[], session: Session)
   }, [key, session]);
   return {
     revision,
-    elfStations: elfStations.length ? elfStations : undefined,
+    elfStations: elfStations.length ? Object.fromEntries(instances) : undefined,
     accepted: !!key && approved,
     clear: () => approve(false),
     control: active && (
       <div className="settings-form">
         <UcalPackage elf={elfStations.length > 0} ucal={pcs.length > elfStations.length} />
-        {elfStations.length > 0 && <strong>Проверить ELF на {pcs.filter((pc) => elfStations.includes(pc.id)).map((pc) => pc.name).join(', ')}</strong>}
+        {elfStations.length > 0 && <strong>Проверить ELF на {elfStations.map((pc) => pc.name).join(', ')}</strong>}
         <label className="check-label">
           <input
             type="checkbox"

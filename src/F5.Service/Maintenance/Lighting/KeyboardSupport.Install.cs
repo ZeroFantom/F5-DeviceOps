@@ -76,6 +76,11 @@ internal static partial class KeyboardSupport {
             // Legacy UCAL policies never authorize an ELF installation.
             if((job.KeyboardModel!=null||profile.Elf)&&job.KeyboardModel!=profile.Model)
                 return new("declined","Модель изменилась или нет подтверждения ELF для этого ПК."+skipped);
+            // The common ELF VID/PID and model text are not sufficient proof of the approved instance.
+            if(profile.Elf ? job.KeyboardInstance==null ||
+                    job.KeyboardInstance!=PeripheralNames.ElfStamp(original.Instance,original.Container)
+                : job.KeyboardInstance!=null)
+                return new("declined","Не подтверждён выбранный экземпляр клавиатуры. Обновите инвентаризацию и снова сверьте наклейку."+skipped);
             if(Existing(inspect(profile),profile) is {} current)return current;
             cancel.ThrowIfCancellationRequested();
             progress($"{profile.Model} · сверяем SHA-256 архива и неподписанного установщика Redragon {profile.Version}.");

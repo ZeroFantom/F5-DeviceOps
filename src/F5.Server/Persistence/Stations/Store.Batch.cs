@@ -194,7 +194,7 @@ sealed partial class Store
             req.ConfirmNvidiaAppTerms,
             req.WaitForDesktop,
             managedConfirmed: managed,
-            elfConfirmed: req.ElfStations?.Contains(id) == true);
+            elfInstance: req.ElfStations?.GetValueOrDefault(id));
         return new(id, j?.State ?? "not-found", j?.State == "queued" ? j.Id : null);
     }
 }

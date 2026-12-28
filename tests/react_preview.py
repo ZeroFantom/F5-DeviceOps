@@ -4048,17 +4048,24 @@ with tempfile.TemporaryDirectory() as temp:
             auto_id='F5-K-000001CCDD'
             auto=dict(tag=auto_id,kind='keyboard',stationId=pcid,model='Gaming Keyboard',revision=1,automatic=True,
                       identity='local',instance='b'*64,updatedAt=now,history=[dict(at=now,fromStation=None,toStation=pcid)],
-                      possibleAt=now,possibleFromStation='LAB-Old',nominalPerSwitch=None,nominalSource=None)
+                      possibleAt=now,possibleFromStation='LAB-Old',nominalPerSwitch=None,nominalSource=None,
+                      hints=[dict(at=now,fromStation='LAB-Old',toStation=pcid,basis='possible')])
             departed=dict(tag='F5-D-00EEF',kind='monitor',stationId='LAB-New',model='Screen fixture',revision=2,
                           automatic=True,identity='serial',instance='d'*64,updatedAt=now,
-                          history=[dict(at=now,fromStation=pcid,toStation='LAB-New',basis='serial')])
+                          history=[dict(at=now,fromStation=pcid,toStation='LAB-New',basis='serial')],
+                          hints=[dict(at=now,fromStation=pcid,toStation='LAB-Pending',basis='seen')])
             fixtures['admin/peripheral-assets']=[*original_passports,auto,departed]
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             journal=page.get_by_role('region',name='Журнал перемещений')
             expect(journal).to_contain_text('Возможный перенос')
             expect(journal).to_contain_text('LAB-Old')
             journal.get_by_role('combobox',name='Устройство').select_option('monitor')
-            event=journal.get_by_role('row').filter(has_text='Screen fixture')
+            journal.get_by_role('combobox',name='Событие').select_option('Замечено на ПК')
+            expect(journal).to_contain_text('LAB-Pending')
+            expect(journal).to_contain_text('Отключение на прежнем ПК не подтверждено')
+            journal.get_by_role('combobox',name='Событие').select_option('Перенос')
+            expect(journal).not_to_contain_text('LAB-Pending')
+            event=journal.get_by_role('row').filter(has_text='Screen fixture').filter(has_text='LAB-New')
             expect(event).to_contain_text('LAB-01')
             expect(event).to_contain_text('LAB-New')
             expect(event).to_contain_text('По серийному номеру')

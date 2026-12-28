@@ -61,6 +61,7 @@ export interface Pc extends Station {
     maintenanceAllowed?: boolean;
     elevated?: boolean;
     inventoryError?: string;
+    elfInstance?: string | null;
     devices: { class: string; name: string; status: string }[];
     rgb?: {
       at: string;

@@ -5,6 +5,10 @@ import './UcalPackage.css';
 export const isElf = (name?: string | null) =>
   name === 'Redragon ELF · K649-RGB' || name === 'Gaming Keyboard · USB 258A:0049 · проверить ELF K649';
 
+export const elfInstance = (value?: string | null) =>
+  value && /^[A-F0-9]{64}$/.test(value) ? value : null;
+export const missingElfInstance = 'Обновите инвентаризацию. Не удалось различить подключение ELF.';
+
 export function UcalPackage({ elf = false, ucal = !elf }: {elf?: boolean; ucal?: boolean}) {
   return (
     <div className="ucal-package">

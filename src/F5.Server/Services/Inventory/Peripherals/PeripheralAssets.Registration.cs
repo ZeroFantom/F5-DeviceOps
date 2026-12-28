@@ -14,7 +14,7 @@ internal sealed partial class PeripheralAssets
         if (!Fresh(current, now)) return true;
         if (prior is { RegistrationPending: false } && current.Club == prior.Club && current.Devices.SequenceEqual(prior.Devices) && Fresh(prior, now)) return false;
         var devices = current.Devices.Where(d => d.Kind is "mouse" or "keyboard" or "monitor" && d.ErrorCode == 0).ToArray();
-        if (devices.Length == 0) return false;
+        if (devices.Length == 0 && prior?.Devices.Length is null or 0) return false;
         var assets = new Dictionary<string, Asset>(StringComparer.Ordinal);
         using (var command = Database.Command(c, t, "SELECT payload FROM settings WHERE id LIKE 'peripheral-asset:%' LIMIT 5001"))
         using (var reader = command.ExecuteReader())
@@ -29,6 +29,11 @@ internal sealed partial class PeripheralAssets
             Database.Put(c, t, "settings", Prefix + asset.Tag, Database.Json(asset));
         }
 
+        // The active hint is tied to one uninterrupted observation. Its journal entry survives unplugging.
+        foreach (var former in assets.Values.Where(x => x.StationId == station && x.PossibleFromStation != null &&
+            (!SameClub(prior?.Club, current.Club) || !devices.Any(d => d.Instance == x.Instance && d.UsbIdentity == null))).ToArray())
+            Save(former with { PossibleFromStation = null, PossibleAt = null, UpdatedAt = now, Revision = former.Revision + 1 });
+
         bool pending = false;
         foreach (var device in devices)
         {
@@ -41,19 +46,26 @@ internal sealed partial class PeripheralAssets
             if (origin != null && origin.StationId != station && origin.StationId is { } from)
             {
                 var old = EquipmentHistory.Read<PeripheralPresenceStore.Saved>(c, t, PeripheralPresenceStore.Key(from));
-                if (old == null || !string.Equals(current.Club, old.Club, StringComparison.OrdinalIgnoreCase))
+                if (old == null || !SameClub(current.Club, old.Club))
                 {
                     // A matching fingerprint alone grants no permission to move a passport between clubs.
                     duplicate = true;
                     origin = null;
                 }
-                else if (Fresh(old, now) && old.Devices.Any(x => x.UsbIdentity == fingerprint))
+                else if (!Detached(origin, old))
                 {
-                    // A change report can arrive on the target before the source reports disconnection.
-                    // Wait for a second, overlapping report before classifying a real duplicate.
-                    if (prior == null || !prior.Devices.Any(d => d.UsbIdentity == fingerprint) || old.Received <= prior.Received)
+                    // Never infer unplugging from silence or a temporary failure to read a USB or EDID descriptor.
+                    bool sameObservation = prior is { CompleteAtReceipt: true } && SameClub(current.Club, prior.Club) &&
+                        prior.Devices.Any(d => d.Instance == device.Instance && d.UsbIdentity == fingerprint);
+                    bool overlap = old.CompleteAtReceipt && Fresh(old, now) && old.Devices.Any(x => x.UsbIdentity == fingerprint);
+                    if (!overlap || !sameObservation || old.Received <= prior!.Received)
                     {
                         pending = true;
+                        bool alreadySeen = sameObservation && prior!.RegistrationPending &&
+                            origin.Hints?.LastOrDefault(h => h.ToStation == station && h.FromStation == from) is { Basis: "seen" };
+                        if (!overlap && !alreadySeen)
+                            Save(origin with { Hints = AppendHint(origin, new(now, from, station, "seen")),
+                                UpdatedAt = now, Revision = origin.Revision + 1 });
                         continue;
                     }
                     duplicate = true;
@@ -68,6 +80,10 @@ internal sealed partial class PeripheralAssets
             }
 
             var identity = duplicate ? "duplicate" : fingerprint != null ? "serial" : "local";
+            bool arrived = identity == "local" && prior is { CompleteAtReceipt: true } && Fresh(prior, now) &&
+                SameClub(current.Club, prior.Club) && current.Changes.Count(x => x.At == now && x.Device.Kind == device.Kind) == 1 &&
+                !prior.Devices.Any(d => d.Instance == device.Instance);
+            var possible = arrived ? PossibleSource(c, t, station, current.Club, device, now) : null;
             // A reused port cannot silently inherit a different serial or transfer its wear history.
             if (local != null && (local.Fingerprint != null && fingerprint != null && local.Fingerprint != fingerprint ||
                 origin != null && origin.Tag != local.Tag))
@@ -78,8 +94,11 @@ internal sealed partial class PeripheralAssets
             if (local != null)
             {
                 if (local.Fingerprint != null && fingerprint == null) continue;
-                if (local.Identity != identity || local.Fingerprint != fingerprint || local.Automatic && local.Model != device.Name)
+                if (local.Identity != identity || local.Fingerprint != fingerprint || local.Automatic && local.Model != device.Name ||
+                    arrived && (possible != null || local.PossibleFromStation != null))
                     Save(local with { Identity = identity, Fingerprint = fingerprint, Model = local.Automatic ? device.Name : local.Model,
+                        PossibleFromStation = possible, PossibleAt = possible == null ? null : now,
+                        Hints = possible == null ? local.Hints : AppendHint(local, new(now, possible, station, "possible")),
                         Revision = local.Revision + 1, UpdatedAt = now });
                 continue;
             }
@@ -96,17 +115,25 @@ internal sealed partial class PeripheralAssets
             var prefix = device.Kind switch { "keyboard" => "F5-K-", "mouse" => "F5-M-", _ => "F5-D-" };
             string tag;
             do tag = prefix + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(); while (assets.ContainsKey(tag));
-            var possible = identity == "local" && Fresh(prior, now) &&
-                current.Changes.Count(x => x.At == now && x.Device.Kind == device.Kind) == 1 &&
-                !prior!.Devices.Any(d => d.Instance == device.Instance) ? PossibleSource(c, t, station, current.Club, device, now) : null;
             Save(new Asset(tag, device.Kind, device.Name, 1, station, now, null, null, [new(now, null, station, "observed")],
                 device.Instance, now, Identity: identity, Automatic: true, Fingerprint: fingerprint,
-                PossibleFromStation: possible, PossibleAt: possible == null ? null : now));
+                PossibleFromStation: possible, PossibleAt: possible == null ? null : now,
+                Hints: possible == null ? null : [new(now, possible, station, "possible")]));
         }
         return pending;
     }
 
-    // Only a hint. An identical model and timing never alter ownership, the label, counters or history.
+    static bool SameClub(string? first, string? second) => !string.IsNullOrWhiteSpace(first) &&
+        string.Equals(first, second, StringComparison.OrdinalIgnoreCase);
+
+    static bool Detached(Asset origin, PeripheralPresenceStore.Saved source) =>
+        source.CompleteAtReceipt && (origin.LinkedAt == null || source.Received >= origin.LinkedAt) &&
+        !source.Devices.Any(d => d.UsbIdentity == origin.Fingerprint || d.Instance == origin.Instance && d.UsbIdentity == null);
+
+    static Move[] AppendHint(Asset asset, Move hint) =>
+        (asset.Hints ?? []).Append(hint).TakeLast(100).ToArray();
+
+    // Only a hint. An identical model and timing never alter ownership, the label, counters or confirmed history.
     static string? PossibleSource(SqliteConnection c, SqliteTransaction t, string station, string? club, PeripheralObservation current, DateTimeOffset now)
     {
         using var command = Database.Command(c, t, "SELECT id,payload FROM settings WHERE id LIKE 'peripheral-presence:%'");
@@ -116,13 +143,16 @@ internal sealed partial class PeripheralAssets
         {
             var id = reader.GetString(0)["peripheral-presence:".Length..];
             var snapshot = Database.Decode<PeripheralPresenceStore.Saved>(reader.GetString(1));
-            if (!Fresh(snapshot, now) || !string.Equals(snapshot.Club, club, StringComparison.OrdinalIgnoreCase)) continue;
-            foreach (var change in snapshot.Changes.Where(x => x.At >= now.AddSeconds(-60) && x.Device.Kind == current.Kind &&
-                x.Kind is "newly-observed" or "no-longer-observed" or "absent-after-gap" or "present-after-gap"))
+            if (id == station || !snapshot.CompleteAtReceipt || !Fresh(snapshot, now) || !SameClub(snapshot.Club, club)) continue;
+            // Pair only the latest transition for each matching instance. A quick A → B → A return must not
+            // be vetoed by the older arrival on B or by A's own earlier departure.
+            var changes = snapshot.Changes.Where(x => x.At >= now.AddSeconds(-60) && x.Device.Kind == current.Kind &&
+                x.Device.Name == current.Name && x.Kind is "newly-observed" or "no-longer-observed" or "absent-after-gap" or "present-after-gap")
+                .GroupBy(x => x.Device.Instance).Select(group => group.Last());
+            foreach (var change in changes)
             {
-                if (change.Device.Name != current.Name) continue;
-                if (match != null || id == station || change.Kind != "no-longer-observed" || change.Device.UsbIdentity != null ||
-                    snapshot.Devices.Any(d => d.Instance == change.Device.Instance)) return null;
+                if (match != null || change.Kind != "no-longer-observed" || change.Device.UsbIdentity != null ||
+                    change.Device.ErrorCode != 0 || snapshot.Devices.Any(d => d.Instance == change.Device.Instance)) return null;
                 match = id;
             }
         }

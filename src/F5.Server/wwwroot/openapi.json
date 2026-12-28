@@ -1400,14 +1400,13 @@
                     "description": "Только для browser-overrides. Не более одного изменения на браузер."
                   },
                   "elfStations": {
-                    "type": "array",
-                    "items": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": {
                       "type": "string",
-                      "pattern": "^[a-fA-F0-9]{32}$"
+                      "pattern": "^[A-F0-9]{64}$"
                     },
-                    "minItems": 1,
-                    "uniqueItems": true,
-                    "description": "Только для установки ПО клавиатуры. Подмножество выбранных ПК с проверенной администратором маркировкой ELF K649PY-RGB."
+                    "description": "Только для установки ПО Redragon ELF K649PY-RGB. Каждому ID выбранного ПК с проверенной маркировкой соответствует отметка elfInstance из его снимка."
                   }
                 }
               },
@@ -38518,6 +38517,14 @@
           "targetGameUpdateReady": {
             "type": "boolean",
             "default": false
+          },
+          "elfInstance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[A-F0-9]{64}$",
+            "description": "Отметка текущего подключения ELF для разовой установки ПО. Не используется для учёта переносов между ПК."
           },
           "minecraftVersions": {
             "type": [

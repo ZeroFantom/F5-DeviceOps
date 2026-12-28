@@ -67,6 +67,70 @@ internal sealed partial class PeripheralAssets
         if (presence.Append(b, new(later, [changed, monitor, unknown], RegistrationReady: true), later, "Other") != "ok" ||
             registry.List(b, null).Any(x => x.Instance == unknown.Instance && x.PossibleFromStation != null))
             throw new Exception("Peripheral hint crossed a club boundary");
+        MovementTests(db, now.AddMinutes(2), a, b);
         Console.WriteLine("PASS: automatic peripheral registration, serial move, duplicate isolation, tentative location and label transfer");
+    }
+
+    /// <summary>Проверяет различие между исчезновением станций и устройств, а также повторные возвраты на прежнее место.</summary>
+    static void MovementTests(Database db, DateTimeOffset now, string a, string b)
+    {
+        var registry = new PeripheralAssets(db);
+        var presence = new PeripheralPresenceStore(db);
+        var monitor = new PeripheralObservation(new string('2', 64), "monitor", "Panel", 0, new string('3', 64));
+        var target = monitor with { Instance = new string('4', 64) };
+        void Send(string station, int elapsed, params PeripheralObservation[] connected)
+        {
+            var at = now.AddSeconds(elapsed);
+            if (presence.Append(station, new(at, connected, RegistrationReady: true), at, "Test") != "ok")
+                throw new Exception("Movement sample");
+        }
+        Asset Screen(string station, bool history = false) => registry.List(station, null, history).Single(x => x.Model == monitor.Name);
+        Send(a, 0, monitor);
+        Send(b, 61, target);
+        Send(b, 70, target);
+        var seen = Screen(b, true);
+        if (seen.StationId != a || seen.History.Length != 1 || seen.Hints is not [{ Basis: "seen" }] ||
+            Screen(a).Tag != seen.Tag || seen.Hints[0].FromStation != a || seen.Hints[0].ToStation != b)
+            throw new Exception("A silent PC must not transfer its monitor");
+        Send(a, 71, monitor with { UsbIdentity = null });
+        Send(b, 72, target);
+        if (Screen(a).History.Length != 1 || Screen(a).Hints?.Length != 1)
+            throw new Exception("Missing EDID must not transfer a connected display");
+        Send(a, 73);
+        Send(b, 141, target);
+        if (Screen(b).History.Last() != new Move(now.AddSeconds(141), a, b, "serial") || Screen(b).Tag != seen.Tag)
+            throw new Exception("A timely disconnection remains valid when the source goes offline");
+
+        // A sample already stale at receipt cannot prove a disconnection.
+        if (presence.Append(b, new(now.AddSeconds(142), [], RegistrationReady: true), now.AddSeconds(202), "Test") != "ok")
+            throw new Exception("Late source sample");
+        Send(a, 204, monitor);
+        if (Screen(b).History.Length != 2 || Screen(b).Hints?.Length != 2)
+            throw new Exception("Delayed inventory must not be trusted as proof of unplugging");
+
+        var mouse = new PeripheralObservation(new string('5', 64), "mouse", "Travel Mouse", 0);
+        var other = mouse with { Instance = new string('6', 64) };
+        Asset Mouse(string station) => registry.List(station, null).Single(x => x.Model == mouse.Name);
+        Send(a, 210, mouse);
+        Send(b, 210);
+        Send(a, 215);
+        Send(b, 216, other);
+        Send(b, 217);
+        if (Mouse(b).PossibleFromStation != null || Mouse(b).PossibleAt != null)
+            throw new Exception("An unplugged device must not show an active suggestion");
+        Send(a, 218, mouse);
+        Send(a, 219);
+        Send(b, 220, other);
+        Send(b, 221, other);
+        if (Mouse(a).Hints is not [{Basis: "possible"}] || Mouse(a).Hints![0].FromStation != b ||
+            Mouse(b).Hints?.Length != 2 || Mouse(b).PossibleFromStation != a || Mouse(b).History.Length != 1 ||
+            Mouse(a).History.Length != 1 || Mouse(a).Tag == Mouse(b).Tag)
+            throw new Exception("Repeated moves must keep distinct local passports and a bidirectional hint journal");
+        Send(b, 222);
+        var later = now.AddSeconds(223);
+        if (presence.Append(a, new(later, [mouse], RegistrationReady: true), later, "Other") != "ok" ||
+            Mouse(a).PossibleFromStation != null || Mouse(a).Hints?.Length != 1)
+            throw new Exception("Local suggestion crossed the club boundary");
+        Console.WriteLine("PASS: source silence, stale EDID, explicit prior detachment, local return trips and club isolation");
     }
 }

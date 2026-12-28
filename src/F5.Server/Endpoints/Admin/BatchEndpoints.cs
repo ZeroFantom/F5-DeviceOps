@@ -40,8 +40,8 @@ internal sealed class AdminBatchEndpoints(IRequestAccess access, Releases releas
     static IResult? ValidateRequest(BatchJob req)
     {
         if (req.ElfStations is {} elf && (req.Kind != MaintenanceJobs.KeyboardInstall ||
-            req.AgentIds == null || elf.Length == 0 || elf.Length > req.AgentIds.Length ||
-            elf.Distinct().Count() != elf.Length || elf.Any(id => !req.AgentIds.Contains(id))))
+            req.AgentIds == null || elf.Count == 0 || elf.Count > req.AgentIds.Length ||
+            elf.Any(pair => !req.AgentIds.Contains(pair.Key) || !Store.ValidElfInstance(pair.Value))))
             return Results.BadRequest(new { error = "Подтвердите модель ELF отдельно для выбранных ПК." });
         if (req.Kind == MaintenanceJobs.PreparationRecheck)
             return Results.BadRequest(new { error = "Используйте отдельную проверку выбранной станции" });

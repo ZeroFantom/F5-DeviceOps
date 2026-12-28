@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 /// <summary>История наблюдений PnP, отдельно от ручных физических паспортов.</summary>
 internal sealed class PeripheralPresenceStore(Database database){
     internal record Saved(DateTimeOffset At,DateTimeOffset Received,PeripheralObservation[] Devices,PeripheralPresenceChange[] Changes,PeripheralFaults.Active[]? ActiveFaults=null,PeripheralFaults.Fault[]? Faults=null,
-        PeripheralSignal? Signal=null,PeripheralLinkReport? Links=null,bool RegistrationPending=true,string? Club=null);
+        PeripheralSignal? Signal=null,PeripheralLinkReport? Links=null,bool RegistrationPending=true,string? Club=null,bool CompleteAtReceipt=false);
     internal static string Key(string station)=>"peripheral-presence:"+station;
     static PeripheralLinkReport? Links(Saved? previous,PeripheralPresenceSample sample,DateTimeOffset now){
         // No connection contract on older services. A missing field is not a disconnection.
@@ -56,7 +56,11 @@ internal sealed class PeripheralPresenceStore(Database database){
         using(var check=Database.Command(c,t,"SELECT 1 FROM agents WHERE id=$id",("$id",id)))if(check.ExecuteScalar()==null)return "missing";
         var old=EquipmentHistory.Read<Saved>(c,t,Key(id));
         if(old!=null&&sample.At<=old.At)return sample.At==old.At&&sample.Connections==old.Signal&&old.Devices.SequenceEqual(sample.Devices.OrderBy(x=>x.Instance,StringComparer.Ordinal))?"ok":"conflict";
-        var merged=Merge(old,sample,now) with{Club=club};
+        // An offline source can still prove a disconnection if its final inventory was complete and timely when received.
+        // Preserve the observation and fault log from pre-registration services, which carry no club field.
+        var sameClub=old?.Club==null||string.Equals(old.Club,club,StringComparison.OrdinalIgnoreCase);
+        var merged=Merge(sameClub?old:null,sample,now) with{Club=club,CompleteAtReceipt=sample.RegistrationReady&&
+            sample.At>=now.AddSeconds(-45)&&sample.At<=now.AddSeconds(15)};
         if(sample.RegistrationReady)
             merged=merged with{RegistrationPending=PeripheralAssets.Register(c,t,id,merged,old,now)};
         Database.Put(c,t,"settings",Key(id),Database.Json(merged));t.Commit();return "ok";

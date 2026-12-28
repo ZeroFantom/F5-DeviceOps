@@ -6,7 +6,7 @@ sealed partial class Store {
 
     /// <summary>Сравнивает поля снимка, влияющие на обновление панели.</summary>
     static bool SameSnapshot(Snapshot? a,Snapshot b)=>a!=null&&a.Machine==b.Machine&&a.Os==b.Os&&a.InventoryError==b.InventoryError&&a.AgentVersion==b.AgentVersion&&a.MaintenanceAllowed==b.MaintenanceAllowed&&a.Elevated==b.Elevated&&a.Devices.SequenceEqual(b.Devices)&&a.InventoryAt==b.InventoryAt&&a.GameRecoveryReady==b.GameRecoveryReady&&a.TargetGameUpdateReady==b.TargetGameUpdateReady&&a.LinuxLightingCommands==b.LinuxLightingCommands&&a.PeripheralHealthReady==b.PeripheralHealthReady&&a.Ai==b.Ai&&
-        (a.MinecraftVersions??[]).SequenceEqual(b.MinecraftVersions??[])&&
+        a.ElfInstance==b.ElfInstance&&(a.MinecraftVersions??[]).SequenceEqual(b.MinecraftVersions??[])&&
         a.Rgb?.At==b.Rgb?.At&&a.Rgb?.GhubSettings==b.Rgb?.GhubSettings&&
         a.Rgb?.Mouse==b.Rgb?.Mouse&&a.Rgb?.Keyboard==b.Rgb?.Keyboard&&
         (a.Rgb?.Processes??[]).SequenceEqual(b.Rgb?.Processes??[])&&(a.Displays??[]).SequenceEqual(b.Displays??[]);
