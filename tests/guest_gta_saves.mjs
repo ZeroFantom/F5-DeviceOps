@@ -96,17 +96,32 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     };
     const owner=await login(ownerFixture),staff=await login(staffFixture);
     const enable={enabled:true,confirmed:true};
+    const menu={language:'en',expectedLanguage:'keep',confirmed:true};
     for(const headers of [staff,{Authorization:'Bearer '+key}]){
         await admin(headers,403);
         await admin(headers,403,third);
         await admin(headers,403,enable);
+        await admin(headers,403,menu);
     }
     await admin({...owner,Origin:'https://other.invalid'},401,third);
     await admin(owner,400,{enabled:true,confirmed:false});
     await admin(owner,400,{confirmed:true});
     await call('agent/'+a.id+'/gta6-settings','GET',b.token,undefined,401);
-    assert.deepEqual(await admin(owner,200),{baseSha256:factoryHash,viceLink:false});
-    assert.deepEqual(await stationSettings(),{baseSha256:factoryHash,viceLink:false});
+    const {viceLinkRussian}=await admin(owner,200);
+    assert.equal(typeof viceLinkRussian,'boolean');
+    const initial={baseSha256:factoryHash,viceLink:false,viceLinkRussian,viceLinkLanguage:viceLinkRussian?'ru':'keep'};
+    assert.deepEqual(await admin(owner,200),initial);
+    assert.deepEqual(await stationSettings(),initial);
+    await admin({...owner,Origin:'https://other.invalid'},401,menu);
+    await admin(owner,400,{...menu,confirmed:false});
+    await admin(owner,400,{...menu,enabled:true});
+    await admin(owner,400,{...menu,language:'en\nport=42'});
+    await admin(owner,400,{...menu,expectedLanguage:undefined});
+    if(!viceLinkRussian)await admin(owner,400,{...menu,language:'ru'});
+    assert.deepEqual(await stationSettings(),initial);
+    await admin(owner,204,{...menu,expectedLanguage:initial.viceLinkLanguage});
+    await admin(owner,409,{...menu,expectedLanguage:initial.viceLinkLanguage,language:'ar'});
+    assert.deepEqual(await stationSettings(),{...initial,viceLinkLanguage:'en'});
     const installed=await starter();
     assert.equal(installed.status,200);
     assert.equal(sha(installed.bytes),factoryHash);
@@ -128,7 +143,8 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     oversized.destroy();
     assert.equal(tooLarge.statusCode,413);
     await admin(owner,204,enable);
-    const active={baseSha256:sha(third),viceLink:true};
+    await admin(owner,204,{...menu,language:'ar',expectedLanguage:'en'});
+    const active={...initial,baseSha256:sha(third),viceLink:true,viceLinkLanguage:'ar'};
     assert.deepEqual(await admin(owner,200),active);
     assert.deepEqual(await stationSettings(),active);
     assert.equal((await request({...a,token:b.token},null,null,{},'gta6-base')).status,401);
@@ -187,8 +203,11 @@ export async function testGtaSaves({base,root,call,key,a,b,restart}){
     const latest=writes[0].status===204?second:third;
     await restart();
     assert.deepEqual(await stationSettings(),active);
-    await admin(await login(ownerFixture),204,{...enable,enabled:false});
+    const nextOwner=await login(ownerFixture);
+    await admin(nextOwner,204,{...enable,enabled:false});
     assert.deepEqual(await stationSettings(),{...active,viceLink:false});
+    await admin(nextOwner,204,{...menu,language:initial.viceLinkLanguage,expectedLanguage:'ar'});
+    assert.deepEqual(await stationSettings(),{...initial,baseSha256:sha(third)});
     const returned=await profile(a);
     assert.deepEqual(await request(a,returned),{status:200,tag:tag(latest),bytes:latest});
     assert.deepEqual(await starter(),{status:200,tag:tag(third),bytes:third});

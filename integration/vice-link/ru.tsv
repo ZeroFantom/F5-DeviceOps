@@ -1,0 +1,570 @@
+E	Main Menu	Главное меню
+E	Online	Сетевая игра
+E	Free roam with everyone on a server	Свободная игра со всеми на сервере
+E	Co-op Story	Совместный сюжет
+E	Co-op	Кооператив
+E	Play the story together, as Jason, Lucia or you	Пройдите сюжет за Джейсона, Люсию или своего героя
+E	Me	Мой профиль
+E	Your character, friends and account	Персонаж, друзья и аккаунт
+E	Server Browser	Список серверов
+E	Every server, yours marked	Все серверы, ваш отмечен
+E	Every server in one list, sorted your way	Все серверы в одном списке с удобной сортировкой
+E	Join by Link	Войти по ссылке
+E	Join by Link or Address	Войти по ссылке или адресу
+E	Paste a friend's link or an address	Вставьте ссылку от друга или адрес сервера
+E	Host a Free Roam Game	Создать свободную игру
+E	Friends join you, your IP stays hidden	Приглашайте друзей, ваш IP останется скрытым
+E	Host a Co-op Game	Создать совместную игру
+E	Your story, friends join you	Друзья присоединятся к вашему сюжету
+E	Story Saves	Сохранения сюжета
+E	Your saves by mission, with backups	Сохранения по заданиям и резервные копии
+E	Story Character	Герой сюжета
+E	Switch between Jason, Lucia and yours	Сменить героя на Джейсона, Люсию или своего персонажа
+E	Jason, Lucia or your own character	Джейсон, Люсия или ваш персонаж
+E	The same list, Co-op servers are marked	В общем списке отмечены серверы кооператива
+E	Who plays whom in this story	Роли игроков в сюжете
+E	Who do you play?	За кого играете?
+E	Switch to Online	Перейти в сетевую игру
+E	Leave and pick a free roam server	Выйти и выбрать сервер свободной игры
+E	Switch to Co-op	Перейти в кооператив
+E	Leave and pick a story game	Выйти и выбрать сюжетную игру
+E	Tools	Инструменты
+E	Weapons, cars, waypoint, teleport	Оружие, машины, метка и телепорт
+E	Players	Игроки
+E	Who is here, chat, scores	Участники, чат и очки
+E	Events	События
+E	Races and 1v1 duels	Гонки и дуэли 1 на 1
+E	Your Server	Ваш сервер
+E	Link, status, stop hosting	Ссылка, состояние и остановка сервера
+E	Settings	Настройки
+E	Keys, sound, voice	Клавиши, звук и голосовой чат
+E	Leave	Выйти
+E	Back to your own game	Вернуться в свою игру
+E	About	О программе
+E	Version and credits	Версия и авторы
+E	Who you play as online	Ваш персонаж в сетевой игре
+E	Friends	Друзья
+E	Codes and who is playing	Коды друзей и кто сейчас играет
+E	Account	Аккаунт
+E	Signed in	Вход выполнен
+E	Sessions	Сеансы
+E	Where you played, how long, who you met	Где и сколько вы играли, кого встретили
+E	Pick him and the story follows you.	Выберите его, чтобы вести сюжет.
+E	Pick her and the story follows you.	Выберите её, чтобы вести сюжет.
+E	Your own look, helping Jason and Lucia.	Помогайте Джейсону и Люсии в своём образе.
+E	My Character	Мой персонаж
+E	Free	Свободно
+E	Play as	Играть за
+E	Back	Назад
+E	Close	Закрыть
+E	Done	Готово
+E	Paste	Вставить
+E	Cancel	Отмена
+E	Confirm	Подтвердить
+E	Change	Изменить
+E	Switch	Переключить
+E	Join	Войти
+E	Open	Открыть
+E	Type	Ввести
+E	Select	Выбрать
+E	Copy link	Копировать ссылку
+E	Copy Link	Копировать ссылку
+E	Copy address	Копировать адрес
+E	Star	В избранное
+E	Unstar	Из избранного
+E	Password & join	Ввести пароль и войти
+E	On	Вкл.
+E	Off	Выкл.
+E	ON	ВКЛ.
+E	OFF	ВЫКЛ.
+E	Delete	Удалить
+E	Keep	Оставить
+E	Ready	Готово
+E	Loading	Загрузка
+E	One moment...	Секунду…
+E	Checking...	Проверяем…
+E	Status	Состояние
+E	Network	Сеть
+E	Password	Пароль
+E	Connect	Подключиться
+E	Reconnect	Переподключиться
+E	Disconnect	Отключиться
+E	Refresh	Обновить
+E	Refresh list	Обновить список
+E	Search	Поиск
+E	Sort	Сортировка
+E	Filters	Фильтры
+E	Quick Join	Быстрый вход
+E	Show	Показать
+E	Tag	Метка
+E	Any	Любая
+E	none	нет
+E	All	Все
+E	Favourites	Избранное
+E	Recent	Недавние
+E	On my network	В моей сети
+E	Best ping	Низкий пинг
+E	Worst ping	Высокий пинг
+E	Most players	Больше игроков
+E	Fewest players	Меньше игроков
+E	Has space	Есть места
+E	My version	Моя версия
+E	No password	Без пароля
+E	Hide empty	Скрыть пустые
+E	Hide Empty	Скрыть пустые
+E	Joinable only	Только доступные
+E	Joinable Only	Только доступные
+E	Hides red servers	Скрывает серверы, отмеченные красным
+E	A server, a player or a tag	Сервер, игрок или метка
+E	Server, player or tag	Сервер, игрок или метка
+E	Version	Версия
+E	Help	Помощь
+E	Source	Источник
+E	Based on	На основе
+E	Profile	Профиль
+E	Character	Персонаж
+E	Chat	Чат
+E	Console	Консоль
+E	Scoreboard	Таблица счёта
+E	Scoreboard (PvP)	Таблица счёта PvP
+E	Message	Сообщение
+E	Type a message, Enter to send	Введите сообщение и нажмите Enter
+E	Quick message	Быстрое сообщение
+E	Send quick message	Отправить быстрое сообщение
+E	Chat with everyone	Общий чат
+E	Kills and deaths	Убийства и смерти
+E	Commands, players, server	Команды, игроки и сервер
+E	Player Name	Имя игрока
+E	Enter player name	Введите имя игрока
+E	Nameplates	Имена над игроками
+E	Vice Link Sounds	Звуки Vice Link
+E	Player Blips	Метки игроков на карте
+E	Menu Key	Клавиша меню
+E	Chat Key	Клавиша чата
+E	Menu Position	Положение меню
+E	Move menu	Переместить меню
+E	Arrows move it, Enter keeps, Esc undoes	Стрелки для перемещения, Enter для сохранения, Esc для отмены
+E	Moving: arrows, Enter keeps, Esc undoes	Двигайте стрелками, Enter сохранит, Esc отменит
+E	Server Browser Position	Положение списка серверов
+E	Server Browser Size	Размер списка серверов
+E	Player Key (aim + press: their page)	Профиль игрока (прицельтесь и нажмите)
+E	Accept 1v1 Key	Принять дуэль
+E	Decline 1v1 Key	Отклонить дуэль
+E	Phone Key	Клавиша телефона
+E	1v1 Invite Sound (plays when picked)	Звук вызова на дуэль (прослушать при выборе)
+E	Controller Menu Combo	Комбинация меню на геймпаде
+E	Press a key (Esc cancels)	Нажмите клавишу (Esc для отмены)
+E	Language	Язык
+E	You	Вы
+E	Keys	Клавиши
+E	Sound	Звук
+E	Screen	Экран
+E	Top-Left	Сверху слева
+E	Top-Center	Сверху по центру
+E	Top-Right	Сверху справа
+E	Left	Слева
+E	Center	По центру
+E	Right	Справа
+E	Bottom-Left	Снизу слева
+E	Bottom-Center	Снизу по центру
+E	Bottom-Right	Снизу справа
+E	Host	Хост
+E	Start Hosting	Запустить сервер
+E	Stop Hosting	Остановить сервер
+E	Not hosting	Сервер остановлен
+E	Host Rules	Правила сервера
+E	Host Settings	Настройки хоста
+E	PvP, duels, world	PvP, дуэли и мир
+E	Co-op (story world, Jason and Lucia)	Кооператив (сюжет, Джейсон и Люсия)
+E	PvP (players can kill each other)	PvP (игроки могут убивать друг друга)
+E	Shared NPCs (from your next host)	Общие NPC (со следующего запуска)
+E	Free Tools: weapons, cars, waypoint (next host)	Оружие, машины и метки доступны со следующего запуска
+E	Set Time (everyone)	Задать время для всех
+E	Next Weather (everyone)	Сменить погоду для всех
+E	Freeze Time (everyone)	Остановить время для всех
+E	Server Password (next host)	Пароль сервера при следующем запуске
+E	Empty = anyone can join	Оставьте пустым для свободного входа
+E	Empty World (no traffic / NPCs)	Пустой мир (без машин и NPC)
+E	Public	Открытый
+E	Host Port	Порт хоста
+E	Fights	Бои
+E	World	Мир
+E	Voice	Голосовой чат
+E	Public Server Browser	Список открытых серверов
+E	Public Server Warning	Открытый сервер
+E	Turn On Public	Сделать открытым
+E	Your IP address will be visible to everyone in the server browser.	Ваш IP будет виден всем в списке серверов.
+E	Your IP address will be visible to everyone in the server browser. Turn on Cloudflare Tunnel to hide it.	Ваш IP будет виден всем в списке серверов. Включите Cloudflare Tunnel, чтобы его скрыть.
+E	Tunnel ready, your IP stays hidden	Туннель готов, IP скрыт
+E	Cloudflare Tunnel on (public IP hidden)	Cloudflare Tunnel включён (внешний IP скрыт)
+E	SERVER	СЕРВЕР
+E	PLAYERS	ИГРОКИ
+E	PING	ПИНГ
+E	UP FOR	В СЕТИ
+E	PVP	PVP
+E	WORLD	МИР
+E	CONNECTION	СОЕДИНЕНИЕ
+E	IN THIS SESSION	В ЭТОМ СЕАНСЕ
+E	Can join	Можно войти
+E	Joins, with limits	Вход с ограничениями
+E	Can't join	Вход недоступен
+E	Can't join as is	Сейчас войти нельзя
+E	Your network	Ваша сеть
+E	IP hidden	IP скрыт
+E	Direct	Напрямую
+E	Full	Нет мест
+E	LAN	Локальная сеть
+E	Compatible	Совместим
+E	Older server	Сервер старее
+E	Newer server	Сервер новее
+E	Other version	Другая версия
+E	Limited	Есть ограничения
+E	Banned	Вы заблокированы
+E	Unnamed	Без имени
+E	No answer	Нет ответа
+E	Under 80 ms	До 80 мс
+E	Shared people	Общие NPC
+E	Players only	Только игроки
+E	just now	только что
+E	Join with password	Войти по паролю
+E	Needs the server's password	Нужен пароль сервера
+E	This server is locked	Этот сервер защищён паролем
+E	You are playing on this server now	Вы сейчас играете на этом сервере
+E	You are here	Вы здесь
+E	Co-op Story: pick Jason, Lucia or your own character	Совместный сюжет за Джейсона, Люсию или своего героя
+E	Locked: Enter asks for the password	Сервер закрыт. Нажмите Enter и введите пароль
+E	Needs an account on this server (sign in after you join)	Нужен аккаунт сервера. Войдите после подключения
+E	Pick a server on the left to see everything about it	Выберите сервер слева, чтобы узнать подробности
+E	No public servers right now	Сейчас нет открытых серверов
+E	Host a game, or join a friend by link	Создайте игру или присоединитесь к другу по ссылке
+E	That's every server. Refresh to look again.	Это все серверы. Обновите список для повторного поиска.
+E	Leave this server and join that one?	Выйти с этого сервера и перейти на другой?
+E	Leave and Join	Выйти и перейти
+E	Switch Server	Сменить сервер
+E	Link or address	Ссылка или адрес
+E	Link or Address	Ссылка или адрес
+E	Paste link or IP:port (Ctrl+V)	Вставьте ссылку или IP и порт (Ctrl+V)
+E	Only if the server has one	Только если у сервера есть пароль
+E	Up to date	Установлена последняя версия
+E	What's new	Что нового
+E	Could not load the news	Не удалось загрузить новости
+E	no answer from the news server	сервер новостей не отвечает
+E	New menus are here	Доступны новые меню
+E	Type the server's password first	Сначала введите пароль сервера
+E	You are already on this server	Вы уже на этом сервере
+E	That server left the list	Этот сервер исчез из списка
+E	Quick Join: no servers yet	Быстрый вход · серверов пока нет
+E	Quick Join: you are already on the best server	Быстрый вход · вы уже на лучшем сервере
+E	Quick Join: that server left the list	Быстрый вход · сервер исчез из списка
+E	The server asks you to sign in after you join	После подключения сервер попросит войти в аккаунт
+E	Server	Сервер
+E	Your ping	Ваш пинг
+E	Your role	Ваша роль
+E	You can	Вам доступно
+E	Show the rules	Показать правила
+E	Back to story mode	Вернуться в сюжетный режим
+E	Rules	Правила
+E	Server Rules	Правила сервера
+E	I Agree	Принимаю
+E	I agree	Принимаю
+E	Leave Server	Покинуть сервер
+E	You play by these rules on this server	На этом сервере действуют следующие правила
+E	Server Content	Контент сервера
+E	Allow and Join	Разрешить и войти
+E	Downloads what it needs; asked again only if it wants more	Скачаются нужные файлы. Новый запрос появится, если понадобится ещё контент
+E	Server Account	Аккаунт сервера
+E	Account Name	Имя аккаунта
+E	Sign In	Войти
+E	Make Account	Создать аккаунт
+E	Sign in with Fluxer	Войти через Fluxer
+E	Sign Out	Выйти из аккаунта
+E	Not signed in	Вход не выполнен
+E	Signing in...	Выполняется вход…
+E	Report	Пожаловаться
+E	What happened	Что произошло
+E	Enter sends the report to the staff	Нажмите Enter, чтобы отправить жалобу администрации
+E	Nobody else is here	Здесь больше никого нет
+E	Nobody else is here yet	Здесь пока больше никого нет
+E	No players in session	В сеансе нет игроков
+E	Not in a session	Вне сеанса
+E	Kick	Исключить
+E	Mute	Отключить звук
+E	Unmute	Включить звук
+E	Mute for	Отключить звук на
+E	Ban for	Заблокировать на
+E	Ban reason	Причина блокировки
+E	Go to	Перейти к игроку
+E	Ask to go to	Запросить переход
+E	Bring here	Переместить сюда
+E	Spectate (go there hidden)	Наблюдать скрытно
+E	Stop spectating	Завершить наблюдение
+E	Invisible	Невидимость
+E	Other players stop getting your position	Другие игроки перестанут видеть ваше местоположение
+E	Teleport to Player	Телепорт к игроку
+E	Add Friend	Добавить в друзья
+E	Remove Friend	Удалить из друзей
+E	Challenge to 1v1	Вызвать на дуэль
+E	Time here	Время на сервере
+E	Kills / deaths	Убийства / смерти
+E	Money	Деньги
+E	Weapons	Оружие
+E	Ask again	Повторить запрос
+E	Moderation	Модерация
+E	Staff	Администрация
+E	Staff log	Журнал администрации
+E	Bans	Блокировки
+E	Logs	Журналы
+E	Vice Link skipped an error; the game is safe. Type /sendlogs to send logs to fix it	Vice Link пропустил ошибку. Игра продолжится. Введите /sendlogs, чтобы отправить журнал для исправления ошибки
+E	A Vice Link feature closed the game last time, so it is off now. Type /sendlogs to send logs to fix it	В прошлый раз игра закрылась из-за функции Vice Link. Мы отключили её. Введите /sendlogs, чтобы отправить журнал для исправления ошибки
+E	That command hit a server error and was skipped. The server keeps running; the owner can send the log to fix it	Сервер пропустил команду из-за ошибки и продолжает работу. Владелец может отправить журнал для исправления ошибки
+E	Teleport to Waypoint	Телепорт к метке
+E	Through the sky, lands on the ground	Через небо с посадкой на землю
+E	Teleport Locations	Места телепортации
+E	Hidden worlds outside the map	Скрытые миры за границами карты
+E	The zombie city	Город зомби
+E	The rooftop city	Город на крышах
+E	The puzzle island	Остров головоломок
+E	The hunting grounds	Охотничьи угодья
+E	Weapon List	Список оружия
+E	Pick any weapon	Выберите любое оружие
+E	Give Weapon Set	Выдать набор оружия
+E	Save My Loadout	Сохранить снаряжение
+E	Load Saved Loadout	Загрузить снаряжение
+E	Remove All Weapons	Убрать всё оружие
+E	Spawn a Car	Создать машину
+E	My Saved Cars	Мои машины
+E	Save This Car	Сохранить машину
+E	Repair This Car	Починить машину
+E	Delete This Car	Удалить машину
+E	Tune This Car	Тюнинг машины
+E	Paint, wheels, parts	Покраска, колёса и детали
+E	Travel	Перемещение
+E	Cars	Машины
+E	Paint	Покраска
+E	Livery	Раскраска
+E	Stock	Стандарт
+E	Factory Look	Заводской вид
+E	More Parts	Другие детали
+E	Nothing saved yet	Пока ничего не сохранено
+E	This server does not allow the tools	На этом сервере инструменты запрещены
+E	Not during a match	Недоступно во время матча
+E	Races	Гонки
+E	1v1 Duels	Дуэли 1 на 1
+E	Race	Гонка
+E	Lobby	Лобби
+E	Racers	Гонщики
+E	Laps	Круги
+E	Track's own	Как на трассе
+E	Sprint (A to B)	Спринт от А до Б
+E	1 lap	1 круг
+E	Take Me to My Grid Spot	На моё стартовое место
+E	I'm Ready (in a car at my spot)	Готов к старту (в машине на своём месте)
+E	Invite Players	Пригласить игроков
+E	Ask Again Who Did Not Answer	Повторить приглашение тем, кто не ответил
+E	Start Now (2 or more ready)	Начать сейчас (готовы хотя бы двое)
+E	Leave the Race	Покинуть гонку
+E	Not This Time	В другой раз
+E	Open a Race	Создать гонку
+E	Open a Race on a Track	Создать гонку на трассе
+E	Quick Race to My Map Waypoint	Быстрая гонка до метки на карте
+E	Make a Track	Создать трассу
+E	How it works	Как это работает
+E	Invite, drive to your spot, 3-2-1, GO	Пригласите друзей и займите своё место. Три, два, один, старт!
+E	Challenge a Player	Вызвать игрока
+E	Challenge a player: first to the kill count wins	Бросьте вызов игроку. Победит тот, кто первым наберёт нужное число убийств
+E	Duel Rules (your server)	Правила дуэлей на вашем сервере
+E	3-2-1, then each kill is a point	После отсчёта каждое убийство даёт очко
+E	Tracks, quick races to your waypoint, invitations	Трассы, быстрые гонки до метки и приглашения
+E	Who Can Join	Кто может войти
+E	Anyone (told to all)	Все (объявить всем)
+E	Only who I invite	Только по приглашению
+E	Races are off on this server	Гонки на этом сервере отключены
+E	1v1 duels are off on this server	Дуэли на этом сервере отключены
+E	Give Up This Duel	Сдаться в этой дуэли
+E	Fight	В бой
+E	Kills to Win	Убийств до победы
+E	Time Limit	Лимит времени
+E	Arena Size	Размер арены
+E	Your Own	Свой вариант
+E	No limit	Без лимита
+E	Set a waypoint on the map first: it is the finish	Сначала поставьте метку на карте. Она станет финишем
+E	Your grid spot is not known yet	Ваше место на старте ещё не определено
+E	Your Story Saves	Сохранения сюжета
+E	YOUR STORY SAVES	СОХРАНЕНИЯ СЮЖЕТА
+E	No story saves yet	Пока нет сохранений сюжета
+E	No backups yet	Резервных копий пока нет
+E	Back up	Создать копию
+E	Close the game first	Сначала закройте игру
+E	Not from here	Здесь недоступно
+E	VICE LINK	VICE LINK
+E	MULTIPLAYER	СЕТЕВАЯ ИГРА
+E	HOST	ХОСТ
+E	PLAYER	ИГРОК
+E	SERVER ANNOUNCEMENT	ОБЪЯВЛЕНИЕ СЕРВЕРА
+E	SCOREBOARD	ТАБЛИЦА СЧЁТА
+E	KILLS	УБИЙСТВА
+E	DEATHS	СМЕРТИ
+E	Nobody here yet	Здесь пока никого нет
+E	joined the game	входит в игру
+E	left the game	покидает игру
+E	timed out	не отвечает
+E	was kicked	исключён из игры
+E	Restarting\u{2026}	Перезапуск\u{2026}
+E	Reconnecting\u{2026}	Переподключение\u{2026}
+E	The server is restarting now	Сервер перезапускается
+E	You will be back in a moment	Скоро вы вернётесь в игру
+E	Server update	Обновление сервера
+E	Server restart	Перезапуск сервера
+E	Server shutting down	Сервер выключается
+E	FIGHT	В БОЙ
+E	VICTORY	ПОБЕДА
+E	DEFEAT	ПОРАЖЕНИЕ
+E	GO	СТАРТ
+E	RACE INVITE	ПРИГЛАШЕНИЕ НА ГОНКУ
+E	OPEN RACE	ОТКРЫТАЯ ГОНКА
+E	LOBBY	ЛОББИ
+E	RESULTS	РЕЗУЛЬТАТЫ
+E	TELEPORT REQUEST	ЗАПРОС НА ТЕЛЕПОРТАЦИЮ
+E	CHALLENGE	ВЫЗОВ
+E	Accept	Принять
+E	Decline	Отклонить
+E	Not now	Не сейчас
+E	They appear next to you	Игрок появится рядом с вами
+E	Everyone finished	Все финишировали
+E	Stop the car to open the menu	Остановите машину, чтобы открыть меню
+E	No microphone found	Микрофон не найден
+E	That place did not load: try again	Место не загрузилось. Попробуйте ещё раз
+E	Come here!	Сюда!
+E	Follow me	За мной
+E	Wait for me	Подожди меня
+E	On my way	Уже в пути
+E	Watch out!	Осторожно!
+E	Need a ride	Подвези меня
+E	Ready?	Готовы?
+E	Up/Down picks	Вверх/вниз — выбор
+E	Enter acts	Enter — действие
+E	Left/Right changes (on the tabs: switches)	Влево/вправо — изменить значение или вкладку
+E	Esc goes back	Esc — назад
+E	Enter runs	Enter — выполнить
+E	Up/Down history	Вверх/вниз — история
+E	Left/Right tabs	Влево/вправо — вкладки
+E	PgUp/PgDn scroll	PgUp/PgDn — прокрутка
+E	Tab completes	Tab — дополнить
+E	Esc closes	Esc — закрыть
+E	YOUR TEAM	ВАША КОМАНДА
+E	ENEMY	ПРОТИВНИК
+E	TEAM DEATHMATCH	КОМАНДНЫЙ БОЙ
+E	Team Deathmatch	Командный бой
+E	Waiting for players	Ожидаем игроков
+E	GET READY	ПРИГОТОВЬТЕСЬ
+E	DRAW	НИЧЬЯ
+E	YOUR TEAM TAKES THE LEAD	ВАША КОМАНДА ВЫХОДИТ ВПЕРЁД
+E	THE ENEMY TAKES THE LEAD	ПРОТИВНИК ВЫХОДИТ ВПЕРЁД
+E	ONE MINUTE LEFT	ОСТАЛАСЬ МИНУТА
+E	ENEMY DOWN	ВРАГ УБИТ
+E	YOU SWITCHED TEAMS	ВЫ СМЕНИЛИ КОМАНДУ
+E	Your team in blue, the enemy in red	Ваша команда отмечена синим, противник красным
+E	ready	готово
+E	Two teams, one map: first to the kill count wins	Две команды, одна карта. Победит команда, которая первой наберёт нужное число убийств
+E	Team Deathmatch is off on this server	На этом сервере командный бой отключён
+E	From your next spawn	Со следующего возрождения
+E	Switch Team	Сменить команду
+E	I'm Ready	Я готов
+E	Start Now (organizer)	Начать сейчас (организатор)
+E	Leave the Match	Покинуть матч
+E	Call It Off (organizer or staff)	Отменить матч (организатор или администрация)
+E	Join the Match	Войти в матч
+E	Open a Match in the Zombie City	Создать матч в городе зомби
+E	Open a Match on Another Map	Создать матч на другой карте
+E	Map name	Название карты
+E	List This Server's Maps	Карты этого сервера
+E	Make a Map	Создать карту
+E	Two teams, 3-2-1, first to the kill count wins	Две команды и обратный отсчёт. Побеждает первая команда, набравшая нужное число убийств
+E	1. Name It	1. Дайте название
+E	Go to Street Trash III	Перейти в Street Trash III
+E	The zombie city, outside the map	Город зомби за пределами карты
+E	2. Team 1 Spawn Here	2. Старт команды 1 здесь
+E	Where you stand, facing your way	Ваша позиция и направление взгляда
+E	3. Team 2 Spawn Here	3. Старт команды 2 здесь
+E	On the other side	На другой стороне
+E	Spawn for Either Team Here	Общая точка возрождения
+E	Used by whoever is safest there	Использует команда, для которой здесь безопаснее
+E	Border Corner Here	Угол границы здесь
+E	Walk round the edge: 3 corners or more	Обойдите периметр и отметьте хотя бы три угла
+E	Remove the Last Point	Убрать последнюю точку
+E	4. Save the Map	4. Сохранить карту
+E	Drop It	Отменить создание
+E	Each point keeps where you stand and the way you face	Каждая точка запоминает вашу позицию и направление взгляда
+E	In a match	В матче
+E	Match open	Матч открыт
+E	Choose a character (Profile) to play a match	Выберите персонажа в профиле для участия в матче
+E	Incoming call	Входящий звонок
+E	Calling\u{2026}	Вызов\u{2026}
+E	On call	Разговор
+E	Answer	Ответить
+E	Hang up	Завершить звонок
+E	Cash	Наличные
+E	Bank	Банк
+E	Wallet	Кошелёк
+E	Messages	Сообщения
+E	Nothing here yet	Здесь пока пусто
+P	TO {}	ДО {0}
+P	{} opened a match	{0} открывает матч
+P	first to {} kills	до {0} убийств
+P	Weapons: {}	Оружие · {0}
+P	Your team {} - {} Enemy	Ваши {0} — {1} Противник
+P	Best: {}	Рекорд · {0}
+P	BACK TO THE FIGHT  {}	СНОВА В БОЙ  {0}
+P	{} KILLS TO WIN	ДО ПОБЕДЫ ОСТАЛОСЬ УБИЙСТВ · {0}
+P	{} joined the game	{0} входит в игру
+P	{} left the game	{0} покидает игру
+P	{} timed out	{0} не отвечает
+P	{} was kicked	{0} исключён из игры
+P	Hosted by {}	Хост · {0}
+P	{} here	Здесь · {0}
+P	1 friend on	1 друг в сети
+P	{} friends on	Друзей в сети · {0}
+P	Option {} of {}	Вариант {0} из {1}
+P	Look {} of {}	Образ {0} из {1}
+P	First to {} kills	До {0} убийств
+P	First to {}	До {0}
+P	{} servers	Серверов · {0}
+P	1 server	1 сервер
+P	{} players online	Игроков в сети · {0}
+P	{} servers up	Активных серверов · {0}
+P	{} shown	Показано · {0}
+P	updated {}	Обновлено {0}
+P	{} min ago	{0} мин назад
+P	{} s ago	{0} с назад
+P	{} laps	Кругов · {0}
+P	peak {} today	Пик за сегодня · {0}
+P	{} more	Ещё {0}
+P	{} ready of {}	Готовы {0} из {1}
+P	All {}	Все ({0})
+P	Favourites {}	Избранное ({0})
+P	Recent {}	Недавние ({0})
+P	On my network {}	В моей сети ({0})
+P	{} min	{0} мин
+P	Signed in as {}	Вы вошли как {0}
+P	Connecting to {}	Подключение к {0}
+P	Connected to {}	Подключено к {0}
+P	Disconnected: {}	Соединение прервано · {0}
+P	{} is now the host	Теперь хост — {0}
+P	{} invites you to race	{0} приглашает вас на гонку
+P	{} challenges you	{0} вызывает вас на дуэль
+P	Killed by {}	Вас убил игрок {0}
+P	Killed by	Вас убил
+P	You died	Вы погибли
+P	Teleporting to	Телепортация в
+P	Back as {}	Возрождение в роли {0}
+P	Coming back...	Возрождение…
+P	Loading the area...	Загрузка местности…
+P	Here	Здесь
+P	Join {}'s Race: {}	Войти в гонку игрока {0} · {1}
+P	Invite Everyone Here ({})	Пригласить всех ({0})
+P	Leave {} and join {}?	Выйти с сервера {0} и перейти на {1}?
+P	Server is full ({}/{})	Сервер заполнен ({0}/{1})
+P	Needs {}	Требуется {0}
+P	v{} available	Доступна версия {0}
+P	Drive to your grid spot: {}	Займите своё место на старте · {0}
+P	{} whispers: {}	{0} шепчет вам · {1}

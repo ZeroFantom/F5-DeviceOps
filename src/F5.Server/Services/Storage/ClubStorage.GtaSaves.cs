@@ -5,6 +5,7 @@ sealed partial class ClubStorage {
     // Reserved under the club's protected directory, outside the file browser.
     const string GtaFolder=".f5-gta6";
     const string GtaStarter="gta6-base.zip",GtaLan="gta6-lan.json";
+    const string GtaLanguage="gta6-vice-link-language.txt";
     internal const int MaxGtaBaseBytes=8*1024*1024;
     static string GtaDirectory(Saved cfg,bool create){
         var parent=Resolve(cfg,"F5-DeviceOps/clubs/"+Slug(cfg.Club));
@@ -106,6 +107,33 @@ sealed partial class ClubStorage {
             var result=await PublishGtaFile(dataDir,Path.Combine(dataDir,GtaLan),json,true,authorized,ct);
             if(result==SaveOutcome.Stored)apply(enabled);
             return result;
+        }finally{gtaLanChanges.Release();}
+    }
+
+    internal static bool SupportsViceLinkLanguage(string? language) =>
+        language is "keep" or "en" or "ar" || language == "ru" && ViceLinkEdition.Russian;
+
+    /// <summary>Хранится отдельно от разрешения на LAN. Смена редакции не включает комнаты и не меняет язык на неподдерживаемый.</summary>
+    internal string ReadViceLinkLanguage(){
+        CheckNotLink(dataDir);
+        using var file=OpenSave(Path.Combine(dataDir,GtaLanguage));
+        if(file==null)return ViceLinkEdition.Russian?"ru":"keep";
+        if(file.Length is not (2 or 4))return "keep";
+        Span<byte> bytes=stackalloc byte[(int)file.Length];
+        file.ReadExactly(bytes);
+        var language=System.Text.Encoding.ASCII.GetString(bytes);
+        return SupportsViceLinkLanguage(language)?language:"keep";
+    }
+
+    /// <summary>Сравнение с подтверждённым владельцем значением и публикация выполняются под одной блокировкой.</summary>
+    internal async Task<SaveOutcome> StoreViceLinkLanguage(string language,string expected,Func<bool> authorized,CancellationToken ct){
+        if(!SupportsViceLinkLanguage(language)||!SupportsViceLinkLanguage(expected))throw new InvalidDataException();
+        await gtaLanChanges.WaitAsync(ct);
+        try{
+            if(!authorized())return SaveOutcome.Revoked;
+            if(ReadViceLinkLanguage()!=expected)return SaveOutcome.Stale;
+            var bytes=System.Text.Encoding.ASCII.GetBytes(language);
+            return await PublishGtaFile(dataDir,Path.Combine(dataDir,GtaLanguage),bytes,true,authorized,ct);
         }finally{gtaLanChanges.Release();}
     }
 

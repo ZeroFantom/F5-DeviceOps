@@ -6,7 +6,7 @@ internal sealed class GuestGtaSaves(ClubStorage storage,GuestLanRooms rooms){
     // Include slow request bodies and response writes in the memory bound.
     readonly SemaphoreSlim transfers=new(3,3);
     const string Zip="application/zip";
-    sealed record LanChange(bool? Enabled,bool Confirmed);
+    sealed record LanChange(bool? Enabled,bool Confirmed,string? Language=null,string? ExpectedLanguage=null);
     static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
     static string Tag(byte[] bytes)=>"\""+Hash(bytes)+"\"";
 
@@ -23,7 +23,8 @@ internal sealed class GuestGtaSaves(ClubStorage storage,GuestLanRooms rooms){
 
     async Task<IResult> Settings(HttpContext ctx){
         var bytes=await storage.GtaBase(ctx.RequestAborted);
-        return Results.Ok(new{baseSha256=bytes==null?null:Hash(bytes),viceLink=rooms.ViceLink});
+        return Results.Ok(new{baseSha256=bytes==null?null:Hash(bytes),viceLink=rooms.ViceLink,
+            viceLinkLanguage=storage.ReadViceLinkLanguage(),viceLinkRussian=ViceLinkEdition.Russian});
     }
 
     static async Task<IResult> Download(HttpContext ctx,byte[]? bytes,Func<bool> authorized){
@@ -79,7 +80,17 @@ internal sealed class GuestGtaSaves(ClubStorage storage,GuestLanRooms rooms){
                 :Task.FromResult(Results.StatusCode(403))));
         admin.MapPost("/gta6/lan",async Task<IResult>(HttpContext ctx,LanChange req)=>{
             if(!Owner(ctx))return Results.StatusCode(403);
-            if(!req.Confirmed||req.Enabled is not bool enabled)return Results.BadRequest();
+            if(!req.Confirmed)return Results.BadRequest();
+            if(req.Language!=null||req.ExpectedLanguage!=null){
+                if(req.Enabled!=null||req.Language is not {} language||req.ExpectedLanguage is not {} expected||
+                   !ClubStorage.SupportsViceLinkLanguage(language)||!ClubStorage.SupportsViceLinkLanguage(expected))return Results.BadRequest();
+                return await Transfer(ctx,async ()=>{
+                    var result=await storage.StoreViceLinkLanguage(language,expected,()=>Owner(ctx),ctx.RequestAborted);
+                    if(result==ClubStorage.SaveOutcome.Stale)return Results.Conflict();
+                    return result==ClubStorage.SaveOutcome.Stored?Results.NoContent():Results.StatusCode(403);
+                });
+            }
+            if(req.Enabled is not bool enabled)return Results.BadRequest();
             return await Transfer(ctx,async ()=>await storage.StoreGtaLan(enabled,()=>Owner(ctx),rooms.SetViceLink,ctx.RequestAborted)
                 ==ClubStorage.SaveOutcome.Stored?Results.NoContent():Results.StatusCode(403));
         });

@@ -12,3 +12,7 @@
 .gta-launch-results article[data-state=completed] span{color:#79e0be}
 .gta-launch-results article:is([data-state=failed],[data-state=blocked],[data-state=unknown],[data-state=busy]) span{color:#f4c38c}
 .gta-launch-results small,.gta-global-settings small{font-size:13px;line-height:1.45;color:var(--muted)}
+.gta-menu-language{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-block:1px solid var(--line);padding-block:14px}
+.gta-menu-language>div{display:grid;gap:4px;flex:1 1 270px;min-width:0}
+.gta-menu-language label{font-weight:550}
+.gta-menu-language select{flex:0 1 210px;max-width:100%;min-width:0}

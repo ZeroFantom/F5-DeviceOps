@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory() as temp:
                 'admin/download-alerts':[{'id':pcid,'name':'LAB-01','game':'Dota 2','reason':'Umbrella','extension':'.exe','at':now,'browserRename':True,'evidence':43,'count':1}],
                 'admin/device-care':[{'id':pcid,'name':'LAB-01','enabled':False,'samples':0,'controls':[],'alerts':[{'priority':'urgent','control':'test-F2','reason':'Проверьте F2','evidence':1741700000000}]}],
                 'admin/agents':[station],
-                'admin/gta6':dict(baseSha256=None,viceLink=False),
+                'admin/gta6':dict(baseSha256=None,viceLink=False,viceLinkLanguage='keep',viceLinkRussian=False),
                 trust_path:dict(owner=True,observed='A'*64,approved=None,sourceId=None,configured=False,matched=False),
                 'admin/station-policies':[],
                 'admin/desktop/layouts':{'profiles':[{'sourceId':pcid,'sourceName':'LAB-01','capturedAt':now,'contentCount':0,'grid':{'width':1280,'height':720,'stepX':80,'stepY':80,'icons':[{'key':'Steam.lnk','x':0,'y':0},{'key':'Apex.lnk','x':80,'y':80}]}}],'tasks':[]},
@@ -571,6 +571,11 @@ with tempfile.TemporaryDirectory() as temp:
                         assert route.request.headers['content-type']=='application/zip'
                         assert route.request.post_data_buffer==starter
                         options['baseSha256']=slot_sha
+                    elif 'language' in route.request.post_data_json:
+                        code=route.request.post_data_json['language']
+                        assert code in ('keep','en','ar') or (code=='ru' and options['viceLinkRussian'])
+                        assert route.request.post_data_json=={'language':code,'expectedLanguage':options['viceLinkLanguage'],'confirmed':True}
+                        options['viceLinkLanguage']=code
                     else:
                         enabled=not options['viceLink']
                         assert route.request.post_data_json=={'enabled':enabled,'confirmed':True}
@@ -4180,6 +4185,12 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button',name='Настройки мультиплеера',exact=True).click()
             vice=page.get_by_role('switch',name='Мультиплеер GTA · Vice Link',exact=True)
             expect(vice).not_to_be_checked()
+            menu=page.get_by_role('combobox',name='Язык меню Vice Link',exact=True)
+            expect(menu).to_have_value('keep')
+            expect(menu.locator('option[value=ru]')).to_have_count(0)
+            review_action(lambda: menu.select_option('ar'),'العربية','следующего запуска мультиплеера')
+            expect(menu).to_have_value('ar')
+            expect(vice).not_to_be_checked()
             previous_gta_changes=len(gta_changes)
             page.evaluate('window.reviewAction=true')
             vice.click()
@@ -4198,11 +4209,19 @@ with tempfile.TemporaryDirectory() as temp:
             review_action(vice.click,'для всего клуба','Все комнаты GTA 6 в каталоге будут закрыты','не завершает')
             expect(vice).not_to_be_checked()
             assert gta_changes[-2:]==['admin/gta6/lan','admin/gta6/lan']
+            expect(menu).to_have_value('ar')
+            fixtures['admin/gta6']['viceLinkRussian']=True
+            page.get_by_role('button',name='Каталог комнат',exact=True).click()
+            page.get_by_role('button',name='Настройки мультиплеера',exact=True).click()
+            expect(menu.locator('option[value=ru]')).to_have_count(1)
+            review_action(lambda: menu.select_option('ru'),'Русский','следующего запуска мультиплеера')
+            expect(menu).to_have_value('ru')
             state['deny_gta_settings']=True
             page.get_by_role('button',name='Каталог комнат',exact=True).click()
             page.get_by_role('button',name='Настройки мультиплеера',exact=True).click()
             expect(page.get_by_text('Настройка недоступна. Требуется доступ владельца клуба.')).to_be_visible()
             expect(vice).to_have_count(0)
+            expect(menu).to_have_count(0)
             state['deny_gta_settings']=False
             # Ordinary launch uses explicit recipients, readiness and actual software evidence.
             original_mass_fleet=fixtures['admin/agents']

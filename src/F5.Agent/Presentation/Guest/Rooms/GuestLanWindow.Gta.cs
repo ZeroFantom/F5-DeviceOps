@@ -13,7 +13,7 @@ internal static class GuestGtaRoomLaunch {
         (fresh.RoomInstance!=null||fresh.Name==expected.Name&&fresh.Expires==expected.Expires);
 
     internal static string? Guidance(bool started,bool currentRoom)=>started&&currentRoom
-        ?"В игре нажмите F11 → Online → Join by Link. Вставьте адрес, введите пароль комнаты и нажмите Connect."
+        ?GuestLanGames.ViceLinkGuidance
         :null;
 
     internal static void SelfTest(){

@@ -7,13 +7,14 @@ using System.Security.Cryptography;
 
 namespace F5.AgentInternal;
 
-internal sealed record GtaLaunchHooks(Func<Task<string?>> Begin,Func<Task<bool>> Lan,
+internal sealed record GtaLanPolicy(bool? ViceLink,string? ViceLinkLanguage=null);
+
+internal sealed record GtaLaunchHooks(Func<Task<string?>> Begin,Func<Task<GtaLanPolicy?>> Lan,
     Func<ProcessStartInfo,Task<GtaPlaySession?>> Prepare,bool? Multiplayer=null);
 
 internal sealed partial class LocalWindow {
     int gtaSession;
-    sealed record GtaOptions(bool? ViceLink,string? BaseSha256);
-    async Task<bool?> ReadGtaLanPolicy(Settings station,CancellationToken stop){
+    async Task<GtaLanPolicy?> ReadGtaLanPolicy(Settings station,CancellationToken stop){
         if(!GameChannel(station))return null;
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(stop);
         limit.CancelAfter(TimeSpan.FromSeconds(10));
@@ -25,12 +26,12 @@ internal sealed partial class LocalWindow {
         if(response.StatusCode==HttpStatusCode.NotFound)return null;
         response.EnsureSuccessStatusCode();
         await response.Content.LoadIntoBufferAsync(4096,limit.Token);
-        var settings=await response.Content.ReadFromJsonAsync<GtaOptions>(limit.Token);
-        return await Dispatcher.UIThread.InvokeAsync(()=>cfg==station&&RemoteReady)?settings?.ViceLink:null;
+        var settings=await response.Content.ReadFromJsonAsync<GtaLanPolicy>(limit.Token);
+        return await Dispatcher.UIThread.InvokeAsync(()=>cfg==station&&RemoteReady)?settings:null;
     }
-    async Task<bool> GtaLanEnabled(CancellationToken stop){
+    async Task<GtaLanPolicy?> CurrentGtaLanPolicy(CancellationToken stop){
         var station=await Dispatcher.UIThread.InvokeAsync(()=>cfg);
-        return station!=null&&await ReadGtaLanPolicy(station,stop)==true;
+        return station==null?null:await ReadGtaLanPolicy(station,stop);
     }
 
     // Each run captures its own grant before the warm-up. Never read a different
@@ -47,7 +48,7 @@ internal sealed partial class LocalWindow {
             }
             return null;
         }
-        return new(Begin,()=>GtaLanEnabled(stop),start=>PrepareGta(start,job,owner,stop),multiplayer);
+        return new(Begin,()=>CurrentGtaLanPolicy(stop),start=>PrepareGta(start,job,owner,stop),multiplayer);
     }
 
     async Task<GuestLanPreparationResult> PrepareGuestLan(){
@@ -62,7 +63,7 @@ internal sealed partial class LocalWindow {
         bool Current()=>RemoteReady&&guest.LanAvailable&&cfg==station&&guest.WarmupGuestToken==token;
         GuestLanPreparationResult Changed()=>Result(RemoteReady?GuestLanPreparationState.SessionChanged:GuestLanPreparationState.Offline);
         try{
-            var enabled=await ReadGtaLanPolicy(station,lifetime.Token);
+            var enabled=(await ReadGtaLanPolicy(station,lifetime.Token))?.ViceLink;
             if(!Current())return Changed();
             if(enabled!=true)return Result(enabled==false?GuestLanPreparationState.Disabled:GuestLanPreparationState.PolicyUnknown);
         }catch(Exception e) when(e is not OutOfMemoryException){return Current()?Result(GuestLanPreparationResult.PolicyError(e)):Changed();}

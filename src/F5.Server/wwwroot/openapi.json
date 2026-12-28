@@ -22020,7 +22020,7 @@
     "/api/v1/admin/gta6": {
       "get": {
         "summary": "Проверить настройки GTA 6 владельца клуба",
-        "description": "Только личный сеанс владельца. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link.",
+        "description": "Только личный сеанс владельца. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link. Язык меню применяется перед следующим запуском мультиплеера. Значение keep сохраняет выбор игрока на ПК, ru доступен в русской сборке.",
         "security": [
           {
             "bearerAuth": []
@@ -22035,7 +22035,9 @@
                   "type": "object",
                   "required": [
                     "baseSha256",
-                    "viceLink"
+                    "viceLink",
+                    "viceLinkLanguage",
+                    "viceLinkRussian"
                   ],
                   "properties": {
                     "baseSha256": {
@@ -22048,6 +22050,19 @@
                     "viceLink": {
                       "type": "boolean",
                       "default": false
+                    },
+                    "viceLinkLanguage": {
+                      "type": "string",
+                      "enum": [
+                        "keep",
+                        "ru",
+                        "en",
+                        "ar"
+                      ]
+                    },
+                    "viceLinkRussian": {
+                      "type": "boolean",
+                      "description": "Сборка сервера поддерживает русское меню Vice Link."
                     }
                   }
                 }
@@ -22144,8 +22159,8 @@
     },
     "/api/v1/admin/gta6/lan": {
       "post": {
-        "summary": "Разрешить или запретить комнаты Vice Link",
-        "description": "Только личный сеанс владельца. По умолчанию выключено. При отключении сервер снимает с публикации комнаты GTA 6.",
+        "summary": "Изменить доступность или язык меню Vice Link",
+        "description": "Только личный сеанс владельца. Передайте enabled для переключения комнат или language и expectedLanguage для изменения языка меню всего клуба. При выключении сервер закрывает каталог GTA 6. Смена языка не затрагивает активные комнаты и игры. Значение ru доступно только в русской сборке.",
         "security": [
           {
             "bearerAuth": []
@@ -22158,7 +22173,6 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "enabled",
                   "confirmed"
                 ],
                 "properties": {
@@ -22168,8 +22182,58 @@
                   "confirmed": {
                     "type": "boolean",
                     "const": true
+                  },
+                  "language": {
+                    "type": "string",
+                    "enum": [
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
+                  },
+                  "expectedLanguage": {
+                    "type": "string",
+                    "enum": [
+                      "keep",
+                      "ru",
+                      "en",
+                      "ar"
+                    ]
                   }
-                }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "enabled"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "language"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "expectedLanguage"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "language",
+                      "expectedLanguage"
+                    ],
+                    "not": {
+                      "required": [
+                        "enabled"
+                      ]
+                    }
+                  }
+                ]
               }
             }
           }
@@ -22195,6 +22259,9 @@
           },
           "503": {
             "description": "Хранилище недоступно или сохранённый архив повреждён."
+          },
+          "409": {
+            "description": "Язык изменился с момента подтверждения. Обновите настройки и повторите выбор."
           }
         },
         "tags": [
@@ -22207,7 +22274,7 @@
     "/api/v1/agent/{id}/gta6-settings": {
       "get": {
         "summary": "Проверить настройки GTA 6 на станции",
-        "description": "Нужен токен станции. Вход в профиль гостя не требуется. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link.",
+        "description": "Нужен токен станции. Вход в профиль гостя не требуется. Возвращает SHA-256 начального архива или null при его отсутствии и состояние Vice Link. Язык меню применяется перед следующим запуском мультиплеера. Значение keep сохраняет выбор игрока на ПК, ru доступен в русской сборке.",
         "security": [
           {
             "bearerAuth": []
@@ -22234,7 +22301,9 @@
                   "type": "object",
                   "required": [
                     "baseSha256",
-                    "viceLink"
+                    "viceLink",
+                    "viceLinkLanguage",
+                    "viceLinkRussian"
                   ],
                   "properties": {
                     "baseSha256": {
@@ -22247,6 +22316,19 @@
                     "viceLink": {
                       "type": "boolean",
                       "default": false
+                    },
+                    "viceLinkLanguage": {
+                      "type": "string",
+                      "enum": [
+                        "keep",
+                        "ru",
+                        "en",
+                        "ar"
+                      ]
+                    },
+                    "viceLinkRussian": {
+                      "type": "boolean",
+                      "description": "Сборка сервера поддерживает русское меню Vice Link."
                     }
                   }
                 }
