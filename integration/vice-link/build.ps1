@@ -10,7 +10,7 @@ if (-not $IsWindows -or [Runtime.InteropServices.RuntimeInformation]::OSArchitec
 
 $version = '0.25.1-F5-ru.1'
 $revision = '1dff5b483fe231653755e12fa9b57efdf5db1c59'
-$toolchain = '1.94.0-x86_64-pc-windows-msvc'
+$toolchain = '1.95.0-x86_64-pc-windows-msvc'
 $output = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $output) { throw 'Select a new output directory.' }
 $root = Join-Path $output 'source'
