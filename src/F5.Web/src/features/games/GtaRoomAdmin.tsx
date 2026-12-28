@@ -37,7 +37,7 @@ export function GtaMultiplayerSettings(props:PageProps){
         await writeAdmin('/gta6/lan', props.session, { language, expectedLanguage: selected, confirmed: true });
         const saved = await readAdmin<Options>('/gta6', props.session);
         if (saved.viceLinkLanguage !== language) throw new Error('Сервер не подтвердил язык меню.');
-        m.setNotice('Язык меню Vice Link · ' + menuNames[language]);
+        m.setNotice('Сохранено');
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) throw new Error('Язык меню уже изменился. Проверьте текущий выбор.');
         throw error;
@@ -55,32 +55,36 @@ export function GtaMultiplayerSettings(props:PageProps){
         if(live.viceLink!==current?.viceLink)throw new Error('Настройка изменилась. Проверьте текущее состояние.');
         await writeAdmin('/gta6/lan',props.session,{enabled,confirmed:true});
         if((await readAdmin<Options>('/gta6',props.session)).viceLink!==enabled)throw new Error('Сервер не подтвердил изменение настроек мультиплеера.');
-        m.setNotice(enabled?'Мультиплеер Vice Link включён для клуба.':'Комнаты каталога F5 отключены.');
       }finally{settings.refresh();}
     });
   }
-  return <PanelCard icon={Network} title="Мультиплеер GTA · Vice Link" description="Мультиплеер включается для всего клуба. Язык меню можно проверить на одном ПК." className="gta-global-settings"
-    action={known&&!settings.error&&<FeatureSwitch label="Мультиплеер GTA · Vice Link" checked={current!.viceLink} disabled={locked} onChange={v=>void toggle(v)}/> }>
-      <p>{settings.error?'Настройка недоступна. Требуется доступ владельца клуба.':!known?'Чтение настройки…':current!.viceLink?'Включён для всего клуба.':'Выключен для всего клуба.'}</p>
+  const status = settings.error ? 'Настройка недоступна. Требуется доступ владельца клуба.'
+    : !known ? 'Загрузка…' : current!.viceLink ? 'Включён для клуба' : 'Выключен для клуба';
+  return (
+    <PanelCard icon={Network} title="GTA 6 · Vice Link" className="gta-global-settings"
+      description={<span role="status">{status}</span>}
+      action={known && !settings.error && (
+        <FeatureSwitch label="Мультиплеер GTA · Vice Link" checked={current!.viceLink}
+          disabled={locked} onChange={v => void toggle(v)} />
+      )}>
       {known && !settings.error && (selected && languages.includes(selected) ? (
         <>
-        <ViceLinkStationMenu {...props} clubLanguage={selected} refreshClub={settings.refresh} />
-        <div className="gta-menu-language">
-          <div>
-            <label htmlFor="gta-vice-language">Язык меню Vice Link</label>
-            <small id="gta-vice-hint">Общая настройка для ПК без индивидуального выбора. Со следующего запуска мультиплеера. Язык игры и лаунчера останется прежним.
-              {current?.viceLinkRussian && ' Для русского меню на ПК нужен агент с русской сборкой Vice Link.'}</small>
+          <div className="gta-menu-language">
+            <label htmlFor="gta-vice-language">Язык меню в клубе</label>
+            <small id="gta-vice-hint" role="status">
+              {m.notice ? <span className="gta-menu-saved">{m.notice} для следующего запуска</span> : 'Со следующего запуска'}
+            </small>
+            <select id="gta-vice-language" aria-describedby="gta-vice-hint" value={selected}
+              disabled={locked} onChange={event => void changeLanguage(event.target.value as MenuLanguage)}>
+              {languages.map(code => <option key={code} value={code} lang={code === 'keep' ? 'ru' : code}>{menuNames[code]}</option>)}
+            </select>
           </div>
-          <select id="gta-vice-language" aria-describedby="gta-vice-hint" value={selected} disabled={locked}
-            onChange={event => void changeLanguage(event.target.value as MenuLanguage)}>
-            {languages.map(code => <option key={code} value={code} lang={code === 'keep' ? 'ru' : code}>{menuNames[code]}</option>)}
-          </select>
-        </div>
+          <ViceLinkStationMenu {...props} clubLanguage={selected} refreshClub={settings.refresh} />
         </>
-      ) : <small>Для выбора языка меню Vice Link обновите сервер.</small>)}
-      <small>Комнату создаёт гость с компьютера-хоста в агенте F5. Другие гости входят в профиль и выбирают комнату или принимают приглашение. В Vice Link нужно подключиться вручную через F11. Пароли в каталоге скрыты. Отключение закроет каталог GTA. Запущенные игры продолжат работать.</small>
-      <Feedback error={settings.error||m.error} notice={m.notice}/>
-  </PanelCard>;
+      ) : <small>Для выбора языка обновите сервер.</small>)}
+      <Feedback error={m.error} />
+    </PanelCard>
+  );
 }
 
 type Club={name?:string|null;conflict:boolean};

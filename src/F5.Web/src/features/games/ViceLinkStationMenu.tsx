@@ -12,7 +12,7 @@ import { askConfirm } from '../../shared/ui/ActionDialog';
 import { Feedback } from '../../shared/ui/AdminUi';
 import { useCommandScope } from '../stations/commands/useCommandScope';
 
-export const menuNames = { keep: 'Оставить как на ПК', ru: 'Русский', en: 'English', ar: 'العربية' };
+export const menuNames = { keep: 'Не менять', ru: 'Русский', en: 'English', ar: 'العربية' };
 export type MenuLanguage = keyof typeof menuNames;
 export function menuLanguages(russian?: boolean) {
   return (Object.keys(menuNames) as MenuLanguage[]).filter(code => code !== 'ru' || russian === true);
@@ -44,23 +44,24 @@ function matchesStation(value: Preferences | null, id: string): value is Prefere
 }
 
 /** A past write is evidence about the local configuration, never a receipt for a new selection. */
-function AgentStatus({ pc }: { pc: Pc }) {
+function AgentStatus({ pc, next }: { pc: Pc; next: MenuLanguage }) {
   const agent = pc.snapshot;
   const report = agent?.viceLinkMenu;
-  if (agent?.agentVersion !== releaseVersion) return <small>Нет отчёта от актуального агента. Проверьте обновление F5.</small>;
+  if (agent?.agentVersion !== releaseVersion) return <small>Нет отчёта · проверьте обновление F5</small>;
   if (!report || !Number.isFinite(Date.parse(report.at)) || ![vendorVersions.viceLink, vendorVersions.viceLink + '-F5-ru.1'].includes(report.version))
-    return <small>Отчёта пока нет. После запуска мультиплеера проверьте связь с агентом.</small>;
+    return <small>Отчёта пока нет</small>;
 
   const lang = report.language;
   const verified = report.status === 'written' && (lang === 'ar' || lang === 'en' ||
     (lang === 'ru' && report.version === vendorVersions.viceLink + '-F5-ru.1'));
-  const detail = verified ? 'В настройках подтверждён язык «' + menuNames[lang] + '»'
-    : report.status === 'unsupported' ? 'Русский язык недоступен в этом модуле'
+  const pending = verified && next !== 'keep' && next !== lang;
+  const detail = verified ? 'Агент подтвердил · ' + menuNames[lang]
+    : report.status === 'unsupported' ? 'Модуль не поддерживает русский язык'
     : 'Запись не подтверждена';
   return (
-    <div className="gta-menu-report" data-verified={verified}>
+    <div className="gta-menu-report" data-verified={pending ? 'previous' : verified}>
       <strong>{detail}</strong>
-      <small>Последний отчёт · {date(report.at)} · Vice Link {report.version}</small>
+      <small>{date(report.at)} · Vice Link {report.version}</small>
     </div>
   );
 }
@@ -75,7 +76,7 @@ function StationLanguage({ pc, clubLanguage, refreshClub, ...props }: Scope & { 
   if (!current && preference.loading) return <small>Чтение настроек ПК…</small>;
   if (!matchesStation(current, pc.id)) return <small role="alert">Обновите сервер для настройки языка отдельного ПК.</small>;
 
-  const { stationLanguage, effectiveLanguage, viceLinkLanguage } = current;
+  const { stationLanguage, viceLinkLanguage } = current;
   const languages = menuLanguages(current.viceLinkRussian);
   const stale = clubLanguage !== viceLinkLanguage;
   const locked = stale || save.busy || preference.loading;
@@ -94,7 +95,7 @@ function StationLanguage({ pc, clubLanguage, refreshClub, ...props }: Scope & { 
         const saved = await readAdmin<Preferences>(path, props.session);
         if (!matchesStation(saved, pc.id) || saved.stationLanguage !== language)
           throw new Error('Сервер не подтвердил настройку выбранного ПК.');
-        save.setNotice('Настройка ' + pc.name + ' сохранена на сервере.');
+        save.setNotice('Сохранено');
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) {
           refreshClub();
@@ -108,22 +109,17 @@ function StationLanguage({ pc, clubLanguage, refreshClub, ...props }: Scope & { 
   }
   return (
     <>
-      <div className="gta-menu-language">
-        <div>
-          <label htmlFor="gta-vice-station-language">Язык на {pc.name}</label>
-          <small id="gta-vice-station-hint">{stale ? 'Настройка клуба изменилась. Обновите данные.'
-            : effectiveLanguage === 'keep' ? 'При следующем запуске F5 оставит язык меню без изменений.'
-            : 'Следующий запуск мультиплеера · ' + menuNames[effectiveLanguage]}</small>
-        </div>
-        <select id="gta-vice-station-language" value={stationLanguage} disabled={locked}
-          aria-describedby="gta-vice-station-hint" onChange={event => void change(event.target.value as Override)}>
-          <option value="inherit">Как в клубе · {menuNames[viceLinkLanguage]}</option>
-          {languages.map(code => <option key={code} value={code} lang={code === 'keep' ? 'ru' : code}>{menuNames[code]}</option>)}
-        </select>
+      <select aria-label={'Язык на ' + pc.name} value={stationLanguage} disabled={locked}
+        onChange={event => void change(event.target.value as Override)}>
+        <option value="inherit">Как в клубе · {menuNames[viceLinkLanguage]}</option>
+        {languages.map(code => <option key={code} value={code} lang={code === 'keep' ? 'ru' : code}>{menuNames[code]}</option>)}
+      </select>
+      <div className="gta-menu-evidence" role="status">
+        {save.notice && !stale && <small className="gta-menu-saved">{save.notice} для следующего запуска</small>}
+        {stale && <button className="secondary" type="button" onClick={() => { refreshClub(); preference.refresh(); }}>Язык изменился · обновить</button>}
+        <AgentStatus pc={pc} next={current.effectiveLanguage} />
       </div>
-      {stale && <button className="secondary" type="button" onClick={() => { refreshClub(); preference.refresh(); }}>Обновить данные</button>}
-      <div role="status"><AgentStatus pc={pc} /></div>
-      <Feedback error={save.error} notice={save.notice} />
+      {save.error && <div className="gta-menu-error"><Feedback error={save.error} /></div>}
     </>
   );
 }
@@ -138,18 +134,13 @@ export function ViceLinkStationMenu(props: Scope) {
     .sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true })) : [];
   const selected = stations.find(pc => pc.id === id);
   return (
-    <section className="gta-vice-station" aria-label="Язык Vice Link на одном ПК">
-      <div className="gta-menu-language">
-        <div>
-          <label htmlFor="gta-vice-station">Проверить на одном ПК</label>
-          <small>Выберите язык для одной станции. «Как в клубе» вернёт общую настройку.</small>
-        </div>
-        <select id="gta-vice-station" value={selected?.id ?? ''} disabled={!stations.length} onChange={e => select(e.target.value)}>
-          <option value="">{fleet.loading || club.loading ? 'Загрузка…' : !ready ? 'Нет данных клуба' :
-            stations.length ? 'Выберите ПК' : 'Нет станций Windows'}</option>
-          {stations.map(pc => <option key={pc.id} value={pc.id}>{pc.name}{!pc.online && ' · не в сети'}</option>)}
-        </select>
-      </div>
+    <section className="gta-menu-language gta-vice-station" aria-label="Язык Vice Link на одном ПК">
+      <label htmlFor="gta-vice-station">Язык на одном ПК</label>
+      <select id="gta-vice-station" value={selected?.id ?? ''} disabled={!stations.length} onChange={e => select(e.target.value)}>
+        <option value="">{fleet.loading || club.loading ? 'Загрузка…' : !ready ? 'Нет данных клуба' :
+          stations.length ? 'Выберите ПК' : 'Нет станций Windows'}</option>
+        {stations.map(pc => <option key={pc.id} value={pc.id}>{pc.name}{!pc.online && ' · не в сети'}</option>)}
+      </select>
       {selected && <StationLanguage {...props} key={selected.id + props.clubLanguage} pc={selected} />}
     </section>
   );

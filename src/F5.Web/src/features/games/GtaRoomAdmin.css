@@ -12,13 +12,28 @@
 .gta-launch-results article[data-state=completed] span{color:#79e0be}
 .gta-launch-results article:is([data-state=failed],[data-state=blocked],[data-state=unknown],[data-state=busy]) span{color:#f4c38c}
 .gta-launch-results small,.gta-global-settings small{font-size:13px;line-height:1.45;color:var(--muted)}
-.gta-menu-language{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-block:1px solid var(--line);padding-block:14px}
-.gta-menu-language>div{display:grid;gap:4px;flex:1 1 270px;min-width:0}
+.gta-global-settings [data-slot=card-content]{gap:0}
+.gta-menu-language{display:grid;grid-template-columns:minmax(160px,1fr) repeat(2,minmax(0,225px));align-items:center;gap:10px 12px;border-top:1px solid var(--line);padding-block:12px}
+.gta-menu-language:last-child{padding-bottom:0}
 .gta-menu-language label{font-weight:550}
-.gta-menu-language select{flex:0 1 210px;max-width:100%;min-width:0}
-.gta-vice-station{display:grid;min-width:0;gap:12px;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
-.gta-vice-station .gta-menu-language{border:0;padding:0}
-.gta-vice-station select{flex-basis:260px}
-.gta-menu-report{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;border-inline-start:3px solid currentColor;padding-inline-start:10px;color:#f4c38c}
+.gta-menu-language>small{text-align:right}
+.gta-menu-language select{min-width:0;width:100%;margin:0}
+.gta-menu-language>select:only-of-type{grid-column:3}
+.gta-menu-error,.gta-menu-evidence{grid-column:1/-1}
+.gta-menu-evidence,.gta-menu-report{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;font-size:13px}
+.gta-menu-report{color:#f4c38c}
 .gta-menu-report[data-verified=true]{color:#79e0be}
-@media(max-width:620px){.gta-vice-station select{flex-grow:1}}
+.gta-menu-report[data-verified=previous]{color:var(--muted)}
+.gta-global-settings .gta-menu-saved{color:var(--accent)}
+.gta-menu-evidence .gta-menu-saved{padding-inline-end:12px;border-inline-end:1px solid var(--line)}
+@media(max-width:950px){
+  .gta-menu-language{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .gta-menu-language label{grid-column:1/-1}
+  .gta-menu-language>select:only-of-type{grid-column:2}
+  .gta-menu-language>small{text-align:left}
+  .gta-vice-station>select:only-of-type{grid-column:1/-1}
+}
+@media(max-width:620px){
+  .gta-menu-language{grid-template-columns:minmax(0,1fr);gap:6px}
+  .gta-menu-language>select:only-of-type{grid-column:1}
+}
