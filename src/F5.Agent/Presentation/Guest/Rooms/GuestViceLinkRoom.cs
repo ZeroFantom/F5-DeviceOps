@@ -14,7 +14,9 @@ internal sealed class GuestViceLinkRoom(
     bool openRequested;
     bool disposed;
     internal string? Password {get;private set;}
+    internal bool RecentlyListed=>ReadyToPlay&&DateTimeOffset.UtcNow<expires&&DateTimeOffset.UtcNow-checkedAt<TimeSpan.FromSeconds(15);
     internal bool Active=>host!=null;
+    internal bool ReadyToPlay=>Password!=null&&host?.Running==true;
 
     internal async Task Publish(GuestLanOpen request,Func<bool> allowed){
         if(disposed||!current()||!allowed()||request.Game!="gta6"||request.Port!=GuestLanGames.ViceLinkPort||

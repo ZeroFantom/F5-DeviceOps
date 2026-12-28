@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Automation;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -11,7 +12,7 @@ namespace F5.AgentInternal;
 
 internal sealed partial class GuestExperience {
     // New hooks deliberately have no legacy fallback: personal saves and multiplayer are different decisions.
-    internal Func<bool,bool,Task>? PlayGtaMode {get;set;}
+    internal Func<bool,bool,Task<(bool Started,string Message)>>? PlayGtaMode {get;set;}
     internal Func<Task<GuestLanPreparationResult>>? PrepareViceLinkDetailed {get;set;}
     internal bool HostingViceLink=>viceLinkRoom?.Active==true;
     internal bool GtaAvailable=>GuestLeaseAvailable&&!adminMode;
@@ -19,6 +20,8 @@ internal sealed partial class GuestExperience {
     string? gtaNetworkToken;
     bool? gtaNetworkEnabled;
     DateTimeOffset gtaNetworkAt;
+    DateTimeOffset? gtaNetworkLastReply;
+    Action<bool>? pollGta;
     long gtaNetworkRevision;
     Action? refreshGtaAvailability;
     bool? CurrentGtaNetworkPolicy=>LanAvailable&&gtaNetworkToken==guestAccount?.Token&&
@@ -26,7 +29,9 @@ internal sealed partial class GuestExperience {
     bool GtaNetworkAvailable=>CurrentGtaNetworkPolicy==true;
     void ObserveGtaNetwork(string? token,long revision,bool? enabled){
         if(token==null||!LanAvailable||guestAccount?.Token!=token||revision!=gtaNetworkRevision)return;
+        if(token!=gtaNetworkToken)gtaNetworkLastReply=null;
         gtaNetworkToken=token;gtaNetworkEnabled=enabled;gtaNetworkAt=DateTimeOffset.UtcNow;
+        if(enabled.HasValue)gtaNetworkLastReply=gtaNetworkAt;
         refreshGtaAvailability?.Invoke();
     }
     Action? refreshGta;
@@ -35,12 +40,48 @@ internal sealed partial class GuestExperience {
         var basic=Portal.Button("Играть",primary:true);
         var plus=lan??Portal.Button("Мультиплеер");
         plus.IsEnabled=false;
-        basic.Click+=async(_,_)=>{if(PlayGtaMode!=null&&GuestEntryAvailable&&!accountBusy)await PlayGtaMode(GuestSignedIn,false);};
+        var feedback=Portal.Text("",14);
+        feedback.IsVisible=false;
+        void ShowFeedback(string message,bool warning){
+            feedback.Text=message;
+            feedback.Foreground=warning?Brush.Parse("#FFC387"):Portal.Ink;
+            feedback.IsVisible=true;
+            AutomationProperties.SetHelpText(basic,message);
+        }
+        basic.Click+=async(_,_)=>{
+            if(!basic.IsEnabled)return;
+            if(accountBusy){ShowFeedback("Профиль обновляется. Повторите запуск через несколько секунд.",true);return;}
+            if(!GuestEntryAvailable||PlayGtaMode is not {} play){
+                ShowFeedback("Станция пока недоступна. Проверьте подключение к F5 и дождитесь окончания текущей операции.",true);
+                return;
+            }
+            var page=accountPage;
+            var epoch=accountEpoch;
+            var token=WarmupGuestToken;
+            bool SamePage()=>epoch==accountEpoch&&ReferenceEquals(page,accountPage)&&token==WarmupGuestToken;
+            basic.IsEnabled=false;
+            ShowFeedback("Проверяем готовность GTA 6…",false);
+            try{
+                var result=await play(GuestSignedIn,false);
+                if(SamePage())ShowFeedback(result.Message,!result.Started);
+            }catch(Exception e) when(e is not OutOfMemoryException){
+                if(SamePage())ShowFeedback("Запуск не подтверждён. Проверьте окно GTA 6 или обратитесь к администратору.",true);
+            }finally{
+                if(!SamePage()){
+                    feedback.IsVisible=false;
+                    feedback.Text="";
+                    AutomationProperties.SetHelpText(basic,"");
+                }
+                basic.IsEnabled=true;
+            }
+        };
         var hint=Portal.Text("",13,Portal.Muted);
         refreshGtaAvailability=()=>{
             plus.IsEnabled=lan!=null&&GtaNetworkAvailable;
-            hint.Text=!GuestSignedIn?"Играть — «Конец пути» (65 %). Для сети войдите в профиль.":
+            hint.Text=!GuestSignedIn?"«Конец пути» · пройдено 65 % сюжета. Для сети войдите в профиль.":
                 "Клубное и личное сохранения — в игре. "+(CurrentGtaNetworkPolicy switch{true=>"Сеть включена.",false=>"Сеть отключена в клубе.",_=>"Сеть не подтверждена."});
+            if(GuestSignedIn&&gtaNetworkToken==guestAccount?.Token&&gtaNetworkLastReply is {} reply)
+                hint.Text+=$" Последний ответ в {reply.ToLocalTime():HH:mm:ss}.";
             ToolTip.SetTip(plus,plus.IsEnabled?"Комнаты GTA 6 в клубе":"Мультиплеер доступен после входа и подтверждения настройки Vice Link клуба.");
         };
         refreshGtaAvailability();
@@ -54,16 +95,20 @@ internal sealed partial class GuestExperience {
         var header=new Grid{ColumnDefinitions=new("*,Auto"),Children={heading,check}};
         Grid.SetColumn(check,1);
         var status=Portal.Text("Войдите для личных сохранений и игры с друзьями.",13,Portal.Muted);
-        var details=new StackPanel{Spacing=8,Children={header,status,hint,row}};
+        var details=new StackPanel{Spacing=8,Children={header,status,hint,feedback,row}};
         check.IsVisible=GuestSignedIn;
         if(GuestSignedIn&&guestAccount is {} owner){
             int revision=0;
-            async Task Refresh(){
-                if(!OwnsGta(owner))return;
+            bool? wasActive=null;
+            DateTimeOffset nextRefresh=default;
+            var epoch=accountEpoch;
+            async Task Refresh(bool background=false){
+                if(!OwnsGta(owner)||epoch!=accountEpoch)return;
+                nextRefresh=DateTimeOffset.UtcNow.AddSeconds(10);
                 var request=++revision;var policyRevision=++gtaNetworkRevision;
                 check.IsEnabled=false;
-                status.Text="Проверяем сохранения…";
-                bool Current()=>revision==request&&OwnsGta(owner);
+                if(!background)status.Text="Проверяем сохранения…";
+                bool Current()=>revision==request&&epoch==accountEpoch&&OwnsGta(owner);
                 try{
                     using var response=await send(HttpMethod.Get,"gaming-profile/gta6/status",null);
                     response.EnsureSuccessStatusCode();
@@ -81,16 +126,27 @@ internal sealed partial class GuestExperience {
                     status.Text="Хранилище не ответило. Можно начать обычную игру без изменения профиля.";
                 }finally{if(Current())check.IsEnabled=true;}
             }
+            // The desktop invitation poll is intentionally paused while the Agent has focus.
+            // Keep the visible card current without scanning the lobby or opening invitations.
+            pollGta=active=>{
+                active=active&&details.IsEffectivelyVisible&&LanAvailable;
+                bool resumed=wasActive==false&&active;
+                wasActive=active;
+                if(active&&check.IsEnabled&&(resumed||DateTimeOffset.UtcNow>=nextRefresh))
+                    _=Refresh(background:true);
+            };
             refreshGta=()=>_ = Refresh();
             check.Click+=(_,_)=>RefreshGtaStatus();
             RefreshGtaStatus();
         }
         var cover=GtaCover.Banner();
         cover.Height=double.NaN;
+        cover.MaxHeight=724;
         cover.MinHeight=72;
         var layout=new Grid{RowDefinitions=new("*,Auto"),Children={cover,details}};
         Grid.SetRow(details,1);
         layout.SizeChanged+=(_,e)=>{
+            cover.MaxHeight=Math.Clamp(e.NewSize.Width/2.5,160,724);
             bool compact=e.NewSize.Height<460,narrow=e.NewSize.Width<306;
             details.Margin=compact?new(12,7,12,11):new(22,16,22,20);
             details.Spacing=compact?5:10;

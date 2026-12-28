@@ -91,6 +91,10 @@ internal static class ClientPreparation
                 {
                     "installer" => new Failure("hub-installer","Идёт установка или обновление приложения. Повторите после завершения."),
                     "unverified" => new Failure("unverified","Не подтверждены путь, подпись или владелец приложения. Закрытие запрещено."),
+                    "busy" => new Failure("hub-busy","Рабочий стол занят или запрос отозван. Повторного закрытия не будет."),
+                    "returned" => new Failure("hub-session","Клиент перезапустился или остался в трее. Проверьте права клиента и Agent."),
+                    "changed" => new Failure("changed","Во время подготовки изменился процесс или сеанс Windows. Проверьте активное окно."),
+                    _ when reply.Status == 403 => new Failure("hub-busy","Служба не подтвердила одноразовый запрос для этого сеанса. Проверьте связь Agent и Service."),
                     _ when reply.Status == 408 => new Failure("timeout","Время подготовки приложения истекло."),
                     _ => new Failure("hub-preparation","Служба не подтвердила подготовку клиента. Проверьте сеанс Windows и версии Agent и Service.")
                 };
@@ -111,6 +115,7 @@ internal static class ClientPreparation
         if (key == "ghub") return GHubSettings.LocateWindow(session);
         if (key == "msi") return GuestAppPilot.FindMsi();
         if (key != "nvidia-app") throw new InvalidDataException();
+        VendorWindow found=default;
         var clients = Process.GetProcessesByName("NVIDIA App");
         try
         {
@@ -119,7 +124,7 @@ internal static class ClientPreparation
                 if (process.SessionId == session && process.MainWindowHandle != IntPtr.Zero &&
                     GuestAppPilot.Trusted(process, key, true)) return new(process.Id, process.MainWindowHandle);
             }
-            return default;
+            return found;
         }
         finally { foreach (var p in clients) p.Dispose(); }
     }
@@ -131,12 +136,23 @@ internal static class ClientPreparation
         if (!Ready()) return "declined";
         using var self = Process.GetCurrentProcess();
         var window = await VendorWindow.Wait(() => Find(key, self.SessionId), () => LightingSetup.Launch(key, Ready, ct), Ready, ct);
-        if (!window.Ready || !Ready()) return window.Blocked ? "failed" : "missing";
+        if (!Ready()) return "declined";
+        if (!window.Ready)
+        {
+            if (key == "nvidia-app" && LightingSetup.InstalledExecutable(key)!=null) return "failed";
+            return window.Blocked ? "failed" : "missing";
+        }
         using var app = Process.GetProcessById(window.Pid);
         bool Same() => Ready() && !app.HasExited && app.SessionId == self.SessionId && Find(key, self.SessionId) == window;
         if (!(key == "msi" ? GuestAppPilot.TrustedMsiLighting(app) : GuestAppPilot.Trusted(app, key, true)) || !Same())
             return "failed";
         LightingSetup.Reveal(window.Handle, Same);
+        if (key == "nvidia-app")
+        {
+            for (var i=0; i<10 && !LightingSetup.Visible(window.Handle) && Ready(); i++)
+                await Task.Delay(100,ct);
+            if (!LightingSetup.Visible(window.Handle)) return "failed";
+        }
         return Same() ? "opened" : "failed";
     }
 }

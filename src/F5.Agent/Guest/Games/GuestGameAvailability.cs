@@ -6,8 +6,8 @@ internal sealed class GuestGameAvailability {
     static Task<InstalledGame[]?>? pending;
     static DateTimeOffset expires;
     // Accessed from the Agent UI thread; concurrent windows share the same background scan.
-    internal static Task<InstalledGame[]?> Read(){
-        if(pending==null||pending.IsCompleted&&DateTimeOffset.UtcNow>=expires){
+    internal static Task<InstalledGame[]?> Read(bool refresh=false){
+        if(pending==null||pending.IsCompleted&&(refresh||DateTimeOffset.UtcNow>=expires)){
             expires=DateTimeOffset.UtcNow.AddMinutes(2);
             pending=Task.Run(Scan);
         }

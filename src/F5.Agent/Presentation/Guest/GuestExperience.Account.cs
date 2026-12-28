@@ -24,6 +24,7 @@ internal sealed partial class GuestExperience {
         refreshAccount?.Invoke();refreshGtaAvailability?.Invoke();
         if(guestAccount is not {} grant)return;
         if(grant.Expires<=DateTimeOffset.UtcNow){ExpireAccount();return;}
+        pollGta?.Invoke(accountPage is {IsEffectivelyVisible:true}&&TopLevel.GetTopLevel(accountPage) is Window{IsActive:true});
         if(accountBusy||DateTimeOffset.UtcNow<nextAccountRenew||!GuestLeaseAvailable)return;
         nextAccountRenew=DateTimeOffset.UtcNow.AddSeconds(25);_=RenewGuestAccount(grant);
     }
@@ -46,6 +47,7 @@ internal sealed partial class GuestExperience {
     }
     void ClearGuestAccount(){
         guestAccount=null;
+        gtaNetworkToken=null;gtaNetworkEnabled=null;gtaNetworkLastReply=null;gtaNetworkAt=default;
         _=mcp.ReleaseKeyboard();
         CloseGuestPages();CloseLanSurfaces();guestTimer.Stop();active?.Cancel();preparation?.Cancel();extraCancel?.Cancel();explorationConsent?.TrySetResult(false);displayConsent?.TrySetResult(false);ClearAction();
         lastUiResult=null;lastUiResultAt=default;if(history!=null)history.Clear();if(question!=null)question.Text="";
@@ -87,6 +89,7 @@ internal sealed partial class GuestExperience {
 
     void CloseAccount(){
         clearCredentials?.Invoke();clearCredentials=null;refreshAccount=null;refreshGta=null;
+        refreshGtaAvailability=null;pollGta=null;gtaNetworkRevision++;
         if(accountPage!=null)GuestHost.Children.Remove(accountPage);
         accountPage=null;afterLogin=Destination.Profile;requestedInvite=null;requestedLaunch=false;
     }
@@ -155,15 +158,26 @@ internal sealed partial class GuestExperience {
         Action? refresh=null;
         bool creating=false;
         var title=Portal.Text("Вход в профиль",25,strong:true);
+        var destination=Portal.Text("",13,Portal.Accent,true);
+        destination.VerticalAlignment=VerticalAlignment.Center;
+        var heading=new Grid{ColumnDefinitions=new("Auto,*"),ColumnSpacing=7,Children={title,destination}};
+        Grid.SetColumn(destination,1);
+        destination.IsVisible=gameValid==null;
         var nick=new TextBox{Watermark="Ваш ник",MaxLength=24};
         var password=new TextBox{Watermark="Пароль",MaxLength=128,PasswordChar='●'};
         var enter=Portal.Button("Войти",primary:true);
         var toggle=Portal.Button("Создать профиль",quiet:true);
         var error=Portal.Text("",13,Brush.Parse("#FFABB3"));error.IsVisible=false;
         var choices=new Grid{IsVisible=gameValid==null,ColumnDefinitions=new("*,*,*,*"),ColumnSpacing=4};
-        (Destination Target,string Label)[] destinations=[(Destination.Profile,"Профиль"),(Destination.Rooms,"Комнаты"),(Destination.GameHub,"Game Hub"),(Destination.Assistant,"ИИ-чат")];
-        foreach(var (target,label) in destinations){
-            var button=Portal.Button(label,quiet:true);button.FontSize=13;button.Padding=new(4,5);
+        (Destination Target,string Label,string Description)[] destinations=[
+            (Destination.Profile,"Профиль","Профиль гостя, чат клуба и игры"),
+            (Destination.Rooms,"Комнаты","Поиск игры, друзья и приглашения"),
+            (Destination.GameHub,"Game Hub","Справочник, настройки экрана и мыши"),
+            (Destination.Assistant,"ИИ-чат","Чат с ИИ-помощником")
+        ];
+        foreach(var (target,label,_) in destinations){
+            var button=Portal.Button(label,quiet:true);button.FontSize=13;button.Padding=new(4,4);
+            ToolTip.SetShowOnDisabled(button,true);
             button.Click+=(_,_)=>{
                 afterLogin=target;
                 if(target!=Destination.Rooms){requestedInvite=null;requestedLaunch=false;}
@@ -179,12 +193,12 @@ internal sealed partial class GuestExperience {
             grid.RowDefinitions=new(compact?"Auto":"Auto,Auto");grid.RowSpacing=space;
             Grid.SetColumn(grid.Children[1],compact?1:0);Grid.SetRow(grid.Children[1],compact?0:1);
         }
-        var content=new StackPanel{Spacing=17,Children={title,choices,fields,error,buttons}};
+        var content=new StackPanel{Spacing=17,Children={heading,choices,fields,error,buttons}};
         Control page;
         if(gameValid==null){
             page=GuestLauncher.SignIn(content,choices,GtaActions(),(compact,stack)=>{
                 Arrange(buttons,stack,3);Arrange(fields,stack,compact?5:8);
-                title.FontSize=compact?20:25;
+                title.FontSize=compact?17:21;
                 foreach(Button button in choices.Children)button.MinHeight=compact?27:36;
                 foreach(var field in new[]{userField,secretField}){
                     field.Spacing=compact?3:7;
@@ -208,12 +222,18 @@ internal sealed partial class GuestExperience {
         void Error(string text){error.Text=text;error.IsVisible=text.Length>0;}
         refresh=()=>{
             if(!enabled&&afterLogin==Destination.Assistant)afterLogin=Destination.Profile;
-            title.Text=creating?"Новый профиль":"Вход в F5";
+            title.Text=creating?(gameValid==null?"Регистрация":"Новый профиль"):"Вход в F5";
             choices.IsEnabled=fields.IsEnabled=buttons.IsEnabled=!accountBusy&&Available();
             for(int i=0;i<destinations.Length;i++){
                 var button=(Button)choices.Children[i];
-                button.IsEnabled=destinations[i].Target!=Destination.Assistant||enabled;
-                bool selected=destinations[i].Target==afterLogin;
+                var (target,label,description)=destinations[i];
+                button.IsEnabled=target!=Destination.Assistant||enabled;
+                bool selected=target==afterLogin;
+                if(selected)destination.Text="→ "+label;
+                var hint=!button.IsEnabled?"ИИ-помощник отключён для этого ПК.":
+                    (creating?"После регистрации":"После входа")+" откроется раздел «"+label+"». "+description+".";
+                GuestPageChoice.Mark(button,selected,hint);
+                ToolTip.SetTip(button,hint);
                 button.Background=selected?Portal.Field:Brushes.Transparent;
                 button.Foreground=selected?Portal.Accent:Portal.Muted;
             }

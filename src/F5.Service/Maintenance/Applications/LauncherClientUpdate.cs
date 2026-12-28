@@ -17,6 +17,8 @@ static class LauncherClientUpdate {
     internal static async Task<string> Run(Job job,CentralClient central,Action<string> progress,CancellationToken cancel){
         if(job.Origin!=F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin)throw new InvalidOperationException("Требуется явно подтверждённое задание администратора.");
         var product=LauncherWorkflow.FromKind(job.Kind)??throw new InvalidDataException("Unknown launcher");
+        if(product.Key=="tlauncher")
+            throw new InvalidOperationException("TLauncher · версия работающего Java-клиента не подтверждена. Установка и переустановка заблокированы. Откройте инструкцию издателя.");
         if(!WorkerReady())throw new InvalidOperationException("Новый FlaUI Worker не готов.");
         var (profile,digest)=LauncherWorkflow.ReadProfile(Operations.Root,product.Key);
         var before=Observe(profile);

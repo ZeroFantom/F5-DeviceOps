@@ -64,12 +64,17 @@ internal static partial class Program {
         return code;
     }
 
-    static string OpenClient(string path,string[] publishers,Func<bool> guard){
+    static string OpenClient(string path,string[] publishers,Func<bool> guard,Func<string>? starter=null){
         LauncherWorkflow.RequireOrdinaryFile(path);
         using var pin=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
         VerifyLauncherFile(path,publishers,null,()=>CheckApp(guard));
         CheckApp(guard);
-        if(!GuestUiAutomation.GuestDesktop())
+        if(starter!=null){
+            var status=starter();
+            if(status!="starter-ready")return status;
+            CheckApp(guard);
+            if(!GuestUiAutomation.GuestDesktop())return "starter-unconfirmed";
+        }else if(!GuestUiAutomation.GuestDesktop())
             return DesktopShell.OpenAsDesktopUser(path,guard)?"opened":"shell-unavailable";
         using var process=Process.Start(new ProcessStartInfo(path){WorkingDirectory=Path.GetDirectoryName(path)!,UseShellExecute=false});
         return process!=null?"opened":"failed";
@@ -150,7 +155,10 @@ internal static partial class Program {
         if(DesktopApps.Product(job.Kind) is not {} product)return "declined";
         var key=product.Key;
         if(job.Kind=="app-site-"+key)return BrowseSite(DesktopApps.Website(key),guard,"site");
+        // The publisher's manual instructions do not require a discoverable installation.
+        if(job.Kind=="app-refresh-tlauncher")return BrowseSite(DesktopApps.Website(key),guard,"manual");
         var (client,before)=Locate(key);
+        if(job.Kind=="app-open-tlauncher")return OpenTLauncher(client,before.InstallDrive,product.Publishers,guard);
         if(client==null&&before.InstallDrive=="unknown"&&job.Kind=="app-open-"+key)
             client=OpenLocation(key);
         if(client==null)return "missing";
@@ -242,6 +250,7 @@ internal static partial class Program {
     }
 
     internal static void AppSelfTest(){
+        TLauncherSelfTest();
         LocalGameFiles.SelfTest();
         LocalGameLaunch.SelfTest();
         if(!WaitForAdminWorker(new WorkerStartupFailure(2))||!WaitForAdminWorker(new WorkerStartupFailure(21))||

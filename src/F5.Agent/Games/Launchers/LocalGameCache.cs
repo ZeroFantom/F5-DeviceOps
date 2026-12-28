@@ -50,6 +50,21 @@ internal static class LocalGameCache {
         devices.Sort(StringComparer.Ordinal);
         return string.Join("\n",devices);
     }
+    const string PreparationLock="prepare.lock";
+
+    /// <summary>Уточняет причину уже заблокированного запуска. Существование файла само по себе не означает прогрев.</summary>
+    internal static string BusyReason(){
+        if(Volatile.Read(ref preparingPid)>0)return "cache-busy";
+        try{
+            var path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "F5-DeviceOps","game-receipts",PreparationLock);
+            if(!SoftwareInventory.LocalPath(path,false))return "game-active";
+            using var probe=File.OpenHandle(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+        }catch(IOException e) when((e.HResult&0xffff) is 32 or 33){return "cache-busy";}
+        catch(Exception e) when(e is not OutOfMemoryException){ /* Нельзя доказать наличие прогрева. */ }
+        return "game-active";
+    }
+
     static string Folder(){
         var dir=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if(!SoftwareInventory.LocalPath(dir,true))throw new IOException();
@@ -148,6 +163,20 @@ internal static class LocalGameCache {
         return start;
     }
 
+    /// <summary>Даёт дочерним процессам прогрева до пяти секунд на выход в пределах общего бюджета. Любое сомнение останавливает запуск.</summary>
+    static async Task<string?> WaitForWorkers(Func<bool?> empty,Func<CancellationToken,Task> pause,CancellationToken stop){
+        const int attempts=20;
+        for(var i=0;;i++){
+            stop.ThrowIfCancellationRequested();
+            switch(empty()){
+                case true:return null;
+                case null:return "cache-failed";
+                case false when i>=attempts:return "cache-busy";
+            }
+            await pause(stop).ConfigureAwait(false);
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)] struct IoCounters {
         public ulong Reads,Writes,Other,ReadBytes,WrittenBytes,OtherBytes;
     }
@@ -159,7 +188,7 @@ internal static class LocalGameCache {
             if(app.Game==null||!Valid(digest)||!Allowed())return "declined";
             if(verify(false) is {} revoked)return revoked;
             var dir=Folder();
-            var mutex=Path.Combine(dir,"prepare.lock");
+            var mutex=Path.Combine(dir,PreparationLock);
             if(File.Exists(mutex))LauncherWorkflow.RequireOrdinaryFile(mutex);
             FileStream lease;
             try{lease=new FileStream(mutex,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
@@ -205,10 +234,16 @@ internal static class LocalGameCache {
                 }
                 if(!Allowed())return "declined";
                 if(verify(false) is {} lost)return lost;
-                if(deadline.IsCancellationRequested||child.ExitCode!=0||Drivers()!=drivers||
+                if(child.ExitCode!=0)return "cache-failed";
+                // Closing a kill-on-close job is asynchronous. Do not release the lease, write a receipt or
+                // race the next process scan while the engine's own preparation helpers are still active.
+                if(await WaitForWorkers(job.EmptyAfterStart,token=>Task.Delay(250,token),deadline.Token) is {} blocked)
+                    return blocked;
+                if(deadline.IsCancellationRequested||Drivers()!=drivers||
                    ShaderFolder(app)!=shaders||!HasShaders(shaders))return "cache-failed";
                 if(!Allowed())return "declined";
                 if(verify(true) is {} replaced)return replaced;
+                deadline.Token.ThrowIfCancellationRequested();
                 Write(receipt,id);
                 return null;
             }
@@ -240,11 +275,24 @@ internal static class LocalGameCache {
             using var other=new PreparationScope();
             try{other.Attach(124);throw new Exception("Overlapping shader preparation");}
             catch(InvalidOperationException){}
-            if(!OwnPreparation(123)||OwnPreparation(124)||!UpdateSessionGuard.IsGame("VODKA")||
+            if(BusyReason()!="cache-busy"||!OwnPreparation(123)||OwnPreparation(124)||!UpdateSessionGuard.IsGame("VODKA")||
                 !UpdateSessionGuard.IsGame("game_scarlett_master")||UpdateSessionGuard.IsGame("vodka-launcher"))
                 throw new InvalidOperationException("Game and preparation process isolation");
         }
         if(OwnPreparation(0)||OwnPreparation(123))throw new InvalidOperationException("Stale preparation process");
+        static (string? Error,int Pauses) Drain(params bool?[] snapshots){
+            var n=0;
+            var error=WaitForWorkers(()=>snapshots[Math.Min(n,snapshots.Length-1)],
+                _=>{n++;return Task.CompletedTask;},CancellationToken.None).GetAwaiter().GetResult();
+            return (error,n);
+        }
+        if(Drain(true)!=(null,0)||Drain(false,false,true)!=(null,2)||
+           Drain(false)!=("cache-busy",20)||Drain(false,null,true)!=("cache-failed",1))
+            throw new InvalidOperationException("Preparation job must empty before writing a receipt");
+        try{
+            WaitForWorkers(()=>true,_=>Task.CompletedTask,new CancellationToken(true)).GetAwaiter().GetResult();
+            throw new InvalidOperationException("Cancelled preparation accepted");
+        }catch(OperationCanceledException){}
         var app=new LocalGameFiles.Installation(Path.Combine("Launcher","Vodka","vodka-launcher.exe"),
             Path.Combine("Launcher","Vodka","vodka.exe"),Path.Combine("GTA 6","Game","game_scarlett_master.exe"));
         var info=StartInfo(app);

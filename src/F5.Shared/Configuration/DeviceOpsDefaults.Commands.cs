@@ -15,6 +15,16 @@ public static partial class DeviceOpsDefaults
         public const string AppOpenMsi = "app-open-msi";
         /// <summary>Открыть пользовательский клиент NVIDIA App.</summary>
         public const string AppOpenNvidiaApp = "app-open-nvidia-app";
+        /// <summary>Проверить компоненты игры и состояние хоста без запуска.</summary>
+        public const string AppCheckGta6 = "app-check-gta6";
+        /// <summary>Проверить завершение игры и доступность блокировки без изменения слотов.</summary>
+        public const string AppCheckGtaSession = "app-check-gta-session";
+        /// <summary>Проверить состояние установки приложений.</summary>
+        public const string AppCheckInstallation = "app-check-installation";
+        /// <summary>Прочитать состояние сетевого профиля F5.</summary>
+        public const string AppCheckProfile = "app-check-profile";
+        /// <summary>Проверить доступ к starter в контексте гостя.</summary>
+        public const string AppCheckTlauncher = "app-check-tlauncher";
         /// <summary>Закрыть пользовательский клиент Logitech G HUB.</summary>
         public const string AppCloseGhub = "app-close-ghub";
         /// <summary>Закрыть пользовательский клиент MSI Center.</summary>

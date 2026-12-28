@@ -12,7 +12,7 @@ internal static class GtaCover {
     static readonly Lazy<Bitmap> City=new(()=>{
         using var stream=typeof(GtaCover).Assembly.GetManifestResourceStream("F5.Agent.GtaCity.jpg")
             ??throw new InvalidDataException();
-        return Bitmap.DecodeToWidth(stream,1100);
+        return new Bitmap(stream);
     });
     internal static Border Banner(){
         var title=new TextBlock{Text="GTA 6",FontSize=38,FontWeight=FontWeight.Black,FontStyle=FontStyle.Italic,

@@ -24,6 +24,31 @@ internal static partial class ClientProcesses
         return ManagedClientIdentity.ForLighting(job.Kind);
     }
 
+    /// <summary>Проверяет границы допуска и выбор клиента на синтетических сеансах.</summary>
+    internal static void PreparationSelfTest()
+    {
+        var user = new Access(2, "user", false, 1, false);
+        var admin = user with {Elevated=true, Admin=true};
+        if (Incompatible(user,user) || Incompatible(admin,admin) ||
+            !Incompatible(admin,user) || !Incompatible(admin,admin with {Admin=false}) ||
+            !Incompatible(admin with {Type=2},admin) || !Incompatible(admin,null) ||
+            RequiresRestart("ghub",[user],[user,admin],user) || !RequiresRestart("ghub",[],[admin],user))
+            throw new Exception("Client privilege boundary");
+        foreach (var other in new[]{user with {Session=3}, user with {Sid="other"}})
+        {
+            try { Incompatible(admin,other); throw new Exception("Cross-session preparation allowed"); }
+            catch (InvalidOperationException e) when (e.Message==Untrusted) { }
+        }
+        foreach (var (kind,key) in new[]{(DeviceOpsDefaults.Commands.RgbSetupGhub,"ghub"),(DeviceOpsDefaults.Commands.RgbSetupMsi,"msi")})
+        {
+            var job = new Job(Guid.NewGuid().ToString("N"),kind,DateTimeOffset.UtcNow,State:"delivered",Origin:DeviceOpsDefaults.Server.AdminJobOrigin);
+            var poll = new Poll(job,null,null,null);
+            if (ForJob(poll,null)!=key || ForJob(poll with {CancelJobId=job.Id},null)!=null ||
+                ForJob(poll with {Job=job with {Origin="guest"}},null)!=null)
+                throw new Exception("Lighting preparation grant");
+        }
+    }
+
     /// <summary>Хранит одно короткое разрешение на станцию и защищает от повторного использования после heartbeat.</summary>
     internal sealed class Preparation
     {
@@ -85,6 +110,9 @@ internal static partial class ClientProcesses
             }
             catch (InvalidOperationException e) when (e.Message == Updating) { return new(409,"installer"); }
             catch (InvalidOperationException e) when (e.Message == Untrusted) { return new(409,"unverified"); }
+            catch (InvalidOperationException e) when (e.Message is Busy or Revoked) { return new(409,"busy"); }
+            catch (InvalidOperationException e) when (e.Message == Returned) { return new(409,"returned"); }
+            catch (InvalidOperationException e) when (e.Message == Replaced) { return new(409,"changed"); }
             catch (TimeoutException) { return new(408,null); }
             catch (Exception e) when (e is not (OperationCanceledException or OutOfMemoryException)) { return new(409,null); }
         }

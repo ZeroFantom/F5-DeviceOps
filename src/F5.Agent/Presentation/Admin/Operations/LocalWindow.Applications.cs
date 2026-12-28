@@ -89,7 +89,10 @@ internal sealed partial class LocalWindow {
         SetGameProgress(null);
         if(AgentJobControl.Matches(job,data)){appReceipt=new(id,"cancelled-before-start");return;}
         var game=DesktopApps.IsGta(job.Kind);
-        if(DesktopApps.LocalGame(job.Kind)&&Volatile.Read(ref gtaSession)!=0){appReceipt=new(id,"game-active");return;}
+        if(DesktopApps.LocalGame(job.Kind)&&GuestGtaLaunch.SessionCode((GtaSessionPhase)Volatile.Read(ref gtaSession)) is {} issueCode){
+            appReceipt=new(id,"declined",issueCode);
+            return;
+        }
         if(automationOpen||InteractionOpen||!AppAvailable(job)||data.Recording!=null){
             appReceipt=new(id,"declined",game?(!desktopAvailable||!GuestUiAutomation.GuestDesktop()?"desktop":"occupied"):null);return;
         }
@@ -131,7 +134,8 @@ internal sealed partial class LocalWindow {
         }
         appTask=Task.Run(async()=>{
             var code="failed";
-            try{code=await Automation.Program.RunDesktopApp(job,Guard,()=>WaitForVendor(job,stop),stop,game?Report:null,
+            try{code=StationAppChecks.Includes(job.Kind)?await CheckApplication(job.Kind,Guard,stop):
+                await Automation.Program.RunDesktopApp(job,Guard,()=>WaitForVendor(job,stop),stop,game?Report:null,
                 game?GameHooks(job.Kind,()=>CheckSession()==null,stop):null);}
             catch(OperationCanceledException){code="declined";}
             catch(Exception e){WriteLog("Applications "+e.GetType().Name);}

@@ -62,7 +62,11 @@ void CheckNoHorizontalScroll(){Require(Visible<ScrollViewer>().All(v=>v.Extent.W
 GuestGamingProfile Profile()=>(GuestGamingProfile)type.GetMethod("Profile",flags)!.Invoke(hub,null)!;
 void Select(int index){tabs.SelectedIndex=index;Frame();}
 void PumpUntil(Func<bool> done){for(int i=0;i<60&&!done();i++){Thread.Sleep(10);Frame();}Require(done(),"Synthetic operation did not complete");}
-Select(1);
+Require(tabs.SelectedItem is TabItem first&&Name(first)=="Справочник","Normal Game Hub entry must keep the game library");
+Require(tabs.Items.Cast<TabItem>().Select(Name).SequenceEqual(new[]{"Справочник","Экран и мышь","Диагностика","Перенос"}),
+    "Game Hub tabs must have unambiguous accessible names");
+type.GetMethod("ShowPreferences",flags)!.Invoke(hub,null);Frame();
+Require(tabs.SelectedIndex==1,"Preferences action must select the editor");
 Require(Visible<Expander>().Any(e=>Name(e)=="Подробности экрана"),"Screen details must be collapsed initially");
 Require(Visible<Expander>().Any(e=>Name(e)=="Настройки Windows"),"Local mouse setting must be distinct from preferences");
 Require(Visible<Expander>().All(e=>!e.IsExpanded),"Technical details must not dominate the player view");

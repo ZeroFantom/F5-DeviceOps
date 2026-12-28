@@ -12,8 +12,11 @@ internal static partial class ClientProcesses
 {
     static readonly SemaphoreSlim Gate = new(1, 1);
     static readonly StringComparer Same = StringComparer.OrdinalIgnoreCase;
-    const int TokenSessionId = 12, TokenElevationType = 18, TokenElevation = 20;
+    const int TokenSessionId = 12, TokenElevationType = 18, TokenElevation = 20, TokenIsRestricted = 40;
     const string MsiFamily = "9426MICRO-STARINTERNATION.MSICenter_kzh8wxbdkxb8p";
+    const string Busy = "Уже идёт подготовка приложения.";
+    const string Revoked = "Разрешение на обслуживание отозвано или рабочий стол занят.";
+    const string Returned = "Клиент снова запущен или остался в трее. Повторное закрытие не выполнялось.";
     const string Updating = "Обнаружена установка или обновление приложения. Дождитесь окончания и повторите команду.";
     const string Replaced = "Во время проверки изменился процесс или сеанс Windows. Повторите команду.";
     const string Untrusted = "Не удалось подтвердить путь, издателя или владельца процесса. Закрытие запрещено.";
@@ -72,8 +75,14 @@ internal static partial class ClientProcesses
         {
             int Value(int kind) => GetTokenInformation(token, kind, out int data, sizeof(int), out int n) &&
                 n == sizeof(int) ? data : throw new Win32Exception();
+            // IsInRole duplicates a primary token for impersonation. This handle is query-only.
+            // WindowsIdentity.Groups excludes disabled and deny-only SIDs. Reject restricted
+            // tokens rather than inferring membership without their restricting SID list.
+            if (Value(TokenIsRestricted) != 0 || user.Groups is not {} groups)
+                throw new InvalidOperationException(Untrusted);
+            var admin = groups.Contains(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
             var access = new Access(Value(TokenSessionId), user.User?.Value ?? throw new InvalidOperationException(Untrusted),
-                Value(TokenElevation) != 0, Value(TokenElevationType), new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator));
+                Value(TokenElevation) != 0, Value(TokenElevationType), admin);
             if (access.Session != process.SessionId || process.HasExited) throw new InvalidOperationException(Replaced);
             return new(process.Id, process.StartTime.ToUniversalTime().Ticks, path.ToString(), access);
         }
@@ -302,7 +311,7 @@ internal static partial class ClientProcesses
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         var ct = timeout.Token;
-        if (!await Gate.WaitAsync(0, ct)) throw new InvalidOperationException("Уже идёт подготовка приложения.");
+        if (!await Gate.WaitAsync(0, ct)) throw new InvalidOperationException(Busy);
         List<Client> clients = [];
         List<FileStream> pins = [];
         try
@@ -314,7 +323,7 @@ internal static partial class ClientProcesses
                 if (!allowed() || WTSGetActiveConsoleSessionId() != user.Session ||
                     File.Exists(Path.Combine(Operations.Root, "migration.json")) ||
                     File.Exists(Path.Combine(Operations.Root, "automation", "studio.claim")))
-                    throw new InvalidOperationException("Разрешение на обслуживание отозвано или рабочий стол занят.");
+                    throw new InvalidOperationException(Revoked);
             }
             Check();
             var executor = agent == null ? null : Read(agent);
@@ -343,7 +352,7 @@ internal static partial class ClientProcesses
             try
             {
                 if (remaining.Count != 0)
-                    throw new InvalidOperationException("Клиент снова запущен или остался в трее. Повторное закрытие не выполнялось.");
+                    throw new InvalidOperationException(Returned);
             }
             finally { foreach (var client in remaining) client.Process.Dispose(); }
             return clients.Count;

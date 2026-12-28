@@ -27,10 +27,10 @@ public static class DesktopApps {
     /// <summary>Возвращает известное состояние сеанса станции и отбрасывает неизвестные значения.</summary>
     public static string? KnownStatus(string? value)=>value is "ready" or "shell" or "locked" or "busy" or "game" or "stale" or "paused" or "unavailable"?value:null;
     /// <summary>Проверяет принадлежность идентификатора каталогу команд приложений.</summary>
-    public static bool Valid(string? id)=>LocalGame(id)||Network(id)||Product(id)!=null||ManagedApplications.Open(id)!=null;
+    public static bool Valid(string? id)=>StationAppChecks.Includes(id)||LocalGame(id)||Network(id)||Product(id)!=null||ManagedApplications.Open(id)!=null;
     /// <summary>Перечисляет идентификаторы действий для всех поддерживаемых клиентов и медиасервисов.</summary>
     public static IEnumerable<string> Kinds=>LauncherWorkflow.Products.SelectMany(p=>new[]{"app-open-"+p.Key,"app-site-"+p.Key,"app-refresh-"+p.Key})
-        .Concat([Discord,Youtube,Stop,Vodka,Gta6,Gta6Plus]).Concat(ManagedApplications.OpenKinds);
+        .Concat([Discord,Youtube,Stop,Vodka,Gta6,Gta6Plus]).Concat(ManagedApplications.OpenKinds).Concat(StationAppChecks.Kinds);
     /// <summary>Проверяет источник задания, его идентификатор, вид команды и отсутствие постороннего параметра.</summary>
     public static bool Allowed(Job j)=>Valid(j.Kind)&&j.Origin==F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin&&j.Color==null&&Guid.TryParseExact(j.Id,"N",out _);
     /// <summary>Возвращает фиксированный адрес страницы издателя для выбранного продукта.</summary>
@@ -47,6 +47,10 @@ public static class DesktopApps {
     };
     /// <summary>Сопоставляет коду результата пояснение для оператора.</summary>
     public static string? Explain(string? code)=>code switch{
+        "starter-access-denied"=>@"TLauncher · Windows отказала гостю в доступе к .tlauncher\starter. Проверьте права на папку в обычном сеансе пользователя.",
+        "starter-missing"=>@"TLauncher · нет папки .tlauncher\starter. Завершите первичную настройку клиента в профиле гостя и повторите запуск.",
+        "starter-unconfirmed"=>@"TLauncher · доступ к .tlauncher\starter не подтверждён. Проверьте перенаправление папок и запустите агент без повышения прав.",
+        "tlauncher-ambiguous"=>"TLauncher · найдено несколько установок. Проверьте расположение клиента в профиле гостя и обновите опись.",
         "game-untrusted"=>"Старый агент требует игровое разрешение. Обновите Agent и Service до актуальной версии.",
         "game-mismatch"=>"Не удалось проверить игровые файлы или их набор изменился во время подготовки. Проверьте расположение файлов и DLL, затем повторите запуск.",
         "lan-timeout"=>"Vice Link · сервер не ответил вовремя. Повторите запуск или отключите LAN для одиночной игры.",
@@ -66,7 +70,7 @@ public static class DesktopApps {
         "vodka-updating"=>"Запрошено обновление в VODKA. Дождитесь завершения, затем повторите запуск.",
         "vodka-components"=>"VODKA · проверьте установку компонентов NVIDIA в разделе «Система → Компоненты». После изменения DLL заново подтвердите сборку.",
         "game-exited"=>"Процесс завершился при запуске. Проверьте приложение на ПК.",
-        "game-active"=>"VODKA уже запущена. Завершите текущий сеанс перед повтором.",
+        "game-active"=>"Обнаружен процесс VODKA. Если игра закрыта, выйдите из лаунчера, в том числе в трее.",
         "game-first"=>"GTA 6 · первый запуск этой сборки через F5. Агент подтвердил игровое окно VODKA. Вход в меню не проверен.",
         "game-repeat"=>"GTA 6 · повторный запуск через F5. Агент подтвердил игровое окно VODKA. Вход в меню не проверен.",
         "game-no-record"=>"GTA 6 · агент подтвердил игровое окно VODKA, но не смог сохранить отметку запуска. Вход в меню не проверен.",
@@ -91,6 +95,16 @@ public static class DesktopApps {
     };
     /// <summary>Преобразует причину прерывания игрового запуска в сообщение для пользователя.</summary>
     public static string? GameInterruption(string? reason)=>reason switch{
+        "slots-preparing"=>"GTA 6 · готовим сохранения. Дождитесь окончания подготовки.",
+        "game-window"=>"Окно GTA 6 уже открыто. Переключитесь в игру через Alt+Tab.",
+        "game-process"=>"Игра ещё работает в фоне. Дождитесь выхода из GTA 6 и повторите запуск.",
+        "game-related"=>"Связанные процессы ещё работают. После выхода из игры закройте VODKA, в том числе в трее.",
+        "exit-unknown"=>"Выход из GTA 6 не подтверждён. Проверьте окна игры и VODKA. Если они закрыты, позовите администратора.",
+        "exit-check"=>"Проверяем завершение GTA 6. Повторите запуск через несколько секунд.",
+        "slots-restoring"=>"Восстанавливаем клубное сохранение GTA 6. Дождитесь завершения и повторите запуск.",
+        "slots-decision"=>"В окне F5 выберите, сохранять ли прогресс GTA 6. После этого повторите запуск.",
+        "slots-sending"=>"Отправляем сохранение GTA 6. Дождитесь ответа сервера и повторите запуск.",
+        "slots-review"=>"Не удалось безопасно восстановить сохранения GTA 6. Нужна проверка администратором.",
         "desktop"=>"GTA 6 · рабочий стол Windows стал недоступен. Проверьте блокировку экрана и сеанс пользователя.",
         "session"=>"GTA 6 · агент потерял связь со службой или сервером. Проверьте подключение станции.",
         "job"=>"GTA 6 · активное задание изменилось, отменено или больше не подтверждено службой.",

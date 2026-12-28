@@ -54,6 +54,21 @@ internal static class LocalGameWindow {
     // every other tracked live intermediary can still create an engine descendant.
     internal static bool SafeAbsence(bool captureValid,bool potentialActive,bool heldActive,IReadOnlySet<int> living,int? excludedGui)=>
         captureValid&&!potentialActive&&!heldActive&&living.All(pid=>pid==excludedGui);
+    /// <summary>Только причина удержания сеанса. В отчёт не передаются идентификаторы процессов, пути или заголовки окон.</summary>
+    internal enum ExitState { ConfirmedWindow, GameProcess, OtherRootedProcesses, Unconfirmed, VerifyingExit }
+
+    /// <summary>Потеря истории запрещает отправку до конца этого запуска. Полнота новой проверки выхода оценивается отдельно.</summary>
+    internal sealed class CaptureHistory {
+        internal bool Lost {get;private set;}
+        internal void Invalidate()=>Lost=true;
+        internal bool TryCapture(Func<bool> capture){
+            try{if(capture())return true;}
+            catch(Exception e) when(e is not OutOfMemoryException){/* Never treat a failed snapshot as absence. */}
+            Invalidate();
+            return false;
+        }
+    }
+
     internal sealed class ExitFence {
         int quiet;bool completed;
         internal bool Observe(bool possibleActive){if(completed)return false;quiet=possibleActive?0:Math.Min(2,quiet+1);completed=quiet==2;return completed;}
@@ -68,7 +83,9 @@ internal static class LocalGameWindow {
         readonly Dictionary<int,DateTime> tree=new(),engineTree=new();
         readonly Dictionary<int,Held> held=new();
         HashSet<int> lastLiving=[];
-        int session=-1;bool initialized,rootProven,evidenceLost,unproven,sealedObservation,disposed;
+        readonly CaptureHistory history=new();
+        WindowSample? confirmedWindow;
+        int session=-1;bool initialized,rootProven,unproven,sealedObservation,disposed;
         readonly Stopwatch elapsed=Stopwatch.StartNew();
         long? engineObserved;
         static bool Alive(Process process){try{return !process.HasExited;}catch{return true;}} // inability to inspect can only delay cleanup
@@ -99,34 +116,37 @@ internal static class LocalGameWindow {
                 return true;
             }catch(Exception e) when(e is not OutOfMemoryException){return false;}
         }
-        bool Capture(){
-            if(!Initialize()){evidenceLost=true;return false;}
+        bool Capture()=>history.TryCapture(CaptureCurrent);
+        bool CaptureCurrent(){
+            if(!Initialize())return false;
+            bool complete=true;
+            var living=Automation.ProcessTree.UpdateBounded(tree,Maximum);lastLiving=living;
+            var pending=new List<Held>();
             try{
-                var living=Automation.ProcessTree.UpdateBounded(tree,Maximum);lastLiving=living;
-                var pending=new List<Held>();
-                try{
-                    foreach(int pid in living){
-                        if(pid==root.Id||held.ContainsKey(pid))continue;
-                        Process? process=null;
-                        try{
-                            process=Process.GetProcessById(pid);var id=Read(process);
-                            if(!tree.TryGetValue(pid,out var start)||id.Started!=start||id.Session!=session){evidenceLost=true;continue;}
-                            if(Exact(id,start,session,app.Engine)){Hold(process,id,true);process=null;}
-                            else if(app.Game is {} game&&Exact(id,start,session,game)){pending.Add(new(process,id));process=null;}
-                        }catch(Exception e) when(e is not OutOfMemoryException){if(process!=null&&Alive(process))evidenceLost=true;}
-                        finally{process?.Dispose();}
-                    }
-                    // For a launcher start, game identity must also be rooted in an observed verified engine.
-                    // If the engine ended before we could prove that edge, never guess from an executable name.
-                    var engineLiving=Automation.ProcessTree.UpdateBounded(engineTree,Maximum);
-                    foreach(var next in pending.ToArray()){
-                        if(engineLiving.Contains(next.Identity.Pid)&&engineTree.TryGetValue(next.Identity.Pid,out var start)&&start==next.Identity.Started&&VerifiedAlive(next)){
-                            Hold(next.Process,next.Identity,false);pending.Remove(next);
-                        }else unproven=true;
-                    }
-                }finally{foreach(var next in pending)next.Process.Dispose();}
-                return !evidenceLost;
-            }catch(Exception e) when(e is not OutOfMemoryException){evidenceLost=true;return false;}
+                foreach(int pid in living){
+                    if(pid==root.Id||held.ContainsKey(pid))continue;
+                    Process? process=null;
+                    try{
+                        process=Process.GetProcessById(pid);var id=Read(process);
+                        if(!tree.TryGetValue(pid,out var start)||id.Started!=start||id.Session!=session){complete=false;continue;}
+                        if(Exact(id,start,session,app.Engine)){Hold(process,id,true);process=null;}
+                        else if(app.Game is {} game&&Exact(id,start,session,game)){pending.Add(new(process,id));process=null;}
+                    }catch(Exception e) when(e is not OutOfMemoryException){if(process!=null&&Alive(process))complete=false;}
+                    finally{process?.Dispose();}
+                }
+                // For a launcher start, game identity must also be rooted in an observed verified engine.
+                // If the engine ended before we could prove that edge, never guess from an executable name.
+                var engineLiving=Automation.ProcessTree.UpdateBounded(engineTree,Maximum);
+                // A descendant can appear between snapshots. The engine tree may veto
+                // cleanup independently, but membership alone never confirms a game.
+                lastLiving.UnionWith(engineLiving);
+                foreach(var next in pending.ToArray()){
+                    if(engineLiving.Contains(next.Identity.Pid)&&engineTree.TryGetValue(next.Identity.Pid,out var start)&&start==next.Identity.Started&&VerifiedAlive(next)){
+                        Hold(next.Process,next.Identity,false);pending.Remove(next);
+                    }else unproven=true;
+                }
+            }finally{foreach(var next in pending)next.Process.Dispose();}
+            return complete;
         }
         internal async Task<bool> Wait(CancellationToken ct){
             WindowSample? previous=null;
@@ -137,12 +157,15 @@ internal static class LocalGameWindow {
                     var windows=held.Values.Where(VerifiedAlive).Select(p=>new WindowSample(p.Identity,Find((uint)p.Identity.Pid))).Where(p=>p.Window!=0).ToArray();
                     if(windows.Length>1){unproven=true;return false;}
                     if(ConfirmWindow(previous,windows) is {} stable&&GuestUiAutomation.GuestDesktop()&&!ct.IsCancellationRequested&&
-                        held.TryGetValue(stable.Process.Pid,out var candidate)&&VerifiedAlive(candidate))return true;
+                        held.TryGetValue(stable.Process.Pid,out var candidate)&&VerifiedAlive(candidate)){
+                        confirmedWindow=stable;
+                        return true;
+                    }
                     previous=windows.SingleOrDefault();
                     if(!Alive(root)&&held.Values.All(p=>!Alive(p.Process)))return false;
                     await Task.Delay(250,ct).ConfigureAwait(false);
                 }
-            }catch(Exception e) when(e is not OutOfMemoryException){evidenceLost=true;}
+            }catch(Exception e) when(e is not OutOfMemoryException){history.Invalidate();}
             finally{sealedObservation=true;}
             return false;
         }
@@ -168,27 +191,36 @@ internal static class LocalGameWindow {
             }
             return (active,unknown);
         }
-        internal bool InactiveNow(bool confirmed){
-            bool captureValid=Capture();
-            bool uncertain=!confirmed||unproven||evidenceLost;
-            var possible=PotentialActive(uncertain);
+        internal bool InactiveNow(bool confirmed)=>CheckExit(confirmed,false)==ExitState.VerifyingExit;
+
+        ExitState CheckExit(bool confirmed,bool describe){
+            if(!Capture())return ExitState.Unconfirmed;
+            var possible=PotentialActive(!CanUpload(confirmed));
             if(possible.Unproven)unproven=true;
-            // Even a confirmed engine may exit before another living intermediary starts its child.
-            // Only the exact previously verified normal GUI launcher may be excluded, and only on
-            // a complete current capture. Unknown capture or live rooted helpers always veto.
-            uncertain=!confirmed||unproven||evidenceLost;
-            int? excludedGui=!uncertain&&advanced&&rootProven?root.Id:null;
-            return SafeAbsence(captureValid,possible.Active,held.Values.Any(p=>Alive(p.Process))||
-                excludedGui==null&&Alive(root),lastLiving,excludedGui);
+            // A gap permanently revokes the launcher exemption and upload permission.
+            // Every previously proven descendant still vetoes restoration until it exits.
+            int? excludedGui=CanUpload(confirmed)&&advanced&&rootProven?root.Id:null;
+            bool heldActive=held.Values.Any(p=>Alive(p.Process));
+            if(SafeAbsence(true,possible.Active,heldActive||excludedGui==null&&Alive(root),lastLiving,excludedGui))
+                return ExitState.VerifyingExit;
+            if(!describe||possible.Unproven)return ExitState.Unconfirmed;
+            if(confirmedWindow is {} window&&held.TryGetValue(window.Process.Pid,out var presenter)&&
+                presenter.Identity==window.Process&&VerifiedAlive(presenter)&&Find((uint)window.Process.Pid)==window.Window)
+                return ExitState.ConfirmedWindow;
+            if(held.Values.Any(VerifiedAlive))return ExitState.GameProcess;
+            if(heldActive||possible.Active)return ExitState.Unconfirmed;
+            return lastLiving.Any(pid=>pid!=excludedGui)?ExitState.OtherRootedProcesses:ExitState.Unconfirmed;
         }
         internal void Unconfirm()=>unproven=true;
-        internal bool CanUpload(bool confirmed)=>VerifiedSave(confirmed,unproven,evidenceLost);
-        internal async Task<bool> WaitUntilInactive(bool confirmed){
+        internal bool CanUpload(bool confirmed)=>VerifiedSave(confirmed,unproven,history.Lost);
+        internal async Task<bool> WaitUntilInactive(bool confirmed,Action<ExitState>? report=null){
             var fence=new ExitFence();
+            ExitState? previous=null;
             // A game may legitimately keep running for hours. No deadline authorizes destructive cleanup.
-            // If identity remains uncertain, retain the existing exclusive slot lease for manual/restart recovery.
             while(true){
-                if(fence.Observe(!InactiveNow(confirmed)))return CanUpload(confirmed);
+                var state=CheckExit(confirmed,report!=null);
+                if(state!=previous){report?.Invoke(state);previous=state;}
+                if(fence.Observe(state!=ExitState.VerifyingExit))return CanUpload(confirmed);
                 await Task.Delay(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
             }
         }
@@ -197,6 +229,26 @@ internal static class LocalGameWindow {
             foreach(var p in held.Values)if(!ReferenceEquals(p.Process,root))p.Process.Dispose();
             root.Dispose();
         }
+    }
+
+    /// <summary>Синтетическая потеря снимка при завершении игры. Чистые проверки разрешают только восстановление.</summary>
+    static void CaptureRecoverySelfTest(){
+        var history=new CaptureHistory();
+        var fence=new ExitFence();
+        bool Observe(Func<bool> snapshot,params int[] living){
+            var valid=history.TryCapture(snapshot);
+            int? excluded=VerifiedSave(true,false,history.Lost)?10:null;
+            return fence.Observe(!SafeAbsence(valid,false,false,new HashSet<int>(living),excluded));
+        }
+        if(Observe(()=>true,10)||Observe(()=>throw new IOException("Incomplete process snapshot"))||
+           !history.Lost||Observe(()=>true,10)||Observe(()=>true,10)||
+           Observe(()=>true,42)||Observe(()=>true,42)||Observe(()=>true)||
+           Observe(()=>false)||Observe(()=>true)||!Observe(()=>true)||VerifiedSave(true,false,history.Lost))
+            throw new InvalidOperationException("Incomplete snapshots must restart exit verification without reauthorizing upload");
+        var next=new CaptureHistory();
+        if(!next.TryCapture(()=>true)||!VerifiedSave(true,false,next.Lost))
+            throw new InvalidOperationException("A fresh launch inherited stale process evidence");
+        Console.WriteLine("PASS: transient process snapshot failure, independent exit fence, no unproven save upload");
     }
 
     internal static void SelfTest(){
@@ -221,6 +273,7 @@ internal static class LocalGameWindow {
             !SafeAbsence(true,false,false,new HashSet<int>(),null))throw new Exception("Live intermediary/bad capture permitted slot restoration");
         if(!VerifiedSave(true,false,false)||VerifiedSave(false,false,false)||VerifiedSave(true,true,false)||VerifiedSave(true,false,true))throw new Exception("Unconfirmed game save upload");
         if(WithinWindowBudget(false,90000,0)||WithinWindowBudget(true,90000,null)||!WithinWindowBudget(true,100000,20000)||WithinWindowBudget(true,110000,20000)||WithinWindowBudget(true,1000,2000)||WithinWindowBudget(true,95000,91000))throw new Exception("Game window timeout or future engine proof");
+        CaptureRecoverySelfTest();
         Automation.ProcessTree.BoundedSelfTest();
         Console.WriteLine("PASS: game window lineage identity, neutral handoff, ambiguity and two-sample cleanup fence");
     }

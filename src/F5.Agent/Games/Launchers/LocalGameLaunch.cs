@@ -114,7 +114,7 @@ internal static class LocalGameLaunch {
         }
         return info;
     }
-    static bool AlreadyRunning(string name){
+    internal static bool AlreadyRunning(string name){
         var running=Process.GetProcessesByName(name);
         try{return running.Length!=0;}finally{foreach(var item in running)item.Dispose();}
     }
@@ -125,7 +125,7 @@ internal static class LocalGameLaunch {
         if(DesktopApps.IsGta(kind))gameProgress?.Invoke(new(GameStage.Checking));
         var matches=LocalGameFiles.Find();
         if(matches is not [var app]||StartInfo(kind,app) is not {} start)return "missing";
-        if(AlreadyRunning("vodka")||AlreadyRunning("vodka-launcher"))return "game-active";
+        if(AlreadyRunning("vodka")||AlreadyRunning("vodka-launcher"))return LocalGameCache.BusyReason();
         VerifiedFiles verified;
         try{verified=new VerifiedFiles(app);}
         catch(InvalidDataException){return "game-mismatch";}
@@ -141,7 +141,7 @@ internal static class LocalGameLaunch {
         if(maintenance!=null)start=StartInfo(DesktopApps.Vodka,app)!;
         bool Idle()=>!AlreadyRunning("vodka")&&!AlreadyRunning("vodka-launcher");
         bool Ready()=>guard()&&GuestUiAutomation.GuestDesktop();
-        if(!Idle())return "game-active";
+        if(!Idle())return LocalGameCache.BusyReason();
         bool Allowed()=>Ready()&&Idle()&&Verify(true)==null;
         bool lan=false;
         if(play){
@@ -165,7 +165,7 @@ internal static class LocalGameLaunch {
         if(VodkaProfile.Apply(app,start,Allowed,lan) is {} problem)return problem;
         if(play){
             if(await LocalGameCache.Prepare(app,files.Digest,guard,Verify,ct,gameProgress) is {} failure)return failure;
-            if(!Idle())return "game-active";
+            if(!Idle())return LocalGameCache.BusyReason();
         }
         ct.ThrowIfCancellationRequested();
         if(!Ready())return "declined";
@@ -228,9 +228,11 @@ internal static class LocalGameLaunch {
         if(UsesLan(true,false)||UsesLan(false,false)||!UsesLan(true,true)||!UsesLan(false,true)||
             !UsesLan(true,null)||UsesLan(false,null))throw new Exception("Solo, multiplayer and legacy route isolation");
         GuestLanPreparationResult.SelfTest();
+        GuestGtaLaunch.SelfTest();
         GtaSaveSlots.SelfTest();
         GtaProgressClient.SelfTest().GetAwaiter().GetResult();
         VodkaProfile.SelfTest();
+        ViceLinkPackage.DownloadSelfTest().GetAwaiter().GetResult();
         ViceLinkHost.SelfTest();
         ClubGameTrust.SelfTest();
         LocalGameCache.SelfTest();

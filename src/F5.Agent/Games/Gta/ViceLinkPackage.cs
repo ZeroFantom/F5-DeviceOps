@@ -6,8 +6,10 @@ namespace F5.AgentInternal;
 
 // Version-pinned optional native mod. No remote URL, archive entry path, installer,
 // driver, scheduled task or firewall rule can be supplied by a station job.
-internal static class ViceLinkPackage {
+internal static partial class ViceLinkPackage {
     const string Url="https://git.gtahub.st/NextMP/ViceLink/releases/download/v0.25.1/ViceLink-v0.25.1-UPDATE.zip";
+    // Destination seen on the publisher's 302 for this exact release. No wildcard CDN or user input.
+    const string Mirror="https://lucia.st/git/NextMP/ViceLink/v0.25.1/16707/ViceLink-v0.25.1-UPDATE.zip";
     const string Package="DD33E91100FCCC0F39A3B6E277419014C119D1120873A3587F348F71995A5CAB";
     internal const string Server="3AA2B49A597B28F9A3F35A9D6C20B38678B523C2ADD0A6B706C3CB46CE0CA47A";
     static readonly (string Entry,string Target,int Size,string Hash)[] Parts=[
@@ -48,10 +50,25 @@ internal static class ViceLinkPackage {
         }
     }
 
-    /// <summary>Повторяет только временные ошибки сети. Проверка подписанного в коде SHA-256 обязательна.</summary>
+    /// <summary>Принимает прямой ответ или единственный переход к закреплённому архиву этой версии.</summary>
+    static async Task<byte[]> Fetch(HttpClient client,CancellationToken cancel){
+        using var first=await client.GetAsync(Url,cancel);
+        if(first.StatusCode==System.Net.HttpStatusCode.OK)return await first.Content.ReadAsByteArrayAsync(cancel);
+        if(first.StatusCode!=System.Net.HttpStatusCode.Found||
+           !string.Equals(first.Headers.Location?.OriginalString,Mirror,StringComparison.Ordinal)){
+            first.EnsureSuccessStatusCode();
+            throw new InvalidDataException("Сервер Vice Link не вернул полный архив.");
+        }
+        using var last=await client.GetAsync(Mirror,cancel);
+        last.EnsureSuccessStatusCode();
+        if(last.StatusCode!=System.Net.HttpStatusCode.OK)throw new InvalidDataException("Архив Vice Link получен не полностью.");
+        return await last.Content.ReadAsByteArrayAsync(cancel);
+    }
+
+    /// <summary>Повторяет только временные ошибки сети. Перед распаковкой проверяется SHA-256 архива.</summary>
     static async Task<byte[]> Download(HttpClient client,CancellationToken cancel){
         for(int attempt=0;;attempt++){
-            try{return await client.GetByteArrayAsync(Url,cancel);}
+            try{return await Fetch(client,cancel);}
             catch(HttpRequestException e) when(attempt==0&&(e.StatusCode==null||(int)e.StatusCode>=500)){}
             catch(TaskCanceledException) when(attempt==0&&!cancel.IsCancellationRequested){}
             await Task.Delay(750,cancel);

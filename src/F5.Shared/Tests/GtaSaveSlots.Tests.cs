@@ -64,14 +64,19 @@ public sealed partial class GtaSaveSlots {
         var tmp=Directory.CreateTempSubdirectory("F5-gta-slots-");
         try{
             var live=SaveDirectory(tmp.FullName);
+            if(IsLocked(tmp.FullName)!=false||Directory.EnumerateFileSystemEntries(tmp.FullName).Any())
+                throw new InvalidOperationException("Status must not create data");
             string blob=Path.Combine(live,prefix+"0");
             using(var first=new GtaSaveSlots(baseline,live)){
+                if(OperatingSystem.IsWindows()&&IsLocked(tmp.FullName)!=true)
+                    throw new InvalidOperationException("Live save lease not detected");
                 first.Prepare(null);
                 Reject(()=>{using var duplicate=new GtaSaveSlots(baseline,live);});
                 if(first.SnapshotIfChanged()!=null||!Same(Read(first.Snapshot()),original))
                     throw new InvalidOperationException("First play");
             }
 
+            if(IsLocked(tmp.FullName)!=false)throw new InvalidOperationException("Closed lease remained active");
             var settings=Path.Combine(Directory.CreateDirectory(Path.Combine(live,"SettingsProfileSettings~0b4e25fca06268d0")).FullName,"prefs");
             File.WriteAllText(settings,"unchanged");
             File.WriteAllBytes(blob,[7]); // preexisting local progress

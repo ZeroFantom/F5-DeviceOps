@@ -14,6 +14,7 @@ internal readonly record struct GuestLanPreparationResult(GuestLanPreparationSta
         _=>GuestLanPreparationState.PolicyUnknown
     };
     internal static void SelfTest(){
+        GuestGtaRoomLaunch.SelfTest();
         if(PolicyError(new HttpRequestException(null,null,HttpStatusCode.Unauthorized))!=GuestLanPreparationState.AuthorizationRequired||
             PolicyError(new HttpRequestException(null,null,HttpStatusCode.Forbidden))!=GuestLanPreparationState.AuthorizationRequired||
             PolicyError(new HttpRequestException(null,null,HttpStatusCode.InternalServerError))!=GuestLanPreparationState.PolicyUnknown||

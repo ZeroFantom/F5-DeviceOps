@@ -16,7 +16,7 @@ internal sealed partial class GuestLanWindow : UserControl {
     readonly Func<bool> allowed;
     static readonly string[] Games=["cs2","minecraft","dota2","gta6"];
     readonly GuestViceLinkRoom viceLink;
-    readonly Func<Task> playGta;
+    readonly Func<Task<(bool Started,string Message)>> playGta;
     string? gtaHost;
     readonly ComboBox game=Choice(Games),duration=Choice(["15","30","60","120"]),dotaMode=Choice(GuestGamePresets.DotaModes()),dotaDifficulty=Choice(GuestGamePresets.DotaDifficulties()),csMode=Choice(GuestGamePresets.CsModes()),armor=Choice(["0","1","2"]),mcMode=Choice(GuestGamePresets.McModes()),worldType=Choice(GuestGamePresets.WorldTypes()),difficulty=Choice(GuestGamePresets.Difficulties());
     readonly TextBox name=new(){Text="Моя комната",MaxLength=48},port=new(){Text="27015",MaxLength=5},password=new(){PasswordChar='●',MaxLength=64,Watermark="4–64 символа"},maps=new(){Text="de_mirage, de_dust2",MaxLength=160},rounds=new(){Text="24",MaxLength=2},money=new(){Text="800",MaxLength=5},bots=new(){Text="0",MaxLength=2},world=new(){Text="Мой мир",MaxLength=48},joinPassword=new(){PasswordChar='●',MaxLength=64,Watermark="Пароль закрытой комнаты"};
@@ -68,23 +68,28 @@ internal sealed partial class GuestLanWindow : UserControl {
     bool busy;string? attendanceReceipt;GuestLanJoin? receivedJoin;DateTimeOffset joinUntil;string? copyValue;
     static ComboBox Choice(string[] options)=>new(){ItemsSource=options,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
     static string Selected(ComboBox c)=>c.SelectedItem as string??"";
-    Button Button(string title,Func<Task> run){
+    Button Button(string title,Func<Task> run,Action<string>? onReject=null){
+        void Reject(string reason){
+            if(closed)return;
+            if(onReject!=null)onReject(reason);else status.Text=reason;
+        }
         var b=ActionStyle(title,title is "Запустить GTA 6" or "Запустить сервер и открыть комнату" or "Опубликовать комнату" or "Подключиться" or "Пригласить друзей" or "Отправить" or "Добавить в друзья" or "Принять");
         b.Click+=async(_,_)=>{
-            if(busy||closed)return;
+            if(closed)return;
+            if(busy){onReject?.Invoke("Обновляем комнату. Повторите запуск через несколько секунд.");return;}
             busy=true;b.IsEnabled=false;
             try{
-                if(!allowed()){status.Text="Гостевой режим отключён или нет свежей связи.";return;}
+                if(!allowed()){Reject("Гостевой режим временно недоступен. Проверьте подключение и вход в профиль.");return;}
                 await run();
-            }catch(InvalidDataException e){status.Text=e.Message;}
-            catch{status.Text="Операция не подтверждена. Проверьте связь и параметры.";}
+            }catch(InvalidDataException e){Reject(e.Message);}
+            catch{Reject("Операция не подтверждена. Проверьте связь и параметры.");}
             finally{busy=false;b.IsEnabled=true;if(!closed)RefreshPeerSelection();}
         };
         return b;
     }
 
     readonly Func<string>? accountLabel;
-    public GuestLanWindow(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<bool> allowed,GuestViceLinkRoom viceLink,Func<Task> playGta,string? invitation=null,bool launchOnAccept=false,Action? openAccount=null,Func<string>? accountLabel=null,Func<Window,Task>? openHub=null,Action? openAssistant=null){
+    public GuestLanWindow(Func<HttpMethod,string,object?,Task<HttpResponseMessage>> send,Func<bool> allowed,GuestViceLinkRoom viceLink,Func<Task<(bool Started,string Message)>> playGta,string? invitation=null,bool launchOnAccept=false,Action? openAccount=null,Func<string>? accountLabel=null,Func<Window,Task>? openHub=null,Action? openAssistant=null){
         this.accountLabel=accountLabel;this.viceLink=viceLink;this.playGta=playGta;
         pendingInvitation=invitation;pendingAutoJoin=launchOnAccept;
         this.send=send;this.allowed=()=>!closed&&allowed();Background=CanvasColor;
@@ -322,6 +327,7 @@ internal sealed partial class GuestLanWindow : UserControl {
     }
     void MarkLobbyStale(){
         lobbyFresh=false;gtaLanAllowed=false;ClearChat();ClearJoin();
+        HideHostConnection();
         connection.Text="●  Нет связи";connection.Foreground=Brush.Parse("#E5BA87");
         counts.Text=homeRoom.Text=homeCommunity.Text="Нет связи";
         status.Text=Disconnected;
@@ -367,7 +373,10 @@ internal sealed partial class GuestLanWindow : UserControl {
             invitations.SelectedIndex=inviteRows.Length==1?0:Array.FindIndex(inviteRows,x=>x.Id==inviteId);
         }
         allRooms=lobby.Rooms;FilterRooms();
-        if(joinedHost!=null&&!HasJoinedRoom())ClearJoin();
+        if(joinedHost!=null&&(!HasJoinedRoom()||joinedGame=="gta6"&&!gtaLanAllowed)){
+            if(joinedGame=="gta6")status.Text=GtaRoomUnavailable(false);
+            ClearJoin();
+        }
         var nextOutgoing=lobby.Outgoing??[];
         var changed=!outgoing.SequenceEqual(nextOutgoing);
         outgoing=nextOutgoing;
@@ -375,10 +384,15 @@ internal sealed partial class GuestLanWindow : UserControl {
         if(changed||!peerRows.SequenceEqual(lobby.Peers)||peerList.Children.Count==0){peerRows=lobby.Peers;RenderPeers();}
         var own=allRooms.FirstOrDefault(x=>x.HostId==selfId);
         viceLink.Update(own);
-        bool hostingGta=own?.Game=="gta6"&&viceLink.Password!=null;
-        if(friendInvites.IsVisible!=hostingGta)friendListLoaded=false;
-        friendInvites.IsVisible=hostConnection.IsVisible=hostingGta;
-        hostCode.Text=hostConnection.IsVisible?viceLink.Password:"";
+        bool hostingGta=own?.Game=="gta6"&&gtaLanAllowed&&viceLink.ReadyToPlay;
+        if(hostingGta){
+            if(!hostConnection.IsVisible)friendListLoaded=false;
+            friendInvites.IsVisible=hostConnection.IsVisible=true;
+            hostCode.Text=viceLink.Password;
+        }else if(hostConnection.IsVisible){
+            HideHostConnection();
+            status.Text=GtaRoomUnavailable(true);
+        }
         hostingEmpty.IsVisible=own==null;hostingPanel.IsVisible=own!=null;
         ownRoom.Text=own==null?"":own.Name+" · "+GuestLanGames.Label(own.Game)+" · "+(GuestLanGames.OpenAdmission(own)?"Открыта для клуба":"По паролю")+" · до "+own.Expires.ToLocalTime().ToString("HH:mm");
         UpdateHome(own);
@@ -415,7 +429,7 @@ internal sealed partial class GuestLanWindow : UserControl {
         if(!allowed())return;
         Navigate(Hosting);
         if(type=="gta6")await RefreshFriends();
-        status.Text=type=="gta6"?"Пригласите друзей и запустите GTA 6. Для подключения нажмите F11.":
+        status.Text=type=="gta6"?(hostConnection.IsVisible?"Пригласите друзей и запустите GTA 6.":GtaRoomUnavailable(true)):
             "Комната опубликована на выбранный срок. Это не подтверждает запуск игрового сервера.";
     }
     async Task Join(){
@@ -444,6 +458,7 @@ internal sealed partial class GuestLanWindow : UserControl {
         receivedJoin=null;joinedGame=null;attendanceReceipt=null;copyValue=gtaHost=joinedHost=joinedRoomInstance=null;joinedSecretExpires=null;joinedOpen=false;
         guide.Text=friendCode.Text="";
         friendAccess.IsVisible=playGuest.IsVisible=false;
+        ClearLaunchHint(guestLaunchHint);
     }
 
     string? joinedHost,joinedRoomInstance;
@@ -458,18 +473,6 @@ internal sealed partial class GuestLanWindow : UserControl {
         return CanCopyJoin();
     }
     bool HasGtaRoom()=>gtaHost!=null&&allRooms.Any(r=>r.HostId==gtaHost&&r.Game=="gta6"&&r.Locked&&r.Expires>DateTimeOffset.UtcNow);
-    async Task PlayViceLink(bool host){
-        if(!lobbyFresh||!gtaLanAllowed||!allowed()||!(host?viceLink.Password!=null:HasGtaRoom())){
-            status.Text="Обновите комнату перед запуском.";
-            return;
-        }
-        if(!host&&joinedRoomInstance!=null&&!await FreshCopyJoin()){
-            ClearJoin();status.Text="Комната изменилась или недоступна. Получите доступ снова.";return;
-        }
-        status.Text="После запуска нажмите F11 и выберите Online → Join by Link.";
-        await playGta();
-    }
-
     async Task ShowJoin(HttpResponseMessage r,string? hostId,bool friend=false,string? expectedOpenInstance=null){
         var join=await r.Content.ReadFromJsonAsync<GuestLanJoin>();
         if(!allowed()){ClearJoin();return;}
@@ -505,10 +508,11 @@ internal sealed partial class GuestLanWindow : UserControl {
             if(friend||expectedOpenInstance!=null)friendCode.Text=friend?join.ViceLinkPassword:join.OpenTransportPassword;
         }
         attendanceReceipt=join.Receipt;joinedGame=join.Game;joinedHost=hostId;receivedJoin=join with{ViceLinkPassword=null,OpenTransportPassword=null};
-        joinUntil=DateTimeOffset.UtcNow.AddSeconds(30);guide.Text=instruction;
+        joinUntil=DateTimeOffset.UtcNow.AddSeconds(30);
+        guide.Text=join.Game=="gta6"?"Скопируйте адрес и запустите GTA 6. Подключение выполняется вручную в игре.":instruction;
         copyValue=GuestLanGames.ConnectText(join.Game,join.Address,join.Port)!;
         Dispatcher.UIThread.Post(()=>{if(!closed)guidePanel.BringIntoView();});
-        status.Text=friend?"Приглашение принято. Запустите GTA 6 и подключитесь в меню F11.":
+        status.Text=friend?"Приглашение принято. Запустите GTA 6 для входа в комнату.":
             "Доступ получен. Завершите подключение в игре.";
     }
     async Task Decide(bool accept,bool launch=false){
@@ -530,7 +534,7 @@ internal sealed partial class GuestLanWindow : UserControl {
     async Task Extend(){if(!allRooms.Any(r=>r.HostId==selfId)){status.Text="Сначала опубликуйте свою комнату.";return;}using var r=await send(HttpMethod.Post,"game-rooms/extend",new GuestLanExtend(int.Parse(Selected(extendDuration)),true));r.EnsureSuccessStatusCode();await Refresh();status.Text="Срок публикации обновлён. Приглашения сохранены." ;}
     async Task CloseRoom(){
         var gta=viceLink.Active;
-        if(gta){viceLink.Stop();hostCode.Text="";friendListLoaded=false;friendInvites.IsVisible=hostConnection.IsVisible=false;}
+        if(gta){viceLink.Stop();HideHostConnection();}
         using var r=await send(HttpMethod.Post,"game-rooms/close",new GuestLanDecision(false,true));
         r.EnsureSuccessStatusCode();
         await Refresh();

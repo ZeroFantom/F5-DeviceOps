@@ -82,16 +82,26 @@ internal sealed partial class LocalWindow {
         }catch(Exception e) when(e is not OutOfMemoryException){return Result(GuestLanPreparationState.Unknown);}
     }
 
-    // Only the two fixed local game actions are available from the guest portal.
-    // They never mint an administrator job or bypass the game trust checks.
-    async Task PlayGuestGta(bool personalSave,bool multiplayer){
-        if(cfg is not {} station||!RemoteReady||busy||remoteJobPending||desktopJobPending||serviceJob!=null||
-            !guest.GuestEntryAvailable||guest.ActionRunning||!CanOpenClient()||InteractionOpen||
-            automationOpen||appTask is {IsCompleted:false}||Volatile.Read(ref gtaSession)!=0||
-            personalSave!=guest.HasGuestSession||multiplayer&&!personalSave){
-            guest.GtaMessage("Сейчас запуск недоступен. Дождитесь окончания игры или активного задания.");
-            return;
-        }
+    /// <summary>Объясняет занятость станции, не снимая проверок сеанса, сохранений и обслуживания.</summary>
+    string? GuestLaunchBlock(bool personalSave, bool multiplayer)
+    {
+        if (!RemoteReady) return "Нет связи с F5 или рабочий стол недоступен. Проверьте подключение станции.";
+        if (!guest.GtaAvailable || personalSave != guest.HasGuestSession || multiplayer && !personalSave)
+            return "Гостевой сеанс изменился. Откройте профиль и повторите запуск.";
+        if (GuestGtaLaunch.SessionHint((GtaSessionPhase)Volatile.Read(ref gtaSession)) is {} sessionHint)
+            return sessionHint;
+        if (guestWarmup != null) return "GTA 6 уже готовится к запуску. Дождитесь завершения подготовки.";
+        if (InteractionOpen || automationOpen) return "Открыто окно операции F5. Завершите её, затем повторите запуск.";
+        if (remoteJobPending || desktopJobPending || serviceJob != null || !CanOpenClient() ||
+            appTask is { IsCompleted: false } || !guest.GuestEntryAvailable)
+            return "Станция занята. Завершите текущее действие F5 или дождитесь окончания обслуживания.";
+        return busy ? "Агент обновляет состояние. Через несколько секунд нажмите «Играть» снова." : null;
+    }
+
+    async Task<(bool Started, string Message)> PlayGuestGta(bool personalSave, bool multiplayer)
+    {
+        if (cfg is not {} station) return (false, "Станция не подключена к клубу. Обратитесь к администратору.");
+        if (GuestLaunchBlock(personalSave, multiplayer) is {} block) return (false, block);
         var stop=lifetime.Token;
         var kind=personalSave?DesktopApps.Gta6Plus:DesktopApps.Gta6;
         var warmup=new GuestWarmup(station,personalSave,guest.WarmupGuestToken);guestWarmup=warmup;localBusy=true;
@@ -108,20 +118,15 @@ internal sealed partial class LocalWindow {
         void Report(GameProgress value)=>Dispatcher.UIThread.Post(()=>{if(localBusy&&!exiting)ShowGameProgress(value);});
         try{
             // Fail before launching anything if the old Service/Server cannot refresh guest policy safely.
-            if(!await RefreshGuestWarmupPolicy(warmup,first:true)||!Current()){
-                if(!exiting)guest.GtaMessage(warmup.Message??"Гостевой сеанс недоступен. Проверьте подключение станции.");
-                return;
-            }
+            if(!await RefreshGuestWarmupPolicy(warmup,first:true)||!Current())
+                return (false, warmup.Message ?? "Гостевой сеанс недоступен. Проверьте подключение станции.");
             var result=await Task.Run(()=>LocalGameLaunch.Open(kind,Guard,stop,Report,hooks),stop);
-            if(result is "plus-first" or "plus-repeat" or "game-first" or "game-repeat" or "game-no-record"){
-                // Keep the LAN page and its private invitation visible on Alt+Tab.
-                if(!exiting)guest.GtaMessage("Игра запущена. F9 — показатели, F10 — графика."+
-                    (multiplayer?" Для подключения к комнате откройте F11.":""));
-            }else if(!exiting)guest.GtaMessage(warmup.Message??(result=="game-account"?
-                "Гостевой профиль не подтверждён. Войдите снова.":DesktopApps.Explain(result))??"Запуск не подтверждён.");
+            var outcome=GuestGtaLaunch.Describe(result);
+            if(!outcome.Started && warmup.Message is {} message) return (false, message);
+            return outcome;
         }catch(Exception e) when(e is not OutOfMemoryException){
             WriteLog("GTA 6 · guest · "+e.GetType().Name);
-            if(!exiting)guest.GtaMessage("Не удалось запустить GTA 6. Попросите администратора проверить станцию.");
+            return (false, "Не удалось запустить GTA 6. Попросите администратора проверить станцию.");
         }finally{guestWarmup=null;localBusy=false;ShowGameProgress(null);RefreshActivity();if(!exiting)_=Tick();}
     }
 
@@ -130,8 +135,9 @@ internal sealed partial class LocalWindow {
     async Task<GtaPlaySession?> PrepareGta(ProcessStartInfo start,Func<bool> job,GuestAccountGrant? owner,CancellationToken stop){
         var station=await Dispatcher.UIThread.InvokeAsync(()=>cfg);
         if(station==null||owner!=null&&!GameChannel(station))return null;
-        if(Interlocked.CompareExchange(ref gtaSession,1,0)!=0)throw new IOException();
+        if(Interlocked.CompareExchange(ref gtaSession,(int)GtaSessionPhase.Preparing,0)!=0)throw new IOException();
         GtaSaveSlots? slots=null;
+        void ReportStage(GtaSessionPhase phase)=>Volatile.Write(ref gtaSession,(int)phase);
         void Release()=>Interlocked.Exchange(ref gtaSession,0);
         bool Available()=>!stop.IsCancellationRequested&&RemoteReady&&station==cfg&&!PinValid&&!checkingPin;
         bool Job()=>!stop.IsCancellationRequested&&RemoteReady&&station==cfg&&job();
@@ -168,7 +174,12 @@ internal sealed partial class LocalWindow {
             async Task Save(byte[] snapshot){
                 if(owner==null||choice==GtaSaveChoice.Club)return;
                 for(int attempt=0;attempt<2;attempt++){
-                    async Task<bool> Ask()=>await Dispatcher.UIThread.InvokeAsync(()=>guest.GtaConsent(owner,Available,attempt>0));
+                    async Task<bool> Ask(){
+                        ReportStage(GtaSessionPhase.SaveDecision);
+                        var accepted=await Dispatcher.UIThread.InvokeAsync(()=>guest.GtaConsent(owner,Available,attempt>0));
+                        if(accepted)ReportStage(GtaSessionPhase.Uploading);
+                        return accepted;
+                    }
                     try{
                         bool stored=await client.Offer(owner,snapshot,personal?.Tag,Current,Ask,stop);
                         if(stored)Dispatcher.UIThread.Post(()=>{if(Available()&&guest.OwnsGta(owner))guest.RefreshGtaStatus();});
@@ -184,7 +195,7 @@ internal sealed partial class LocalWindow {
                     }
                 }
             }
-            return new(slots,Current,Save,Release,e=>{
+            return new(slots,Current,Save,Release,ReportStage,e=>{
                 WriteLog("GTA 6 · progress · "+e.GetType().Name);
                 Notice("Не удалось обработать слоты GTA 6. Попросите администратора проверить станцию.");
             });
@@ -199,7 +210,7 @@ internal sealed partial class LocalWindow {
 // The job may finish minutes or hours before the game. Keep proven process
 // handles and only the slot lease, not the launcher DLL locks.
 internal sealed class GtaPlaySession(GtaSaveSlots slots,Func<Task<bool>> current,Func<byte[],Task> save,
-    Action release,Action<Exception> error) : IDisposable {
+    Action release,Action<GtaSessionPhase> reportStage,Action<Exception> error) : IDisposable {
     // One unresolved station session is intentionally held until Agent restart/manual recovery.
     // Never let an exception release the exclusive slot lease and invite a second launch.
     static GtaPlaySession? retainedForReview;
@@ -214,7 +225,9 @@ internal sealed class GtaPlaySession(GtaSaveSlots slots,Func<Task<bool>> current
         try{
             using(observation){
                 while(true){
-                    var upload=await observation.WaitUntilInactive(confirmed).ConfigureAwait(false);
+                    var upload=await observation.WaitUntilInactive(confirmed,
+                        state=>reportStage(GuestGtaLaunch.Phase(state))).ConfigureAwait(false);
+                    reportStage(GtaSessionPhase.Restoring);
                     if(upload&&await current()&&observation.InactiveNow(confirmed)&&observation.CanUpload(confirmed)){
                         try{snapshot=slots.SnapshotIfChanged();}
                         catch(Exception e) when(e is not OutOfMemoryException){observation.Unconfirm();error(e);}
@@ -237,7 +250,10 @@ internal sealed class GtaPlaySession(GtaSaveSlots slots,Func<Task<bool>> current
         finally{
             if(snapshot!=null)CryptographicOperations.ZeroMemory(snapshot);
             if(safeExit)Close();
-            else RetainForReview(); // never invoke Dispose/Reset on an unresolved game; existing restart recovery remains available
+            else {
+                reportStage(GtaSessionPhase.Review);
+                RetainForReview(); // Never invoke Dispose/Reset on an unresolved game.
+            }
         }
     }
     void Close(){
