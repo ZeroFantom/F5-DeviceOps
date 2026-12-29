@@ -76,6 +76,7 @@ export async function testMaintenanceBatch(call, key) {
       }
     };
     for (const kind of ['rgb-setup-ghub','rgb-setup-msi']) await run('agent', batch(kind));
+    await run('service', batch('app-open-roblox', {confirmInstallation:true}));
     for (const kind of ['app-open-ghub','app-open-msi','app-open-nvidia-app','app-open-steam'])
       await run('service', batch(kind));
     for (const kind of ['app-close-ghub','app-close-msi','app-close-steam','app-close-discord','app-close-nvidia-app',

@@ -18,6 +18,7 @@ export const commandId = {
   AppCloseNvidiaApp: 'app-close-nvidia-app',
   AppCloseDiscord: 'app-close-discord',
   AppLangameCs2: 'app-langame-cs2',
+  AppOpenRoblox: 'app-open-roblox',
   AppOpenGta6: 'app-open-gta6',
   AppOpenGta6Plus: 'app-open-gta6-plus',
   AppOpenVodka: 'app-open-vodka',

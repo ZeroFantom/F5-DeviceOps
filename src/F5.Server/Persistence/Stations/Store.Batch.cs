@@ -41,12 +41,13 @@ sealed partial class Store
 
     /// <summary>Выделяет команды управления приложениями, доступные только через подтверждаемую операцию панели.</summary>
     internal static bool ManagedCommand(string? kind) =>
-        kind == LangameLaunch.Command || ManagedApplications.Open(kind) != null || ManagedApplications.Close(kind) != null;
+        kind is LangameLaunch.Command or RobloxLaunch.Command || ManagedApplications.Open(kind) != null || ManagedApplications.Close(kind) != null;
 
-    /// <summary>Требует согласия на закрытие или выдачу игры и исключает чужие аргументы, включая поля вне схемы.</summary>
+    /// <summary>Требует согласия на конкретное действие и исключает чужие аргументы, включая поля вне схемы.</summary>
     internal static bool ManagedRequest(BatchJob req) => ManagedCommand(req.Kind) &&
         req.ConfirmServicing == (req.Kind == LangameLaunch.Command || ManagedApplications.Close(req.Kind) != null) &&
-        req is { ConfirmInstallation: false, ConfirmNetwork: false, ConfirmRestart: false, WaitForDesktop: false,
+        req.ConfirmInstallation == (req.Kind == RobloxLaunch.Command) &&
+        req is { ElfStations: null, ConfirmNetwork: false, ConfirmRestart: false, WaitForDesktop: false,
             BrowserChanges: null, Color: null, RestartReason: null, UrgentRestart: false, SilentRestart: false,
             ConfirmGHubBeforeMouse: false, ConfirmNvidiaAppTerms: false, ConfirmNvidiaBundle: false,
             Extra: null or { Count: 0 } };
@@ -58,10 +59,12 @@ sealed partial class Store
             return "old-service";
         if (station.LastSeen is not { } last || DateTimeOffset.UtcNow - last >= TimeSpan.FromSeconds(45))
             return "offline";
-        if (kind == LangameLaunch.Command)
+        if (kind is RobloxLaunch.Command or LangameLaunch.Command)
         {
             if (station.Snapshot?.AgentVersion != ReleaseVersion.Current) return "old-agent";
             if (!station.DesktopAppsReady || station.AppsStatus != "ready") return "not-ready";
+            if (kind == RobloxLaunch.Command)
+                return station.RemoteCommands && station.Snapshot is { Elevated: false } ? null : "not-ready";
             // A timed-out UIA invocation may still have allocated a club account.
             if (station.Jobs.Any(job => job.Kind == kind && job.State is not ("queued" or "delivered") &&
                 DateTimeOffset.UtcNow - job.Updated < TimeSpan.FromMinutes(2))) return "busy";

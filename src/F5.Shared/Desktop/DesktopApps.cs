@@ -27,10 +27,10 @@ public static class DesktopApps {
     /// <summary>Возвращает известное состояние сеанса станции и отбрасывает неизвестные значения.</summary>
     public static string? KnownStatus(string? value)=>value is "ready" or "shell" or "locked" or "busy" or "game" or "stale" or "paused" or "unavailable"?value:null;
     /// <summary>Проверяет принадлежность идентификатора каталогу команд приложений.</summary>
-    public static bool Valid(string? id)=>id==LangameLaunch.Command||StationAppChecks.Includes(id)||LocalGame(id)||Network(id)||Product(id)!=null||ManagedApplications.Open(id)!=null;
+    public static bool Valid(string? id)=>id is RobloxLaunch.Command or LangameLaunch.Command||StationAppChecks.Includes(id)||LocalGame(id)||Network(id)||Product(id)!=null||ManagedApplications.Open(id)!=null;
     /// <summary>Перечисляет идентификаторы действий для всех поддерживаемых клиентов и медиасервисов.</summary>
     public static IEnumerable<string> Kinds=>LauncherWorkflow.Products.SelectMany(p=>new[]{"app-open-"+p.Key,"app-site-"+p.Key,"app-refresh-"+p.Key})
-        .Concat([Discord,Youtube,Stop,Vodka,Gta6,Gta6Plus,LangameLaunch.Command]).Concat(TLauncherMaintenance.Kinds).Concat(ManagedApplications.OpenKinds).Concat(StationAppChecks.Kinds);
+        .Concat([Discord,Youtube,Stop,Vodka,Gta6,Gta6Plus,LangameLaunch.Command,RobloxLaunch.Command]).Concat(TLauncherMaintenance.Kinds).Concat(ManagedApplications.OpenKinds).Concat(StationAppChecks.Kinds);
     /// <summary>Проверяет источник задания, его идентификатор, вид команды и отсутствие постороннего параметра.</summary>
     public static bool Allowed(Job j)=>Valid(j.Kind)&&j.Origin==F5.Shared.DeviceOpsDefaults.Server.AdminJobOrigin&&j.Color==null&&Guid.TryParseExact(j.Id,"N",out _);
     /// <summary>Возвращает фиксированный адрес страницы издателя для выбранного продукта.</summary>

@@ -68,8 +68,10 @@ export const tlauncherActions = [
   { value: commandId.AppTlauncherAutoOff, label: 'Отключить автообновление' },
 ];
 export const tlauncherMaintenance = (kind: string) => tlauncherActions.some((a) => a.value === kind);
+export const robloxLabel = 'Запустить Roblox с исправлением';
 export const appCommands = [
   ['Выдать Counter-Strike 2 через LANGAME', commandId.AppLangameCs2],
+  [robloxLabel, commandId.AppOpenRoblox],
   ...checks.map(([name, id]) => [name, id] as const),
   ...utilities.flatMap(([label, open, close]) => [
     ['Запустить · ' + label, open] as const,
@@ -94,12 +96,12 @@ export const appGroups: Record<string, string> = {
   'app-refresh-steam': 'Обновить лаунчер',
   'app-site-steam': 'Сайт лаунчера',
 };
-export const appGroup = (key: string) =>
-  closeApp(key)
-    ? commandId.AppCloseGhub
-    : openUtility(key)
-      ? commandId.AppOpenGhub
-      : key.replace(/^(app-(open|refresh|site)-).+$/, '$1steam');
+export function appGroup(key: string) {
+  if (key === commandId.AppOpenRoblox) return key;
+  if (closeApp(key)) return commandId.AppCloseGhub;
+  if (openUtility(key)) return commandId.AppOpenGhub;
+  return key.replace(/^(app-(open|refresh|site)-).+$/, '$1steam');
+}
 const mediaCommands: ReadonlySet<string> = new Set([
   commandId.AppYoutube,
   commandId.AppDiscord,
@@ -109,6 +111,7 @@ export const mediaCommand = (key: string) => mediaCommands.has(key);
 interface DesktopTarget {
   desktopAppsReady?: boolean;
   launcherOpenReady?: boolean;
+  robloxLaunchReady?: boolean;
   appsStatus?: string | null;
   serviceVersion?: string | null;
   online?: boolean;
@@ -135,6 +138,11 @@ export function localLaunchIssue(pc: DesktopTarget) {
     return reasons[pc.appsStatus || ''] || 'Агент не подтвердил готовность к запуску приложений.';
   return '';
 }
+export function robloxLaunchIssue(pc: DesktopTarget) {
+  return localLaunchIssue(pc) || (pc.robloxLaunchReady === true
+    ? ''
+    : 'Станция не подтвердила запуск Roblox. Обновите Agent и Service и дождитесь связи.');
+}
 export function managedAppIssue(pc: DesktopTarget, kind: string) {
   if (kind === commandId.AppLangameCs2) return localLaunchIssue(pc);
   if (!pc.online || !pc.serviceOnline) return 'Нужны агент и служба в сети.';
@@ -159,6 +167,7 @@ export function managedAppIssue(pc: DesktopTarget, kind: string) {
     : launcherStatus({ ...pc, online: true, serviceOnline: true });
 }
 export function appReady(pc: DesktopTarget, kind: string) {
+  if (kind === commandId.AppOpenRoblox) return !robloxLaunchIssue(pc);
   if (managedApp(kind)) return !managedAppIssue(pc, kind);
   if (localLaunch(kind) || appCheck(kind) || tlauncherMaintenance(kind)) return !localLaunchIssue(pc);
   if (kind === commandId.AppStopMedia)
@@ -173,6 +182,8 @@ export function appReady(pc: DesktopTarget, kind: string) {
   );
 }
 export function appHelp(kind: string) {
+  if (kind === commandId.AppOpenRoblox)
+    return 'Агент проверит версию Roblox Player для Windows. При необходимости запустит подписанный установщик Roblox. Проверка окна займёт до 5 минут. Вход в Roblox выполнит игрок.';
   if (kind === commandId.AppLangameCs2)
     return 'Откройте LANGAME на переднем плане с пустым поиском. Агент запросит Counter-Strike 2 один раз на каждом выбранном ПК. LANGAME может выдать клубный аккаунт. Входом и возвратом управляет LANGAME.';
   const check = appCheck(kind);
@@ -223,6 +234,7 @@ export function launcherStatus(pc: {
   serviceOnline: boolean;
   desktopAppsReady?: boolean;
   launcherOpenReady?: boolean;
+  robloxLaunchReady?: boolean;
 }) {
   if (!pc.serviceOnline) return 'Нет связи со службой F5.';
   if (!pc.online) return 'Агент не в сети.';

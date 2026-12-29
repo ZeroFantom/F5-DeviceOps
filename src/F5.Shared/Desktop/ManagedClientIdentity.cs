@@ -84,6 +84,7 @@ public static class ManagedClientIdentity
                 "msi"=>["MICRO-STAR INTERNATIONAL CO., LTD.","MICRO-STAR INTERNATIONAL CO., LTD"],
                 "nvidia-app"=>["NVIDIA Corporation"],
                 "discord"=>DiscordPublishers,
+                RobloxLaunch.Command=>[RobloxLaunch.Publisher],
                 _=>LauncherWorkflow.Find(kind)?.Publishers??[]
             };
             return known.Contains(name,StringComparer.OrdinalIgnoreCase);

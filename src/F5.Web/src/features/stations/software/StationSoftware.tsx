@@ -1,5 +1,7 @@
 import { commandId } from '../../../config/commands.ts';
 import { submitBatch } from '../commands/batch';
+import { useCommandScope } from '../commands/useCommandScope';
+import { GameOutcome, useGameLaunchStatus } from './GameLaunchStatus';
 import { useResource, type PageProps } from '../../../shared/hooks/useResource';
 import { type Station } from '../../../shared/stations/types';
 import { useMutation } from '../../../shared/hooks/useMutation';
@@ -16,6 +18,8 @@ import {
   localLaunchers,
   localLaunchHelp,
   localLaunchIssue,
+  robloxLabel,
+  robloxLaunchIssue,
   localLaunch,
   gtaLaunch,
   gtaModes,
@@ -38,7 +42,7 @@ import { WorkerStatus, workerReason } from '../StationReadiness';
 import { DataTable } from '../../../shared/ui/DataTable';
 import { Sections } from '../../../shared/charts/Timeline';
 import { ActionLink } from '../../../shared/ui/PanelCard';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { date } from '../../../shared/stations/TelemetryUi';
 import { Feedback, Pagination } from '../../../shared/ui/AdminUi';
 import { writeAdmin } from '../../../shared/api/api';
@@ -78,13 +82,6 @@ const matchesLocal = (g: Game, entry: (typeof localLaunchers)[number]) =>
   g.name === entry.name && g.launcher === entry.launcher;
 const warmup =
   'Агент проверит наличие и целостность файлов во время подготовки. Если кэш шейдеров не готов, прогрев займёт до 60 минут. При ошибке игра не запустится.';
-const terminalGame: Record<string, string> = {
-  completed: 'Запуск завершён',
-  failed: 'Ошибка запуска',
-  declined: 'Запуск отклонён',
-  cancelled: 'Запуск отменён',
-  expired: 'Срок запуска истёк',
-};
 const refusal: Record<string, string> = {
   'admin-required': 'Нужно войти в панель как администратор.',
   busy: 'На ПК уже выполняется задание.',
@@ -191,19 +188,7 @@ function LocalLaunchControls({
         );
       })}
       {issue && <small role="status">{issue}</small>}
-      {terminal && terminalGame[terminal.state] && (
-        <section className="game-outcome" role="status" data-ok={terminal.state === 'completed'}>
-          <b>
-            GTA 6 · {terminal.kind === gtaPlus ? 'Расширенный запуск · ' : ''}
-            {terminalGame[terminal.state]}
-          </b>
-          {terminal.result && <span>{terminal.result}</span>}
-          <small>
-            Задание {terminal.id.slice(0, 8)}
-            {terminal.created && ' · ' + date(terminal.updated || terminal.created)}
-          </small>
-        </section>
-      )}
+      <GameOutcome job={terminal} title={terminal?.kind === gtaPlus ? 'GTA 6 · Расширенный запуск' : 'GTA 6'} />
       {gameOnly && <GtaClub key={pc.id} {...props} disabled={busy || launching} />}
     </section>
   );
@@ -798,26 +783,23 @@ export function StationSoftware({
   const showGta =
     filtered.some((g) => matchesLocal(g, gta)) ||
     (!search && filter === 'all' && games.some((g) => matchesLocal(g, vodka)));
-  // Keep the launch locked between the POST response and the first matching fleet update.
-  const [waitingGame, setWaitingGame] = useState('');
-  const [submittedGame, setSubmittedGame] = useState('');
-  const gameJobs = pc.jobs.filter((j) => gtaLaunch(j.kind));
-  const activeGame = gameJobs.find((j) => j.state === 'queued' || j.state === 'delivered');
-  useEffect(() => {
-    if (activeGame && !waitingGame) setSubmittedGame(activeGame.id);
-    if (waitingGame && gameJobs.some((j) => j.id === waitingGame)) setWaitingGame('');
-  }, [waitingGame, pc.jobs, activeGame?.id]);
-  const terminal =
-    (!waitingGame &&
-      !activeGame &&
-      (submittedGame ? gameJobs.find((j) => j.id === submittedGame) : gameJobs.at(-1))) ||
-    undefined;
+  // The official Player can be restored even if the machine inventory missed a per-user installation.
+  const showRoblox = filter === 'all'
+    ? 'roblox player роблокс'.includes(search)
+    : filtered.some((game) => /^(Roblox|Roblox Player)$/i.test(game.name));
+  const gtaStatus = useGameLaunchStatus(pc.jobs, gtaLaunch);
+  const robloxStatus = useGameLaunchStatus(pc.jobs, (kind) => kind === commandId.AppOpenRoblox);
+  const terminal = gtaStatus.terminal;
   const localBusy =
     m.busy ||
-    !!waitingGame ||
+    gtaStatus.waiting ||
+    robloxStatus.waiting ||
     !!gameStatus ||
     scanStatus.busy ||
     pc.jobs.some((j) => j.state === 'queued' || j.state === 'delivered');
+  const robloxIssue = fleetFresh ? robloxLaunchIssue(pc) : 'Обновите сведения о ПК.';
+  const robloxReview = useCommandScope(props.session,
+    JSON.stringify([pc.id, pc.name, pc.club, section, showRoblox, robloxIssue, localBusy]));
   const localProps = {
     ...props,
     pc,
@@ -825,7 +807,7 @@ export function StationSoftware({
     terminal,
     fresh: fresh && fleetFresh,
     busy: localBusy,
-    launching: fleetFresh && activeGame?.state === 'delivered',
+    launching: fleetFresh && gtaStatus.active?.state === 'delivered',
     open: (kind: string) => void desktopApp(kind),
   };
   const size = 12,
@@ -956,6 +938,8 @@ export function StationSoftware({
   async function desktopApp(kind: string) {
     const label = appCommands.find(([, key]) => key === kind)?.[0];
     if (localLaunch(kind) && (!fresh || !fleetFresh || localBusy)) return;
+    const roblox = kind === commandId.AppOpenRoblox;
+    if (roblox && (!showRoblox || localBusy || robloxIssue)) return;
     const help = appHelp(kind) + (gtaLaunch(kind) ? '\n' + warmup : '');
     if (
       !label ||
@@ -966,20 +950,25 @@ export function StationSoftware({
       !(await askConfirm(label + ' · ' + pc.name + '\n' + help))
     )
       return;
+    if (roblox && !robloxReview.active) {
+      m.setError('Состояние ПК изменилось. Проверьте запуск заново.');
+      return;
+    }
     await m.run(async () => {
       const [r] = await submitBatch(props.session, {
         agentIds: [pc.id],
         kind,
-        confirmInstallation: kind.startsWith('app-refresh-'),
+        confirmInstallation: roblox || kind.startsWith('app-refresh-'),
       });
       if (r?.id !== pc.id || r.status !== 'queued' || !r.jobId) {
         const reason = r?.id === pc.id && refusal[r.status];
         m.setError('Команда не принята. ' + (reason || 'Проверьте готовность станции и историю заданий.'));
         return;
       }
-      if (gtaLaunch(kind)) {
-        setSubmittedGame(r.jobId);
-        setWaitingGame(r.jobId);
+      if (gtaLaunch(kind)) gtaStatus.track(r.jobId);
+      if (roblox) {
+        robloxStatus.track(r.jobId);
+        return;
       }
       m.setNotice(label + ' · команда поставлена в очередь. Результат появится в заданиях ПК.');
     });
@@ -1338,6 +1327,31 @@ export function StationSoftware({
                   </select>
                 </label>
               </div>
+              {showRoblox && (
+                <section className="local-launchers" aria-label="Roblox Player">
+                  <header className="game-launch-action">
+                    <div>
+                      <h4>Roblox Player</h4>
+                      <small>Windows · Проверка клиента и запуск. Вход выполнит игрок.</small>
+                    </div>
+                    <button
+                      type="button" className="secondary"
+                      disabled={localBusy || !!robloxIssue}
+                      onClick={() => void desktopApp(commandId.AppOpenRoblox)}
+                    >
+                      <Play size={15} aria-hidden />
+                      {robloxLabel}
+                    </button>
+                  </header>
+                  {robloxIssue && <small role="status">{robloxIssue}</small>}
+                  {fleetFresh && (robloxStatus.waiting || robloxStatus.active) && (
+                    <small role="status">{robloxStatus.active?.state === 'delivered'
+                      ? 'Агент выполняет команду. Ждём подтверждения окна Roblox.'
+                      : 'Запуск Roblox в очереди.'}</small>
+                  )}
+                  {fleetFresh && <GameOutcome job={robloxStatus.terminal} title="Roblox" />}
+                </section>
+              )}
               {showGta && <LocalLaunchControls {...localProps} gameOnly />}
                 <DataTable
                   paged

@@ -4,6 +4,9 @@ using F5.Shared;
 
 sealed partial class Store
 {
+    /// <summary>Запускает отсчёт ожидания результата с первой и единственной выдачи игровой команды.</summary>
+    static bool OneShotGame(string kind) => kind == RobloxLaunch.Command || GameRecovery.Guide(kind) != null;
+
     /// <summary>Обновляет состояние станции и выдаёт подходящее задание её роли.</summary>
     /// <param name="id">ID предварительно авторизованной станции.</param>
     /// <param name="s">Необязательный снимок Agent.</param>
@@ -561,8 +564,9 @@ sealed partial class Store
                 return null;
             }
 
-            // GameRecovery is at-most-once dispatch: a lost response is ambiguous, never retry an external action.
-            if (job != null && GameRecovery.Guide(job.Kind) != null)
+            // Ответ мог потеряться уже после запуска клиента. Повторно не выдаём даже
+            // при перезапуске службы. Запрос отмены приходит отдельно в CancelJobId.
+            if (job != null && OneShotGame(job.Kind))
             {
                 Save(a);
                 return null;
@@ -685,7 +689,7 @@ sealed partial class Store
                 {
                     State = "delivered",
                     Updated = DateTimeOffset.UtcNow,
-                    GameDeliveredAt = GameRecovery.Guide(a.Jobs[n].Kind) != null ? DateTimeOffset.UtcNow : null
+                    GameDeliveredAt = OneShotGame(a.Jobs[n].Kind) ? DateTimeOffset.UtcNow : null
                 };
                 a.Jobs[n] = job;
                 Changed?.Invoke();

@@ -32,6 +32,35 @@ sealed partial class Store
             throw new Exception("Retired channel accepted new work or lost a late receipt");
     }
 
+    /// <summary>Потеря ответа и повторный опрос после перезапуска не разрешают запуск второй копии Roblox Player.</summary>
+    static void CheckRobloxLaunch(Database database)
+    {
+        var store = new Store(database);
+        var id = store.CreateBatch([new("PC-GAME", "PC-GAME", "TEST")])[0].Id;
+        var ready = new ServiceHeartbeat(ReleaseVersion.Current, DesktopAppsReady: true, AppsStatus: "ready");
+        store.Poll(id, new Snapshot("PC-GAME", "Windows", [], null, ReleaseVersion.Current), false, remoteCommands: true);
+        store.Poll(id, null, true, ready);
+        var request = new BatchJob([id], RobloxLaunch.Command, ConfirmInstallation: true);
+        if (store.Queue(id, request.Kind, origin: AdminJobOrigin)?.State != "not-ready" ||
+            store.Batch(request, "local-service").Single().Status != "not-ready" ||
+            store.Batch(request, AdminJobOrigin).Single().JobId is not string jobId ||
+            store.Poll(id, null, true, ready)?.Id != jobId)
+            throw new Exception("Roblox launch did not require a confirmed administrator batch");
+        var restarted = new Store(database);
+        if (restarted.Poll(id, null, true, ready) != null ||
+            restarted.Poll(id, null, true, ready with { JobId = jobId }) != null ||
+            restarted.CancelJob(id, jobId, "fixture", active: true)?.CancelRequested != true ||
+            restarted.PendingCancellation(id, service: true) != jobId ||
+            restarted.PendingCancellation(id, service: false) != null)
+            throw new Exception("Roblox was redelivered or cancellation was lost");
+        var station = Copy(restarted.records.Single(pc => pc.Id == id));
+        if (station.Jobs is not [{ GameDeliveredAt: not null }]) throw new Exception("Missing Roblox delivery time");
+        station.Jobs[0] = station.Jobs[0] with { GameDeliveredAt = DateTimeOffset.UtcNow - RobloxResultWindow - TimeSpan.FromSeconds(1) };
+        if (!Expire(station) || station.Jobs[0] is not { State: "expired", Progress: null, CancelRequested: false })
+            throw new Exception("Roblox launch did not expire after a missing result");
+        Console.WriteLine("PASS: Roblox one-shot delivery, restart, cancellation and result timeout");
+    }
+
     /// <summary>Проверяет границы явного пилота и независимую обработку отказов внутри одного пакета.</summary>
     internal static void BatchSelfTest()
     {
@@ -74,6 +103,7 @@ sealed partial class Store
                 store.Views().Single(station => station.Id == ids[2]).Jobs.Length != 1)
                 throw new Exception("Duplicate station dispatch");
             CheckRetiredJobs(store, database, ids[1], ready);
+            CheckRobloxLaunch(database);
             Console.WriteLine("PASS: retired channel queue cancellation and history");
             Console.WriteLine("PASS: explicit pilot scope, independent station failures, duplicate and origin guards");
         }

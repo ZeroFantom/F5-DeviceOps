@@ -56,7 +56,8 @@ public record AgentView(
     string? AppsStatus = null,
     PeripheralLinkReport? PeripheralLinks = null,
     string? AgentImageState = null,
-    string? ServiceScmState = null);
+    string? ServiceScmState = null,
+    bool RobloxLaunchReady = false);
 
 /// <summary>Отчёт службы о версии, выполняемой задаче, доступных функциях и результатах локальных проверок.</summary>
 public record ServiceHeartbeat(
