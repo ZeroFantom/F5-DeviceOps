@@ -31,7 +31,16 @@ internal static partial class Program
         /// <summary>Отслеживает именно окно Player в активном сеансе. Загрузка, запуск установщика и его код выхода не считаются успехом.</summary>
         sealed class WindowsDesktop(Func<bool> current, CancellationToken token) : IDesktop
         {
-            readonly record struct Window(int Pid, long Started, IntPtr Handle);
+            readonly record struct Window(int Pid, long Started, IntPtr Handle, string Path);
+            Window? confirmedWindow;
+
+            /// <summary>Проверяет файл именно того окна, которое появилось после запуска, включая передачу от установщика.</summary>
+            public Client? OpenedClient(Release release)
+            {
+                if (confirmedWindow is not { } window) return null;
+                var client = ReadClient(window.Path, release);
+                return Inspect().Key == window ? client : null;
+            }
 
             public void Check()
             {
@@ -67,7 +76,7 @@ internal static partial class Program
                     if (!PlayerIdentity(metadata.OriginalFilename, metadata.FileDescription)) return (Presence.Occupied, null);
                     if (GetWindowThreadProcessId(hwnd, out var owner) == 0 || owner != p.Id || !IsWindowVisible(hwnd) || p.HasExited)
                         return (Presence.Pending, null);
-                    return (Presence.Window, new(p.Id, p.StartTime.ToUniversalTime().Ticks, hwnd));
+                    return (Presence.Window, new(p.Id, p.StartTime.ToUniversalTime().Ticks, hwnd, path));
                 }
                 catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or
                     UnauthorizedAccessException or IOException) { return (Presence.Occupied, null); }
@@ -77,12 +86,14 @@ internal static partial class Program
             public async Task<Presence> Observe()
             {
                 Check();
+                confirmedWindow = null;
                 var (state, window) = Inspect();
                 if (window == null) return state == Presence.Absent && InstallerRunning() ? Presence.Occupied : state;
                 await Task.Delay(1500, token);
                 Check();
                 var confirmed = Inspect().Key == window;
                 Check();
+                if (confirmed) confirmedWindow = window;
                 return confirmed ? Presence.Window : Presence.Pending;
             }
 

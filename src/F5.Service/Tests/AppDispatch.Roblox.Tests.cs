@@ -7,7 +7,8 @@ internal static partial class AppDispatch
     {
         const string kind = RobloxLaunch.Command;
         var id = Guid.NewGuid().ToString("N");
-        if (!DesktopApps.Valid(kind) || DesktopApps.OpenOnly(kind) || DesktopApps.Product(kind) != null ||
+        if (!DesktopApps.Valid(kind) || DesktopApps.Valid("app-refresh-roblox") || DesktopApps.Valid("app-site-roblox") ||
+            DesktopApps.Kinds.Count(k => k == kind) != 1 || DesktopApps.OpenOnly(kind) || DesktopApps.Product(kind) != null ||
             MaintenanceCommandCatalog.Find(kind) is not { Confirmation: "installation", Argument: "none", Route: "batch" } ||
             MaintenanceCommandCatalog.Valid(kind, "roblox://") ||
             DesktopApps.Allowed(new(id, kind, DateTimeOffset.UtcNow, Origin: "guest")) ||

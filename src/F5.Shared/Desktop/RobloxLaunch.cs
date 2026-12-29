@@ -13,7 +13,7 @@ public static class RobloxLaunch
     /// <summary>Причины остановки без передачи локальных путей и содержимого hosts.</summary>
     public const string Busy = "rbx-busy", Signature = "rbx-signature", Download = "rbx-download",
         Installer = "rbx-installer", Unconfirmed = "rbx-unconfirmed", Access = "rbx-access",
-        Session = "rbx-session", Timeout = "rbx-timeout", Ambiguous = "rbx-ambiguous";
+        Session = "rbx-session", Timeout = "rbx-timeout", Ambiguous = "rbx-ambiguous", VersionMismatch = "rbx-version";
     const string Hosts = ":hosts";
 
     /// <summary>Помечает обнаруженное переопределение домена Roblox, не раскрывая адреса в журнале.</summary>
@@ -39,6 +39,7 @@ public static class RobloxLaunch
             Access => "не удалось безопасно открыть локальные файлы. Проверьте права и папки установки Roblox.",
             Session => "сеанс или задание изменились. Проверьте открытые окна на ПК перед повтором.",
             Timeout => "время ожидания истекло. Проверьте состояние Player и установщика на ПК.",
+            VersionMismatch => "окно Player найдено, но подтвердить актуальную версию запущенного файла не удалось. Проверьте обновление в клиенте.",
             Ambiguous => "обнаружены разные копии Player. Проверьте установку в профиле игрока.",
             _ => null
         };

@@ -16,6 +16,8 @@ internal static partial class Program
             internal Release? Remote = Current;
             internal Client? Installed = Ready;
             internal Client? Recovered = Ready;
+            internal Client? Opened = Ready;
+            public Client? OpenedClient(Release release) => Opened;
             internal bool LoseSession;
             internal int Starts, Installs, Checks;
             public void Check()
@@ -51,8 +53,11 @@ internal static partial class Program
             Expect(new(Presence.Window) { Remote = null }, R.Local, 1, 0);
             Expect(new(Presence.Pending), R.Unconfirmed, 1, 0);
             Expect(new() { Installed = null, Setup = Presence.Window }, R.Restored, 0, 1);
+            var previous = new Client(PlayerName, new Version(0, 700, 0, 1));
+            Expect(new() { Installed = previous, Setup = Presence.Window, Opened = previous }, R.VersionMismatch, 0, 1);
+            Expect(new(Presence.Window) { Opened = null }, R.VersionMismatch, 1, 0);
             Expect(new() { Installed = null, Recovered = null }, R.Installer, 0, 1);
-            Expect(new(Presence.Window) { Installed = new(PlayerName, new Version(0, 700, 0, 1)) }, R.Restored, 1, 1);
+            Expect(new(Presence.Window) { Installed = previous }, R.Restored, 1, 1);
             Expect(new(Presence.Absent, Presence.Window), R.Restored, 2, 1);
             Expect(new(Presence.Absent, Presence.Absent), R.Unconfirmed, 2, 1);
             if (ParseRelease("""{"version":"0.751.0.7511605","clientVersionUpload":"version-52ce6b53b208434f"}"""u8.ToArray()) != Fixture.Current ||

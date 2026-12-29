@@ -29,6 +29,7 @@ internal static partial class Program
             Client? Resolve(Release? release);
             Task<Presence> Launch(Client client);
             Task<Presence> Install();
+            Client? OpenedClient(Release release);
         }
 
         internal static async Task<string> Run(Func<bool> current, CancellationToken stop)
@@ -63,23 +64,30 @@ internal static partial class Program
 
             var release = await desktop.Latest();
             desktop.Check();
+            string Confirm(string result)
+            {
+                if (release == null) return R.Local;
+                var opened = desktop.OpenedClient(release);
+                desktop.Check();
+                return opened != null && opened.Version >= release.Version ? result : R.VersionMismatch;
+            }
             var client = desktop.Resolve(release);
             if (client != null && (release == null || client.Version >= release.Version))
             {
                 state = await desktop.Launch(client);
-                if (state == Presence.Window) return release == null ? R.Local : R.Opened;
+                if (state == Presence.Window) return Confirm(R.Opened);
                 if (state != Presence.Absent) return R.Unconfirmed;
             }
 
             // Missing, damaged, older or exited before showing a usable window.
             desktop.Check();
             state = await desktop.Install();
-            if (state == Presence.Window) return R.Restored;
+            if (state == Presence.Window) return Confirm(R.Restored);
             if (state != Presence.Absent) return R.Unconfirmed;
             desktop.Check();
             client = desktop.Resolve(release);
             if (client == null || release != null && client.Version < release.Version) return R.Installer;
-            return await desktop.Launch(client) == Presence.Window ? R.Restored : R.Unconfirmed;
+            return await desktop.Launch(client) == Presence.Window ? Confirm(R.Restored) : R.Unconfirmed;
         }
     }
 }

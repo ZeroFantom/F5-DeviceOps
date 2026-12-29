@@ -301,7 +301,7 @@ internal static partial class AppDispatch {
             StationAppChecks.Explain(DesktopApps.Gta6,"gta.idle.f11111")!=null||
             StationAppChecks.Explain(DeviceOpsDefaults.Commands.AppCheckGta6,"gta.idle.f11111.extra")!=null)
             throw new InvalidOperationException("Station checks must be specific and closed");
-        if(DesktopApps.Kinds.Distinct().Count()!=31+TLauncherMaintenance.Kinds.Count()+StationAppChecks.Kinds.Count()+ManagedApplications.OpenKinds.Count()||DesktopApps.Valid("app-open-../steam")||
+        if(DesktopApps.Kinds.Distinct().Count()!=32+TLauncherMaintenance.Kinds.Count()+StationAppChecks.Kinds.Count()+ManagedApplications.OpenKinds.Count()||DesktopApps.Valid("app-open-../steam")||
             !DesktopApps.IsGta(DesktopApps.Gta6)||!DesktopApps.IsGta(DesktopApps.Gta6Plus)||DesktopApps.IsGta(DesktopApps.Vodka)||
             DesktopApps.Valid("app-refresh-gta6-plus")||DesktopApps.Valid("app-site-gta6-plus")||
             DesktopApps.Valid("app-site-gta6")||DesktopApps.Valid("app-refresh-vodka")||
