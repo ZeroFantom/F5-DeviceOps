@@ -161,6 +161,7 @@ export const groupSearch = Object.fromEntries(
   ]),
 );
 export const names = new Map<string, string>(commands.map(([label, kind]) => [kind, label]));
+groupSearch[commandId.AppOpenRoblox] = 'Роблокс фикс восстановление Player';
 groupSearch[commandId.RgbMsiBoard] = 'OpenRGB MSI Center Mystic Light MB материнская плата FlaUI';
 groupSearch[commandId.RgbMsiDram] = 'OpenRGB PawnIO MSI Center Mystic Light DRAM оперативная память FlaUI';
 groupSearch[commandId.RgbMouse] = 'G HUB Logitech SDK мышь';

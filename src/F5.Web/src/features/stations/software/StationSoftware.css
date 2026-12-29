@@ -108,6 +108,10 @@
 .client-readiness svg{flex:none}
 .local-launchers{display:grid;gap:10px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--inset);min-width:0;overflow-wrap:anywhere}
 .local-launchers h4{margin:0}
+.game-launch-action{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px}
+.game-launch-action>div{display:grid;gap:3px;flex:1 1 270px;min-width:0}
+.game-launch-action button{max-width:100%;min-width:0;white-space:normal;justify-content:center}
+.game-launch-action button svg{flex:none}
 .local-launchers small{color:var(--muted)}
 .local-launchers>div{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding-top:10px;border-top:1px solid var(--line)}
 .local-launchers strong{font-size:13px;flex:1 1 140px}

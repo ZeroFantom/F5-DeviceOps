@@ -98,9 +98,12 @@ internal sealed class AdminBatchEndpoints(IRequestAccess access, Releases releas
         if (DesktopApps.Network(req.Kind) && !req.ConfirmNetwork || DesktopApps.Upgrade(req.Kind) && !req.ConfirmInstallation)
             return Results.BadRequest(new { error = "Подтвердите сетевое действие или обновление приложения." });
         if (Store.ManagedCommand(req.Kind) && !Store.ManagedRequest(req))
-            return Results.BadRequest(new { error = req.Kind == LangameLaunch.Command
-                ? "Подтвердите выдачу Counter-Strike 2 через LANGAME без дополнительных параметров."
-                : "Подтвердите закрытие приложения и уберите лишние параметры." });
+            return Results.BadRequest(new { error = req.Kind switch
+            {
+                RobloxLaunch.Command => "Подтвердите запуск и возможное восстановление Roblox Player без дополнительных параметров.",
+                LangameLaunch.Command => "Подтвердите выдачу Counter-Strike 2 через LANGAME без дополнительных параметров.",
+                _ => "Подтвердите закрытие приложения и уберите лишние параметры."
+            } });
         if ((MaintenanceJobs.NetworkFix(req.Kind) || MaintenanceJobs.NetworkStop(req.Kind)) && !req.ConfirmNetwork)
             return Results.BadRequest(new { error = "Требуется явное подтверждение сетевой команды." });
         if (MaintenanceJobs.PackageStage(req.Kind) && !req.ConfirmInstallation)

@@ -41,6 +41,8 @@ public static partial class DeviceOpsDefaults
         public const string AppCloseDiscord = "app-close-discord";
         /// <summary>Однократно запросить Counter-Strike 2 из каталога LANGAME на активном рабочем столе.</summary>
         public const string AppLangameCs2 = "app-langame-cs2";
+        /// <summary>Проверить и при необходимости восстановить Roblox Player перед запуском.</summary>
+        public const string AppOpenRoblox = "app-open-roblox";
         /// <summary>Запустить GTA 6 в обычном режиме.</summary>
         public const string AppOpenGta6 = "app-open-gta6";
         /// <summary>Открыть расширенный запуск GTA 6 с гостевым профилем.</summary>

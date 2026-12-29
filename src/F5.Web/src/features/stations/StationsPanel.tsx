@@ -53,6 +53,7 @@ import {
   mediaCommand,
   localLaunch,
   localLaunchIssue,
+  robloxLaunchIssue,
   appCheck,
   gtaLaunch,
   gtaModes,
@@ -872,6 +873,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       if (!p.snapshot?.rgb?.setupAvailable) return 'Обновите Agent Windows и дождитесь отчёта о подсветке.';
       if (!p.policyRgbReady) return 'Проверьте разрешение на настройку подсветки.';
     }
+    if (kind === commandId.AppOpenRoblox) return robloxLaunchIssue(p);
     if (managedApp(kind)) return linuxIssue(p, kind) || managedAppIssue(p, kind);
     if (kind === commandId.FixBrowserPrivacyRollback && (!p.browserRollbackReady || !browserBackup(p)))
       return 'Нужна последняя успешная защита Chrome и Edge без дальнейших изменений.';
@@ -1283,8 +1285,8 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
               ...approval,
               ...(nvidiaApp ? { confirmNvidiaAppTerms } : {}),
             }
-          : nvidiaApp
-            ? { agentIds: ids, kind, confirmInstallation: true, confirmNvidiaAppTerms }
+          : nvidiaApp || kind === commandId.AppOpenRoblox
+            ? { agentIds: ids, kind, confirmInstallation: true, ...(nvidiaApp ? { confirmNvidiaAppTerms } : {}) }
             : keyboardColors.has(kind)
               ? { agentIds: ids, kind, ...(colorJob(kind) ? { color } : {}) }
               : managedApp(kind)
@@ -2069,7 +2071,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                           {zapretNotice}
                         </p>
                       )}
-                      {simple && localLaunch(kind) && <small>{appHelp(kind)}</small>}
+                      {simple && (localLaunch(kind) || kind === commandId.AppOpenRoblox) && <small>{appHelp(kind)}</small>}
                       {tlauncherMaintenance(kind) && (
                         <SelectField
                           label="Действие с TLauncher"

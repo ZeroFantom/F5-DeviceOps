@@ -4,6 +4,7 @@ using F5.Shared;
 
 sealed partial class Store
 {
+    static readonly TimeSpan RobloxResultWindow = TimeSpan.FromMinutes(5);
     static bool RetiredOrigin(string? origin) => origin is "telegram" or "telegram-chat";
     static bool RetiredJob(AgentRecord station, Job job) => RetiredOrigin(job.Origin) ||
         station.Policy is { Telegram: true } plan && plan.Steps.Any(step => step.JobId == job.Id);
@@ -116,6 +117,15 @@ sealed partial class Store
                     State = "expired",
                     Progress = null,
                     Result = "Нет подтверждения перезагрузки за 24 часа.",
+                    Updated = now
+                };
+            else if (j is { Kind: RobloxLaunch.Command, State: "delivered" } &&
+                now - (j.GameDeliveredAt ?? j.Created) > RobloxResultWindow)
+                a.Jobs[i] = j with
+                {
+                    State = "expired",
+                    Progress = null,
+                    Result = "Roblox Player не подтвердил запуск вовремя. Перед повтором проверьте клиент и установщик на ПК.",
                     Updated = now
                 };
             else if (GameRecovery.Guide(j.Kind) != null && j.State == "delivered" &&

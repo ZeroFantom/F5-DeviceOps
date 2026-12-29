@@ -54,6 +54,11 @@ internal static partial class AppDispatch {
                         Completion.TrySetResult("session-"+receipt.GameIssue);
                         return null;
                     }
+                    if(check==RobloxLaunch.Command){
+                        if(RobloxLaunch.Result(check,receipt.Code)!=null||receipt.Code is "declined" or "failed")
+                            Completion.TrySetResult(receipt.Code);
+                        return null;
+                    }
                     if(LangameLaunch.Explain(check,receipt.Code)!=null||StationAppChecks.Explain(check,receipt.Code)!=null||DesktopApps.Explain(receipt.Code)!=null||
                        TLauncherMaintenance.Receipt(check,receipt.Code)!=null){
                         Completion.TrySetResult(receipt.Code);
@@ -187,6 +192,14 @@ internal static partial class AppDispatch {
         cancel.ThrowIfCancellationRequested();
         bool Available()=>job.Kind==DesktopApps.Stop||(DesktopApps.OpenOnly(job.Kind)?CanOpen:Ready);
         if(!DesktopApps.Allowed(job)||!Available())throw new InvalidOperationException("Нет подтверждённого запроса или интерактивного Agent.");
+        if(job.Kind==RobloxLaunch.Command){
+            progress("Roblox · проверка клиента и версии. При необходимости запустится установщик издателя.");
+            var receipt=await RequestOpen(job.Id,TimeSpan.FromMinutes(4),cancel,check:job.Kind);
+            var outcome=RobloxLaunch.Result(job.Kind,receipt);
+            if(outcome is { Success:true } confirmed)return confirmed.Text;
+            var fallback=receipt=="declined"?RobloxLaunch.Session:RobloxLaunch.Unconfirmed;
+            throw new InvalidOperationException(outcome?.Text??RobloxLaunch.Result(job.Kind,fallback)!.Value.Text);
+        }
         if(job.Kind==LangameLaunch.Command){
             progress("LANGAME · проверка активного окна и точного совпадения Counter-Strike 2.");
             var receipt=await RequestOpen(job.Id,TimeSpan.FromSeconds(100),cancel,check:job.Kind);
@@ -247,6 +260,7 @@ internal static partial class AppDispatch {
 
     internal static async Task SelfTest(){
         TLauncherDiagnosticSelfTest();
+        await RobloxSelfTest();
         if(LangameLaunch.Explain(LangameLaunch.Command,"opened")!=null||
             LangameLaunch.Explain("app-open-steam",LangameLaunch.Window)!=null||
             LangameLaunch.Explain(LangameLaunch.Command,LangameLaunch.Window)==null||
@@ -287,7 +301,7 @@ internal static partial class AppDispatch {
             StationAppChecks.Explain(DesktopApps.Gta6,"gta.idle.f11111")!=null||
             StationAppChecks.Explain(DeviceOpsDefaults.Commands.AppCheckGta6,"gta.idle.f11111.extra")!=null)
             throw new InvalidOperationException("Station checks must be specific and closed");
-        if(DesktopApps.Kinds.Distinct().Count()!=31+TLauncherMaintenance.Kinds.Count()+StationAppChecks.Kinds.Count()+ManagedApplications.OpenKinds.Count()||DesktopApps.Valid("app-open-../steam")||
+        if(DesktopApps.Kinds.Distinct().Count()!=32+TLauncherMaintenance.Kinds.Count()+StationAppChecks.Kinds.Count()+ManagedApplications.OpenKinds.Count()||DesktopApps.Valid("app-open-../steam")||
             !DesktopApps.IsGta(DesktopApps.Gta6)||!DesktopApps.IsGta(DesktopApps.Gta6Plus)||DesktopApps.IsGta(DesktopApps.Vodka)||
             DesktopApps.Valid("app-refresh-gta6-plus")||DesktopApps.Valid("app-site-gta6-plus")||
             DesktopApps.Valid("app-site-gta6")||DesktopApps.Valid("app-refresh-vodka")||
@@ -318,7 +332,7 @@ internal static partial class AppDispatch {
         foreach(var kind in DesktopApps.Kinds){
             var installer=kind.StartsWith("app-refresh-",StringComparison.Ordinal);
             if(kind==DesktopApps.Stop)continue;
-            if(kind==LangameLaunch.Command||DesktopApps.LocalGame(kind)||StationAppChecks.Includes(kind)){
+            if(kind is LangameLaunch.Command or RobloxLaunch.Command||DesktopApps.LocalGame(kind)||StationAppChecks.Includes(kind)){
                 if(DesktopApps.OpenOnly(kind)||DesktopApps.Upgrade(kind)||DesktopApps.Network(kind))
                     throw new Exception("Local game requires an ordinary session");
                 continue;

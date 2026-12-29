@@ -9,6 +9,7 @@ internal static partial class Program {
     // Official, interactive, in-place client maintenance. The vendor owns replacement of
     // obsolete files and any authentication. Never execute registry uninstall strings.
     static string? InstallerUrl(string key)=>key switch{
+        RobloxLaunch.Command=>RobloxPlayer.InstallerUrl,
         "steam"=>"https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe",
         "epic"=>"https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherInstaller.msi",
         "battlenet"=>"https://downloader.battle.net/download/getInstaller?os=win&installer=Battle.net-Setup.exe",
@@ -19,9 +20,10 @@ internal static partial class Program {
     };
     static bool Official(string key,Uri url)=>url.IsAbsoluteUri&&url.Scheme=="https"&&url.IsDefaultPort&&url.UserInfo.Length==0&&
         url.Fragment.Length==0&&InstallerUrl(key) is {} source&&
-        (url.IdnHost==new Uri(source).IdnHost||key=="epic"&&url.IdnHost=="epicgames-download1.akamaized.net");
+        (key==RobloxLaunch.Command ? url.AbsoluteUri==source :
+            url.IdnHost==new Uri(source).IdnHost||key=="epic"&&url.IdnHost=="epicgames-download1.akamaized.net");
     static async Task FetchInstaller(string key,string file,Func<bool> guard,CancellationToken ct){
-        const long max=512L*1024*1024;
+        long max=key==RobloxLaunch.Command?64L*1024*1024:512L*1024*1024;
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(TimeSpan.FromMinutes(4));
         using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false}){Timeout=TimeSpan.FromSeconds(45)};
@@ -36,7 +38,7 @@ internal static partial class Program {
             }
             if(response.StatusCode!=HttpStatusCode.OK)throw new HttpRequestException("Vendor download unavailable");
             var expected=response.Content.Headers.ContentLength;
-            if(expected is <=0 or >max)throw new InvalidDataException("Размер пакета за пределами лимита.");
+            if(expected is <=0||expected>max)throw new InvalidDataException("Размер пакета за пределами лимита.");
             await using var input=await response.Content.ReadAsStreamAsync(limit.Token);
             await using var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None);
             var bytes=new byte[128*1024];long total=0,last=0;
@@ -128,6 +130,7 @@ internal static partial class Program {
     internal static async Task<string> RunDesktopApp(Job job,Func<bool> guard,Func<Task<bool>> waitForVendor,CancellationToken ct,Action<GameProgress>? gameProgress=null,
         GtaLaunchHooks? hooks=null){
         if(!DesktopApps.Allowed(job)||!guard()||!DesktopApps.OpenOnly(job.Kind)&&!GuestUiAutomation.GuestDesktop())return "declined";
+        if(job.Kind==RobloxLaunch.Command)return await RobloxPlayer.Run(guard,ct);
         if(job.Kind==LangameLaunch.Command)return await LaunchLangame(guard,ct);
         if(ManagedApplications.Open(job.Kind) is {} utility)
             return await ClientPreparation.Open(utility,guard,ct);
@@ -240,6 +243,7 @@ internal static partial class Program {
 
     internal static void AppSelfTest(){
         TLauncherSelfTest();
+        RobloxPlayer.SelfTest();
         LocalGameFiles.SelfTest();
         LocalGameLaunch.SelfTest();
         if(!WaitForAdminWorker(new WorkerStartupFailure(2))||!WaitForAdminWorker(new WorkerStartupFailure(21))||

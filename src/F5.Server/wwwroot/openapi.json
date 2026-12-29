@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "F5 DeviceOps",
-    "version": "1.4.9",
+    "version": "1.4.10",
     "description": "Контракты REST для панели администратора, агента и службы Windows. Способы авторизации приведены для каждого метода. Идентификатор непредвиденной ошибки доступен в поле errorId и заголовке X-F5-Error-Id, если ответ ещё не начат. Старые операции со статусом 410 оставлены для совместимости."
   },
   "paths": {
@@ -139,7 +139,7 @@
                 },
                 "example": {
                   "status": "ok",
-                  "version": "1.4.9"
+                  "version": "1.4.10"
                 }
               }
             }
@@ -933,6 +933,74 @@
                     "if": {
                       "properties": {
                         "kind": {
+                          "const": "app-open-roblox"
+                        }
+                      }
+                    },
+                    "then": {
+                      "description": "Запустить Roblox с исправлением. Только администратор, актуальные Agent и Service, обычный сеанс Windows. Подтверждение включает возможное восстановление подписанным установщиком Roblox Player. Сервер не принимает путь, URL или параметры запуска. Доставка однократная, ожидание выдачи до двух минут, результата до пяти минут. Проверяйте окно клиента по результату задания, подключение к игре не проверяется.",
+                      "required": [
+                        "confirmInstallation"
+                      ],
+                      "properties": {
+                        "agentIds": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "uniqueItems": true
+                        },
+                        "kind": {
+                          "const": "app-open-roblox"
+                        },
+                        "confirmInstallation": {
+                          "const": true
+                        },
+                        "color": {
+                          "type": "null"
+                        },
+                        "confirmGHubBeforeMouse": {
+                          "const": false
+                        },
+                        "waitForDesktop": {
+                          "const": false
+                        },
+                        "confirmNvidiaBundle": {
+                          "const": false
+                        },
+                        "confirmNvidiaAppTerms": {
+                          "const": false
+                        },
+                        "confirmRestart": {
+                          "const": false
+                        },
+                        "confirmNetwork": {
+                          "const": false
+                        },
+                        "confirmServicing": {
+                          "const": false
+                        },
+                        "silentRestart": {
+                          "const": false
+                        },
+                        "urgentRestart": {
+                          "const": false
+                        },
+                        "restartReason": {
+                          "type": "null"
+                        },
+                        "browserChanges": {
+                          "type": "null"
+                        },
+                        "elfStations": {
+                          "type": "null"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
                           "enum": [
                             "rgb-keyboard",
                             "rgb-keyboard-persist",
@@ -1462,7 +1530,7 @@
             "description": "Непредвиденная серверная ошибка. До начала ответа общий обработчик возвращает error, errorId и X-F5-Error-Id; отдельные штатные ошибки могут иметь иной формат."
           }
         },
-        "description": "Передайте от 1 до 100 уникальных ID. Сервер проверяет каждого адресата отдельно. Ответ содержит статус по каждому ПК. jobId присваивается при постановке в очередь. Не повторяйте отправку при потере ответа, проверьте историю заданий. update-rgb-sdk: проверка и загрузка библиотек подсветки без смены цвета, при отсутствии MSVCR120.dll установка проверенного Microsoft Visual C++ 2013 x64 без автоматической перезагрузки, служба 1.1.16+, каждый выбранный ПК, confirmInstallation=true, без color. update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Для обновлений G HUB и NVIDIA служба может запустить FlaUI Worker по запросу. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, явный список пилотных ПК и утверждённый локальный профиль. device-test-local требует готовый ПК для каждого задания. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду.",
+        "description": "Передайте от 1 до 100 уникальных ID. Сервер проверяет каждого адресата отдельно. Ответ содержит статус по каждому ПК. jobId присваивается при постановке в очередь. Не повторяйте отправку при потере ответа, проверьте историю заданий. update-rgb-sdk: проверка и загрузка библиотек подсветки без смены цвета, при отсутствии MSVCR120.dll установка проверенного Microsoft Visual C++ 2013 x64 без автоматической перезагрузки, служба 1.1.16+, каждый выбранный ПК, confirmInstallation=true, без color. update-software-scan: проверка ПО, игр и лаунчеров без установки, служба 0.7.9+. Для обновлений G HUB и NVIDIA служба может запустить FlaUI Worker по запросу. update-steam: совместимый псевдоним update-launcher-steam; требуется confirmInstallation=true, явный список пилотных ПК и утверждённый локальный профиль. device-test-local требует готовый ПК для каждого задания. Команды browser-{all|edge|yandex|firefox|chrome}-{force|normal} требуют актуальной службы и известного состояния запрошенной области политики; неизвестное состояние другого браузера не блокирует отдельную команду. Для app-open-roblox нужны robloxLaunchReady=true и confirmInstallation=true. Пример запроса — {\"kind\":\"app-open-roblox\",\"agentIds\":[\"11111111111111111111111111111111\"],\"confirmInstallation\":true}.",
         "tags": [
           "Задания и связь"
         ],
@@ -39256,6 +39324,10 @@
               null
             ],
             "description": "Наблюдаемое Agent состояние службы в SCM Windows, не подтверждение heartbeat или исправности. Недоступные и старые агенты — неизвестно."
+          },
+          "robloxLaunchReady": {
+            "type": "boolean",
+            "description": "Актуальные Agent и Service в сети, разрешены удалённые команды и готов обычный рабочий стол Windows. Сервер повторно проверяет условия перед выдачей задания. Отсутствие значения означает, что готовность не подтверждена."
           }
         },
         "required": [

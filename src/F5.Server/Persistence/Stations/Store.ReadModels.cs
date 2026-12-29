@@ -73,6 +73,7 @@ sealed partial class Store {
                     PolicyRgbReady:PolicyRgbReady(a),NetworkBadges:badges,
                     ServerHost:a.ServerHost&&ServerName(a.Snapshot?.Machine??a.Name),
                     AgentImageState:service?a.AgentImageState:null,
+                    RobloxLaunchReady:ManagedBlock(a,RobloxLaunch.Command)==null,
                     ServiceScmState:a.LastSeen is {} localSeen&&DateTimeOffset.UtcNow-localSeen<TimeSpan.FromSeconds(45)?a.ServiceScmState:null);
             }).ToArray();
         }

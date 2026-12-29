@@ -26,7 +26,7 @@ try{
  const diagnose=(kind,color=null)=>call('admin/jobs/batch','POST',key,{agentIds:[c.id],kind,color},color?400:200);
  assert.equal((await diagnose('chrome-check'))[0].status,'old-agent');
  await diagnose('chrome-check','https://invalid.example/');
- const browserPoll=()=>call('agent/'+c.id+'/heartbeat','POST',c.token,{snapshot:{machine:'Layout-C',os:'Windows',devices:[],agentVersion:'1.4.9'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const browserPoll=()=>call('agent/'+c.id+'/heartbeat','POST',c.token,{snapshot:{machine:'Layout-C',os:'Windows',devices:[],agentVersion:'1.4.10'},pinProtection:true,stationTools:true,remoteCommands:true});
  await browserPoll();
  for(const kind of browserKinds){
    assert.equal((await diagnose(kind))[0].status,'queued');
@@ -35,7 +35,7 @@ try{
  }
  console.log('PASS: Chrome diagnostics on a current Agent, no URL or arbitrary input accepted');
  // Readiness is rechecked at dispatch. A stale service must never receive the queued installer.
- const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.4.9',...body});
+ const serviceState=body=>call('service/'+d.id+'/heartbeat','POST',d.serviceToken,{version:'1.4.10',...body});
  const station=async p=>(await call('admin/agents')).find(row=>row.id===p.id);
  // Client preflight must not disclose raw digests to the dashboard or mask a local conflict.
  const network={combinedNetworkReady:true,clubNetworkInstallers:true,fixesReady:true,apexNetworkReady:true,warpFallbackReady:true};
@@ -130,6 +130,9 @@ try{
  assert.equal((await station(d)).appsStatus,'shell');
  assert.equal((await station(d)).launcherOpenReady,true);
  const diagnostics=['app-check-gta6','app-check-gta-session','app-check-profile','app-check-installation','app-check-tlauncher'];
+ const roblox='app-open-roblox';
+ const approveRoblox={confirmInstallation:true};
+ const launchRoblox=async()=>(await start(roblox,approveRoblox))[0];
  const langame='app-langame-cs2';
  for(const bad of [{},{confirmServicing:true,color:'730'},{confirmServicing:true,game:'apex'},
         {confirmServicing:true,confirmInstallation:true}])await start(langame,bad,400);
@@ -166,18 +169,57 @@ try{
    await start(kind,{},400);
    await start(kind,{confirmInstallation:true,color:'https://example.org'},400);
  }
- assert.equal(apps.filter(app=>!app.kind.startsWith('app-close-')).length,34+tlMaintenance.length+diagnostics.length);
+ assert.equal(apps.filter(app=>app.kind===roblox&&app.confirmation==='installation'&&app.queueMinutes===2).length,1);
+ assert.equal(apps.filter(app=>!app.kind.startsWith('app-close-')).length,35+tlMaintenance.length+diagnostics.length);
  assert.equal(apps.filter(app=>app.kind.startsWith('app-close-')).length,12);
  for(const kind of local)assert.equal(apps.filter(app=>app.kind===kind).length,1);
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
- await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:{machine:'Layout-D',os:'Windows',devices:[],agentVersion:'1.4.9'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const reportRoblox=(agentVersion,remoteCommands=true,elevated=false)=>call('agent/'+d.id+'/heartbeat','POST',d.token,{
+   snapshot:{machine:'Layout-D',os:'Windows',devices:[],agentVersion,elevated},pinProtection:true,stationTools:true,remoteCommands});
+ await start(roblox,{},400);
+ for(const args of [{path:'Roblox.exe'},{url:'https://example.invalid'},{confirmServicing:true},{confirmNetwork:true},
+     {confirmRestart:true},{color:'#FFFFFF'},{waitForDesktop:true},{elfStations:{[d.id]:'0'.repeat(64)}}])
+   await start(roblox,{...approveRoblox,...args},400);
+ await call('service/'+d.id+'/local-job','POST',d.serviceToken,{kind:roblox},400);
+ await reportRoblox('1.4.9');
+ assert.equal((await station(d)).robloxLaunchReady,false);
+ assert.equal((await launchRoblox()).status,'old-agent');
+ await reportRoblox('1.4.10');
+ await serviceState({...ready,version:'1.4.9'});
+ assert.equal((await station(d)).robloxLaunchReady,false);
+ assert.equal((await launchRoblox()).status,'old-service');
+ await serviceState(ready);
+ await reportRoblox('1.4.10',true,true);
+ assert.equal((await station(d)).robloxLaunchReady,false);
+ assert.equal((await launchRoblox()).status,'not-ready');
+ await reportRoblox('1.4.10',false);
+ assert.equal((await launchRoblox()).status,'not-ready');
+ await reportRoblox('1.4.10');
+ assert.equal((await station(d)).robloxLaunchReady,true);
+ const staleAgent=await launchRoblox();
+ assert.equal(staleAgent.status,'queued');
+ await reportRoblox('1.4.9');
+ assert.equal((await serviceState(ready)).job,null);
+ assert.equal((await station(d)).jobs.find(j=>j.id===staleAgent.jobId).state,'declined');
+ await reportRoblox('1.4.10');
+ for(const revoked of [{...ready,version:'1.4.9'},shell,{...ready,appsStatus:'locked'}]){
+   const first=await launchRoblox();
+   assert.equal(first.status,'queued');
+   assert.equal((await launchRoblox()).status,'busy');
+   assert.equal((await serviceState(revoked)).job,null);
+   const current=await station(d);
+   assert.equal(current.robloxLaunchReady,false);
+   assert.equal(current.jobs.find(j=>j.id===first.jobId).state,'declined');
+   await serviceState(ready);
+ }
+ console.log('PASS: Roblox installation consent, closed arguments, previous releases, session and dispatch revalidation');
  await serviceState(shell);
  assert.equal((await start(langame,{confirmServicing:true}))[0].status,'not-ready');
  for(const kind of local)assert.equal((await start(kind))[0].status,'not-ready');
  await serviceState(ready);
  for(const {kind,maxTargets,executor} of apps){
    assert.equal(maxTargets,100);assert.equal(executor,'service');
-   const approvals=kind===langame||kind.startsWith('app-close-')?{confirmServicing:true}:kind.startsWith('app-refresh-')?{confirmInstallation:true}:
+   const approvals=kind===langame||kind.startsWith('app-close-')?{confirmServicing:true}:kind===roblox||kind.startsWith('app-refresh-')?{confirmInstallation:true}:
      ['app-discord','app-youtube','app-stop-media'].includes(kind)?{confirmNetwork:true}:{};
    const [result]=await start(kind,approvals);
    if(kind==='app-youtube'||kind==='app-discord'){
@@ -191,6 +233,10 @@ try{
    assert.equal(job.id,result.jobId);assert.equal(job.origin,'admin-api');assert.equal(job.kind,kind);
    const dispatch=await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,stationTools:true,remoteCommands:true});
    assert.equal(dispatch.serviceJob.id,job.id);assert.equal(dispatch.job,null);
+   if(kind===roblox){
+     assert.equal((await serviceState(ready)).job,null);
+     assert.equal((await serviceState({...ready,jobId:job.id})).job,null);
+   }
    await call('service/'+d.id+'/jobs/'+job.id+'/result','POST',d.serviceToken,{state:'completed',summary:'Fixture only'});
  }
  assert.equal((await start(langame,{confirmServicing:true}))[0].status,'busy');
@@ -272,7 +318,7 @@ try{
  // A different station receives the same approved plan. A web stop invalidates its next permit.
  const receiver=await create('Playback-E','LAB'),lease=randomBytes(16).toString('hex');
  const target='admin/agents/'+receiver.id+'/recording',rxPlay='agent/'+receiver.id+'/recording/play';
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.4.9',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.4.10',automationStatus:'on-demand'});
  const other=await call(target,'POST',key,{leaseId:lease,command:'play',key:save.key,revision:1});
  const waiting={...step,id:other.frame.id};
  const permit=await call(rxPlay,'POST',receiver.token,waiting);
@@ -304,7 +350,7 @@ try{
  const flow=await call(list,'POST',key,mixed);
  assert.equal(flow.target,'free');
  assert.deepEqual(flow.steps.map(x=>[x.application,x.windowIndex]),[['explorer',1],['Example',1],['Example',2]]);
- await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.4.9',automationStatus:'on-demand'});
+ await call('service/'+receiver.id+'/heartbeat','POST',receiver.serviceToken,{version:'1.4.10',automationStatus:'on-demand'});
  const multi=await call(target,'POST',key,{leaseId:lease,command:'play',key:mixed.key,revision:1});
  const multiPlay=state=>({id:multi.frame.id,state,completed:0});
  assert.deepEqual((await call(rxPlay,'POST',receiver.token,multiPlay('waiting'))).steps,flow.steps);
@@ -373,7 +419,7 @@ try{
  await hubSettings('waiting');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'waiting');
  await hubSettings('applied');assert.equal((await station(a)).snapshot.rgb.ghubSettings.state,'applied');
  console.log('PASS: G HUB preference state, changed report without process scan, invalid and future state rejection');
- const pcReport=(mode='msi',pkg='ready',status=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.4.9',maintenanceAllowed:true,
+ const pcReport=(mode='msi',pkg='ready',status=200)=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.4.10',maintenanceAllowed:true,
     rgb:{...rgb,setupAvailable:true,pcLighting:{mode,package:pkg}}},adminSession:a.session,pinProtection:true,stationTools:true},status);
  const openRgb={agentIds:[a.id],kind:'rgb-openrgb-pc',color:'#F58911'};
  const offerOpen=async payload=>(await call('admin/jobs/batch','POST',key,payload))[0].status;
@@ -407,7 +453,7 @@ try{
    assert.deepEqual([desired.pc,desired.dram],[kind.endsWith('dram')?'#00A0FF':specific.color,specific.color]);
  }
  console.log('PASS: managed OpenRGB capability, startup mode and independent board/DRAM persistence');
- const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.4.9',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
+ const lampReport=setupAvailable=>call(hb,'POST',a.token,{snapshot:{...rgbSnapshot,agentVersion:'1.4.10',maintenanceAllowed:true,rgb:{...rgb,setupAvailable}},adminSession:a.session,pinProtection:true,stationTools:true});
  await lampReport(false);
  assert.equal((await call('admin/jobs/batch','POST',key,{agentIds:[a.id],kind:'rgb-setup-msi'}))[0].status,'old-agent');
  for(const kind of ['rgb-msi-board','rgb-msi-dram','rgb-msi-both']){
@@ -450,7 +496,7 @@ try{
  await call('agent/'+d.id+'/heartbeat','POST',d.token,{snapshot:null,pinProtection:true,stationTools:true});
  // Disallow capture on versions that still send entire files and unfiltered previews.
  await call('admin/desktop/capture','POST',key,{sourceId:a.id},409);
- const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.4.9'},pinProtection:true,stationTools:true,remoteCommands:true});
+ const modernDesktop=p=>call('agent/'+p.id+'/heartbeat','POST',p.token,{snapshot:{machine:p===a?'Layout-A':p===b?'Layout-B':'Layout-C',os:'Windows',devices:[],agentVersion:'1.4.10'},pinProtection:true,stationTools:true,remoteCommands:true});
  for(const p of [a,b,c])await modernDesktop(p);
  const unknown='0'.repeat(32);
  await call('admin/desktop/capture','POST',a.token,{sourceId:a.id},401);

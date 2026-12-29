@@ -12,6 +12,7 @@ export interface Station extends StationOs {
   launcherWorkflowReady?: boolean;
   desktopAppsReady?: boolean;
   launcherOpenReady?: boolean;
+  robloxLaunchReady?: boolean;
   appsStatus?: string | null;
 }
 
