@@ -67,11 +67,25 @@ export async function perStation<T extends { id: string }, R>(
   return result;
 }
 
-/** Count live jobs and immediate refusals separately from successful completion. */
+export type BatchGroup = 'done' | 'pending' | 'skipped' | 'errors' | 'unconfirmed';
+
+const refusals = new Set([
+  'failed', 'declined', 'cancelled', 'expired', 'busy', 'offline', 'service-offline',
+  'old-service', 'old-agent', 'automation-not-ready', 'not-ready', 'firmware-unavailable',
+  'network-profile-not-ready', 'warp-profile-not-ready', 'admin-required', 'region-blocked',
+  'release-applying', 'queue-failed',
+]);
+
+/** Только известный итог закрывает строку. Передача команды и потеря связи не доказывают исход. */
+export function batchGroup(state: string): BatchGroup {
+  if (state === 'completed') return 'done';
+  if (state === 'queued' || state === 'delivered' || state === 'sending') return 'pending';
+  if (state === 'skipped' || state === 'not-found') return 'skipped';
+  return refusals.has(state) ? 'errors' : 'unconfirmed';
+}
+
 export function batchProgress(states: readonly string[]) {
-  const total = states.length;
-  const done = states.filter((s) => s === 'completed').length;
-  const pending = states.filter((s) => s === 'queued' || s === 'delivered' || s === 'sending').length;
-  const skipped = states.filter((s) => s === 'skipped' || s === 'not-found').length;
-  return { total, done, pending, skipped, errors: total - done - pending - skipped };
+  const counts = { total: states.length, done: 0, pending: 0, skipped: 0, errors: 0, unconfirmed: 0 };
+  for (const state of states) counts[batchGroup(state)]++;
+  return counts;
 }

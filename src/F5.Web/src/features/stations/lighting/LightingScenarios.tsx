@@ -7,7 +7,7 @@ import { type Pc, type BatchResult } from '../types';
 import { prepareTargets } from '../commands/targets';
 import { ScenarioTargets } from '../../studio/ScenarioTargets';
 import { BatchProgress } from '../commands/BatchProgress';
-import { jobStates } from '../commands/catalog';
+import { resolveOutcome } from '../commands/outcomes';
 import { jobStatus, active } from '../jobs';
 import { askConfirm } from '../../../shared/ui/ActionDialog';
 import { timing } from '../../../config/runtime';
@@ -34,17 +34,24 @@ const scenarios = [
 /** Фиксирует получателей перед подтверждением и сопоставляет квитанции с фактическими заданиями. */
 function Setup({ scenario, ...props }: PageProps & { scenario: (typeof scenarios)[number] }) {
   const [ids, select] = useState<string[]>([]);
-  const [results, track] = useState<BatchResult[]>([]);
+  const [{ rows: results, runId }, track] = useState<{ rows: BatchResult[]; runId: number }>({ rows: [], runId: 0 });
   const m = useMutation(props);
   const agents = useFleet<Pc>(props, results.length ? timing.poll.job : timing.poll.fleet);
   const stations = agents.data || [];
   const outcomes = results.map((row) => {
     const station = stations.find((s) => s.id === row.id);
-    const job = station?.jobs.find((j) => j.id === row.jobId);
-    return { row, station, job, state: job?.state || row.status };
+    const { job, state } = resolveOutcome(row, scenario.kind, station?.jobs || [], !agents.error, true);
+    const detail = job?.result || job?.progress || row.detail;
+    return {
+      id: row.id,
+      name: station?.name,
+      state,
+      label: job && jobStatus(job),
+      detail: detail && <small>{detail}</small>,
+    };
   });
   const waiting = new Set(
-    outcomes.filter((x) => x.state === 'queued' || x.state === 'delivered').map((x) => x.row.id),
+    outcomes.filter((x) => x.state === 'queued' || x.state === 'delivered').map((x) => x.id),
   );
   function issue(pc: Pc) {
     if (!pc.online) return 'Агент не в сети.';
@@ -66,7 +73,7 @@ function Setup({ scenario, ...props }: PageProps & { scenario: (typeof scenarios
       return;
     await m.run(async () => {
       const rows = await submitBatch(props.session, { agentIds: plan.ids, kind: scenario.kind, color: null });
-      track([...rows, ...plan.skipped]);
+      track((previous) => ({ rows: [...rows, ...plan.skipped], runId: previous.runId + 1 }));
       agents.refresh();
     });
   }
@@ -89,19 +96,7 @@ function Setup({ scenario, ...props }: PageProps & { scenario: (typeof scenarios
       </button>
       {outcomes.length > 0 && (
         <div className="batch-results">
-          <BatchProgress states={outcomes.map((x) => x.state)} />
-          <div className="batch-outcomes">
-            {outcomes.map(({ row, station, job, state }) => (
-              <article key={row.id} className="batch-result" data-state={state}>
-                <p role="status">
-                  {station?.name || row.id} · {job ? jobStatus(job) : jobStates[state] || state}
-                </p>
-                {(job?.result || job?.progress || row.detail) && (
-                  <small>{job?.result || job?.progress || row.detail}</small>
-                )}
-              </article>
-            ))}
-          </div>
+          <BatchProgress key={runId} rows={outcomes} />
         </div>
       )}
     </div>

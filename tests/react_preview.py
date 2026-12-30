@@ -836,6 +836,97 @@ with tempfile.TemporaryDirectory() as temp:
             page.get_by_role('button', name='Войти').click()
             page.get_by_role('button',name='LAB-01 · открыть компьютер',exact=True).wait_for()
             page.get_by_text('SignalR · в сети',exact=True).wait_for()
+            # One submission, mixed evidence. Counters stay global while filtering the receipt locally.
+            def verify_batch_results():
+                original = fixtures['admin/agents']
+                sample = [{**station, 'jobs': [], 'name': f'LAB-{i:02}', 'id': f'{i:032x}'} for i in range(1, 13)]
+                fixtures['admin/agents'] = sample
+                posts = []
+
+                def mixed_batch(route):
+                    body = route.request.post_data_json
+                    posts.append(body)
+                    results = []
+                    for i, st in enumerate(sample, 1):
+                        if i == 5:
+                            results.append(dict(id=st['id'], status='busy', jobId=None))
+                            continue
+                        job_id = f'{100+i:032x}'
+                        status = {2:'delivered', 4:'failed', 9:'queued', 11:'delivered'}.get(i, 'completed')
+                        detail = {'completed':'Окно агента открыто', 'failed':'Не удалось открыть окно. Проверьте сеанс Windows.'}
+                        st['jobs'] = [dict(id=job_id, kind=body['kind'], state=status, created=now, result=detail.get(status))]
+                        results.append(dict(id=st['id'], status='queued', jobId=job_id))
+                    route.fulfill(json=results)
+
+                page.route('**/admin/jobs/batch', mixed_batch)
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(page.locator('.fleet-tile')).to_have_count(12, timeout=8000)
+                for st in sample:
+                    page.get_by_role('button', name=st['name']+' · открыть компьютер', exact=True).press('Space')
+                page.get_by_role('button', name='К командам · 12', exact=True).click()
+                picker = page.locator('.command-picker')
+                picker.get_by_role('button', name='Рабочий стол', exact=True).click()
+                picker.get_by_role('button', name='Открыть агент', exact=True).click()
+                issue = page.get_by_role('button', name='Выполнить · 12 ПК', exact=True)
+                review_action(issue.click, 'Открыть агент', 'LAB-01', 'LAB-12')
+                report = page.get_by_role('region', name='Результат отправки')
+                entries = report.locator('.batch-result')
+                filters = report.get_by_role('group', name='Фильтр результатов')
+                progress = report.get_by_role('progressbar', name='Общий прогресс')
+                expect(progress).to_have_attribute('aria-valuenow', '9', timeout=8000)
+                expect(progress).to_have_attribute('aria-valuemax', '12')
+                expect(report.locator('[data-state=completed] progress')).to_have_count(0)
+                page.get_by_role('button', name='К результатам', exact=True).press('Enter')
+                expect(report.get_by_role('heading')).to_be_focused()
+                for width in (1440, 1104, 768, 360):
+                    page.set_viewport_size({'width':width, 'height':850})
+                    assert report.evaluate("""n=>[n,...n.querySelectorAll('.batch-counters,.batch-result,.batch-tools')]
+                        .every(el=>el.scrollWidth<=el.clientWidth+1)"""), width
+                    if width == 1440:
+                        report.screenshot(path=str(root/'react-ux-batch-results.png'), animations='disabled')
+                page.set_viewport_size({'width':1440, 'height':850})
+                filters.get_by_role('button', name='Сбои и отказы 2').press('Space')
+                expect(entries).to_have_count(2)
+                expect(entries.first).to_contain_text('LAB-04 · Ошибка')
+                expect(entries.last).to_contain_text('LAB-05 · Занят')
+                expect(progress).to_have_attribute('aria-valuenow', '9')
+                expect(report.get_by_role('button', name='Открыть ПК · LAB-05')).to_be_enabled()
+                page.context.grant_permissions(['clipboard-read','clipboard-write'])
+                report.get_by_role('button', name='Скопировать имена видимых ПК · 2').click()
+                expect(report.get_by_text('Скопировано', exact=True)).to_be_visible()
+                assert page.evaluate('navigator.clipboard.readText()') == 'LAB-04, LAB-05'
+                page.context.clear_permissions()
+                filters.get_by_role('button', name='В работе 3').click()
+                expect(entries).to_have_count(3)
+                for i in (2,9,11):
+                    sample[i-1]['jobs'][0]['state'] = 'completed'
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(entries).to_have_count(0, timeout=8000)
+                expect(report.get_by_text('В очереди и в работе заданий нет.')).to_be_visible()
+                expect(filters.get_by_role('button', name='В работе 0')).to_have_attribute('aria-pressed', 'true')
+                expect(report.locator('.batch-copy')).to_have_count(0)
+                filters.get_by_role('button', name='Все 12').click()
+                def offline(route):
+                    route.fulfill(status=503, json={'error':'offline'})
+                page.route('**/admin/agents', offline)
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(progress).to_have_attribute('aria-valuenow', '1', timeout=8000)
+                expect(report.locator('[data-state=stale]')).to_have_count(11)
+                expect(report.locator('.batch-actions')).to_have_count(0)
+                expect(report).not_to_contain_text('Окно агента открыто')
+                page.unroute('**/admin/agents', offline)
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                expect(progress).to_have_attribute('aria-valuenow', '12', timeout=8000)
+                assert len(posts) == 1 and posts[0]['kind'] == 'agent-fullscreen'
+                assert posts[0]['agentIds'] == [st['id'] for st in sample]
+                page.unroute('**/admin/jobs/batch', mixed_batch)
+                fixtures['admin/agents'] = original
+                page.goto(f'http://127.0.0.1:{server.server_port}/react/')
+                page.get_by_role('button', name='LAB-01 · открыть компьютер', exact=True).wait_for()
+                page.get_by_text('SignalR · в сети', exact=True).wait_for()
+
+            verify_batch_results()
+
             # The sidebar brand, active fill, accent and geometry must be route invariant.
             sidebar=page.locator('.sidebar')
             nav_link=sidebar.get_by_role('link',name='Рабочие станции',exact=True)
