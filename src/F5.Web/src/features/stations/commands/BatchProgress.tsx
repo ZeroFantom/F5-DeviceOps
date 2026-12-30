@@ -69,14 +69,15 @@ export function BatchProgress({ rows }: { rows: readonly BatchEntry[] }) {
             </div>
             {names.length > 0 && names.every(Boolean) && (
               <div className="batch-copy">
-                <CopyText className="secondary" text={names.join(', ')} caption="Копировать имена"
+                <CopyText className="secondary" text={names.join(', ')} caption="Скопировать имена"
                   label={'Скопировать имена видимых ПК · ' + names.length} />
               </div>
             )}
           </div>
         </div>
       )}
-      <div id={listId} className="batch-outcomes" data-many={total >= 8} key={filter}>
+      <div id={listId} className="batch-outcomes" data-many={total >= 8} key={filter}
+        tabIndex={0} role="region" aria-label="Результаты по станциям">
         {visible.length === 0 && filter !== 'total' && (
           <p role="status" className="batch-empty">{groups[filter].empty}</p>
         )}

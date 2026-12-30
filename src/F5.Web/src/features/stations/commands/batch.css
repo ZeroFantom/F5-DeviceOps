@@ -119,6 +119,9 @@
   scrollbar-gutter: stable;
   border-block: 1px solid var(--line);
 }
+.batch-outcomes:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Один прокручиваемый список для клавиатуры, в том числе при длинном ответе станции. */
+.batch-outcomes .job-result { max-height: none; overflow: visible; }
 .batch-outcomes .batch-result {
   display: grid;
   min-width: 0;

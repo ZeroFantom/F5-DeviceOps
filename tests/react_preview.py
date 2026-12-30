@@ -885,6 +885,9 @@ with tempfile.TemporaryDirectory() as temp:
                     if width == 1440:
                         report.screenshot(path=str(root/'react-ux-batch-results.png'), animations='disabled')
                 page.set_viewport_size({'width':1440, 'height':850})
+                scroller = report.get_by_role('region', name='Результаты по станциям')
+                scroller.focus()
+                expect(scroller).to_be_focused()
                 filters.get_by_role('button', name='Сбои и отказы 2').press('Space')
                 expect(entries).to_have_count(2)
                 expect(entries.first).to_contain_text('LAB-04 · Ошибка')

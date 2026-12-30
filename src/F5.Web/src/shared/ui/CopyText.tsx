@@ -24,7 +24,7 @@ export function CopyText({ text, label, caption, className }: CopyProps) {
   }
   return (
     <>
-      <button ref={trigger} type="button" className={className} aria-label={label} title={label} onClick={copy}
+      <button ref={trigger} type="button" className={className} aria-label={done ? 'Скопировано · ' + label : label} title={label} onClick={copy}
         disabled={!text} onBlur={() => setCopied(undefined)}>
         {done ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
         {done ? <span role="status">Скопировано</span> : caption}
