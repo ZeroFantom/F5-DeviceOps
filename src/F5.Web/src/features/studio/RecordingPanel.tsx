@@ -442,7 +442,7 @@ export function RecordingPanel({
           {notice}
         </p>
       )}
-      <PlaybackResults rows={playback.results} />
+      <PlaybackResults key={playback.runId} rows={playback.results} />
       <div className="recorder">
         <article className="panel rec-board">
           <div className="section-heading">

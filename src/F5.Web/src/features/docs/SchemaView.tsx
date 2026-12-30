@@ -1,28 +1,11 @@
 import {useState, type ReactNode} from 'react';
-import {Check, Copy, ChevronRight, ArrowUpRight} from 'lucide-react';
+import {ChevronRight, ArrowUpRight} from 'lucide-react';
+import { CopyText } from '../../shared/ui/CopyText';
 import {constraints, sample, schemaName, schemaType, type Payload, type Schema} from './openapi';
 
 export interface Models {
   schemas: Record<string, Schema>;
   openModel: (name: string) => void;
-}
-
-/** Local copy with a selectable fallback for an HTTP LAN installation. */
-export function CopyText({text, label}: {text: string; label: string}) {
-  const [state, setState] = useState<'idle'|'done'|'manual'>('idle');
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setState('done');
-    } catch { setState('manual'); }
-  }
-  return <>
-    <button className="ref-copy" aria-label={label} title={label} type="button" onClick={copy} onBlur={() => { if (state === 'done') setState('idle'); }}>
-      {state === 'done' ? <Check size={15}/> : <Copy size={15}/>}
-      {state === 'done' && <span role="status">Скопировано</span>}
-    </button>
-    {state === 'manual' && <textarea aria-label="Скопируйте вручную" readOnly autoFocus value={text} onFocus={e => e.target.select()} onBlur={() => setState('idle')}/>}
-  </>;
 }
 
 /** Mount nested schemas on demand so recursive $refs cannot exhaust the stack. */
@@ -40,7 +23,7 @@ export function JsonBlock({title, value}: {title: string; value: unknown}) {
 
 export function TextBlock({title, text}: {title: string; text: string}) {
   return <div className="ref-code">
-    <div><span>{title}</span><CopyText text={text} label={'Скопировать ' + title}/></div>
+    <div><span>{title}</span><CopyText className="ref-copy" text={text} label={'Скопировать ' + title}/></div>
     <pre tabIndex={0}><code>{text}</code></pre>
   </div>;
 }

@@ -3,7 +3,8 @@ import {ArrowUpRight, Braces, Code2, Library, Link2, Search, ShieldCheck} from '
 import {messageOf} from '../../shared/api/api';
 import { searchTerms, includesTerms } from '../../shared/search/match.ts';
 import {contractUrl, methods, routesOf, sample, schemaType, httpTemplate, type Route, type Spec} from './openapi';
-import {Body, CopyText, FieldInfo, JsonBlock, SchemaView, TextBlock, type Models} from './SchemaView';
+import { CopyText } from '../../shared/ui/CopyText';
+import {Body, FieldInfo, JsonBlock, SchemaView, TextBlock, type Models} from './SchemaView';
 import './reference.css';
 
 type Page = 'operation' | 'model';
@@ -170,7 +171,7 @@ function Operation({route, spec, models}: {route: Route; spec: Spec; models: Mod
   return <>
     <h2>{op.summary}</h2>
     <div className="ref-path"><Method name={route.method}/><code>{route.path}</code>
-      <CopyText label="Скопировать путь" text={route.path}/></div>
+      <CopyText className="ref-copy" label="Скопировать путь" text={route.path}/></div>
     {op.deprecated && <p className="ref-warning">Устаревший метод. Уточните доступность в текущей версии.</p>}
     {op.description && <p>{op.description}</p>}
     <div className="ref-sections">

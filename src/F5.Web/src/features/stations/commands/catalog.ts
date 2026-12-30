@@ -199,6 +199,7 @@ export const jobStates: Record<string, string> = {
   uncertain: 'Результат не подтверждён',
   delivered: 'Выполняется',
   unknown: 'Задание отсутствует в истории',
+  stale: 'Нет свежих данных о выполнении',
   completed: 'Завершено',
   failed: 'Ошибка',
   declined: 'Отклонено',

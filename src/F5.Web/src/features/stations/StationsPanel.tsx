@@ -4,7 +4,7 @@ import { Progress, CancelJobButton, CurrentJob, gameLaunch } from './JobProgress
 import { useCommandAction, useCommandScope } from './commands/useCommandScope';
 import { submitBatch } from './commands/batch';
 import { prepareTargets } from './commands/targets';
-import { BatchProgress } from './commands/BatchProgress';
+import { CommandResults, type CommandReceipt } from './commands/CommandResults';
 import {
   browserBackup,
   directDevices,
@@ -635,12 +635,7 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     [kind, setKind] = useState<string>(commandId.AgentFullscreen),
     [color, setColor] = useState('#ff7867'),
     [filter, setFilter] = useState('all'),
-    [receipt, setReceipt] = useState<{
-      form: string;
-      command: string;
-      receivedAt: string;
-      rows: BatchResult[];
-    } | null>(null),
+    [receipt, setReceipt] = useState<CommandReceipt | null>(null),
     [pinOpen, setPinOpen] = useState(false),
     [groupId, setGroupId] = useState(''),
     [search, setSearch] = useState('');
@@ -987,23 +982,8 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
     }
     return action.run(send);
   }
-  const result = receipt?.form === form ? receipt.rows : [];
-  const resultRows = result.map((r) => {
-    const station = rows.find((p) => p.id === r.id),
-      first = r.jobId ? station?.jobs.find((j) =>
-        j.id === r.jobId && (
-          j.kind === receipt?.command ||
-          // The server can stage a G HUB update as the first job of a mouse request.
-          (receipt?.command === commandId.RgbMouse && j.kind === commandId.UpdateGhub && !!j.mouseAfterGHub)
-        ),
-      ) : undefined;
-    const follow = first?.state === 'completed' ? first.mouseAfterGHub : null;
-    const job = follow
-      ? station?.jobs.find((j) => j.id === follow.jobId && j.kind === commandId.RgbMouse)
-      : first;
-    const state = job?.state || (r.status === 'queued' && !awaiting[r.id] ? 'unknown' : r.status);
-    return { r, station, job, state, first };
-  });
+  const resultHeading = useRef<HTMLHeadingElement>(null);
+  const currentReceipt = receipt?.form === form ? receipt : null;
   useEffect(() => {
     if (filtersPanel.current?.matches(':popover-open')) filtersPanel.current.hidePopover();
     setFiltersOpen(false);
@@ -1454,83 +1434,10 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
       }
     />
   );
-  const batchResults =
-    result.length > 0 ? (
-      <div className="settings-card batch-results">
-        <h3>Результат отправки</h3>
-        {receipt && <small>{names.get(receipt.command)} · Ответ получен {date(receipt.receivedAt)}</small>}
-        <BatchProgress states={resultRows.map((row) => row.state)} />
-        <div className="batch-outcomes">
-          {resultRows.map(({ r, station, job, state, first }) => (
-            <article key={r.id} className="batch-result" data-state={state}
-              data-station-id={r.id} data-job-id={r.jobId || undefined} data-command={receipt?.command}>
-              <p
-                role="status"
-                className={
-                  state === 'completed'
-                    ? 'online'
-                    : ['queued', 'delivered', 'cancelled', 'skipped', 'sent'].includes(state)
-                      ? ''
-                      : 'feedback error'
-                }
-              >
-                {station?.name || r.id} ·{' '}
-                {!fresh && r.status === 'queued'
-                  ? 'Нет свежих данных о выполнении'
-                  : job
-                    ? jobStatus(job)
-                    : jobStates[state] || state}
-              </p>
-              {r.detail && <small>{r.detail}</small>}
-              {r.status === 'queued' && (
-                <>
-                  {fresh && first?.mouseAfterGHub && (
-                    <small>
-                      {first.state === 'completed'
-                        ? 'G HUB · ' +
-                          (first.result || 'Проверка завершена') +
-                          (job
-                            ? ' · Подсветка мыши ' + first.mouseAfterGHub.color
-                            : ' · Не удалось подтвердить задание подсветки')
-                        : inProgress(first)
-                          ? 'Проверка G HUB перед подсветкой мыши'
-                          : 'Подсветка мыши не запускалась'}
-                    </small>
-                  )}
-                  {fresh && state === 'queued' && !job && <small>Ожидаем запись задания в истории</small>}
-                  {fresh && job && (
-                    <>
-                      {gameLaunch(job) ? (
-                        <GameLaunchStatus job={job} />
-                      ) : (
-                        <>
-                          {inProgress(job) && job.progress && job.progress !== job.result && (
-                            <p className="job-result">{job.progress}</p>
-                          )}
-                          <Progress job={job} />
-                        </>
-                      )}
-                      {job.result && <p className="job-result">{job.result}</p>}
-                      {station && <CancelJobButton station={station} job={job} cancel={cancel} />}
-                    </>
-                  )}
-                  {station && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={m.busy}
-                      onClick={() => openDetail(station.id)}
-                    >
-                      Открыть ПК · {station.name}
-                    </button>
-                  )}
-                </>
-              )}
-            </article>
-          ))}
-        </div>
-      </div>
-    ) : null;
+  const batchResults = currentReceipt && (
+    <CommandResults receipt={currentReceipt} stations={rows} fresh={fresh} awaiting={awaiting}
+      busy={m.busy} cancel={cancel} onOpen={openDetail} heading={resultHeading} />
+  );
   if (view === 'club') return <TaskDirectory id="club" />;
   const panelLabel =
     !simple && !actionView
@@ -2325,12 +2232,20 @@ export function StationsPanel(props: PageProps & { simple?: boolean }) {
                           >
                             Выполнить · {idleTargets.length || ids.length} ПК
                           </button>
+                          {currentReceipt && (
+                            <button type="button" className="secondary" onClick={() => {
+                              resultHeading.current?.focus({ preventScroll: true });
+                              resultHeading.current?.scrollIntoView({ block: 'start' });
+                            }}>
+                              К результатам
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
                   </div>
 
-                  {!processClose && result.length > 0 && batchResults}
+                  {!processClose && batchResults}
                 </>
               )}
             </section>

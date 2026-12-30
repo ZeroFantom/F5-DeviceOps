@@ -322,7 +322,43 @@ test('batch skips offline recipients, preserves order and counts individual resu
   const result = prepareTargets(['a','a','b','c'],pcs,pc=>pc.id==='b'?'offline':null);
   assert.deepEqual(result.ids,['a']);
   assert.deepEqual(result.skipped.map(x=>x.status),['skipped','not-found']);
-  assert.deepEqual(batchProgress(['completed','skipped','not-found','failed','delivered']),{total:5,done:1,pending:1,skipped:2,errors:1});
+  assert.deepEqual(batchProgress(['completed','skipped','not-found','failed','delivered']),{total:5,done:1,pending:1,skipped:2,errors:1,unconfirmed:0});
+});
+
+test('batch summary keeps missing evidence out of both success and failure counts', async () => {
+  const { batchGroup, batchProgress } = await import('../src/features/stations/commands/targets.ts');
+  const states = ['delivered','completed','busy','offline','not-found','skipped','queued','sending',
+    'sent','uncertain','unknown','stale','future-status','declined','failed','cancelled','expired'];
+  assert.deepEqual(batchProgress(states), {total:17,done:1,pending:3,skipped:2,errors:6,unconfirmed:5});
+  const contract = JSON.parse(readFileSync(new URL('../../F5.Server/wwwroot/openapi.json', import.meta.url), 'utf8'));
+  for (const status of contract.components.schemas.BatchJobStatus.properties.status.enum) {
+    assert.equal(batchGroup(status), status === 'queued' ? 'pending' : status === 'not-found' ? 'skipped' : 'errors', status);
+  }
+  assert.equal(batchGroup('constructor'), 'unconfirmed');
+});
+
+test('batch rows require a fresh matching job, including the second step of G HUB', async () => {
+  const { resolveOutcome } = await import('../src/features/stations/commands/outcomes.ts');
+  const { commandId } = await import('../src/config/commands.ts');
+  const kind = commandId.RgbMouse;
+  const receipt = {id:'one',jobId:'first',status:'queued'};
+  const first = {id:'first',kind:commandId.UpdateGhub,state:'completed',mouseAfterGHub:{jobId:'second',color:'#abcdef'}};
+  const second = {id:'second',kind,state:'completed'};
+  const read = (jobs, fresh=true, awaiting=false) => resolveOutcome(receipt, kind, jobs, fresh, awaiting);
+  assert.equal(read([],true,true).state,'queued');
+  assert.equal(read([]).state,'unknown');
+  assert.equal(read([{...first,mouseAfterGHub:null}]).state,'unknown');
+  assert.equal(read([first]).state,'unknown');
+  assert.equal(read([first,{...second,kind:'other'}]).state,'unknown');
+  assert.equal(read([first,{...second,id:'old'}]).state,'unknown');
+  assert.equal(read([{...first,state:'failed'},second]).state,'failed');
+  assert.equal(read([first,{...second,state:'delivered'}]).state,'delivered');
+  assert.equal(read([first,second]).job,second);
+  assert.equal(read([first,second]).state,'completed');
+  assert.equal(read([first,second],false).state,'stale');
+  assert.equal(read([first,second],false).job,undefined);
+  assert.equal(resolveOutcome({...receipt,status:'busy'},kind,[first,second],false).state,'busy');
+  assert.equal(resolveOutcome({...receipt,status:'skipped'},kind,[first,second],true).state,'skipped');
 });
 
 test('contextual learning covers every canonical section without exposing station IDs', async () => {

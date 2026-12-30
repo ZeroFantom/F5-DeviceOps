@@ -5,7 +5,6 @@ import type { Station } from '../../shared/stations/types';
 import { askConfirm } from '../../shared/ui/ActionDialog';
 import { perStation } from '../stations/commands/targets';
 import { BatchProgress } from '../stations/commands/BatchProgress';
-import { jobStates } from '../stations/commands/catalog';
 import type { BatchResult } from '../stations/types';
 import type { SavedRecording } from './RecordingPanel';
 
@@ -23,6 +22,7 @@ const reason: Record<string, string> = {
 export function usePlayback({ session, onExpire }: PageProps, refresh: () => void) {
   const [results, setResults] = useState<Result[]>([]);
   const [running, run] = useState(false);
+  const [runId, setRunId] = useState(0);
   const owner = useRef<AbortController | null>(null);
   const leases = useRef(new Map<string, Ticket>());
   function stop() {
@@ -70,6 +70,7 @@ export function usePlayback({ session, onExpire }: PageProps, refresh: () => voi
       return;
     const controller = new AbortController();
     owner.current = controller;
+    setRunId((id) => id + 1);
     run(true);
     const { signal } = controller;
     const results: Result[] = [
@@ -163,7 +164,7 @@ export function usePlayback({ session, onExpire }: PageProps, refresh: () => voi
     }
     await poll();
   }
-  return { running, play, results, stop, clear: () => setResults([]) };
+  return { running, runId, play, results, stop, clear: () => setResults([]) };
 }
 
 /** Render refusals and progress alongside accepted replays. */
@@ -171,17 +172,12 @@ export function PlaybackResults({ rows }: { rows: Result[] }) {
   if (!rows.length) return null;
   return (
     <section className="panel batch-results">
-      <BatchProgress states={rows.map((row) => row.status)} />
-      <div className="batch-outcomes">
-        {rows.map((row) => (
-          <article className="batch-result" key={row.id} data-state={row.status}>
-            <p>
-              {row.name} · {jobStates[row.status] || row.status}
-            </p>
-            <small role="status">{row.detail}</small>
-          </article>
-        ))}
-      </div>
+      <BatchProgress rows={rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        state: row.status,
+        detail: <small role="status">{row.detail}</small>,
+      }))} />
     </section>
   );
 }
